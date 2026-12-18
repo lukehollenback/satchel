@@ -88,8 +88,8 @@ export function addLicenseRoutes(
   });
 
   api.post("/packs/license", async (c) => {
-    const { packIds, licenseId } = await readBody(c, assignLicenseRequestSchema);
-    await assignLicense(writing, packIds, licenseId, config);
+    const { packIds, licenseId, seenLicenseId } = await readBody(c, assignLicenseRequestSchema);
+    await assignLicense(writing, packIds, licenseId, config, seenLicenseId);
     onQueued();
     return c.body(null, 204);
   });

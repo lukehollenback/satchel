@@ -371,9 +371,11 @@ test("a request with a wrong form says what is wrong with it", async (t) => {
   await badBody("/licenses", { name: "A", url: "javascript:alert(1)" }, /url/);
   await badBody("/licenses", { name: "A", terms: { fun: { value: "yes" } } }, /terms/);
   await badBody("/licenses", { name: "A", extra: 1 }, /extra/);
-  await badBody("/packs/license", { licenseId: id, packIds: [] }, /packIds/);
+  const seen = { licenseId: id, seenLicenseId: null };
+  await badBody("/packs/license", { licenseId: id, packIds: [id] }, /seenLicenseId/);
+  await badBody("/packs/license", { ...seen, packIds: [] }, /packIds/);
   const many = Array.from({ length: 10_001 }, () => id);
-  await badBody("/packs/license", { licenseId: id, packIds: many }, /packIds/);
+  await badBody("/packs/license", { ...seen, packIds: many }, /packIds/);
 
   const broken = { method: "POST", headers: JSON_TYPE, body: "{" };
   await assertRefused(await api.send("/licenses", broken), 400, "bad_request", /JSON/);
