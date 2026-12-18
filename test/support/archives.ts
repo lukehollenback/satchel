@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
+import { crc32, deflateRawSync } from "node:zlib";
 
 import { path7za } from "7zip-bin";
 import yazl from "yazl";
@@ -50,6 +51,57 @@ export async function writeZip(path: string, entries: ZipEntries): Promise<void>
   }
   zip.end();
   await pipeline(zip.outputStream, createWriteStream(path));
+}
+
+export interface RawZipEntry {
+  readonly name: string;
+  readonly data?: string | Buffer;
+  readonly deflate?: boolean;
+  /** Records a checksum that does not match the data. */
+  readonly badCrc?: boolean;
+  /** Overrides the compression method, for example 99, which no reader supports. */
+  readonly method?: number;
+}
+
+/** Builds a zip byte by byte, for repeated names and broken entries that yazl refuses to write. */
+export function rawZip(entries: readonly RawZipEntry[]): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name);
+    const data = Buffer.from(entry.data ?? "");
+    const stored = entry.deflate ? deflateRawSync(data) : data;
+    // Both headers share these fields, from the version needed up to the name length.
+    const shared = Buffer.alloc(24);
+    shared.writeUInt16LE(20, 0);
+    shared.writeUInt16LE(FLAG_UTF8, 2);
+    shared.writeUInt16LE(entry.method ?? (entry.deflate ? 8 : 0), 4);
+    shared.writeUInt32LE((crc32(data) ^ (entry.badCrc ? 1 : 0)) >>> 0, 10);
+    shared.writeUInt32LE(stored.length, 14);
+    shared.writeUInt32LE(data.length, 18);
+    shared.writeUInt16LE(name.length, 22);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    shared.copy(local, 4);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(0x0314, 4);
+    shared.copy(central, 6);
+    central.writeUInt32LE((0o100644 << 16) >>> 0, 38);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, name, stored);
+    centrals.push(central, name);
+    offset += local.length + name.length + stored.length;
+  }
+  const directory = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, directory, end]);
 }
 
 /**
@@ -110,9 +162,61 @@ export async function prepareSevenZip(): Promise<SevenZipTool> {
   return { path, dispose: () => rm(folder, { recursive: true, force: true }) };
 }
 
+export interface FakeSevenZipBehavior {
+  /** What the list command prints. */
+  readonly listing: string;
+  /** What the extract command prints. */
+  readonly output?: string;
+  readonly extractExitCode?: number;
+  /** Which command goes silent after its output instead of exiting. */
+  readonly stallOn?: "l" | "x";
+}
+
+export interface FakeSevenZip {
+  readonly path: string;
+  /** The argument lists of every run so far, in order. */
+  readonly calls: () => Promise<readonly string[]>;
+  /** The process id of the latest run. */
+  readonly lastProcessId: () => Promise<number>;
+}
+
+/**
+ * Writes a script that stands in for 7-Zip, so tests can send output that a real archive cannot
+ * be made to produce. It must be called with a folder of its own.
+ */
+export async function writeFakeSevenZip(
+  folder: string,
+  behavior: FakeSevenZipBehavior,
+): Promise<FakeSevenZip> {
+  const path = join(folder, "fake-7z");
+  await writeFile(`${path}.l`, behavior.listing);
+  await writeFile(`${path}.x`, behavior.output ?? "");
+  const script = [
+    "#!/bin/sh",
+    'echo "$*" >> "$0.calls"',
+    'echo "$$" > "$0.pid"',
+    'cat "$0.$1"',
+    // exec keeps the process id, so killing it leaves nothing behind.
+    `[ "$1" = "${behavior.stallOn ?? ""}" ] && exec sleep 60`,
+    `[ "$1" = x ] && exit ${behavior.extractExitCode ?? 0}`,
+    "exit 0",
+    "",
+  ];
+  await writeFile(path, script.join("\n"), { mode: 0o755 });
+  return {
+    path,
+    calls: async () => (await readFile(`${path}.calls`, "utf8")).trimEnd().split("\n"),
+    lastProcessId: async () => Number(await readFile(`${path}.pid`, "utf8")),
+  };
+}
+
 export interface SevenZipOptions {
   readonly tool: SevenZipTool;
   readonly password?: string;
+  /** Encrypts only the contents, so the names can still be listed. */
+  readonly plainNames?: boolean;
+  /** Entries to rename inside the finished archive, as `[from, to]` pairs. */
+  readonly renames?: readonly (readonly [string, string])[];
   /** Link entries to store as symbolic links, as `[name, target]` pairs. */
   readonly links?: readonly (readonly [string, string])[];
 }
@@ -131,8 +235,13 @@ export async function writeSevenZip(
     }
     for (const [name, target] of options.links ?? []) await symlink(target, join(source, name));
     const args = ["a", "-bd", "-y", "-snl", path, "."];
-    if (options.password !== undefined) args.push(`-p${options.password}`, "-mhe=on");
+    if (options.password !== undefined) {
+      args.push(`-p${options.password}`, `-mhe=${options.plainNames ? "off" : "on"}`);
+    }
     await execFileAsync(options.tool.path, args, { cwd: source });
+    for (const pair of options.renames ?? []) {
+      await execFileAsync(options.tool.path, ["rn", "-bd", path, ...pair]);
+    }
   } finally {
     await rm(source, { recursive: true, force: true });
   }

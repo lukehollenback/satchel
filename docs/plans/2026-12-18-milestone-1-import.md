@@ -239,7 +239,7 @@ export function copyFolderPack(source: string, destination: string, options: Ext
 - Wrapper removal looks at the entries left after `isArchiveLeftover`. It applies once per archive, and again to each nested archive.
 - Case collisions are found across the whole pack by comparing lowercased paths. The later entry gets `~2`, `~3`, … before its extension.
 - A nested `.7z` or `.rar` with no tool set stays a file, with a warning. A top-level one fails as `tool_missing`, with `SEVENZIP_PATH` in the message.
-- 7-Zip: list with `l -slt -ba`, apply every check to the listing, then extract with `x` into an empty folder and walk it with `lstat` to reject links and recheck limits. Pass arguments as an array, and put `--` before the archive path. Tests use the binary from the `7zip-bin` dev dependency (`path7za`). It ships without the executable bit, so `test/support/archives.ts` copies it to a temp folder and makes the copy executable.
+- 7-Zip: list with `l -slt -ba`, apply every check to the listing, then read the contents from `x -so`, cut them by the listed sizes, check each CRC32, and write them through the same writer as a zip (spec §5.3). 7-Zip never writes to disk. Tests use the binary from the `7zip-bin` dev dependency (`path7za`). It ships without the executable bit, so `test/support/archives.ts` copies it to a temp folder and makes the copy executable.
 - `copyFolderPack` refuses symbolic links with `link_entry` and applies the same names, limits and nested extraction.
 - zip names: `getFileNameLowLevel` from yauzl when the UTF-8 flag or a Unicode extra field is present; otherwise UTF-8 when the bytes are valid, else CP437.
 

@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 
 import {
-  ArchiveError,
-  type ArchiveErrorReason,
   copyFolderPack,
   type ExtractOptions,
   extractArchive,
@@ -21,61 +18,29 @@ import {
   writeSevenZip,
   writeZip,
 } from "../support/archives.ts";
+import {
+  assertFails,
+  createWorkspace,
+  exists,
+  tree,
+  type Workspace,
+} from "../support/workspace.ts";
 
-let root: string;
-let counter = 0;
+let workspace: Workspace;
 let sevenZip: SevenZipTool;
 
 const LIMITS = { maxBytes: 1_000_000, maxFiles: 100 };
 const OPTIONS: ExtractOptions = { limits: LIMITS, sevenZipPath: null };
 
 before(async () => {
-  root = await mkdtemp(join(tmpdir(), "satchel-extract-"));
+  workspace = await createWorkspace();
   sevenZip = await prepareSevenZip();
 });
 
 after(async () => {
   await sevenZip.dispose();
-  await rm(root, { recursive: true, force: true });
+  await workspace.dispose();
 });
-
-/** A fresh sandbox per test, so that "nothing written outside" can be checked on its siblings. */
-async function sandbox(): Promise<{ archive: string; out: string; dir: string }> {
-  counter += 1;
-  const dir = join(root, `case-${counter}`);
-  await mkdir(dir);
-  return { archive: join(dir, "in.zip"), out: join(dir, "out", "pack"), dir };
-}
-
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false,
-  );
-}
-
-async function tree(folder: string): Promise<Record<string, string>> {
-  const result: Record<string, string> = {};
-  for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    const full = join(entry.parentPath, entry.name);
-    result[relative(folder, full).split("\\").join("/")] = await readFile(full, "utf8");
-  }
-  return result;
-}
-
-async function assertFails(
-  work: Promise<unknown>,
-  reason: ArchiveErrorReason,
-  message?: RegExp,
-): Promise<void> {
-  await assert.rejects(work, (error: unknown) => {
-    assert.ok(error instanceof ArchiveError, `expected ArchiveError, got ${String(error)}`);
-    assert.equal(error.reason, reason);
-    if (message) assert.match(error.message, message);
-    return true;
-  });
-}
 
 describe("AC-I3 unsafe archives fail with a reason and leave nothing behind", () => {
   async function assertNothingLeft(dir: string, out: string): Promise<void> {
@@ -95,7 +60,7 @@ describe("AC-I3 unsafe archives fail with a reason and leave nothing behind", ()
     ["a traversal in the middle", "ok/xx/evil.txt", "ok/../evil.txt"],
   ] as const) {
     test(`AC-I3 rejects ${label}`, async () => {
-      const { archive, out, dir } = await sandbox();
+      const { archive, out, dir } = await workspace.sandbox();
       await writeZip(archive, { "good.txt": "ok", [standIn]: "bad" });
       await patchZip(archive, standIn, name);
       await assertFails(extractArchive(archive, out, OPTIONS), "unsafe_path");
@@ -104,14 +69,14 @@ describe("AC-I3 unsafe archives fail with a reason and leave nothing behind", ()
   }
 
   test("AC-I3 rejects a symbolic link entry", async () => {
-    const { archive, out, dir } = await sandbox();
+    const { archive, out, dir } = await workspace.sandbox();
     await writeZip(archive, { "a.txt": "a", link: { data: "/etc/passwd", mode: 0o120777 } });
     await assertFails(extractArchive(archive, out, OPTIONS), "link_entry");
     await assertNothingLeft(dir, out);
   });
 
   test("AC-I3 rejects more files than the limit", async () => {
-    const { archive, out, dir } = await sandbox();
+    const { archive, out, dir } = await workspace.sandbox();
     await writeZip(archive, { "a.txt": "a", "b.txt": "b", "c.txt": "c" });
     const options = { ...OPTIONS, limits: { ...LIMITS, maxFiles: 2 } };
     await assertFails(extractArchive(archive, out, options), "too_many_files");
@@ -119,7 +84,7 @@ describe("AC-I3 unsafe archives fail with a reason and leave nothing behind", ()
   });
 
   test("AC-I3 rejects more bytes than the limit", async () => {
-    const { archive, out, dir } = await sandbox();
+    const { archive, out, dir } = await workspace.sandbox();
     await writeZip(archive, { "a.bin": Buffer.alloc(600, 1), "b.bin": Buffer.alloc(600, 2) });
     const options = { ...OPTIONS, limits: { ...LIMITS, maxBytes: 1000 } };
     await assertFails(extractArchive(archive, out, options), "too_large");
@@ -127,13 +92,13 @@ describe("AC-I3 unsafe archives fail with a reason and leave nothing behind", ()
   });
 
   test("AC-I3 listing applies the same checks", async () => {
-    const { archive } = await sandbox();
+    const { archive } = await workspace.sandbox();
     await writeZip(archive, { "a.txt": "a", link: { data: "x", mode: 0o120777 } });
     await assertFails(listArchive(archive, OPTIONS), "link_entry");
   });
 
   test("AC-I3 counts bytes as written, not as the header claims", async () => {
-    const { archive, out, dir } = await sandbox();
+    const { archive, out, dir } = await workspace.sandbox();
     await writeZip(archive, { "a.bin": Buffer.alloc(400, 1), "b.bin": Buffer.alloc(400, 2) });
     // Both entries are within the limit alone, together they are not.
     const options = { ...OPTIONS, limits: { ...LIMITS, maxBytes: 700 } };
@@ -142,7 +107,7 @@ describe("AC-I3 unsafe archives fail with a reason and leave nothing behind", ()
   });
 
   test("AC-I3 refuses a destination that already exists and leaves it alone", async () => {
-    const { archive, out } = await sandbox();
+    const { archive, out } = await workspace.sandbox();
     await writeZip(archive, { "a.txt": "a" });
     await mkdir(out, { recursive: true });
     await writeFile(join(out, "keep.txt"), "mine");
@@ -152,14 +117,14 @@ describe("AC-I3 unsafe archives fail with a reason and leave nothing behind", ()
 });
 
 test("AC-I13 leftovers beside a wrapper folder are dropped and the wrapper still unwraps", async () => {
-  const withLeftovers = await sandbox();
+  const withLeftovers = await workspace.sandbox();
   await writeZip(withLeftovers.archive, {
     "Pack/a.png": "A",
     "Pack/sub/b.png": "B",
     "__MACOSX/Pack/._a.png": "junk",
     "Pack/.DS_Store": "junk",
   });
-  const plain = await sandbox();
+  const plain = await workspace.sandbox();
   await writeZip(plain.archive, { "Pack/a.png": "A", "Pack/sub/b.png": "B" });
 
   const first = await extractArchive(withLeftovers.archive, withLeftovers.out, OPTIONS);
@@ -171,19 +136,19 @@ test("AC-I13 leftovers beside a wrapper folder are dropped and the wrapper still
 });
 
 test("a wrapper is kept when files sit beside it or there are several folders", async () => {
-  const beside = await sandbox();
+  const beside = await workspace.sandbox();
   await writeZip(beside.archive, { "Pack/a.png": "A", "readme.txt": "R" });
   await extractArchive(beside.archive, beside.out, OPTIONS);
   assert.deepEqual(Object.keys(await tree(beside.out)).sort(), ["Pack/a.png", "readme.txt"]);
 
-  const several = await sandbox();
+  const several = await workspace.sandbox();
   await writeZip(several.archive, { "One/a.png": "A", "Two/b.png": "B" });
   await extractArchive(several.archive, several.out, OPTIONS);
   assert.deepEqual(Object.keys(await tree(several.out)).sort(), ["One/a.png", "Two/b.png"]);
 });
 
 test("listArchive reports safe paths with the wrapper and leftovers removed", async () => {
-  const { archive } = await sandbox();
+  const { archive } = await workspace.sandbox();
   await writeZip(archive, {
     "Pack/a?.png": "AA",
     "Pack/sub/b.png": "B",
@@ -201,7 +166,7 @@ test("listArchive reports safe paths with the wrapper and leftovers removed", as
 });
 
 test("AC-I19 entries that differ only by case both survive", async () => {
-  const { archive, out } = await sandbox();
+  const { archive, out } = await workspace.sandbox();
   await writeZip(archive, { "Hero.png": "upper", "hero.png": "lower", "sub/Hero.png": "other" });
   await extractArchive(archive, out, OPTIONS);
   assert.deepEqual(await tree(out), {
@@ -212,7 +177,7 @@ test("AC-I19 entries that differ only by case both survive", async () => {
 });
 
 test("AC-I19 a third case variant gets ~3 and names stay unique when lowercased", async () => {
-  const { archive, out } = await sandbox();
+  const { archive, out } = await workspace.sandbox();
   await writeZip(archive, { "a.png": "1", "A.png": "2", "A.PNG": "3", "a~2.png": "4" });
   await extractArchive(archive, out, OPTIONS);
   const names = Object.keys(await tree(out));
@@ -223,20 +188,20 @@ test("AC-I19 a third case variant gets ~3 and names stay unique when lowercased"
 
 describe("AC-I21 unreadable archives fail with their reason", () => {
   test("AC-I21 an empty zip is empty", async () => {
-    const { archive, out } = await sandbox();
+    const { archive, out } = await workspace.sandbox();
     await writeZip(archive, {});
     await assertFails(extractArchive(archive, out, OPTIONS), "empty");
     assert.equal(await exists(out), false);
   });
 
   test("AC-I21 an archive with only leftovers is empty", async () => {
-    const { archive, out } = await sandbox();
+    const { archive, out } = await workspace.sandbox();
     await writeZip(archive, { "__MACOSX/._a": "x", ".DS_Store": "x" });
     await assertFails(extractArchive(archive, out, OPTIONS), "empty");
   });
 
   test("AC-I21 a truncated zip is corrupt", async () => {
-    const { archive, out } = await sandbox();
+    const { archive, out } = await workspace.sandbox();
     await writeZip(archive, { "a.bin": Buffer.alloc(5000, 7) });
     const bytes = await readFile(archive);
     await writeFile(archive, bytes.subarray(0, bytes.length - 40));
@@ -245,7 +210,7 @@ describe("AC-I21 unreadable archives fail with their reason", () => {
   });
 
   test("AC-I21 an entry with the encrypted flag is encrypted", async () => {
-    const { archive, out } = await sandbox();
+    const { archive, out } = await workspace.sandbox();
     await writeZip(archive, { "a.txt": "secret" });
     await markZipEncrypted(archive);
     await assertFails(extractArchive(archive, out, OPTIONS), "encrypted");
@@ -253,7 +218,7 @@ describe("AC-I21 unreadable archives fail with their reason", () => {
   });
 
   test("AC-I21 damaged entry data is corrupt and removes what was extracted so far", async () => {
-    const { archive, out } = await sandbox();
+    const { archive, out } = await workspace.sandbox();
     await writeZip(archive, {
       "first.txt": "fine",
       "second.txt": { data: "A".repeat(3000), store: true },
@@ -267,7 +232,7 @@ describe("AC-I21 unreadable archives fail with their reason", () => {
 
 describe("nested archives", () => {
   test("a nested zip extracts into a folder named after it and its own file is gone", async () => {
-    const { archive, out, dir } = await sandbox();
+    const { archive, out, dir } = await workspace.sandbox();
     const inner = join(dir, "inner-src.zip");
     await writeZip(inner, { "Wrap/x.png": "X", "Wrap/y.png": "Y" });
     await writeZip(archive, { "top.txt": "T", "sets/inner.zip": await readFile(inner) });
@@ -281,7 +246,7 @@ describe("nested archives", () => {
   });
 
   test("two levels of nesting are extracted and the third stays a file", async () => {
-    const { archive, out, dir } = await sandbox();
+    const { archive, out, dir } = await workspace.sandbox();
     const level3 = join(dir, "l3.zip");
     await writeZip(level3, { "c.txt": "C" });
     const level2 = join(dir, "l2.zip");
@@ -300,7 +265,7 @@ describe("nested archives", () => {
   });
 
   test("a corrupt nested zip stays a file with a warning", async () => {
-    const { archive, out } = await sandbox();
+    const { archive, out } = await workspace.sandbox();
     await writeZip(archive, { "ok.txt": "ok", "broken.zip": Buffer.from("not a zip at all") });
     const result = await extractArchive(archive, out, OPTIONS);
     assert.deepEqual(await tree(out), { "ok.txt": "ok", "broken.zip": "not a zip at all" });
@@ -309,7 +274,7 @@ describe("nested archives", () => {
   });
 
   test("a nested archive with an unsafe path fails the whole import", async () => {
-    const { archive, out, dir } = await sandbox();
+    const { archive, out, dir } = await workspace.sandbox();
     const inner = join(dir, "inner-evil.zip");
     await writeZip(inner, { "good.txt": "ok", "xx/evil.txt": "bad" });
     await patchZip(inner, "xx/evil.txt", "../evil.txt");
@@ -320,7 +285,7 @@ describe("nested archives", () => {
   });
 
   test("nested content counts toward the same limits", async () => {
-    const { archive, out, dir } = await sandbox();
+    const { archive, out, dir } = await workspace.sandbox();
     const inner = join(dir, "inner-big.zip");
     await writeZip(inner, { "a.bin": Buffer.alloc(400, 1), "b.bin": Buffer.alloc(400, 2) });
     await writeZip(archive, { "c.bin": Buffer.alloc(400, 3), "inner.zip": await readFile(inner) });
@@ -331,7 +296,7 @@ describe("nested archives", () => {
   });
 
   test("a nested 7z stays a file with a warning when no tool is set", async () => {
-    const { archive, out, dir } = await sandbox();
+    const { archive, out, dir } = await workspace.sandbox();
     const inner = join(dir, "inner.7z");
     await writeSevenZip(inner, { "a.txt": "A" }, { tool: sevenZip });
     await writeZip(archive, { "x.txt": "x", "inner.7z": await readFile(inner) });
@@ -341,7 +306,7 @@ describe("nested archives", () => {
   });
 
   test("a nested 7z extracts when a tool is set", async () => {
-    const { archive, out, dir } = await sandbox();
+    const { archive, out, dir } = await workspace.sandbox();
     const inner = join(dir, "inner.7z");
     await writeSevenZip(inner, { "a.txt": "A", "sub/b.txt": "B" }, { tool: sevenZip });
     await writeZip(archive, { "x.txt": "x", "inner.7z": await readFile(inner) });
@@ -352,7 +317,7 @@ describe("nested archives", () => {
 
 describe("entry names", () => {
   test("a CP437 name decodes as CP437", async () => {
-    const { archive, out } = await sandbox();
+    const { archive, out } = await workspace.sandbox();
     await writeZip(archive, { "caf?.png": "x", "b.png": "y" });
     await patchZip(
       archive,
@@ -365,7 +330,7 @@ describe("entry names", () => {
   });
 
   test("a UTF-8 name without the flag decodes as UTF-8", async () => {
-    const { archive, out } = await sandbox();
+    const { archive, out } = await workspace.sandbox();
     await writeZip(archive, { "caf\u00e9.png": "x", "b.png": "y" });
     await clearZipUtf8Flag(archive);
     await extractArchive(archive, out, OPTIONS);
@@ -373,21 +338,21 @@ describe("entry names", () => {
   });
 
   test("a flagged UTF-8 name decodes as UTF-8", async () => {
-    const { archive, out } = await sandbox();
+    const { archive, out } = await workspace.sandbox();
     await writeZip(archive, { "caf\u00e9.png": "x" });
     await extractArchive(archive, out, OPTIONS);
     assert.deepEqual(Object.keys(await tree(out)), ["caf\u00e9.png"]);
   });
 
   test("characters Windows forbids and device names are made safe on disk", async () => {
-    const { archive, out } = await sandbox();
+    const { archive, out } = await workspace.sandbox();
     await writeZip(archive, { "x/a:b.png": "1", "dir/CON.txt": "2", "file. ": "3" });
     await extractArchive(archive, out, OPTIONS);
     assert.deepEqual(Object.keys(await tree(out)).sort(), ["dir/CON_.txt", "file", "x/a_b.png"]);
   });
 
   test("names that become identical once made safe both survive", async () => {
-    const { archive, out } = await sandbox();
+    const { archive, out } = await workspace.sandbox();
     await writeZip(archive, { "a?.png": "1", "a_.png": "2" });
     await extractArchive(archive, out, OPTIONS);
     assert.deepEqual(await tree(out), { "a_.png": "1", "a_~2.png": "2" });
@@ -398,7 +363,7 @@ describe("7-Zip archives", () => {
   const options = (): ExtractOptions => ({ ...OPTIONS, sevenZipPath: sevenZip.path });
 
   test("a 7z archive lists and extracts", async () => {
-    const { dir, out } = await sandbox();
+    const { dir, out } = await workspace.sandbox();
     const archive = join(dir, "pack.7z");
     await writeSevenZip(archive, { "Wrap/a.txt": "A", "Wrap/sub/b.txt": "B" }, { tool: sevenZip });
     const entries = await listArchive(archive, options());
@@ -408,7 +373,7 @@ describe("7-Zip archives", () => {
   });
 
   test("a top-level 7z without a tool names SEVENZIP_PATH", async () => {
-    const { dir, out } = await sandbox();
+    const { dir, out } = await workspace.sandbox();
     const archive = join(dir, "pack.7z");
     await writeSevenZip(archive, { "a.txt": "A" }, { tool: sevenZip });
     await assertFails(extractArchive(archive, out, OPTIONS), "tool_missing", /SEVENZIP_PATH/);
@@ -417,7 +382,7 @@ describe("7-Zip archives", () => {
   });
 
   test("a tool path that cannot run is tool_missing", async () => {
-    const { dir, out } = await sandbox();
+    const { dir, out } = await workspace.sandbox();
     const archive = join(dir, "pack.7z");
     await writeSevenZip(archive, { "a.txt": "A" }, { tool: sevenZip });
     const broken = { ...OPTIONS, sevenZipPath: join(dir, "no-such-7za") };
@@ -425,7 +390,7 @@ describe("7-Zip archives", () => {
   });
 
   test("a password-protected 7z is encrypted and does not wait for input", async () => {
-    const { dir, out } = await sandbox();
+    const { dir, out } = await workspace.sandbox();
     const archive = join(dir, "locked.7z");
     await writeSevenZip(archive, { "a.txt": "A" }, { tool: sevenZip, password: "secret" });
     await assertFails(extractArchive(archive, out, options()), "encrypted");
@@ -433,14 +398,14 @@ describe("7-Zip archives", () => {
   });
 
   test("a garbage 7z is corrupt", async () => {
-    const { dir, out } = await sandbox();
+    const { dir, out } = await workspace.sandbox();
     const archive = join(dir, "bad.7z");
     await writeFile(archive, "this is not a 7z archive");
     await assertFails(extractArchive(archive, out, options()), "corrupt");
   });
 
   test("AC-I3 a 7z with a link entry is rejected", async () => {
-    const { dir, out } = await sandbox();
+    const { dir, out } = await workspace.sandbox();
     const archive = join(dir, "links.7z");
     await writeSevenZip(
       archive,
@@ -452,7 +417,7 @@ describe("7-Zip archives", () => {
   });
 
   test("AC-I3 a 7z over the file limit is rejected", async () => {
-    const { dir, out } = await sandbox();
+    const { dir, out } = await workspace.sandbox();
     const archive = join(dir, "many.7z");
     await writeSevenZip(archive, { "a.txt": "A", "b.txt": "B", "c.txt": "C" }, { tool: sevenZip });
     const limited = { ...options(), limits: { ...LIMITS, maxFiles: 2 } };
@@ -462,7 +427,7 @@ describe("7-Zip archives", () => {
 
 describe("copyFolderPack", () => {
   async function makeSource(files: Record<string, string>): Promise<string> {
-    const { dir } = await sandbox();
+    const { dir } = await workspace.sandbox();
     const source = join(dir, "source");
     for (const [name, data] of Object.entries(files)) {
       await mkdir(join(source, name, ".."), { recursive: true });
@@ -507,7 +472,7 @@ describe("copyFolderPack", () => {
   });
 
   test("an empty folder is empty", async () => {
-    const { dir } = await sandbox();
+    const { dir } = await workspace.sandbox();
     const source = join(dir, "empty-source");
     await mkdir(source);
     await assertFails(copyFolderPack(source, `${source}-out`, OPTIONS), "empty");
