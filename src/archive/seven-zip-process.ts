@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { basename, resolve, sep } from "node:path";
 
@@ -21,6 +21,48 @@ export interface SevenZipRun {
 }
 
 /**
+ * On POSIX, 7-Zip runs in a process group of its own. The terminal sends Ctrl-C to every process
+ * of the foreground group, and 7-Zip must not die of it while Satchel finishes the import that is
+ * running (spec §2). So Satchel ends the groups itself, when it exits or is stopped by a signal.
+ * SIGKILL of Satchel cannot be answered. 7-Zip then runs on until it next writes to the pipe that
+ * nobody reads, which ends it, or until it is done.
+ */
+const OWN_GROUP = process.platform !== "win32";
+const running = new Set<ChildProcess>();
+const STOPPING_SIGNALS = ["SIGINT", "SIGTERM"] as const;
+
+function killTool(child: ChildProcess): void {
+  try {
+    if (OWN_GROUP && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+    else child.kill("SIGKILL");
+  } catch {
+    // It has ended already, and then there is nothing to kill.
+  }
+}
+
+function killAllTools(): void {
+  for (const child of running) killTool(child);
+}
+
+/** Added once, when the first 7-Zip starts. */
+function watchProcessEnd(): void {
+  process.once("exit", killAllTools);
+  for (const signal of STOPPING_SIGNALS) {
+    const onSignal = (): void => {
+      // A program that handles the signal itself, such as `watch`, decides when 7-Zip must go.
+      if (process.listenerCount(signal) > 1) return;
+      killAllTools();
+      // With no other handler, the signal's own way of ending the program is restored.
+      process.off(signal, onSignal);
+      process.kill(process.pid, signal);
+    };
+    process.on(signal, onSignal);
+  }
+}
+
+let isWatching = false;
+
+/**
  * Runs 7-Zip without a shell and gives its output. The output only ends normally when the exit
  * code is 0. Whatever way the caller stops reading, the process is killed and gone afterwards.
  */
@@ -31,6 +73,7 @@ export async function* runSevenZip(run: SevenZipRun): AsyncGenerator<Buffer> {
   const child = spawn(tool, [...run.command, "--", run.input], {
     cwd: run.folder,
     stdio: ["ignore", "pipe", "pipe"],
+    detached: OWN_GROUP,
   });
   const closed = new Promise<number | null>((settle) => child.once("close", settle));
   try {
@@ -47,6 +90,11 @@ export async function* runSevenZip(run: SevenZipRun): AsyncGenerator<Buffer> {
   }
   // Killing can fail as well, and without a listener that would stop the server.
   child.on("error", () => {});
+  running.add(child);
+  if (!isWatching) {
+    isWatching = true;
+    watchProcessEnd();
+  }
   let messages = "";
   child.stderr.setEncoding("utf8").on("data", (text: string) => {
     if (messages.length < MAX_MESSAGE_CHARACTERS) messages += text;
@@ -63,8 +111,9 @@ export async function* runSevenZip(run: SevenZipRun): AsyncGenerator<Buffer> {
   } finally {
     child.stdout.destroy();
     child.stderr.destroy();
-    child.kill("SIGKILL");
+    killTool(child);
     await closed;
+    running.delete(child);
   }
 }
 
