@@ -41,24 +41,6 @@
   min-width: 0;
 }
 
-.todo .about > * {
-  max-width: 62ch;
-  color: var(--quiet);
-}
-
-.todo .about > h3,
-.todo .about > .term-summary {
-  max-width: none;
-}
-
-.todo .about > h3 {
-  color: var(--ink);
-}
-
-.todo .about > .bad {
-  color: var(--no);
-}
-
 .todo .acts {
   display: flex;
   flex: none;
@@ -192,6 +174,16 @@
 
 .log .warnings li {
   padding: 4px 0;
+}
+
+.todo .about > p,
+.todo .paths {
+  max-width: 62ch;
+  color: var(--quiet);
+}
+
+.todo .about > .bad {
+  color: var(--no);
 }
 
 @media (max-width: 520px) {
