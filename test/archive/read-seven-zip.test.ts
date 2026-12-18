@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { readdir, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, rename, writeFile } from "node:fs/promises";
+import { basename, join, relative } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 
 import { Budget } from "../../src/archive/budget.ts";
 import { extractArchive } from "../../src/archive/extract.ts";
 import { openSevenZip } from "../../src/archive/read-seven-zip.ts";
+import type { SourceEntry } from "../../src/archive/source.ts";
 import {
   type FakeSevenZip,
   type FakeSevenZipBehavior,
@@ -173,6 +176,105 @@ describe("the archive type comes from the signature", () => {
     }
   });
 });
+
+/** Lists and reads an archive as on the given platform, without writing a pack. */
+async function readAs(
+  platform: NodeJS.Platform,
+  tool: string,
+  path: string,
+  budget = new Budget(LIMITS),
+): Promise<string[]> {
+  const listed: string[] = [];
+  const request = { tool, path, label: basename(path), budget, platform };
+  const opened = await openSevenZip(request, (entry) => listed.push(entry.path));
+  try {
+    await opened.finish();
+  } finally {
+    await opened.close();
+  }
+  return listed;
+}
+
+describe("on Windows the archive is passed by its path, without a link", () => {
+  test("the argument depends on the platform", async () => {
+    const { tool, archive } = await fakeCase({ listing: LISTING, output: "hellobye" });
+    await readAs("win32", tool.path, archive);
+    await readAs("linux", tool.path, archive);
+    const inputs = (await tool.calls()).map((call) => call.split(" -- ")[1]);
+    assert.deepEqual(inputs, [archive, archive, "input.7z", "input.7z"]);
+  });
+
+  test("a relative path is made absolute", async () => {
+    const { tool, archive } = await fakeCase({ listing: LISTING, output: "hellobye" });
+    await readAs("win32", tool.path, relative(process.cwd(), archive));
+    assert.ok((await tool.calls())[0]?.endsWith(` -- ${archive}`));
+  });
+
+  test("the real tool reads it and its messages show no path", async () => {
+    const { dir } = await workspace.sandbox();
+    const folder = join(dir, "my downloads");
+    await mkdir(folder);
+    const good = join(folder, "good one.7z");
+    await writeSevenZip(good, { "a.txt": "A" }, { tool: sevenZip });
+    assert.deepEqual(await readAs("win32", sevenZip.path, good), ["a.txt"]);
+
+    const locked = join(folder, "locked one.7z");
+    await writeSevenZip(locked, { "a.txt": "A" }, { tool: sevenZip, password: "secret" });
+    await assertFails(readAs("win32", sevenZip.path, locked), "encrypted", /^"locked one\.7z" is/);
+
+    for (const name of ["password-pack.7z", "Can not open encrypted archive. Wrong password.7z"]) {
+      const garbage = join(folder, name);
+      await writeFile(garbage, Buffer.concat([SIGNATURES.sevenZip, Buffer.from("garbage")]));
+      const expected = `7-Zip could not read "${name}": Open ERROR: Can not open the file as [7z] archive`;
+      await assert.rejects(readAs("win32", sevenZip.path, garbage), {
+        reason: "corrupt",
+        message: expected,
+      });
+    }
+  });
+});
+
+describe("leftovers are counted and skipped without being remembered", () => {
+  const entry = (path: string) => `Path = ${path}\nSize = 0\nCRC = \n\n`;
+
+  test("AC-I3 more listed files than the work limit are refused while listing", async () => {
+    const leftovers = Array.from({ length: 20 }, (_, index) => entry(`__MACOSX/${index}`)).join("");
+    const { tool, archive } = await fakeCase({ listing: leftovers + entry("a"), stallOn: "l" });
+    await assertFails(readAs("linux", tool.path, archive), "too_many_files", /EXTRACT_MAX_FILES/);
+    assert.equal((await tool.calls()).length, 1);
+  });
+
+  test("AC-I3 their names do not stay in memory", async () => {
+    const count = 20_000;
+    const long = `${"x".repeat(220)}/`.repeat(4);
+    const listing: string[] = [];
+    for (let index = 0; index < count; index += 1) {
+      listing.push(entry(`__MACOSX/${long}${index}`));
+      // A few kept names in between must not hold on to the text around them.
+      if (index % 100 === 0) listing.push(entry(`a kept file ${index}.txt`));
+    }
+    const { tool, archive } = await fakeCase({ listing: listing.join("") });
+    listing.length = 0;
+    const kept: SourceEntry[] = [];
+    const budget = new Budget({ maxBytes: 1, maxFiles: count });
+    const request = { tool: tool.path, path: archive, label: "pack.7z", budget };
+    const before = usedMemory();
+    const opened = await openSevenZip(request, (listed) => {
+      if (!listed.path.startsWith("__MACOSX")) kept.push(listed);
+    });
+    const held = usedMemory() - before;
+    await opened.close();
+    assert.equal(kept.length, count / 100);
+    assert.ok(held < 5_000_000, `${held} bytes are held for ${count} leftovers`);
+  });
+});
+
+/** Heap in use after a full collection, so that only reachable memory counts. */
+function usedMemory(): number {
+  setFlagsFromString("--expose-gc");
+  runInNewContext("gc")();
+  return process.memoryUsage().heapUsed;
+}
 
 test("AC-I3 a rar with a hard link entry is refused", async () => {
   const listing = `${LISTING}Path = stolen.txt\nSize = 5\nCRC = 3610A686\nHard Link = /etc/passwd\n\n`;

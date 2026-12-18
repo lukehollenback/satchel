@@ -5,7 +5,7 @@ export interface ExtractLimits {
   readonly maxFiles: number;
 }
 
-/** Work on files that are thrown away again may cost as much as the largest allowed pack. */
+/** Work that leaves nothing in the pack may cost as much as the largest allowed pack. */
 const WORK_FACTOR = 2;
 /** Room for the files, one leftover for each, and the folders of both. */
 const LISTED_FACTOR = 4;
@@ -17,8 +17,9 @@ interface Counts {
 
 /**
  * What one extraction has used, across the archive and everything nested in it. Kept files stay
- * within the limits. All work, including on files that are discarded or rolled back, stays within
- * twice the limits and is never given back, so that archives made to fail cannot run for free.
+ * within the limits. All work stays within twice the limits and is never given back, so that
+ * archives made to fail cannot run for free. It covers every file that is written or discarded and
+ * every folder that is created, also when they are rolled back.
  */
 export class Budget {
   readonly #limits: ExtractLimits;
@@ -33,7 +34,9 @@ export class Budget {
   /** Counts an entry that a listing named, folders included, to bound the memory it takes. */
   listEntry(): void {
     this.#listed += 1;
-    if (this.#listed > this.#limits.maxFiles * LISTED_FACTOR) throw this.#tooManyFiles();
+    if (this.#listed > this.#limits.maxFiles * LISTED_FACTOR) {
+      throw this.#tooManyFiles(`The archive lists more than ${LISTED_FACTOR} times`);
+    }
   }
 
   /** Fails when a listing alone already promises more than may still be kept. */
@@ -42,25 +45,26 @@ export class Budget {
     if (this.#kept.bytes + bytes > this.#limits.maxBytes) throw this.#tooLarge();
   }
 
-  /** Counts a file that is about to be staged or discarded. */
-  startWork(): void {
-    this.#work.files += 1;
-    if (this.#work.files > this.#limits.maxFiles * WORK_FACTOR) {
-      throw new ArchiveError(
-        "too_many_files",
-        `Unpacking takes more than ${WORK_FACTOR} times the limit of ${this.#limits.maxFiles} files.`,
+  /** Fails when reading this many more files would already be too much work. */
+  checkWork(files: number): void {
+    if (this.#work.files + files > this.#limits.maxFiles * WORK_FACTOR) {
+      throw this.#tooManyFiles(
+        `Unpacking handles more files and folders than ${WORK_FACTOR} times`,
       );
     }
+  }
+
+  /** Counts a file that is about to be staged or discarded, or a folder that was created. */
+  startWork(): void {
+    this.checkWork(1);
+    this.#work.files += 1;
   }
 
   /** Counts bytes that were staged or discarded. */
   spendWork(bytes: number): void {
     this.#work.bytes += bytes;
     if (this.#work.bytes > this.#limits.maxBytes * WORK_FACTOR) {
-      throw new ArchiveError(
-        "too_large",
-        `Unpacking takes more than ${WORK_FACTOR} times the limit of ${this.#limits.maxBytes} bytes.`,
-      );
+      throw this.#tooLarge(`Unpacking takes more than ${WORK_FACTOR} times`);
     }
   }
 
@@ -86,17 +90,22 @@ export class Budget {
     };
   }
 
-  #tooManyFiles(): ArchiveError {
+  #tooManyFiles(finding = "The archive holds more files than"): ArchiveError {
     return new ArchiveError(
       "too_many_files",
-      `The archive holds more files than the limit of ${this.#limits.maxFiles}.`,
+      `${finding} the limit of ${this.#limits.maxFiles}. ${raise("EXTRACT_MAX_FILES")}`,
     );
   }
 
-  #tooLarge(): ArchiveError {
+  #tooLarge(finding = "The archive expands to more than"): ArchiveError {
     return new ArchiveError(
       "too_large",
-      `The archive expands to more than the limit of ${this.#limits.maxBytes} bytes.`,
+      `${finding} the limit of ${this.#limits.maxBytes} bytes. ${raise("EXTRACT_MAX_BYTES")}`,
     );
   }
+}
+
+/** A valid pack can reach a limit too, so every message says what to change. */
+function raise(setting: string): string {
+  return `Raise ${setting} if you trust the pack.`;
 }

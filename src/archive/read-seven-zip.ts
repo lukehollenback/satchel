@@ -1,6 +1,6 @@
 import { mkdtemp, open, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 import type { Budget } from "./budget.ts";
 import { type ListedEntry, parseListing } from "./seven-zip-listing.ts";
@@ -34,6 +34,7 @@ export interface SevenZipRequest {
   readonly label: string;
   readonly budget: Budget;
   readonly idleMs?: number;
+  readonly platform?: NodeJS.Platform;
 }
 
 /**
@@ -47,32 +48,49 @@ export async function openSevenZip(
 ): Promise<OpenArchive> {
   const { budget, label } = request;
   const type = await detectType(request.path, label);
-  // Running beside a link with a fixed name keeps the archive's own name out of the arguments,
-  // where 7-Zip would expand wildcards, and out of the messages that are read back.
   const folder = await mkdtemp(join(tmpdir(), "satchel-7z-"));
-  const run = (command: readonly string[]) =>
-    runSevenZip({
-      tool: request.tool,
-      // A password that is certainly wrong stops 7-Zip from asking for one.
-      args: [...command, "-bd", "-pnone", type.argument, "--", type.linkName],
-      folder,
-      idleMs: request.idleMs ?? IDLE_LIMIT_MS,
-      label,
-    });
-  const contents = new ContentStream(run(["x", "-so"]), label, budget);
-  const close = async () => {
-    await contents.close();
-    await rm(folder, { recursive: true, force: true });
-  };
   try {
-    await symlink(resolve(request.path), join(folder, type.linkName));
+    const platform = request.platform ?? process.platform;
+    const input = await prepareInput(platform, request.path, join(folder, type.linkName));
+    const run = (command: readonly string[]) =>
+      runSevenZip({
+        tool: request.tool,
+        // A password that is certainly wrong stops 7-Zip from asking for one.
+        command: [...command, "-bd", "-pnone", type.argument],
+        input,
+        folder,
+        idleMs: request.idleMs ?? IDLE_LIMIT_MS,
+        label,
+      });
+    const contents = new ContentStream(run(["x", "-so"]), label, budget);
     const listing = decodeText(run(["l", "-slt", "-ba", "-sccUTF-8"]));
     for await (const listed of parseListing(listing)) visit(contents.add(listed));
+    const close = async () => {
+      await contents.close();
+      await rm(folder, { recursive: true, force: true });
+    };
     return { finish: () => contents.finish(), close };
   } catch (error) {
-    await close();
+    await rm(folder, { recursive: true, force: true });
     throw error;
   }
+}
+
+/**
+ * Gives the name to call 7-Zip with. A link with a fixed name, in the folder 7-Zip runs in, keeps
+ * the archive's own name out of the arguments, where 7-Zip would expand wildcards. Windows allows
+ * links only with extra rights, but an absolute path there cannot hold a wildcard, nor start like
+ * an option or a list file.
+ */
+async function prepareInput(
+  platform: NodeJS.Platform,
+  archivePath: string,
+  linkPath: string,
+): Promise<string> {
+  const path = resolve(archivePath);
+  if (platform === "win32") return path;
+  await symlink(path, linkPath);
+  return basename(linkPath);
 }
 
 async function detectType(path: string, label: string): Promise<(typeof ARCHIVE_TYPES)[number]> {
@@ -94,12 +112,18 @@ async function* decodeText(chunks: AsyncIterable<Buffer>): AsyncGenerator<string
   yield decoder.decode();
 }
 
+interface ListedContent {
+  readonly size: number;
+  readonly crc32: number | null;
+}
+
 /** Cuts the output of `7z x -so`, which is the contents of all files in a row, back into files. */
 class ContentStream {
   readonly #output: AsyncGenerator<Buffer>;
   readonly #label: string;
   readonly #budget: Budget;
-  readonly #files: SourceEntry[] = [];
+  /** Only what it takes to read or skip a file, as there can be many that are not kept. */
+  readonly #files: ListedContent[] = [];
   #nextFile = 0;
   #unread: Buffer = Buffer.alloc(0);
 
@@ -112,9 +136,12 @@ class ContentStream {
   /** Makes a listed entry readable. Folders and links have no place in the stream. */
   add(listed: ListedEntry): SourceEntry {
     const index = this.#files.length;
-    const entry: SourceEntry = { ...listed, open: async () => this.#readFile(index) };
-    if (entry.kind === "file") this.#files.push(entry);
-    return entry;
+    if (listed.kind === "file") {
+      this.#files.push({ size: listed.size, crc32: listed.crc32 });
+      // All of them will be read, so too many can be refused before the listing is complete.
+      this.#budget.checkWork(this.#files.length);
+    }
+    return { ...listed, open: async () => this.#readFile(index) };
   }
 
   /** Reads what is left, and makes sure 7-Zip succeeded and sent nothing that was not listed. */
@@ -146,7 +173,13 @@ class ContentStream {
   }
 
   async #discardUntil(index: number): Promise<void> {
-    for (const entry of this.#files.slice(this.#nextFile, index)) {
+    while (this.#nextFile < index) {
+      const skipped = this.#nextFile;
+      const entry = {
+        path: this.#label,
+        crc32: this.#files[skipped]?.crc32 ?? null,
+        open: async () => this.#readFile(skipped),
+      };
       this.#budget.startWork();
       const contents = readChecked(entry, (bytes) => this.#budget.spendWork(bytes));
       while (!(await contents.next()).done);

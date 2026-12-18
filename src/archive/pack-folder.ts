@@ -1,6 +1,7 @@
 import { type FileHandle, lstat, mkdir, open, rm } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 
+import type { Budget } from "./budget.ts";
 import { PackNames } from "./pack-names.ts";
 import { ArchiveError, shorten } from "./source.ts";
 
@@ -9,11 +10,13 @@ export class PackFolder {
   readonly #root: string;
   /** Where this folder is inside the pack, or empty for the pack itself. */
   readonly #path: string;
-  readonly #names = new PackNames((path) => createOrShareFolder(this.#diskPath(path)));
+  readonly #budget: Budget;
+  readonly #names = new PackNames((path) => this.#createOrShareFolder(path));
 
-  constructor(root: string, path: string) {
+  constructor(root: string, path: string, budget: Budget) {
     this.#root = root;
     this.#path = path;
+    this.#budget = budget;
   }
 
   packPath(path: string): string {
@@ -34,14 +37,25 @@ export class PackFolder {
   async createOwnFolder(
     path: string,
   ): Promise<{ readonly folder: PackFolder; readonly remove: () => Promise<void> }> {
-    const claimed = await this.#names.claimFolder(path, (name) =>
-      createFolder(this.#diskPath(name)),
-    );
+    const claimed = await this.#names.claimFolder(path, (name) => this.#createFolder(name));
     const remove = async () => {
       await rm(this.#diskPath(claimed.path), { recursive: true, force: true });
       claimed.release();
     };
-    return { folder: new PackFolder(this.#root, this.packPath(claimed.path)), remove };
+    const folder = new PackFolder(this.#root, this.packPath(claimed.path), this.#budget);
+    return { folder, remove };
+  }
+
+  /** Counts the folder, because an empty file can ask for many of them. */
+  async #createFolder(path: string): Promise<true | null> {
+    const created = await createFolder(this.#diskPath(path));
+    if (created) this.#budget.startWork();
+    return created;
+  }
+
+  async #createOrShareFolder(path: string): Promise<true | null> {
+    if (await this.#createFolder(path)) return true;
+    return (await lstat(this.#diskPath(path))).isDirectory() ? true : null;
   }
 
   /** The one place output paths are built. It refuses anything that resolves outside the root. */
@@ -73,8 +87,4 @@ export async function createFolder(path: string): Promise<true | null> {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") return null;
     throw error;
   }
-}
-
-async function createOrShareFolder(path: string): Promise<true | null> {
-  return (await createFolder(path)) ?? ((await lstat(path)).isDirectory() ? true : null);
 }

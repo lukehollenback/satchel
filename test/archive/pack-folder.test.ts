@@ -3,8 +3,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
+import { Budget } from "../../src/archive/budget.ts";
 import { PackFolder } from "../../src/archive/pack-folder.ts";
 import { createWorkspace, tree, type Workspace } from "../support/workspace.ts";
+
+const BUDGET = () => new Budget({ maxBytes: 1000, maxFiles: 100 });
 
 let workspace: Workspace;
 
@@ -23,7 +26,7 @@ async function occupiedPack(): Promise<{ dir: string; pack: PackFolder }> {
   await mkdir(join(dir, "set"));
   await writeFile(join(dir, "set", "keep.txt"), "KEEP");
   await writeFile(join(dir, "note"), "NOTE");
-  return { dir, pack: new PackFolder(dir, "") };
+  return { dir, pack: new PackFolder(dir, "", BUDGET()) };
 }
 
 async function write(folder: PackFolder, path: string, data: string): Promise<void> {
@@ -57,6 +60,6 @@ test("AC-I19 files and folders move aside for what the disk already has", async 
 
 test("AC-I3 a path that leaves the pack is refused", async () => {
   const { dir } = await occupiedPack();
-  const pack = new PackFolder(join(dir, "set"), "");
+  const pack = new PackFolder(join(dir, "set"), "", BUDGET());
   await assert.rejects(pack.createFile("../evil.txt"), { reason: "unsafe_path" });
 });

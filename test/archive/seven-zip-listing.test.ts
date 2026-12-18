@@ -50,6 +50,15 @@ test("gives the same result however the text is split", async () => {
   assert.deepEqual(await parse(text.trimEnd()), whole);
 });
 
+test("reads a listing with Windows line ends, however the text is split", async () => {
+  const text = `\n${block({ Path: "one" })}${block({ Path: "two" })}`;
+  const windows = text.replaceAll("\n", "\r\n");
+  const expected = await parse(text);
+  assert.deepEqual(await parse(windows), expected);
+  assert.deepEqual(await parse(...windows), expected);
+  assert.deepEqual(await parse(windows.trimEnd()), expected);
+});
+
 describe("folders are recognized in every way they are written", () => {
   for (const fields of [
     { Attributes: "D" },
@@ -95,6 +104,12 @@ describe("AC-I3 a listing that does not fit the format is corrupt", () => {
     ["a name with a blank line", block({ Path: "x\n\ny" })],
     ["a name that adds a field", block({ Path: "x\nSize = 0" })],
     ["a name that hides a link", block({ Path: "x\nHard Link = ", "Hard Link": "secret" })],
+    ["a name with a carriage return", block({ Path: "x\ry" })],
+    [
+      "a carriage return before a Windows line end",
+      block({ Path: "x\r" }).replaceAll("\n", "\r\n"),
+    ],
+    ["a carriage return at the very end", `${block({}).trimEnd()}\r`],
     ["a missing path", block({}).replace("Path = a.txt\n", "")],
     ["a second path", block({}).replace("Size", "Path = b.txt\nSize")],
     ["a missing size", block({}).replace("Size = 2\n", "")],

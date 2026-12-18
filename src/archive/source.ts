@@ -59,7 +59,7 @@ export function shorten(text: string): string {
  * `corrupt` when the checksum is wrong. Every byte that leaves an archive goes through here.
  */
 export async function* readChecked(
-  entry: SourceEntry,
+  entry: Pick<SourceEntry, "path" | "crc32" | "open">,
   spendBytes: (count: number) => void,
 ): AsyncGenerator<Buffer> {
   let checksum = 0;

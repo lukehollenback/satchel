@@ -97,7 +97,7 @@ export function extractArchive(
   options: ExtractOptions,
 ): Promise<{ readonly warnings: readonly string[] }> {
   return withDestination(destination, options, (run, root) =>
-    extractInto({ path, label: basename(path) }, new PackFolder(root, ""), 0, run),
+    extractInto({ path, label: basename(path) }, new PackFolder(root, "", run.budget), 0, run),
   );
 }
 
@@ -110,7 +110,12 @@ export function copyFolderPack(
   return withDestination(destination, options, async (run, root) => {
     const entries: SourceEntry[] = [];
     await walkFolder(source, createEntryCheck(run.budget, entries));
-    await writeFiles(planFiles(entries, basename(source)), new PackFolder(root, ""), 0, run);
+    await writeFiles(
+      planFiles(entries, basename(source)),
+      new PackFolder(root, "", run.budget),
+      0,
+      run,
+    );
   });
 }
 

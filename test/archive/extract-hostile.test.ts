@@ -211,8 +211,12 @@ describe("AC-I3 limits hold while work is done, not only in the listing", () => 
   test("AC-I3 listing refuses a header over each limit", async () => {
     const { archive } = await workspace.sandbox();
     await writeFile(archive, rawZip(["a", "b", "c"].map((name) => ({ name, data: "12345" }))));
-    await assertFails(listArchive(archive, limits(14, 10)), "too_large", /14/);
-    await assertFails(listArchive(archive, limits(100, 2)), "too_many_files", /2/);
+    await assertFails(listArchive(archive, limits(14, 10)), "too_large", /14 .*EXTRACT_MAX_BYTES/);
+    await assertFails(
+      listArchive(archive, limits(100, 2)),
+      "too_many_files",
+      /2\b.*EXTRACT_MAX_FILES/,
+    );
     assert.equal((await listArchive(archive, limits(15, 3))).length, 3);
   });
 
@@ -239,7 +243,11 @@ describe("AC-I3 limits hold while work is done, not only in the listing", () => 
     const inner = rawZip([{ name: "big", data: zeros(900_000), deflate: true, badCrc: true }]);
     const nested = (count: number) =>
       Array.from({ length: count }, (_, index) => ({ name: `n${index}.zip`, data: inner }));
-    await assertFails(extractRaw(nested(80), limits(MEGABYTE, 1000)), "too_large");
+    await assertFails(
+      extractRaw(nested(80), limits(MEGABYTE, 1000)),
+      "too_large",
+      /EXTRACT_MAX_BYTES/,
+    );
     assert.equal((await extractRaw(nested(2), limits(MEGABYTE, 1000))).warnings.length, 2);
   });
 
@@ -252,8 +260,12 @@ describe("AC-I3 limits hold while work is done, not only in the listing", () => 
     ]);
     const nested = (count: number) =>
       Array.from({ length: count }, (_, index) => ({ name: `n${index}.zip`, data: inner }));
-    await assertFails(extractRaw(nested(5), limits(MEGABYTE, 10)), "too_many_files");
-    assert.equal((await extractRaw(nested(3), limits(MEGABYTE, 10))).warnings.length, 3);
+    await assertFails(
+      extractRaw(nested(5), limits(MEGABYTE, 10)),
+      "too_many_files",
+      /EXTRACT_MAX_FILES/,
+    );
+    assert.equal((await extractRaw(nested(2), limits(MEGABYTE, 10))).warnings.length, 2);
   });
 
   test("AC-I3 an archive that lists far more folders than files is refused", async () => {
@@ -261,7 +273,62 @@ describe("AC-I3 limits hold while work is done, not only in the listing", () => 
       { name: "a.txt" },
       ...Array.from({ length: 50 }, (_, index) => ({ name: `d${index}/` })),
     ];
-    await assertFails(extractRaw(entries, limits(MEGABYTE, 10)), "too_many_files");
+    const work = extractRaw(entries, limits(MEGABYTE, 10));
+    await assertFails(work, "too_many_files", /EXTRACT_MAX_FILES/);
+  });
+});
+
+describe("AC-I3 created folders count as work", () => {
+  /** Empty files that each need folders of their own. */
+  const deepFiles = (count: number, depth: number) =>
+    Array.from({ length: count }, (_, index) => `${`d${index}/`.repeat(depth)}f`);
+  const deep = deepFiles(10, 5);
+
+  test("AC-I3 in a zip", async () => {
+    const work = extractRaw(
+      deep.map((name) => ({ name })),
+      limits(MEGABYTE, 10),
+    );
+    await assertFails(work, "too_many_files", /EXTRACT_MAX_FILES/);
+  });
+
+  test("AC-I3 in a 7z", async () => {
+    const { dir, out } = await workspace.sandbox();
+    const archive = join(dir, "deep.7z");
+    const entries = Object.fromEntries(deep.map((name) => [name, ""]));
+    await writeSevenZip(archive, entries, { tool: sevenZip });
+    // All 60 listed folders and files pass the listing, which allows 4 times the limit.
+    await assertFails(extractArchive(archive, out, limits(MEGABYTE, 16)), "too_many_files");
+    assert.equal(await exists(out), false);
+  });
+
+  test("AC-I3 in a folder pack", async () => {
+    const { dir, out } = await workspace.sandbox();
+    const source = join(dir, "source");
+    for (const name of deep) {
+      await mkdir(join(source, name, ".."), { recursive: true });
+      await writeFile(join(source, name), "");
+    }
+    await assertFails(copyFolderPack(source, out, limits(MEGABYTE, 16)), "too_many_files");
+    assert.equal(await exists(out), false);
+  });
+
+  test("AC-I3 also when they belong to nested archives that fail", async () => {
+    const inner = rawZip([{ name: "a/b/c/d/e/f" }, { name: "bad", badCrc: true }]);
+    const nested = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({ name: `n${index}.zip`, data: inner }));
+    // Each takes 4 files and 6 folders.
+    await assertFails(extractRaw(nested(3), limits(MEGABYTE, 10)), "too_many_files");
+    assert.equal((await extractRaw(nested(2), limits(MEGABYTE, 10))).warnings.length, 2);
+  });
+
+  test("a normal pack at the file limit is unaffected", async () => {
+    const names = Array.from({ length: 30 }, (_, index) => `set${index % 10}/${index}.png`);
+    const { files } = await extractRaw(
+      names.map((name) => ({ name })),
+      limits(MEGABYTE, 30),
+    );
+    assert.equal(Object.keys(files).length, 30);
   });
 });
 
@@ -409,6 +476,16 @@ describe("AC-I3 a hostile 7z is refused or bounded", () => {
     const bytes = await sevenZipBytes({ ...Object.fromEntries(leftovers), "a.txt": "a" });
     const { direct } = await extractBoth(bytes, limits(MEGABYTE, 10));
     await assertFails(direct, "too_many_files");
+  });
+
+  test("AC-I3 leftovers of several nested archives add up", async () => {
+    const leftovers = Array.from({ length: 6 }, (_, index) => [`__MACOSX/${index}`, "x"]);
+    const bytes = await sevenZipBytes({ ...Object.fromEntries(leftovers), "a.txt": "a" });
+    const nested = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({ name: `n${index}.7z`, data: bytes }));
+    // Each takes a staged file, a folder, 6 leftovers and 1 kept file.
+    await assertFails(extractRaw(nested(3), limits(MEGABYTE, 10)), "too_many_files");
+    assert.deepEqual((await extractRaw(nested(2), limits(MEGABYTE, 10))).warnings, []);
   });
 
   test("leftovers within the limits are left out", async () => {
