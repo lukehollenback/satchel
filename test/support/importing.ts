@@ -57,6 +57,9 @@ export async function withImportLibrary(
   }
 }
 
+/** Lets an import look at an unusable sidecar a second time without waiting for it. */
+export const NO_PAUSE = { pause: async (): Promise<void> => {} };
+
 type Importing = Pick<ImportLibrary, "ctx" | "config">;
 
 export function scan({ ctx, config }: Importing, settleMs = 0): Promise<ScanResult> {
@@ -67,7 +70,7 @@ export function scan({ ctx, config }: Importing, settleMs = 0): Promise<ScanResu
 export async function runJobs({ ctx, config }: Importing): Promise<void> {
   const runner = new JobRunner({
     ctx,
-    handlers: createImportHandlers(ctx, config),
+    handlers: createImportHandlers(ctx, config, NO_PAUSE),
     concurrency: config.jobConcurrency,
     onFatal: (error) => {
       throw error;

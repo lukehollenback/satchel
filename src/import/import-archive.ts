@@ -62,8 +62,8 @@ import {
 import { APPLY_SIDECAR_JOB, markSidecarApplied, markSidecarRefused } from "../query/sidecars.ts";
 import { isLicenseFile } from "../rules/evidence.ts";
 import { applySidecar, type SidecarReport } from "../sidecar/apply.ts";
-import { type Sidecar, SidecarError } from "../sidecar/schema.ts";
-import { openSidecar, readSidecarFile, type SidecarFile } from "../sidecar/sidecar-file.ts";
+import type { Sidecar } from "../sidecar/schema.ts";
+import { type FoundSidecar, findSidecar, type Pause, type RefusedSidecar } from "./find-sidecar.ts";
 import { flushFiles, flushFolders } from "./flush.ts";
 import { holdsOnlyMarkedFiles, markerName, removeMarker, writeMarker } from "./import-marker.ts";
 import { applyLateSidecar, type SidecarOutcome } from "./late-sidecar.ts";
@@ -108,13 +108,9 @@ class NeedsDecision extends Error {
   }
 }
 
-/** The sidecar that an import found, with its metadata or the reason why it cannot be used. */
-type FoundSidecar = { readonly file: SidecarFile; readonly sidecar: Sidecar } | RefusedSidecar;
-
-interface RefusedSidecar {
-  readonly file: SidecarFile;
-  readonly sidecar: null;
-  readonly problem: string;
+export interface ImportOptions {
+  /** Replaces the wait before another look at a sidecar that cannot be used, for tests. */
+  readonly pause?: Pause;
 }
 
 /** One run of the import job. */
@@ -122,6 +118,7 @@ interface ImportRun {
   readonly ctx: Context;
   readonly config: Config;
   readonly target: ImportTarget;
+  readonly pause: Pause | undefined;
   /** Everything that this import writes before its pack is in place. Gone when it ends. */
   readonly tempFolder: string;
   /** The folder in it that becomes the pack's. */
@@ -164,6 +161,7 @@ export async function importArchive(
   config: Config,
   archiveId: string,
   { attempts }: JobStart = { attempts: 1 },
+  { pause }: ImportOptions = {},
 ): Promise<void> {
   const importer = withActor(ctx, IMPORTER);
   const target = await getImportTarget(importer, archiveId);
@@ -178,6 +176,7 @@ export async function importArchive(
     ctx: importer,
     config,
     target,
+    pause,
     tempFolder: tempFolderOf(config, target),
     packFolder: join(tempFolderOf(config, target), "pack"),
     rootPath: target.rootPath === unreservedRootPath(target.id) ? null : target.rootPath,
@@ -263,7 +262,7 @@ async function runImport(run: ImportRun): Promise<string> {
   // This comes before anything that can stop the import, or a moved folder could stay orphaned.
   await discardFolders(run);
   const source = await locateSource(run);
-  const found = await findSidecar(run);
+  const found = await findSidecar(config.downloadsDir, target.path, run.pause);
 
   // A folder is listed by its scan, and compared by content in the last step.
   const listed = target.kind === "archive" ? await listArchive(source, extractOptions) : null;
@@ -348,18 +347,6 @@ function sourceChanged(target: ImportTarget): ImportError {
     `"${target.path}" changed after it was scanned. The next scan tries it again.`,
     "source_changed",
   );
-}
-
-/** Looks on the disk and not in the row, because a sidecar may have come or gone since the scan. */
-async function findSidecar({ config, target }: ImportRun): Promise<FoundSidecar | null> {
-  const file = await readSidecarFile(config.downloadsDir, target.path);
-  if (file === null) return null;
-  try {
-    return { file, sidecar: openSidecar(file) };
-  } catch (error) {
-    if (!(error instanceof SidecarError)) throw error;
-    return { file, sidecar: null, problem: error.message };
-  }
 }
 
 /** Returns the pack this may be an update of, and stops unless a sidecar speaks for the archive. */
@@ -606,11 +593,15 @@ export type ImportHandlers = {
 };
 
 /** The job handlers that let a runner import archives and apply late sidecars. */
-export function createImportHandlers(ctx: Context, config: Config): ImportHandlers {
+export function createImportHandlers(
+  ctx: Context,
+  config: Config,
+  options: ImportOptions = {},
+): ImportHandlers {
   return {
     [IMPORT_JOB]: async (payload, start) => {
       const { archiveId } = payloadSchema.parse(payload);
-      await importArchive(ctx, config, archiveId, start);
+      await importArchive(ctx, config, archiveId, start, options);
     },
     [APPLY_SIDECAR_JOB]: async (payload, start) => {
       const { archiveId } = payloadSchema.parse(payload);

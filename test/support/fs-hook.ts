@@ -11,6 +11,8 @@ type AnyCall = (...args: unknown[]) => Promise<unknown>;
 export interface FsHook {
   readonly before?: (call: FsCall, path: string) => Promise<void>;
   readonly after?: (call: FsCall, path: string) => Promise<void>;
+  /** Opening a file changes nothing, so it is no step of its own. */
+  readonly beforeOpen?: (path: string) => Promise<void>;
 }
 
 /**
@@ -35,6 +37,7 @@ export async function withFsHook<T>(hook: FsHook, work: () => Promise<T>): Promi
   }
   const handles: FileHandle[] = [];
   target.open = async (...args) => {
+    await hook.beforeOpen?.(String(args[0]));
     const handle = await originals.open(...(args as Parameters<typeof fs.open>));
     handles.push(handle);
     const sync = hooked("sync", String(args[0]), handle.sync.bind(handle));
