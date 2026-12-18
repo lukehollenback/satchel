@@ -193,19 +193,32 @@ export interface MatchedSidecar {
   readonly ambiguous: readonly string[];
   /** Entries that would put files under different licenses into one asset (AC-S10). */
   readonly refused: readonly MatchedEntry[];
-  /** The first path of each refused entry, and of each that lost its file to another entry. */
+  /** Entries for exactly the files of an asset that a person split or merged. They describe it. */
+  readonly wholeAssets: readonly MatchedEntry[];
+  /** Entries that would change which files such an asset has. Only their license applies (AC-S16). */
+  readonly kept: readonly MatchedEntry[];
+  /** The first path of each entry that is refused or kept out, or lost its file to another one. */
   readonly ignored: readonly string[];
 }
 
+/** What holds for a file of the pack before the sidecar is applied. */
+export interface FileFacts {
+  /** The license that applies to it, or null for none. */
+  readonly licenseAt: (path: string) => string | null;
+  /** All files of its asset when a person split or merged that, or null. */
+  readonly groupByPersonAt: (path: string) => readonly string[] | null;
+}
+
+const NO_FACTS: FileFacts = { licenseAt: () => null, groupByPersonAt: () => null };
+
 /**
- * Sorts the entries of a sidecar into groups and descriptions, by the files they really have.
- * `licenseAt` gives the license that applies to a file now, or null for none. A refused entry
- * claims nothing, so other entries can still use its files.
+ * Sorts the entries of a sidecar into groups and descriptions, by the files they really have. An
+ * entry that is refused or kept out claims nothing, so other entries can still use its files.
  */
 export function matchEntries(
   sidecar: Sidecar,
   filePaths: readonly string[],
-  licenseAt: (path: string) => string | null = () => null,
+  { licenseAt, groupByPersonAt }: FileFacts = NO_FACTS,
 ): MatchedSidecar {
   const assets = sidecar.assets ?? [];
   const { matched, unmatched, ambiguous } = matchSidecarPaths(
@@ -218,27 +231,55 @@ export function matchEntries(
     return files.length === 0 ? [] : [{ asset, files, primary }];
   });
 
-  const refused = entries.filter((entry) => new Set(entry.files.map(licenseAt)).size > 1);
-  const refusals = new Set(refused);
+  const kept: MatchedEntry[] = [];
+  const refused: MatchedEntry[] = [];
+  const wholeAssets: MatchedEntry[] = [];
+  const groups: MatchedEntry[] = [];
   const grouped = new Set<string>();
-  const groups = entries.filter((entry) => {
-    if (!isGroup(entry) || refusals.has(entry)) return false;
-    if (entry.files.some((file) => grouped.has(file))) return false;
-    for (const file of entry.files) grouped.add(file);
-    return true;
-  });
+  for (const entry of entries) {
+    if (!isGroup(entry)) continue;
+    const byPerson = findGroupByPerson(entry, groupByPersonAt);
+    if (byPerson !== null && !hasSameFiles(entry.files, byPerson)) {
+      // Before the licenses are compared, because its own license still reaches its files.
+      kept.push(entry);
+    } else if (new Set(entry.files.map(licenseAt)).size > 1) {
+      refused.push(entry);
+    } else if (!entry.files.some((file) => grouped.has(file))) {
+      for (const file of entry.files) grouped.add(file);
+      (byPerson === null ? groups : wholeAssets).push(entry);
+    }
+  }
   const descriptions = new Map<string, MatchedEntry>();
   for (const entry of entries) {
     const [file] = entry.files;
     if (file === undefined || isGroup(entry)) continue;
     if (!grouped.has(file) && !descriptions.has(file)) descriptions.set(file, entry);
   }
-  const used = new Set([...groups, ...descriptions.values()]);
+  const used = new Set([...groups, ...wholeAssets, ...descriptions.values()]);
   const ignored = entries.filter((entry) => !used.has(entry)).map(entryLabel);
-  return { groups, descriptions, unmatched, ambiguous, refused, ignored };
+  return { groups, descriptions, unmatched, ambiguous, refused, wholeAssets, kept, ignored };
 }
 
-function isGroup(entry: MatchedEntry): boolean {
+/** The first asset that a person split or merged and that has a file of the entry. */
+function findGroupByPerson(
+  { files }: MatchedEntry,
+  groupByPersonAt: FileFacts["groupByPersonAt"],
+): readonly string[] | null {
+  for (const file of files) {
+    const group = groupByPersonAt(file);
+    if (group !== null) return group;
+  }
+  return null;
+}
+
+/** Both name each file once. */
+function hasSameFiles(a: readonly string[], b: readonly string[]): boolean {
+  const others = new Set(b);
+  return a.length === b.length && a.every((file) => others.has(file));
+}
+
+/** True for an entry whose files are to be an asset of their own. Any other only describes one. */
+export function isGroup(entry: MatchedEntry): boolean {
   return entry.files.length > 1 || entry.asset.standalone === true;
 }
 

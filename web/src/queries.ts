@@ -1,12 +1,15 @@
 import { QueryClient, type UseQueryResult, useQuery } from "@tanstack/react-query";
 
 import { readJson } from "./api.ts";
+import { noteReads } from "./live.ts";
 
 declare module "@tanstack/react-query" {
   interface Register {
     queryMeta: {
       /** Follows the library at once, as a number does. Everything else waits for "Show Changes". */
       readonly isLive?: boolean;
+      /** The same for ever under its key, so a change of the library does not make it old. */
+      readonly isFixed?: boolean;
     };
   }
 }
@@ -18,7 +21,7 @@ declare module "@tanstack/react-query" {
 export function createQueryClient(): QueryClient {
   // Satchel can run on this computer, so it is asked also when the browser says it is offline.
   const always = { networkMode: "always", retry: false } as const;
-  return new QueryClient({
+  const client = new QueryClient({
     defaultOptions: {
       queries: {
         ...always,
@@ -29,6 +32,8 @@ export function createQueryClient(): QueryClient {
       mutations: always,
     },
   });
+  noteReads(client);
+  return client;
 }
 
 /** Reads one address of the API. `T` is the answer that the contract has for it. */

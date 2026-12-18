@@ -1,4 +1,5 @@
 import { type Context, IMPORTER } from "../context.ts";
+import { type AppliedLicense, ownLicense } from "../query/group-heritage.ts";
 import {
   listPackAssets,
   listPackFiles,
@@ -6,16 +7,6 @@ import {
   type PackAsset,
   type PackFile,
 } from "../query/regroup.ts";
-
-/** A license with the state that goes with it. `id` is null when nothing is assigned. */
-export interface AppliedLicense {
-  readonly id: string | null;
-  readonly state: string;
-  /** The copy of the license that a person confirmed it with, when there was one. */
-  readonly confirmedCopyId: string | null;
-  /** True when a person chose or confirmed it. */
-  readonly isDecided: boolean;
-}
 
 /** A pack's files and assets as they are before a sidecar regroups them. */
 export class PackContents {
@@ -74,31 +65,21 @@ export class PackContents {
     return [...new Set(paths.map((path) => this.assetOf(path)))];
   }
 
+  /** The paths in the asset of a file when a person split or merged it, or null (AC-S16). */
+  groupByPersonAt(path: string): readonly string[] | null {
+    const asset = this.assetOf(path);
+    return asset.isGroupedByPerson ? this.filesIn(asset).map((file) => file.path) : null;
+  }
+
   /** The license that applies to an asset: its own when set, otherwise its pack's (spec §7). */
   licenseOf(asset: PackAsset): AppliedLicense {
     return ownLicense(asset) ?? this.packLicense;
   }
 }
 
-/** Null for an asset that inherits the license of its pack. */
-export function ownLicense(asset: PackAsset): AppliedLicense | null {
-  if (asset.licenseId === null) return null;
-  return {
-    id: asset.licenseId,
-    state: asset.licenseState ?? "unknown",
-    confirmedCopyId: asset.confirmedCopyId,
-    isDecided: isDecided(asset, "license"),
-  };
-}
-
 /** True when a sidecar may not replace a license, because a person stands behind it. */
 export function isHeldByPerson(license: AppliedLicense): boolean {
   return license.id !== null && (license.state === "confirmed" || license.isDecided);
-}
-
-/** True when a person wrote or accepted the value of a field. */
-export function isDecided(asset: PackAsset, field: string): boolean {
-  return asset.written.get(field)?.isDecided === true;
 }
 
 const VALUE_FIELDS = ["name", "kind", "description", "style"] as const;

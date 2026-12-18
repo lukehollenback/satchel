@@ -6,6 +6,12 @@ import { setSidecarEvidence } from "../query/assets.ts";
 import { assignCollection } from "../query/collections.ts";
 import { listProtectedFields, recordProvenance, writeFields } from "../query/fields.ts";
 import {
+  type AppliedLicense,
+  getPackLicense,
+  isDecided,
+  ownLicense,
+} from "../query/group-heritage.ts";
+import {
   fillFromPack,
   NO_LICENSE_FILES,
   type PackLicenseFindings,
@@ -29,14 +35,14 @@ import {
 } from "../query/regroup.ts";
 import { refreshPackSearch } from "../query/search-index.ts";
 import { replaceTags, type TagAssignment } from "../query/tags.ts";
-import { entryLabel, type MatchedEntry, type MatchedSidecar, matchEntries } from "./match.ts";
 import {
-  type AppliedLicense,
-  isDecided,
-  isHeldByPerson,
-  ownLicense,
-  PackContents,
-} from "./pack-contents.ts";
+  entryLabel,
+  isGroup,
+  type MatchedEntry,
+  type MatchedSidecar,
+  matchEntries,
+} from "./match.ts";
+import { isHeldByPerson, PackContents } from "./pack-contents.ts";
 import { regroup } from "./regroup.ts";
 import type { Sidecar, SidecarLicense, SidecarPack, SidecarProvenance } from "./schema.ts";
 import { capUntrustedClaims } from "./trust.ts";
@@ -47,7 +53,10 @@ export interface SidecarReport {
   readonly matchedEntries: number;
   readonly unmatchedPaths: readonly string[];
   readonly ambiguousPaths: readonly string[];
-  /** The first path of each entry that lost to another one, or that spans different licenses. */
+  /**
+   * The first path of each entry that lost to another one, that spans different licenses, or that
+   * would change what a person split or merged.
+   */
   readonly ignoredEntries: readonly string[];
   readonly licenseConflicts: readonly string[];
   readonly warnings: readonly string[];
@@ -96,7 +105,7 @@ export async function applySidecar(
       ...(await describePack(author, packId, capped.pack, licenses)),
     ];
     // The pack's license is settled first, because most files are under it.
-    const packLicense = await packLicenseOf(tx, packId);
+    const packLicense = await getPackLicense(tx, packId);
     if (capped.pack.license) {
       const licenseId = await licenses.idOf(author.ctx, capped.pack.license);
       if (packLicense.id === licenseId) await fillFromPack(tx, packId, licenseId, licenseFiles);
@@ -108,15 +117,20 @@ export async function applySidecar(
     const matched = matchEntries(
       capped,
       contents.files.map((file) => file.path),
-      (path) => contents.licenseOf(contents.assetOf(path)).id,
+      {
+        licenseAt: (path) => contents.licenseOf(contents.assetOf(path)).id,
+        groupByPersonAt: (path) => contents.groupByPersonAt(path),
+      },
     );
     warnings.push(...(await explainRefusals(tx, matched, contents)));
     const pack = { packId, firstName: packNameOf(target) };
     warnings.push(...(await regroup(author.ctx, pack, contents, matched)));
 
     const entries = await findEntries(author.ctx, packId, matched);
+    const licensing = new EntryLicensing(capped, matched, contents.packLicense, licenses);
     warnings.push(
-      ...(await describeAssets(author, capped, entries, contents.packLicense, licenses, packId)),
+      ...(await describeAssets(author, capped, entries, licensing, packId)),
+      ...(await licensing.explainKept(author.ctx)),
       ...licenses.warnings(),
     );
     await enqueueNewLicenseCopies(tx, { packId }, reading);
@@ -143,14 +157,6 @@ export async function applySidecar(
 function checkArchive({ archive }: Sidecar, target: ImportTarget): readonly string[] {
   if (!archive.sha256 || archive.sha256.toLowerCase() === target.sha256) return [];
   return ["The sidecar was made for a different archive, because the sha256 in it does not match."];
-}
-
-async function packLicenseOf(ctx: Context, packId: string): Promise<AppliedLicense> {
-  const { licenseId, licenseState, confirmedCopyId, isLicenseDecided } = await getPackLicensing(
-    ctx,
-    packId,
-  );
-  return { id: licenseId, state: licenseState, confirmedCopyId, isDecided: isLicenseDecided };
 }
 
 /** Says why entries were not applied that would have moved files to another license (AC-S10). */
@@ -277,7 +283,10 @@ async function findEntries(
   const files = await listPackFiles(ctx, packId);
   const assetAt = new Map(files.map((file) => [file.path, file.assetId]));
   const byAsset = new Map(
-    matched.groups.map((entry) => [assetAt.get(entry.files[0] ?? "") ?? "", entry]),
+    [...matched.groups, ...matched.wholeAssets].map((entry) => [
+      assetAt.get(entry.files[0] ?? "") ?? "",
+      entry,
+    ]),
   );
   const ignored: string[] = [];
   for (const file of files) {
@@ -293,21 +302,22 @@ async function describeAssets(
   packAuthor: Author,
   { pack }: Sidecar,
   { byAsset }: AssetEntries,
-  packLicense: AppliedLicense,
-  licenses: LicenseShelf,
+  licensing: EntryLicensing,
   packId: string,
 ): Promise<readonly string[]> {
-  const files = new Map((await listPackFiles(packAuthor.ctx, packId)).map((f) => [f.path, f]));
+  const allFiles = await listPackFiles(packAuthor.ctx, packId);
+  const files = new Map(allFiles.map((file) => [file.path, file]));
+  const filesByAsset = Map.groupBy(allFiles, (file) => file.assetId);
   const warnings: string[] = [];
   const tags: TagAssignment[] = [];
   const statuses = new StatusChanges();
   for (const asset of await listPackAssets(packAuthor.ctx, packId)) {
     const entry = byAsset.get(asset.id);
-    const author = entry?.asset.provenance
-      ? authorOf(packAuthor.ctx, entry.asset.provenance)
-      : packAuthor;
+    const author = entryAuthor(packAuthor, entry);
+    const paths = (filesByAsset.get(asset.id) ?? []).map((file) => file.path);
+    warnings.push(...(await licensing.apply(packAuthor, asset, paths, entry)));
     if (entry) {
-      warnings.push(...(await describeAsset(author, asset, entry, files, packLicense, licenses)));
+      await describeAsset(author, asset, entry, files);
       if (entry.asset.tags?.length) {
         const { source } = author.ctx.actor;
         const { confidence } = author;
@@ -332,26 +342,19 @@ async function describeAsset(
   current: PackAsset,
   { asset, primary }: MatchedEntry,
   files: ReadonlyMap<string, PackFile>,
-  packLicense: AppliedLicense,
-  licenses: LicenseShelf,
-): Promise<readonly string[]> {
+): Promise<void> {
   const fields = statedFields(asset, ["name", "kind", "description", "style"]);
   if (Object.keys(fields).length > 0) await writeFields(ctx, "asset", current.id, fields, origin);
   const primaryFile = files.get(primary ?? "");
-  if (primaryFile && !primaryFile.isPrimary) await setPrimaryFile(ctx, current.id, primaryFile.id);
-  if (!asset.license) return [];
-  const licenseId = await licenses.idOf(ctx, asset.license);
-  // An asset without a license of its own would otherwise leave the one a person chose for its pack.
-  const applied = ownLicense(current) ?? packLicense;
-  if (isHeldByPerson(applied)) {
-    if (applied.id === licenseId) return [];
-    return [
-      `The asset of "${asset.files[0]}" keeps its license, because a person chose or confirmed it.`,
-    ];
-  }
-  await setAssetLicense(ctx, current.id, licenseId, stateOf(asset.license));
-  await recordProvenance(ctx, "asset", [current.id], ["license"], origin);
-  return [];
+  // The main file is a part of what a person decided about the files (AC-S16).
+  if (primaryFile && !primaryFile.isPrimary && !current.isGroupedByPerson)
+    await setPrimaryFile(ctx, current.id, primaryFile.id);
+}
+
+/** An entry can name who wrote it. Otherwise it is whoever wrote the sidecar. */
+function entryAuthor(packAuthor: Author, entry: MatchedEntry | undefined): Author {
+  const provenance = entry?.asset.provenance;
+  return provenance ? authorOf(packAuthor.ctx, provenance) : packAuthor;
 }
 
 type Status = NonNullable<SidecarPack["status"]>;
@@ -374,4 +377,146 @@ class StatusChanges {
       await setAssetStatus(author.ctx, ids, status, author.origin);
     }
   }
+}
+
+/** An entry that names a license. */
+type LicenseEntry = MatchedEntry & { readonly license: SidecarLicense };
+
+const withLicense = (entry: MatchedEntry): readonly LicenseEntry[] =>
+  entry.asset.license ? [{ ...entry, license: entry.asset.license }] : [];
+
+/** The reasons for which files do not get the license of an entry that was kept out. */
+const KEPT_REASONS = {
+  decided: "because a person chose or confirmed another one",
+  mixed: "because an asset keeps its license when it also has files that are not in the entry",
+  earlier: "because an earlier entry gives them another one",
+} as const;
+
+/**
+ * Gives assets the licenses of the entries (spec §6.3). An entry that was kept out because of what
+ * a person split or merged still gives its license to each asset whose files all belong to it.
+ */
+class EntryLicensing {
+  readonly #packLicense: AppliedLicense;
+  readonly #licenses: LicenseShelf;
+  /** Where each entry is in the sidecar. */
+  readonly #order: ReadonlyMap<unknown, number>;
+  readonly #kept: readonly MatchedEntry[];
+  readonly #keptAt = new Map<string, { entry: LicenseEntry; files: ReadonlySet<string> }[]>();
+  /** The license of each file after the sidecar, and whether a person stands behind it. */
+  readonly #resultAt = new Map<string, FileLicense>();
+
+  constructor(
+    { assets }: Sidecar,
+    { kept }: MatchedSidecar,
+    packLicense: AppliedLicense,
+    licenses: LicenseShelf,
+  ) {
+    this.#packLicense = packLicense;
+    this.#licenses = licenses;
+    this.#order = new Map((assets ?? []).map((asset, index) => [asset, index]));
+    this.#kept = kept;
+    for (const entry of kept.flatMap(withLicense)) {
+      const claim = { entry, files: new Set(entry.files) };
+      for (const file of entry.files) {
+        const claims = this.#keptAt.get(file);
+        if (claims) claims.push(claim);
+        else this.#keptAt.set(file, [claim]);
+      }
+    }
+  }
+
+  /** `own` is the entry that describes the asset. Returns what a person should know about it. */
+  async apply(
+    packAuthor: Author,
+    asset: PackAsset,
+    paths: readonly string[],
+    own: MatchedEntry | undefined,
+  ): Promise<readonly string[]> {
+    // An asset without a license of its own would otherwise leave the one a person chose for its pack.
+    const applied = ownLicense(asset) ?? this.#packLicense;
+    const isHeld = isHeldByPerson(applied);
+    const source = this.#findSource(paths, own);
+    const { ctx, origin } = entryAuthor(packAuthor, source);
+    const wantedId = source && (await this.#licenses.idOf(ctx, source.license));
+    const id = isHeld || wantedId === undefined ? applied.id : wantedId;
+    if (this.#kept.length > 0) {
+      const result: FileLicense = { id, isHeld, assetPaths: paths };
+      for (const path of paths) this.#resultAt.set(path, result);
+    }
+    if (source && wantedId !== undefined && !isHeld) {
+      await setAssetLicense(ctx, asset.id, wantedId, stateOf(source.license));
+      await recordProvenance(ctx, "asset", [asset.id], ["license"], origin);
+    }
+
+    if (!own?.asset.license) return [];
+    const ownId = await this.#licenses.idOf(entryAuthor(packAuthor, own).ctx, own.asset.license);
+    if (ownId === id) return [];
+    if (!source || isHeld) {
+      return [
+        `The asset of "${entryLabel(own)}" keeps its license, because a person chose or confirmed it.`,
+      ];
+    }
+    return [
+      `The license of the entry "${entryLabel(own)}" was left out, because the entry "${entryLabel(source)}" gives its files another one.`,
+    ];
+  }
+
+  /** The first group in the sidecar that gives the asset a license, or else its description. */
+  #findSource(paths: readonly string[], own: MatchedEntry | undefined): LicenseEntry | undefined {
+    const claims = this.#keptAt.get(paths[0] ?? "") ?? [];
+    const groups = claims
+      .filter(({ files }) => paths.every((path) => files.has(path)))
+      .map(({ entry }) => entry);
+    const owns = own ? withLicense(own) : [];
+    if (own && isGroup(own)) groups.push(...owns);
+    const orderOf = (entry: LicenseEntry) => this.#order.get(entry.asset) ?? 0;
+    return groups.sort((a, b) => orderOf(a) - orderOf(b))[0] ?? owns[0];
+  }
+
+  /**
+   * Says why entries were not applied that would have changed what a person grouped, and what was
+   * done with the license of each (AC-S16). Call it after the license of every asset was applied.
+   */
+  async explainKept(ctx: Context): Promise<readonly string[]> {
+    const ids = new Map<MatchedEntry, string>();
+    for (const entry of this.#kept) {
+      if (entry.asset.license) ids.set(entry, await this.#licenses.idOf(ctx, entry.asset.license));
+    }
+    const names = await listLicenseNames(ctx, [...new Set(ids.values())]);
+    return this.#kept.map((entry) => {
+      const reason = `The entry "${entryLabel(entry)}" was not applied, because a person split or merged the asset of one of its files.`;
+      const id = ids.get(entry);
+      if (id === undefined) return reason;
+      return `${reason} Its license "${names.get(id)}" ${this.#explainLicense(entry, id)}.`;
+    });
+  }
+
+  #explainLicense(entry: MatchedEntry, id: string): string {
+    const members = new Set(entry.files);
+    const missed = new Map<keyof typeof KEPT_REASONS, string[]>();
+    for (const file of entry.files) {
+      const result = this.#resultAt.get(file);
+      if (!result) throw new Error(`The license of "${file}" was not settled.`);
+      if (result.id === id) continue;
+      const isMixed = !result.assetPaths.every((path) => members.has(path));
+      const reason = result.isHeld ? "decided" : isMixed ? "mixed" : "earlier";
+      const files = missed.get(reason);
+      if (files) files.push(file);
+      else missed.set(reason, [file]);
+    }
+    if (missed.size === 0) return "applies to all of its files";
+    const parts = [...missed].map(([reason, [first, ...others]]) => {
+      const more = others.length > 0 ? ` and ${others.length} more` : "";
+      return `to "${first}"${more}, ${KEPT_REASONS[reason]}`;
+    });
+    return `was not given ${parts.join(", and not ")}`;
+  }
+}
+
+interface FileLicense {
+  readonly id: string | null;
+  readonly isHeld: boolean;
+  /** All files of the asset that the file is in. */
+  readonly assetPaths: readonly string[];
 }

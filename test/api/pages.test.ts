@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
+import { readBuiltPages } from "../../src/api/pages.ts";
 import { API_HOST, assertRefused, openTestApi, type TestApi } from "../support/api.ts";
-import { TEST_INDEX, TEST_SCRIPT } from "../support/pages.ts";
+import { TEST_INDEX, TEST_SCRIPT, writeTestPages } from "../support/pages.ts";
 
 const ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const PAGE_PATHS = ["/", "/inbox", "/licenses", "/settings", `/packs/${ID}`, `/licenses/${ID}`];
@@ -74,4 +78,23 @@ test("AC-A16 a page is not shown under a name that somebody else can take", asyn
     const response = await app.request(`http://evil.example.test${path}`, { headers });
     await assertRefused(response, 421, "wrong_host");
   }
+});
+
+test("AC-A27 hidden files are left out and other unknown files ask for a new build", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "satchel-pages-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await writeTestPages(folder);
+  await mkdir(join(folder, ".cache"));
+  for (const path of [".DS_Store", "assets/.DS_Store", "._index.html", ".cache/old.js"]) {
+    await writeFile(join(folder, path), "hidden");
+  }
+  const { files } = await readBuiltPages(folder);
+  assert.deepEqual([...files.keys()].sort(), [TEST_SCRIPT, "/decoder.wasm"]);
+
+  await writeFile(join(folder, "notes.docx"), "unknown");
+  await assert.rejects(readBuiltPages(folder), (error: Error) => {
+    assert.ok(error.message.includes(join(folder, "notes.docx")));
+    assert.match(error.message, /npm run build/);
+    return true;
+  });
 });
