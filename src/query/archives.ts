@@ -40,6 +40,7 @@ const ARCHIVE_COLUMNS = [
   "first_seen_at",
   "state",
   "error",
+  "failure",
   "sidecar_path",
   "sidecar_sha256",
   "sidecar_pending",
@@ -140,6 +141,7 @@ export async function replaceArchiveContent(
         kind: seen.kind,
         state: "queued",
         error: null,
+        failure: null,
         possible_update_of: null,
         ...touchStamp(tx),
       })
@@ -268,6 +270,7 @@ export async function markArchiveImported(
     .set({
       state: "imported",
       error: null,
+      failure: null,
       report: JSON.stringify(outcome.report),
       possible_update_of: outcome.possibleUpdateOf,
       ...touchStamp(ctx),
@@ -276,28 +279,56 @@ export async function markArchiveImported(
     .execute();
 }
 
+export interface ImportFailure {
+  readonly message: string;
+  /** Why the archive itself was not usable, or null for any other failure. */
+  readonly reason: "source_missing" | "source_changed" | null;
+}
+
+/**
+ * Makes sure this run may still write the result of its import: the archive is unfinished, holds
+ * the same content, and its pack still points to the folder this run filled.
+ */
+export async function assertImportIsCurrent(
+  ctx: Context,
+  target: ImportTarget,
+  rootPath: string,
+): Promise<void> {
+  const current = await getImportTarget(ctx, target.id);
+  const isCurrent =
+    isUnfinished(current) && current.sha256 === target.sha256 && current.rootPath === rootPath;
+  if (!isCurrent) {
+    throw new Error(`The archive "${target.id}" was changed by something else during its import.`);
+  }
+}
+
+/** True while an import may still run for the archive. Any other state is a final decision. */
+export function isUnfinished(archive: ArchiveRow): boolean {
+  return archive.state === "queued" || archive.state === "failed";
+}
+
 /**
  * Records why an import stopped. `rootPath` is where the pack now points: its unused placeholder
- * once nothing of it is left on disk, so a later retry never mistakes someone's folder for its own.
+ * once nothing of it is left on disk.
  */
 export async function markArchiveFailed(
   ctx: Context,
   target: ImportTarget,
-  error: string,
+  failure: ImportFailure,
   rootPath: string,
 ): Promise<void> {
   await inTransaction(ctx, async (tx) => {
-    await tx.db
-      .updateTable("archives")
-      .set({ state: "failed", error, ...touchStamp(tx) })
-      .where("id", "=", target.id)
-      .execute();
+    await endUnfinished(tx, target, {
+      state: "failed",
+      error: failure.message,
+      failure: failure.reason,
+    });
     await moveRootPath(tx, target.packId, rootPath);
     await tx.events.record(tx, {
       type: "archive.failed",
       entity: "archive",
       entityId: target.id,
-      payload: { error },
+      payload: { error: failure.message },
     });
   });
 }
@@ -310,16 +341,12 @@ export async function holdArchive(
   rootPath: string,
 ): Promise<void> {
   await inTransaction(ctx, async (tx) => {
-    await tx.db
-      .updateTable("archives")
-      .set({
-        state: "held",
-        error: null,
-        possible_update_of: possibleUpdateOf,
-        ...touchStamp(tx),
-      })
-      .where("id", "=", target.id)
-      .execute();
+    await endUnfinished(tx, target, {
+      state: "held",
+      error: null,
+      failure: null,
+      possible_update_of: possibleUpdateOf,
+    });
     await moveRootPath(tx, target.packId, rootPath);
     await tx.events.record(tx, {
       type: "archive.held",
@@ -328,6 +355,28 @@ export async function holdArchive(
       payload: { possibleUpdateOf },
     });
   });
+}
+
+/** Changes an archive only while it is unfinished, so a late failure cannot undo an import. */
+async function endUnfinished(
+  ctx: Context,
+  target: ImportTarget,
+  values: {
+    readonly state: ArchiveState;
+    readonly error: string | null;
+    readonly failure: ImportFailure["reason"];
+    readonly possible_update_of?: string;
+  },
+): Promise<void> {
+  const current = await getImportTarget(ctx, target.id);
+  if (!isUnfinished(current)) {
+    throw new Error(`The archive "${target.id}" is already ${current.state}.`);
+  }
+  await ctx.db
+    .updateTable("archives")
+    .set({ ...values, ...touchStamp(ctx) })
+    .where("id", "=", target.id)
+    .execute();
 }
 
 /** Moves an archive from the state it must be in to queued, with a job. */
@@ -346,7 +395,7 @@ async function changeState(
 ): Promise<void> {
   const result = await ctx.db
     .updateTable("archives")
-    .set({ state: to, error: null, ...touchStamp(ctx) })
+    .set({ state: to, error: null, failure: null, ...touchStamp(ctx) })
     .where("id", "=", id)
     .where("state", "=", from)
     .executeTakeFirst();

@@ -1,5 +1,7 @@
-import { mkdir, rename } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, extname, join, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { z } from "zod";
 
@@ -10,19 +12,23 @@ import {
   extractArchive,
   listArchive,
 } from "../archive/extract.ts";
+import { hashFolder } from "../archive/hash.ts";
 import type { Config } from "../config.ts";
 import { type Context, IMPORTER, withActor } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import type { JobHandler } from "../jobs/job-runner.ts";
-import { slugify } from "../paths.ts";
+import { ARCHIVE_EXTENSIONS, slugify } from "../paths.ts";
 import {
+  assertImportIsCurrent,
   findPossibleUpdate,
   getImportTarget,
   holdArchive,
   IMPORT_JOB,
+  type ImportFailure,
   type ImportTarget,
   ignoreHeldArchive,
   importHeldArchive,
+  isUnfinished,
   markArchiveFailed,
   markArchiveImported,
   type PathAndSize,
@@ -56,7 +62,14 @@ const NO_COLLECTION_FOLDER = "unsorted";
 const DOWNLOADS_FOLDER = "downloads";
 
 /** A reason for a person to read, as opposed to a fault in the program or the machine. */
-class ImportError extends Error {}
+class ImportError extends Error {
+  readonly reason: ImportFailure["reason"];
+
+  constructor(message: string, reason: ImportFailure["reason"] = null) {
+    super(message);
+    this.reason = reason;
+  }
+}
 
 /** Stops an import until a person decides about a possible update of `packId`. */
 class NeedsDecision extends Error {
@@ -68,34 +81,38 @@ class NeedsDecision extends Error {
   }
 }
 
-/** One run of the import job. The folders say what has to be cleaned up if it stops. */
+/** One run of the import job. */
 interface ImportRun {
   readonly ctx: Context;
   readonly config: Config;
   readonly target: ImportTarget;
   readonly tempFolder: string;
-  /** The reserved path, once there can be something of this pack on disk there. */
-  ownRootPath: string | null;
+  /** The path reserved for the pack, by this run or by one that crashed. */
+  rootPath: string | null;
 }
 
 /**
- * Imports one queued archive. It is safe to run again after a crash at any point, because of the
- * order of its steps:
+ * Imports one queued archive. The caller must hold the library lock, so no other process works on
+ * the same archive. It is safe to run again after a crash at any point, because of the order of
+ * its steps:
  *
- * 1. Reserve the pack's folder in the database. The pack stays `staged`.
- * 2. Extract into `.satchel-tmp/<archiveId>`, then hash, probe and plan there.
- * 3. Rename that folder to the reserved one.
- * 4. Write every row, the report and the final status in one transaction.
+ * 1. Remove what an earlier run of this import left behind.
+ * 2. Reserve the pack's folder in the database. The pack stays `staged`.
+ * 3. Extract into `.satchel-tmp/<archiveId>`, then hash, probe and plan there.
+ * 4. Put the empty file `.satchel-import-<archiveId>` into that folder, and rename the folder to
+ *    the reserved path.
+ * 5. Write every row, the report and the final status in one transaction.
+ * 6. Remove the marker file.
  *
  * The rename and the transaction cannot be one step, so the rename comes first: a crash between
- * them leaves a folder without rows, which is harmless and can be recognized. A later run finds the
- * pack still `staged` with its folder reserved, so whatever is in that folder is its own unfinished
- * import, and is replaced. The other order would leave an imported pack without files. Reserving
- * comes before anything is moved, because a folder on disk that nobody reserved belongs to someone
- * else. Nothing may follow step 4, since the import counts as done from then on.
+ * them leaves a folder without rows, which a later run can recognize and remove. The other order
+ * would leave an imported pack without files.
  *
- * An import that fails without a crash removes its folders at once and gives up the reservation, so
- * a retry weeks later cannot mistake a folder someone made in the meantime for its own.
+ * A reservation alone does not prove whose folder is at the path, because a person may have put
+ * something there since. Only the marker proves that Satchel made it, so a folder without one is
+ * never removed, and the pack takes the next free name. The marker is there before the folder has
+ * its final name, and goes only after the rows exist. A folder is moved back to `.satchel-tmp`
+ * before it is deleted, so a crash halfway never leaves a part of it without its marker.
  */
 export async function importArchive(
   ctx: Context,
@@ -104,8 +121,10 @@ export async function importArchive(
 ): Promise<void> {
   const importer = withActor(ctx, IMPORTER);
   const target = await getImportTarget(importer, archiveId);
-  // A job can run again after its work was committed. Held and ignored archives wait for a person.
-  if (target.state !== "queued" && target.state !== "failed") return;
+  // The job of a finished import runs again when it crashed after the transaction.
+  if (target.state === "imported") return removeMarker(config, target.rootPath, target.id);
+  // Held and ignored archives wait for a person.
+  if (!isUnfinished(target)) return;
   if (target.packStatus !== "staged") {
     throw new Error(`The pack "${target.packId}" was already imported.`);
   }
@@ -114,52 +133,73 @@ export async function importArchive(
     config,
     target,
     tempFolder: join(config.libraryRoot, TEMP_FOLDER, target.id),
-    ownRootPath: null,
+    rootPath: target.rootPath === unreservedRootPath(target.id) ? null : target.rootPath,
   };
+  let rootPath: string;
   try {
-    await runImport(run);
+    rootPath = await runImport(run);
   } catch (error) {
-    const cleanupProblem = await discardFolders(run);
-    // A folder that could not be removed stays reserved, so the next run still knows it.
-    const rootPath = run.ownRootPath ?? unreservedRootPath(target.id);
-    if (error instanceof NeedsDecision && cleanupProblem === null) {
-      await holdArchive(importer, target, error.packId, rootPath);
-      return;
-    }
-    const message = [describeFailure(error), cleanupProblem].filter(Boolean).join(" ");
-    await markArchiveFailed(importer, target, message, rootPath);
-    throw new Error(message, { cause: error });
+    await endImport(run, error);
+    return;
   }
+  await removeMarker(config, rootPath, target.id);
 }
 
-async function runImport(run: ImportRun): Promise<void> {
+/** Cleans up after an import that stopped, and records it as held or failed. */
+async function endImport(run: ImportRun, error: unknown): Promise<void> {
+  const { ctx, config, target } = run;
+  if (!isUnfinished(await getImportTarget(ctx, target.id))) {
+    // Whatever is on disk now belongs to the finished import.
+    throw new Error(`The archive "${target.id}" was finished by something else.`, { cause: error });
+  }
+  let cleanupProblem: string | null = null;
+  try {
+    await discardFolders(run);
+  } catch (problem) {
+    cleanupProblem = `Its unfinished files could not be removed. ${describeError(problem, config)}`;
+  }
+  // A folder that could not be removed stays reserved, so the next run looks there again.
+  const rootPath = (cleanupProblem && run.rootPath) ?? unreservedRootPath(target.id);
+  if (error instanceof NeedsDecision && cleanupProblem === null) {
+    return holdArchive(ctx, target, error.packId, rootPath);
+  }
+  const message = [describeError(error, config), cleanupProblem].filter(Boolean).join(" ");
+  const reason = error instanceof ImportError ? error.reason : null;
+  await markArchiveFailed(ctx, target, { message, reason }, rootPath);
+  throw new Error(message, { cause: error });
+}
+
+/** Does the work and returns the folder the pack ended up in. Nothing may follow its commit. */
+async function runImport(run: ImportRun): Promise<string> {
   const { ctx, config, target } = run;
   const extractOptions: ExtractOptions = {
     limits: { maxBytes: config.extractMaxBytes, maxFiles: config.extractMaxFiles },
     sevenZipPath: config.sevenZipPath,
   };
+  // This comes before anything that can stop the import, or a moved folder could stay orphaned.
+  await discardFolders(run);
   const source = await locateSource(run);
 
+  // A folder is listed by its scan, and compared by content in the last step.
+  const listed = target.kind === "archive" ? await listArchive(source, extractOptions) : null;
   // A flag that is already set means a person chose to import this archive.
-  let possibleUpdateOf = target.possible_update_of;
-  if (possibleUpdateOf === null) {
-    // A folder is checked by name here and by content in the last step, after it was copied.
-    const listed = target.kind === "archive" ? await listArchive(source, extractOptions) : [];
-    possibleUpdateOf = await checkForUpdate(ctx, target, listed);
-  }
+  let possibleUpdateOf =
+    target.possible_update_of ?? (await checkForUpdate(ctx, target, listed ?? []));
 
-  const rootPath = await reserveFolder(run);
-  await removeTempFolder(run);
+  run.rootPath = await reserveFolder(run);
   const extract = target.kind === "archive" ? extractArchive : copyFolderPack;
   const extraction = await extract(source, run.tempFolder, extractOptions);
+  const paths = await listExtracted(run);
+  assertAllExtracted(paths, listed, target);
+  const { files, warnings } = await probeFiles(run, paths);
   // What was extracted must be what was hashed, or the archive would be known by a wrong hash.
-  await locateSource(run);
+  await assertSourceUnchanged(run, source);
 
-  const { files, warnings } = await probeFiles(run);
   const drafts = planAssets(files, target.packName);
-  await moveIntoPlace(run, rootPath);
+  const rootPath = await moveIntoPlace(run, paths);
 
   await inTransaction(ctx, async (tx) => {
+    await assertImportIsCurrent(tx, target, rootPath);
     // Imports run side by side, and nested archives are only listed once extracted. This second
     // check sees every pack committed so far, and the whole list of files.
     possibleUpdateOf ??= await checkForUpdate(tx, target, files);
@@ -175,21 +215,39 @@ async function runImport(run: ImportRun): Promise<void> {
       payload: { files: report.files, assets: report.assets, warnings: report.warnings.length },
     });
   });
+  return rootPath;
 }
 
-/** Finds the archive in `downloads/` and makes sure it is still the content that was hashed. */
+/** Finds the archive in `downloads/` and makes sure it still looks like what was hashed. */
 async function locateSource({ config, target }: ImportRun): Promise<string> {
   const kind = target.kind === "folder" ? "folder" : "archive";
   const source = await findOnDisk(config.downloadsDir, target.path);
   if (source === null) {
-    throw new ImportError(`"${target.path}" is no longer in the downloads folder.`);
-  }
-  if (!matchesRow(target, await takeSnapshot(config.downloadsDir, target.path, kind))) {
     throw new ImportError(
-      `"${target.path}" changed after it was scanned. The next scan picks up the new content.`,
+      `"${target.path}" is no longer in the downloads folder. It is tried again when it returns.`,
+      "source_missing",
     );
   }
+  if (!matchesRow(target, await takeSnapshot(config.downloadsDir, target.path, kind))) {
+    throw sourceChanged(target);
+  }
   return source;
+}
+
+async function assertSourceUnchanged(run: ImportRun, source: string): Promise<void> {
+  await locateSource(run);
+  // Renaming a file inside a folder changes neither sizes nor times, only the hash.
+  const { kind, sha256 } = run.target;
+  if (kind === "folder" && (await hashFolder(source)).sha256 !== sha256) {
+    throw sourceChanged(run.target);
+  }
+}
+
+function sourceChanged(target: ImportTarget): ImportError {
+  return new ImportError(
+    `"${target.path}" changed after it was scanned. The next scan tries it again.`,
+    "source_changed",
+  );
 }
 
 /** Returns the pack this may be an update of, and stops unless a sidecar speaks for the archive. */
@@ -203,14 +261,8 @@ async function checkForUpdate(
   return packId;
 }
 
-/** Gives the pack a library folder that no other pack holds and nobody else uses on disk. */
-async function reserveFolder(run: ImportRun): Promise<string> {
-  const { ctx, config, target } = run;
-  if (target.rootPath !== unreservedRootPath(target.id)) {
-    // Reserved by a run that crashed, so anything found there is ours to replace.
-    run.ownRootPath = target.rootPath;
-    return target.rootPath;
-  }
+/** Gives the pack a library folder that no other pack holds and that is not on disk yet. */
+async function reserveFolder({ ctx, config, target }: ImportRun): Promise<string> {
   const wanted = `${collectionFolder(target.collectionSlug)}/${target.packSlug}`;
   for (let attempt = 1; ; attempt += 1) {
     const rootPath = attempt === 1 ? wanted : `${wanted}-${attempt}`;
@@ -226,70 +278,124 @@ function collectionFolder(slug: string | null): string {
   return folder === DOWNLOADS_FOLDER ? `${folder}-2` : folder;
 }
 
-async function probeFiles(run: ImportRun): Promise<{
+async function listExtracted(run: ImportRun): Promise<readonly string[]> {
+  const marker = markerName(run.target.id);
+  const paths: string[] = [];
+  for await (const path of walkFiles(run.tempFolder)) if (path !== marker) paths.push(path);
+  return paths.sort();
+}
+
+/**
+ * Compares the extracted files with what the archive promised. A nested archive is listed as one
+ * file and gives at least one, so with one of those the count is only a lower bound.
+ */
+function assertAllExtracted(
+  paths: readonly string[],
+  listed: readonly PathAndSize[] | null,
+  target: ImportTarget,
+): void {
+  const expected = listed?.length ?? target.file_count;
+  const isExact = listed?.every((file) => !isArchivePath(file.path)) ?? false;
+  if (paths.length < expected || (isExact && paths.length !== expected)) throw filesChanged();
+}
+
+function isArchivePath(path: string): boolean {
+  return (ARCHIVE_EXTENSIONS as readonly string[]).includes(extname(path).toLowerCase());
+}
+
+function filesChanged(): ImportError {
+  return new ImportError("The extracted files changed while they were being imported.");
+}
+
+async function probeFiles(
+  run: ImportRun,
+  paths: readonly string[],
+): Promise<{
   readonly files: readonly ProbedFile[];
   readonly warnings: readonly string[];
 }> {
-  const paths: string[] = [];
-  for await (const path of walkFiles(run.tempFolder)) paths.push(path);
   const limit = run.config.jobConcurrency * PROBES_PER_JOB_SLOT;
-  const results = await mapConcurrent(paths.sort(), limit, (path) =>
-    probeFile(run.tempFolder, path),
-  );
+  const results = await mapConcurrent(paths, limit, (path) => probeFile(run.tempFolder, path));
   return {
     files: results.map((result) => result.file),
     warnings: results.flatMap((result) => result.warning ?? []),
   };
 }
 
-async function moveIntoPlace(run: ImportRun, rootPath: string): Promise<void> {
-  const destination = join(run.config.libraryRoot, rootPath);
-  await mkdir(dirname(destination), { recursive: true });
-  // Only a crashed run leaves something here. For a new reservation the rename itself refuses a
-  // folder that someone filled in the meantime.
-  await removeOwnFolder(run);
-  await rename(run.tempFolder, destination);
-  run.ownRootPath = rootPath;
-}
-
-/** Removes this import's extraction folder and nothing else in the temporary folder. */
-function removeTempFolder({ config, tempFolder }: ImportRun): Promise<void> {
-  return removeFolderInside(join(config.libraryRoot, TEMP_FOLDER), tempFolder);
-}
-
-/** Removes what this pack has at its reserved path, if it can have anything there. */
-async function removeOwnFolder(run: ImportRun): Promise<void> {
-  if (run.ownRootPath === null) return;
-  const [folder = "", pack, ...deeper] = run.ownRootPath.split("/");
-  const isPackPath = pack !== undefined && deeper.length === 0;
-  if (!isPackPath || folder === DOWNLOADS_FOLDER || folder === TEMP_FOLDER) {
-    throw new Error(`Refused to delete "${run.ownRootPath}", because it is not a pack's folder.`);
+/** Marks the extracted folder and renames it to the reserved path, or to the next free one. */
+async function moveIntoPlace(run: ImportRun, hashed: readonly string[]): Promise<string> {
+  for (;;) {
+    const rootPath = run.rootPath ?? (await reserveFolder(run));
+    run.rootPath = rootPath;
+    const destination = join(run.config.libraryRoot, rootPath);
+    await mkdir(dirname(destination), { recursive: true });
+    if (!isDeepStrictEqual(await listExtracted(run), hashed)) throw filesChanged();
+    await writeFile(join(run.tempFolder, markerName(run.target.id)), "");
+    if (await tryRename(run.tempFolder, destination)) return rootPath;
+    run.rootPath = null;
   }
-  const { libraryRoot } = run.config;
-  await removeFolderInside(join(libraryRoot, folder), join(libraryRoot, run.ownRootPath));
-  run.ownRootPath = null;
 }
 
-/** Removes what this run left on disk. Returns a sentence about it when that was not possible. */
-async function discardFolders(run: ImportRun): Promise<string | null> {
+/** False when something took the destination meanwhile. It belongs to someone else. */
+async function tryRename(from: string, to: string): Promise<boolean> {
+  // A rename silently replaces an empty folder, so it must not be left to notice one.
+  if (await pathExists(to)) return false;
   try {
-    await removeOwnFolder(run);
-    await removeTempFolder(run);
-    return null;
+    await rename(from, to);
+    return true;
   } catch (error) {
-    return `Its unfinished files could not be removed: ${messageOf(error)}`;
+    if (await pathExists(to)) return false;
+    throw error;
   }
 }
 
-function describeFailure(error: unknown): string {
-  if (error instanceof ArchiveError || error instanceof ImportError) return error.message;
-  return `The import stopped unexpectedly: ${messageOf(error)}`;
+/** The file that proves a folder at a pack's path was put there by this archive's import. */
+function markerName(archiveId: string): string {
+  return `.satchel-import-${archiveId}`;
 }
 
-function messageOf(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  return /[.!?]$/.test(message) ? message : `${message}.`;
+async function removeMarker(config: Config, rootPath: string, archiveId: string): Promise<void> {
+  try {
+    await rm(join(config.libraryRoot, rootPath, markerName(archiveId)), { force: true });
+  } catch (cause) {
+    throw new Error("The pack was imported, but its marker file could not be removed.", { cause });
+  }
 }
+
+/** Removes what this archive's import left on disk, in this run or in one that crashed. */
+async function discardFolders(run: ImportRun): Promise<void> {
+  const { config, target, tempFolder, rootPath } = run;
+  const tempRoot = join(config.libraryRoot, TEMP_FOLDER);
+  await removeFolderInside(tempRoot, tempFolder);
+  if (rootPath === null) return;
+  const folder = join(config.libraryRoot, rootPath);
+  if (!(await pathExists(join(folder, markerName(target.id))))) return;
+  await mkdir(tempRoot, { recursive: true });
+  await rename(folder, tempFolder);
+  await removeFolderInside(tempRoot, tempFolder);
+}
+
+/** A sentence for the person. It never names a path outside the library or the archive. */
+function describeError(error: unknown, config: Config): string {
+  if (error instanceof ArchiveError || error instanceof ImportError) return error.message;
+  const { code, message } = error as NodeJS.ErrnoException;
+  if (typeof code === "string" && /^E[A-Z0-9]+$/.test(code)) {
+    return SYSTEM_ERRORS[code] ?? `The disk reported an error (${code}) during the import.`;
+  }
+  // The program's own errors may quote a full path, and the rest of it is what helps.
+  const text = [config.libraryRoot, config.dataDir, tmpdir()].reduce(
+    (result, root) => result.replaceAll(`${root}${sep}`, "").replaceAll(root, "the library"),
+    String(message ?? error),
+  );
+  return `The import stopped unexpectedly: ${/[.!?]$/.test(text) ? text : `${text}.`}`;
+}
+
+const SYSTEM_ERRORS: Readonly<Record<string, string>> = {
+  ENOSPC: "The disk is full.",
+  EACCES: "A file or folder could not be opened, because access was denied.",
+  EPERM: "A file or folder could not be changed, because access was denied.",
+  EROFS: "The library cannot be written to, because its disk is read-only.",
+};
 
 function toNewAsset({ group, name, kind, status }: AssetDraft) {
   return { name, kind, status, primary: group.primary, members: group.members };

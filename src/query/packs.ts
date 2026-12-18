@@ -55,7 +55,7 @@ export async function tryReserveRootPath(
       .select("id")
       .where("root_path", "=", rootPath)
       .executeTakeFirst();
-    if (holder) return false;
+    if (holder) return holder.id === packId;
     await moveRootPath(tx, packId, rootPath);
     return true;
   });

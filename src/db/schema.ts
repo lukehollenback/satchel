@@ -42,6 +42,8 @@ export interface ArchivesTable extends Audited {
   first_seen_at: string;
   state: Generated<string>;
   error: string | null;
+  /** Set when the import failed only because the archive moved or changed. A scan retries those. */
+  failure: string | null;
   report: string | null;
   sidecar_path: string | null;
   sidecar_sha256: string | null;

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,10 +9,16 @@ import { type Config, loadConfig } from "../../src/config.ts";
 import { auditStamp, type Context } from "../../src/context.ts";
 import { createContext, openDatabase } from "../../src/db/database.ts";
 import { importArchive, releaseHeldArchive } from "../../src/import/import-archive.ts";
-import { retryFailedArchive } from "../../src/query/archives.ts";
-import { claimNextJob } from "../../src/query/jobs.ts";
+import {
+  getImportTarget,
+  holdArchive,
+  markArchiveFailed,
+  retryFailedArchive,
+} from "../../src/query/archives.ts";
+import { claimNextJob, requeueInterruptedJobs } from "../../src/query/jobs.ts";
 import { refreshPackStatus } from "../../src/query/packs.ts";
 import { markZipEncrypted, writeZip, type ZipEntries } from "../support/archives.ts";
+import { type FsCall, withFsHook } from "../support/fs-hook.ts";
 import {
   archiveRows,
   assetRows,
@@ -329,6 +336,22 @@ test("AC-I4 a failed database write leaves nothing behind, and running again imp
     await assertOnePack(lib);
   }));
 
+test("an internal error that quotes a path is stored without the folders above the library", () =>
+  withImportLibrary(async (lib) => {
+    await addZip(lib, "pack.zip", { "a.dat": "a" });
+    await scan(lib);
+    const { id } = await archiveAt(lib.ctx, "pack.zip");
+    const broken = withQueryHook(lib.ctx, {
+      before: (node) => {
+        if (writtenTable(node) !== "files") return;
+        throw new Error(`Could not use "${lib.inLibrary("unsorted/pack")}"`);
+      },
+    });
+    await assert.rejects(importArchive(broken, lib.config, id));
+    const { error } = await archiveAt(lib.ctx, "pack.zip");
+    assert.equal(error, 'The import stopped unexpectedly: Could not use "unsorted/pack".');
+  }));
+
 /** The state every recovery test must end in: one pack of two files, and nothing else on disk. */
 async function assertOnePack(lib: Pick<ImportLibrary, "ctx" | "config">): Promise<void> {
   assert.deepEqual(await outcomes(lib.ctx), { "pack.zip": "imported" });
@@ -346,64 +369,251 @@ async function assertOnePack(lib: Pick<ImportLibrary, "ctx" | "config">): Promis
   assert.deepEqual(await filesUnder(join(lib.config.libraryRoot, ".satchel-tmp")), []);
 }
 
+/** Says where a dying process stopped: after a database statement, or around a disk change. */
+type Step = "statement" | `before ${FsCall}` | `after ${FsCall}`;
+
 /**
- * Imports one archive in a process that dies right after its nth database statement, then starts
- * over on the same files. Returns whether the import got that far.
+ * Imports one archive in processes that each die at the given step, then once more to the end on
+ * the same files. Returns the steps the last of the dying processes took.
  */
-async function importWithCrashAfter(statement: number): Promise<boolean> {
+async function importWithCrashesAt(crashes: readonly number[]): Promise<readonly Step[]> {
   const root = await mkdtemp(join(tmpdir(), "satchel-crash-"));
   const config: Config = loadConfig({ LIBRARY_ROOT: root, DATA_DIR: join(root, "data") });
   const databaseFile = join(root, "test.sqlite");
+  let steps: Step[] = [];
   try {
     await mkdir(config.downloadsDir);
     await writeZip(join(config.downloadsDir, "pack.zip"), { "a.dat": "a", "b.dat": "b" });
-    const before = await openDatabase(databaseFile);
-    const ctx = createContext(before, TEST_PERSON);
-    await scan({ ctx, config });
-    // The job is running when the process dies, so only a restart can pick it up again.
-    await claimNextJob(ctx);
-    const { id: archiveId } = await archiveAt(ctx, "pack.zip");
-
-    let seen = 0;
-    let die: () => void = () => {};
-    const died = new Promise<"died">((resolve) => {
-      die = () => resolve("died");
-    });
-    const dying = withQueryHook(ctx, {
-      after: async () => {
-        seen += 1;
-        if (seen === statement) {
-          die();
-          await new Promise(() => {});
-        }
-      },
-    });
-    const ended = await Promise.race([
-      importArchive(dying, config, archiveId).then(() => "finished" as const),
-      died,
-    ]);
-    // Closing the connection rolls back an open transaction, as a dead process would.
-    await before.destroy();
-
-    const after = await openDatabase(databaseFile);
+    for (const crash of crashes) {
+      steps = [];
+      const db = await openDatabase(databaseFile);
+      const ctx = createContext(db, TEST_PERSON);
+      await scan({ ctx, config });
+      await requeueInterruptedJobs(ctx);
+      // The job is running when the process dies, so only a restart can pick it up again.
+      await claimNextJob(ctx);
+      const { id } = await archiveAt(ctx, "pack.zip");
+      let die: () => void = () => {};
+      const died = new Promise<void>((resolve) => {
+        die = resolve;
+      });
+      const reach = async (step: Step): Promise<void> => {
+        steps.push(step);
+        if (steps.length !== crash) return;
+        die();
+        await new Promise(() => {});
+      };
+      const dying = withQueryHook(ctx, { after: () => reach("statement") });
+      await withFsHook(
+        {
+          before: (call) => reach(`before ${call}`),
+          after: (call) => reach(`after ${call}`),
+        },
+        () => Promise.race([importArchive(dying, config, id), died]),
+      );
+      // Closing the connection rolls back an open transaction, as a dead process would.
+      await db.destroy();
+    }
+    const db = await openDatabase(databaseFile);
     try {
-      const restarted = { ctx: createContext(after, TEST_PERSON), config };
+      const restarted = { ctx: createContext(db, TEST_PERSON), config };
       await runJobs(restarted);
       await assertOnePack(restarted);
     } finally {
-      await after.destroy();
+      await db.destroy();
     }
-    return ended === "died";
+    return steps;
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 }
 
-test("AC-A4 a crash after any database statement is recovered by running the job again", async () => {
-  let statement = 1;
-  while (await importWithCrashAfter(statement)) statement += 1;
-  assert.ok(statement > 8, `Only ${statement} statements were covered.`);
+test("AC-A4 a crash at any database statement or disk change is recovered by the next run", async () => {
+  const all = await importWithCrashesAt([Number.POSITIVE_INFINITY]);
+  assert.ok(all.includes("after rename") && all.includes("statement"));
+  for (let step = 1; step <= all.length; step += 1) await importWithCrashesAt([step]);
 });
+
+test("AC-A4 a crash while recovering from a crash after the move is recovered too", async () => {
+  const all = await importWithCrashesAt([Number.POSITIVE_INFINITY]);
+  const moved = all.lastIndexOf("after rename") + 1;
+  const recovery = await importWithCrashesAt([moved, Number.POSITIVE_INFINITY]);
+  for (let step = 1; step <= recovery.length; step += 1) await importWithCrashesAt([moved, step]);
+});
+
+/** A crash between the move and the rows: the folder is complete and marked, without any rows. */
+async function leaveMovedFolder(lib: ImportLibrary): Promise<string> {
+  await addZip(lib, "pack.zip", { "a.dat": "a", "b.dat": "b" });
+  await scan(lib);
+  const { id } = await archiveAt(lib.ctx, "pack.zip");
+  await lib.ctx.db.updateTable("packs").set({ root_path: "unsorted/pack" }).execute();
+  await writeTree(lib.inLibrary("unsorted/pack"), {
+    [`.satchel-import-${id}`]: "",
+    "a.dat": "a",
+    "b.dat": "b",
+  });
+  return id;
+}
+
+test("AC-I4 a moved folder does not stay behind when its archive is gone at the rerun", () =>
+  withImportLibrary(async (lib) => {
+    const id = await leaveMovedFolder(lib);
+    await rm(await lib.inDownloads("pack.zip"));
+    await assert.rejects(importArchive(lib.ctx, lib.config, id), /no longer in the downloads/);
+    assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), []);
+    assert.equal((await packRows(lib.ctx))[0]?.root_path, `.satchel-tmp/${id}`);
+  }));
+
+test("AC-I4 a moved folder does not stay behind when the rerun is held as a possible update", () =>
+  withImportLibrary(async (lib) => {
+    const id = await leaveMovedFolder(lib);
+    await writeZip(await lib.inDownloads("new/pack.zip"), { "c.dat": "c" });
+    await scan(lib);
+    await importArchive(lib.ctx, lib.config, (await archiveAt(lib.ctx, "new/pack.zip")).id);
+    await importArchive(lib.ctx, lib.config, id);
+    assert.equal((await archiveAt(lib.ctx, "pack.zip")).state, "held");
+    assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), ["pack-2/c.dat"]);
+  }));
+
+test("AC-I23 a person's folder at the reserved path of a crashed import is never removed", () =>
+  withImportLibrary(async (lib) => {
+    const id = await leaveMovedFolder(lib);
+    // The person cleared the leftover and put something of their own there.
+    await rm(lib.inLibrary("unsorted/pack"), { recursive: true });
+    await writeTree(lib.inLibrary("unsorted/pack"), {
+      "mine.txt": "keep me",
+      ".satchel-import-someone-else": "",
+    });
+    await importArchive(lib.ctx, lib.config, id);
+    assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), [
+      "pack-2/a.dat",
+      "pack-2/b.dat",
+      "pack/.satchel-import-someone-else",
+      "pack/mine.txt",
+    ]);
+    assert.equal((await packRows(lib.ctx))[0]?.root_path, "unsorted/pack-2");
+  }));
+
+test("a rerun for an imported archive removes a leftover marker and does nothing else", () =>
+  withImportLibrary(async (lib) => {
+    await addZip(lib, "pack.zip", { "a.dat": "a", "b.dat": "b" });
+    await scanAndImport(lib);
+    const { id } = await archiveAt(lib.ctx, "pack.zip");
+    await writeTree(lib.inLibrary("unsorted/pack"), { [`.satchel-import-${id}`]: "" });
+    await importArchive(lib.ctx, lib.config, id);
+    await assertOnePack(lib);
+  }));
+
+/** Runs an import while `meddle` acts as another process right before the move into place. */
+function importWithMeddling(
+  lib: ImportLibrary,
+  id: string,
+  meddle: () => Promise<void>,
+): Promise<void> {
+  let isDone = false;
+  const before = async (call: FsCall, path: string): Promise<void> => {
+    if (isDone || call !== "rename" || !path.includes(".satchel-tmp")) return;
+    isDone = true;
+    await meddle();
+  };
+  return withFsHook({ before }, () => importArchive(lib.ctx, lib.config, id));
+}
+
+test("AC-A8 an import does not finish an archive that another process finished", () =>
+  withImportLibrary(async (lib) => {
+    await addZip(lib, "pack.zip", { "a.dat": "a" });
+    await scan(lib);
+    const { id } = await archiveAt(lib.ctx, "pack.zip");
+    const finish = async (): Promise<void> => {
+      await lib.ctx.db.updateTable("archives").set({ state: "imported", report: "{}" }).execute();
+      await lib.ctx.db.updateTable("packs").set({ status: "imported" }).execute();
+    };
+    await assert.rejects(importWithMeddling(lib, id, finish));
+    const archive = await archiveAt(lib.ctx, "pack.zip");
+    assert.deepEqual([archive.state, archive.error, archive.report], ["imported", null, "{}"]);
+    assert.equal((await packRows(lib.ctx))[0]?.root_path, "unsorted/pack");
+    assert.ok(
+      (await filesUnder(lib.inLibrary("unsorted/pack"))).includes("a.dat"),
+      "the folder of an imported pack is never removed",
+    );
+    assert.equal((await fileRows(lib.ctx)).length, 0);
+  }));
+
+test("AC-A8 an import does not write rows for a folder the pack no longer points to", () =>
+  withImportLibrary(async (lib) => {
+    await addZip(lib, "pack.zip", { "a.dat": "a" });
+    await scan(lib);
+    const { id } = await archiveAt(lib.ctx, "pack.zip");
+    const move = async (): Promise<void> => {
+      await lib.ctx.db.updateTable("packs").set({ root_path: "unsorted/other" }).execute();
+    };
+    await assert.rejects(importWithMeddling(lib, id, move));
+    assert.equal((await archiveAt(lib.ctx, "pack.zip")).state, "failed");
+    assert.equal((await fileRows(lib.ctx)).length, 0);
+    await importArchive(lib.ctx, lib.config, id);
+    assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), ["pack/a.dat"]);
+  }));
+
+test("AC-A8 an imported archive cannot be marked as failed or held", () =>
+  withImportLibrary(async (lib) => {
+    await addZip(lib, "pack.zip", { "a.dat": "a" });
+    await scanAndImport(lib);
+    const { id } = await archiveAt(lib.ctx, "pack.zip");
+    const target = await getImportTarget(lib.ctx, id);
+    const failure = { message: "No.", reason: null };
+    await assert.rejects(markArchiveFailed(lib.ctx, target, failure, "x"), /already imported/);
+    await assert.rejects(holdArchive(lib.ctx, target, target.packId, "x"), /already imported/);
+    assert.deepEqual(await outcomes(lib.ctx), { "pack.zip": "imported" });
+    assert.equal((await packRows(lib.ctx))[0]?.root_path, "unsorted/pack");
+  }));
+
+for (const [moment, isMoment] of [
+  // Extraction ends by removing its scratch folder.
+  ["during extraction", (call: FsCall, path: string) => call === "rm" && path.includes("extract")],
+  ["after hashing", (call: FsCall, path: string) => call === "mkdir" && path.endsWith("unsorted")],
+] as const) {
+  test(`AC-A8 files that vanish ${moment} fail the import instead of shrinking the pack`, () =>
+    withImportLibrary(async (lib) => {
+      await addZip(lib, "pack.zip", { "a.dat": "a", "b.dat": "b" });
+      await scan(lib);
+      const { id } = await archiveAt(lib.ctx, "pack.zip");
+      let vanished = 0;
+      const after = async (call: FsCall, path: string): Promise<void> => {
+        if (vanished > 0 || !isMoment(call, path)) return;
+        vanished += 1;
+        unlinkSync(lib.inLibrary(`.satchel-tmp/${id}/a.dat`));
+      };
+      await assert.rejects(
+        withFsHook({ after }, () => importArchive(lib.ctx, lib.config, id)),
+        /files changed while/,
+      );
+      assert.equal(vanished, 1);
+      assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), []);
+      await importArchive(lib.ctx, lib.config, id);
+      await assertOnePack(lib);
+    }));
+}
+
+test("a system error is stored as a plain sentence, and the original stays as the cause", () =>
+  withImportLibrary(async (lib) => {
+    await addZip(lib, "pack.zip", { "a.dat": "a" });
+    await scan(lib);
+    const { id } = await archiveAt(lib.ctx, "pack.zip");
+    const original = Object.assign(
+      new Error(`ENOSPC: no space left on device, rename '${lib.config.libraryRoot}/x'`),
+      { code: "ENOSPC", syscall: "rename" },
+    );
+    const full = async (): Promise<void> => {
+      throw original;
+    };
+    await assert.rejects(importWithMeddling(lib, id, full), (error: Error) => {
+      assert.equal(error.cause, original);
+      return true;
+    });
+    const { error } = await archiveAt(lib.ctx, "pack.zip");
+    assert.match(error ?? "", /disk is full.*\.$/);
+    assert.ok(!error?.includes(lib.config.libraryRoot));
+  }));
 
 test("AC-I4 a crash during extraction or while replacing the folder is cleaned up", () =>
   withImportLibrary(async (lib) => {
@@ -411,7 +621,11 @@ test("AC-I4 a crash during extraction or while replacing the folder is cleaned u
     await scan(lib);
     const { id } = await archiveAt(lib.ctx, "pack.zip");
     await lib.ctx.db.updateTable("packs").set({ root_path: "unsorted/pack" }).execute();
-    await writeTree(lib.inLibrary("unsorted/pack"), { "a.dat": "half", "old/stale.dat": "x" });
+    await writeTree(lib.inLibrary("unsorted/pack"), {
+      [`.satchel-import-${id}`]: "",
+      "a.dat": "half",
+      "old/stale.dat": "x",
+    });
     await writeTree(lib.inLibrary(`.satchel-tmp/${id}`), { "a.dat": "ha" });
     await writeTree(lib.inLibrary(".satchel-tmp/other"), { "keep.dat": "x" });
     await runJobs(lib);
@@ -428,7 +642,7 @@ test("an import that already finished does nothing when its job runs again", () 
     await assertOnePack(lib);
   }));
 
-test("an unrelated folder at the destination is untouched, even after a failed import", () =>
+test("AC-I23 an unrelated folder at the destination is untouched, even after a failed import", () =>
   withImportLibrary(async (lib) => {
     await writeTree(lib.inLibrary("unsorted/pack"), { "mine.txt": "keep me" });
     await addZip(lib, "pack.zip", { "a.dat": "a" });
@@ -451,32 +665,37 @@ test("an unrelated folder at the destination is untouched, even after a failed i
     assert.equal((await packRows(lib.ctx))[0]?.root_path, "unsorted/pack-3");
   }));
 
-test("a folder that appears at the destination during an import is not replaced", () =>
+test("AC-I23 a folder that appears during the import is kept, and the pack takes the next name", () =>
   withImportLibrary(async (lib) => {
     await addZip(lib, "pack.zip", { "a.dat": "a" });
     await scan(lib);
     const { id } = await archiveAt(lib.ctx, "pack.zip");
-    let isReserved = false;
-    let isPlanted = false;
-    const meddled = withQueryHook(lib.ctx, {
-      // The first change to the pack is the reservation of its folder.
-      before: (node) => {
-        if (writtenTable(node) === "packs") isReserved = true;
-      },
-      after: async () => {
-        if (isPlanted || !isReserved) return;
-        isPlanted = true;
-        await writeTree(lib.inLibrary("unsorted/pack"), { "mine.txt": "keep me" });
-      },
-    });
-    await assert.rejects(importArchive(meddled, lib.config, id));
-    assert.equal(isPlanted, true);
-    assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), ["pack/mine.txt"]);
-    await importArchive(lib.ctx, lib.config, id);
+    await importWithMeddling(lib, id, () =>
+      writeTree(lib.inLibrary("unsorted/pack"), { "mine.txt": "keep me" }),
+    );
     assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), [
       "pack-2/a.dat",
       "pack/mine.txt",
     ]);
+    assert.equal((await packRows(lib.ctx))[0]?.root_path, "unsorted/pack-2");
+  }));
+
+test("AC-I23 a person's empty folder that appears during the import is kept too", () =>
+  withImportLibrary(async (lib) => {
+    await addZip(lib, "pack.zip", { "a.dat": "a" });
+    await scan(lib);
+    const { id } = await archiveAt(lib.ctx, "pack.zip");
+    // Made after the reservation and before the move, when the library folder is prepared.
+    let isMade = false;
+    const after = async (call: FsCall, path: string): Promise<void> => {
+      if (isMade || call !== "mkdir" || !path.endsWith("unsorted")) return;
+      isMade = true;
+      mkdirSync(lib.inLibrary("unsorted/pack"));
+    };
+    await withFsHook({ after }, () => importArchive(lib.ctx, lib.config, id));
+    assert.equal(isMade, true);
+    assert.deepEqual(readdirSync(lib.inLibrary("unsorted/pack")), []);
+    assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), ["pack-2/a.dat"]);
   }));
 
 test("packs that want the same folder at the same time get one each", () =>
@@ -544,30 +763,39 @@ test("AC-I21 a corrupt image or sound is cataloged with a warning inside a good 
     );
   }));
 
-test("AC-I9 AC-I21 AC-A3 bad archives fail with their reason and do not block others", () =>
+test("AC-I9 AC-I21 bad archives fail with their reason and do not block others", () =>
   withImportLibrary(async (lib) => {
     await addZip(lib, "empty.zip", {});
     await addZip(lib, "locked.zip", { "a.dat": "a" });
     await markZipEncrypted(await lib.inDownloads("locked.zip"));
     await addZip(lib, "short.zip", { "a.dat": "a".repeat(500) });
     await truncate(await lib.inDownloads("short.zip"), 60);
-    await writeFile(await lib.inDownloads("needs-tool.7z"), "7z");
     await addZip(lib, "zz-good.zip", { "a.dat": "a" });
     await scanAndImport(lib);
     const results = await outcomes(lib.ctx);
     assert.match(results["empty.zip"] ?? "", /^failed: .*holds no files\.$/);
     assert.match(results["locked.zip"] ?? "", /^failed: .*password protected\.$/);
     assert.match(results["short.zip"] ?? "", /^failed: .+\.$/);
-    assert.match(results["needs-tool.7z"] ?? "", /^failed: .*SEVENZIP_PATH/);
     assert.equal(results["zz-good.zip"], "imported");
 
     const jobs = await lib.ctx.db.selectFrom("jobs").select(["state", "error"]).execute();
-    assert.equal(jobs.filter((job) => job.state === "failed" && job.error !== null).length, 4);
+    assert.equal(jobs.filter((job) => job.state === "failed" && job.error !== null).length, 3);
     assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), ["zz-good/a.dat"]);
 
     await addZip(lib, "empty.zip", { "now.dat": "full" });
     await scanAndImport(lib);
     assert.equal((await outcomes(lib.ctx))["empty.zip"], "imported", "a replaced archive works");
+  }));
+
+test("AC-A3 without the 7-Zip tool only 7z and rar archives fail, naming SEVENZIP_PATH", () =>
+  withImportLibrary(async (lib) => {
+    for (const name of ["a.7z", "b.rar"]) await writeFile(await lib.inDownloads(name), name);
+    await addZip(lib, "c.zip", { "c.dat": "c" });
+    await scanAndImport(lib);
+    const results = await outcomes(lib.ctx);
+    assert.match(results["a.7z"] ?? "", /^failed: .*SEVENZIP_PATH/);
+    assert.match(results["b.rar"] ?? "", /^failed: .*SEVENZIP_PATH/);
+    assert.equal(results["c.zip"], "imported");
   }));
 
 test("AC-I17 addresses and license files become evidence and never set the license", () =>

@@ -107,7 +107,7 @@ With bridge networking the proxy is not a loopback client, so `MCP_LOCAL_ONLY` m
 - **AC-A5** With `UI_PASSWORD` set, every `/api/v1` route except login returns 401 without a session. `/mcp` and `/files/:token` are not covered by it.
 - **AC-A6** The stdio entry point lists the same tools as `/mcp` and works with no HTTP server running.
 - **AC-A7** The example public routing serves a signed link without OAuth and answers 401 for `/mcp`, `/` and `/api/v1` without it.
-- **AC-A8** Two processes never run jobs on one library at once. The second changes nothing and says why, and the lock is free again when its holder is killed.
+- **AC-A8** Two processes never run jobs on one library at once. The second changes nothing and says why, the lock is free again when its holder is killed, and an import never records fewer files than it extracted.
 
 ## 3. Data Model
 
@@ -171,6 +171,10 @@ Archives and folders arrive in `downloads/` by web upload or by copying them in.
 
 **What is new.** Satchel decides by content hash, never by filename. A folder's hash is computed over its sorted relative paths and file hashes. A file still being copied is not picked up until its size has been stable for a short settle period.
 
+**What is tried again.** An import that failed only because its archive was missing, or changed between the scan and the import, is queued again when a scan finds its content. Any other failure waits for a person to retry it, or for new content at the same path.
+
+**What cannot be read.** A folder or archive that the disk refuses to read is reported, and everything else goes on. A folder is left out as a whole when an unreadable subfolder hides whether it is one pack or several. An imported pack that cannot be read keeps its `missing` flags. When `LIBRARY_ROOT` itself is absent the scan fails, so an unmounted disk never flags a whole library as missing.
+
 **Possible updates.** An archive with a new hash is a possible update when an existing pack's archive has the same filename, or a filename that differs only by a version or date, or when more than half of their files have the same path and size. Paths alone are not enough, because numbered icon packs often share every path. A plain number such as `vol1` and `vol2` is not a version. A person chooses to import it as a separate pack or to ignore it, for one or many at a time. Replacing a pack's files in place is not in v1. An archive with its own sidecar is imported without waiting, and is still flagged.
 
 ### 5.2 Status flow
@@ -183,7 +187,9 @@ Archives and folders arrive in `downloads/` by web upload or by copying them in.
 
 ### 5.3 Extraction and cataloging
 
-Extraction rejects absolute paths, parent traversal, symbolic and hard links, and paths that are over-long or over-deep (more than 1,024 characters, 250 bytes in one part, or 32 folders), and enforces the limits in §2.2. The limits count bytes as they are written. Work on inner archives that later fail still counts, up to twice the limit. Every folder that is created, and every 7-Zip entry that is read only to skip it, counts the same way. 7-Zip output is read as a stream and checked before anything is written, so 7-Zip never writes to disk itself. Extraction goes to a temporary folder that is renamed into place when complete. If everything except junk such as `__MACOSX` sits inside one wrapper folder, that folder is dropped. An archive inside an archive is extracted into a folder named after it, up to two levels deep, under the same limits, and the inner archive file is then dropped because the outer one is kept. An inner archive that cannot be read stays as a file, with a warning. Entry names are read as UTF-8 when flagged or valid, otherwise as CP437. Characters that Windows does not allow in a name become `_`, and two entries whose names differ only by case, including a file and a folder with the same name, both survive, the second with a `~2` suffix.
+Extraction rejects absolute paths, parent traversal, symbolic and hard links, and paths that are over-long or over-deep (more than 1,024 characters, 250 bytes in one part, or 32 folders), and enforces the limits in §2.2. The limits count bytes as they are written. Work on inner archives that later fail still counts, up to twice the limit. Every folder that is created, and every 7-Zip entry that is read only to skip it, counts the same way. 7-Zip output is read as a stream and checked before anything is written, so 7-Zip never writes to disk itself. Extraction goes to a temporary folder that is renamed into place when complete, and the rows are written after that in one transaction. If everything except junk such as `__MACOSX` sits inside one wrapper folder, that folder is dropped. An archive inside an archive is extracted into a folder named after it, up to two levels deep, under the same limits, and the inner archive file is then dropped because the outer one is kept. An inner archive that cannot be read stays as a file, with a warning. Entry names are read as UTF-8 when flagged or valid, otherwise as CP437. Characters that Windows does not allow in a name become `_`, and two entries whose names differ only by case, including a file and a folder with the same name, both survive, the second with a `~2` suffix.
+
+**Recovery.** An import interrupted at any point is completed by running it again. Before the rename, Satchel puts an empty file `.satchel-import-<archiveId>` into the folder, and removes it once the rows are written. Only that file proves that a folder at a pack's path is an unfinished import, so a folder without it is never removed, and the pack takes the next free name.
 
 Every file gets a hash, size and MIME type, plus dimensions, duration and frame count where they apply. Files whose names look like a license are recorded as `license_evidence`. They never set a license. Text and shortcut files are also read for web addresses, which are kept as evidence for the pack's source and license. Many packs ship a license file that holds only a link. Reading a file's content is bounded in size and, for audio, in time. A file that exceeds a limit is cataloged with a warning.
 
@@ -236,6 +242,7 @@ Both have `importer` provenance, so agents and sidecars can replace them.
 - **AC-I20** A collection named "Downloads" never places packs inside `downloads/`.
 - **AC-I21** A corrupt image or audio file is cataloged with a warning and does not fail its pack. An empty or password-protected archive fails with that reason.
 - **AC-I22** `PNG/background/5.png` and `PNG/without background/5.png` in an icon pack become one `icon` asset with two labeled files. `Background/Day/1.png` with no such twin stays a `background`.
+- **AC-I23** A person's folder at a pack's destination is never removed or changed, even when the pack's import crashed, failed or is running.
 - **AC-I17** A web address in a pack's text file appears as evidence, and changes neither the license nor its state.
 
 ## 6. Sidecars

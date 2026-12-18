@@ -3,9 +3,15 @@ import { basename, dirname, join, sep } from "node:path";
 
 import { normalizeRelPath } from "../paths.ts";
 
-function isNotFound(error: unknown): boolean {
+export function isNotFound(error: unknown): boolean {
   const { code } = error as NodeJS.ErrnoException;
   return code === "ENOENT" || code === "ENOTDIR";
+}
+
+/** The disk refuses to be read, as opposed to the path being absent. */
+export function isAccessError(error: unknown): boolean {
+  const { code } = error as NodeJS.ErrnoException;
+  return code === "EACCES" || code === "EPERM" || code === "EIO";
 }
 
 /** True when anything, even a broken link, has this path. */

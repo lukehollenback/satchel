@@ -113,7 +113,9 @@ async function importCommand(session: Session): Promise<number> {
   const { ctx, config, line } = session;
   const scan = await scanDownloads(ctx, config, { settleMs: SETTLE_MS });
   line(`Scan → ${scan.queued} queued, ${scan.known} known, ${scan.moved} moved.`);
-  listUnder(session, "Not ready yet, still changing or unreadable", scan.unsettled);
+  listUnder(session, "Not ready yet, still changing", scan.unsettled);
+  listUnder(session, "Skipped, could not be read in downloads", scan.unreadable);
+  listUnder(session, "Not checked for missing files, could not be read", scan.unreadablePacks);
   listUnder(session, "Loose files, not imported", scan.looseFiles);
   return runImports(session);
 }

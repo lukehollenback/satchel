@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, copyFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { appendFile, chmod, copyFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -8,6 +8,7 @@ import { writeZip } from "../support/archives.ts";
 import {
   archiveRows,
   fileRows,
+  type ImportLibrary,
   packRows,
   runJobs,
   scan,
@@ -24,7 +25,15 @@ test("AC-I1 an unknown archive gets a staged pack and one queued job", () =>
   withImportLibrary(async (lib) => {
     await writeZip(await lib.inDownloads("sub/forest-tiles_HD.zip"), { "a.txt": "a" });
     const result = await scan(lib);
-    assert.deepEqual(result, { queued: 1, known: 0, moved: 0, unsettled: [], looseFiles: [] });
+    assert.deepEqual(result, {
+      queued: 1,
+      known: 0,
+      moved: 0,
+      unsettled: [],
+      unreadable: [],
+      unreadablePacks: [],
+      looseFiles: [],
+    });
     const [archive] = await archiveRows(lib.ctx);
     const [pack] = await packRows(lib.ctx);
     assert.equal(archive?.path, "sub/forest-tiles_HD.zip");
@@ -209,4 +218,125 @@ test("AC-D2 a rescan flags a deleted file as missing and clears the flag when it
     await rm(lib.inLibrary("unsorted/pack"), { recursive: true });
     await scan(lib);
     assert.deepEqual(await missing(), [1, 1], "a whole pack can vanish too");
+  }));
+
+/** Imports one pack whose archive was touched or taken away between the scan and the import. */
+async function failImport(
+  lib: ImportLibrary,
+  disturb: (path: string) => Promise<void>,
+): Promise<string> {
+  const path = await lib.inDownloads("a.zip");
+  await writeZip(path, { "a.txt": "a" });
+  await scan(lib);
+  await disturb(path);
+  await runJobs(lib);
+  const [archive] = await archiveRows(lib.ctx);
+  assert.equal(archive?.state, "failed");
+  return path;
+}
+
+test("an archive that was only touched before its import is queued again by the next scan", () =>
+  withImportLibrary(async (lib) => {
+    await failImport(lib, (path) => utimes(path, new Date(1_000), new Date(1_000)));
+    assert.equal((await archiveRows(lib.ctx))[0]?.failure, "source_changed");
+    assert.equal((await scanAndImport(lib)).queued, 1);
+    const [archive] = await archiveRows(lib.ctx);
+    assert.deepEqual([archive?.state, archive?.error, archive?.failure], ["imported", null, null]);
+  }));
+
+for (const returnsTo of ["a.zip", "elsewhere/b.zip"]) {
+  test(`an archive that was away during its import is queued again when it is at ${returnsTo}`, () =>
+    withImportLibrary(async (lib) => {
+      const aside = lib.inLibrary("aside.zip");
+      await failImport(lib, (path) => rename(path, aside));
+      assert.equal((await archiveRows(lib.ctx))[0]?.failure, "source_missing");
+      assert.equal((await scanAndImport(lib)).queued, 0, "it is still away");
+      await rename(aside, await lib.inDownloads(returnsTo));
+      assert.equal((await scanAndImport(lib)).queued, 1);
+      const [archive] = await archiveRows(lib.ctx);
+      assert.deepEqual([archive?.state, archive?.path], ["imported", returnsTo]);
+    }));
+}
+
+test("an archive that failed for any other reason waits for a retry or new content", () =>
+  withImportLibrary(async (lib) => {
+    const path = await lib.inDownloads("a.zip");
+    await writeFile(path, "not a zip");
+    await scanAndImport(lib);
+    await utimes(path, new Date(1_000), new Date(1_000));
+    const result = await scan(lib);
+    assert.deepEqual([result.queued, result.known], [0, 1]);
+    assert.equal((await archiveRows(lib.ctx))[0]?.state, "failed");
+  }));
+
+test("a file renamed in a folder pack before its import is noticed, and the next scan heals it", () =>
+  withImportLibrary(async (lib) => {
+    const folder = await lib.inDownloads("bundle");
+    await writeTree(folder, { "old.dat": "a", "b.dat": "b" });
+    await scan(lib);
+    // Size, count and times all stay the same. Only the hash can tell.
+    await rename(`${folder}/old.dat`, `${folder}/new.dat`);
+    await runJobs(lib);
+    const [failed] = await archiveRows(lib.ctx);
+    assert.deepEqual([failed?.state, failed?.failure], ["failed", "source_changed"]);
+
+    assert.equal((await scanAndImport(lib)).queued, 1);
+    const rows = await archiveRows(lib.ctx);
+    assert.deepEqual(
+      rows.map((row) => row.state),
+      ["imported"],
+    );
+    assert.deepEqual(
+      (await fileRows(lib.ctx)).map((row) => row.rel_path),
+      ["b.dat", "new.dat"],
+    );
+  }));
+
+test("archives and packs that cannot be read are reported, and everything else goes on", () =>
+  withImportLibrary(async (lib) => {
+    await writeZip(await lib.inDownloads("first.zip"), { "a.dat": "a", "sub/b.dat": "b" });
+    await writeZip(await lib.inDownloads("second.zip"), { "c.dat": "c" });
+    await scanAndImport(lib);
+    await rm(lib.inLibrary("unsorted/first/a.dat"));
+    await rm(lib.inLibrary("unsorted/second/c.dat"));
+    await writeZip(await lib.inDownloads("new.zip"), { "d.dat": "d" });
+    await writeZip(await lib.inDownloads("secret.zip"), { "e.dat": "e" });
+    await writeTree(await lib.inDownloads("art"), { "f.dat": "f", "deep/g.dat": "g" });
+    await writeTree(await lib.inDownloads("lost+found"), { "h.dat": "h" });
+    const locked = [
+      lib.inLibrary("unsorted/first/sub"),
+      await lib.inDownloads("secret.zip"),
+      await lib.inDownloads("art/deep"),
+      await lib.inDownloads("lost+found"),
+    ];
+    for (const path of locked) await chmod(path, 0);
+    try {
+      const result = await scanAndImport(lib);
+      assert.deepEqual(result.unreadable, ["art", "lost+found", "secret.zip"]);
+      assert.deepEqual(result.unreadablePacks, ["unsorted/first"]);
+      assert.deepEqual([result.queued, result.unsettled], [1, []]);
+      const states = (await archiveRows(lib.ctx)).map((row) => `${row.path} ${row.state}`);
+      assert.ok(states.includes("new.zip imported"), states.join());
+      const flags = Object.fromEntries(
+        (await fileRows(lib.ctx)).map((row) => [row.rel_path, row.missing]),
+      );
+      assert.equal(flags["a.dat"], 0, "a pack that cannot be read keeps its flags");
+      assert.equal(flags["c.dat"], 1, "a readable pack is still checked");
+    } finally {
+      for (const path of locked) await chmod(path, 0o755);
+    }
+  }));
+
+test("AC-D2 a library that is not there fails the scan and flags nothing", () =>
+  withImportLibrary(async (lib) => {
+    await writeZip(await lib.inDownloads("pack.zip"), { "a.txt": "a" });
+    await scanAndImport(lib);
+    const unmounted = `${lib.config.libraryRoot}-unmounted`;
+    await rename(lib.config.libraryRoot, unmounted);
+    await assert.rejects(scan(lib), /LIBRARY_ROOT.*does not exist/);
+    await rename(unmounted, lib.config.libraryRoot);
+    assert.deepEqual(
+      (await fileRows(lib.ctx)).map((row) => row.missing),
+      [0],
+    );
   }));

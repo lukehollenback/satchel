@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -95,9 +95,35 @@ test("an empty folder gives nothing", async () => {
   const result = await discover([], async (root) => {
     await mkdir(join(root, "empty/inner"), { recursive: true });
   });
-  assert.deepEqual(result, { candidates: [], looseFiles: [] });
+  assert.deepEqual(result, { candidates: [], looseFiles: [], unreadable: [] });
 });
 
 test("a missing downloads folder is an error that says what to check", async () => {
   await assert.rejects(discoverCandidates("/nonexistent/downloads"), /LIBRARY_ROOT/);
+});
+
+test("a folder that cannot be read is reported and does not hide the others", async () => {
+  const root = await mkdtemp(join(tmpdir(), "satchel-discover-"));
+  const locked = ["lost+found", "bundle/locked", "art/locked"].map((path) => join(root, path));
+  try {
+    await writeTree(root, {
+      "a.zip": "x",
+      "bundle/b.zip": "x",
+      "art/hero.png": "x",
+      "lost+found/c.zip": "x",
+      "bundle/locked/d.zip": "x",
+      "art/locked/e.zip": "x",
+    });
+    for (const folder of locked) await chmod(folder, 0);
+    const result = await discoverCandidates(root);
+    assert.deepEqual(
+      result.candidates.map((candidate) => candidate.path),
+      // `art` holds loose files, so it is one pack. `bundle` could be one pack or several.
+      ["a.zip", "art"],
+    );
+    assert.deepEqual(result.unreadable, ["bundle/locked", "lost+found"]);
+  } finally {
+    for (const folder of locked) await chmod(folder, 0o755);
+    await rm(root, { recursive: true, force: true });
+  }
 });

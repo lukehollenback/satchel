@@ -3,19 +3,19 @@ import { join } from "node:path";
 
 import { isArchiveLeftover } from "../paths.ts";
 import type { ArchiveKind, ArchiveRow, ArchiveStats } from "../query/archives.ts";
-import { findOnDisk, walkFiles } from "./library-files.ts";
+import { findOnDisk, isNotFound, walkFiles } from "./library-files.ts";
 import { mapConcurrent } from "./map-concurrent.ts";
 
 const STATS_AT_ONCE = 16;
-const UNREADABLE_CODES: ReadonlySet<string> = new Set(["ENOENT", "EACCES", "EPERM", "EBUSY"]);
 
 /** A file that vanished or is locked, as happens while something else is still writing it. */
-export function isUnreadable(error: unknown): boolean {
-  return UNREADABLE_CODES.has((error as NodeJS.ErrnoException).code ?? "");
+export function isInFlux(error: unknown): boolean {
+  return isNotFound(error) || (error as NodeJS.ErrnoException).code === "EBUSY";
 }
 
 /**
- * Looks at an archive or folder in `downloads/` without reading it. Null when it cannot be read.
+ * Looks at an archive or folder in `downloads/` without reading it. Null when it is absent or in
+ * use. It throws when the disk refuses access, since waiting does not help with that.
  * For a folder it adds up the files, leaving out what a file manager may drop in at any time.
  */
 export async function takeSnapshot(
@@ -28,7 +28,7 @@ export async function takeSnapshot(
     if (full === null) return null;
     return kind === "archive" ? await snapshotFile(full) : await snapshotFolder(full);
   } catch (error) {
-    if (isUnreadable(error)) return null;
+    if (isInFlux(error)) return null;
     throw error;
   }
 }

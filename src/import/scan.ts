@@ -15,6 +15,7 @@ import {
   findReplaceableArchive,
   listArchives,
   replaceArchiveContent,
+  retryFailedArchive,
   type SeenArchive,
   updateArchiveLocation,
 } from "../query/archives.ts";
@@ -22,16 +23,20 @@ import { listFilePresence, setFilesMissing } from "../query/assets.ts";
 import { listImportedPacks } from "../query/packs.ts";
 import { derivePackName } from "../rules/naming.ts";
 import { type Candidate, discoverCandidates } from "./discover.ts";
-import { findOnDisk, pathExists, walkFiles } from "./library-files.ts";
-import { isSameSnapshot, isUnreadable, matchesRow, takeSnapshot } from "./snapshot.ts";
+import { findOnDisk, isAccessError, pathExists, walkFiles } from "./library-files.ts";
+import { isInFlux, isSameSnapshot, matchesRow, takeSnapshot } from "./snapshot.ts";
 
 export interface ScanResult {
-  /** New archives, and new content at the path of a failed or held one. */
+  /** New archives, new content for a failed or held one, and failures worth trying again. */
   readonly queued: number;
   readonly known: number;
   readonly moved: number;
-  /** Archives that were still changing or could not be read. The next scan tries them again. */
+  /** Archives that were still changing. The next scan tries them again. */
   readonly unsettled: readonly string[];
+  /** What the disk refused to read in `downloads/`. */
+  readonly unreadable: readonly string[];
+  /** Folders of imported packs that could not be checked for missing files. */
+  readonly unreadablePacks: readonly string[];
   readonly looseFiles: readonly string[];
 }
 
@@ -51,15 +56,31 @@ export async function scanDownloads(
   options: { readonly settleMs: number },
 ): Promise<ScanResult> {
   const importer = withActor(ctx, IMPORTER);
-  const { downloadsDir } = config;
-  const { candidates, looseFiles } = await discoverCandidates(downloadsDir);
-  const look = async (candidate: Candidate): Promise<Sighting> => ({
-    candidate,
-    snapshot: await takeSnapshot(downloadsDir, candidate.path, candidate.kind),
-  });
-  const sightings: Sighting[] = [];
-  for (const candidate of candidates) sightings.push(await look(candidate));
+  const { downloadsDir, libraryRoot } = config;
+  // An unmounted disk looks just like an empty library, and every file would count as missing.
+  if (!(await pathExists(libraryRoot))) {
+    throw new Error(`The LIBRARY_ROOT folder "${libraryRoot}" does not exist or is not mounted.`);
+  }
+  const discovery = await discoverCandidates(downloadsDir);
+  const unreadable = [...discovery.unreadable];
+  /** Runs a look at one candidate. One that the disk refuses is reported and gives undefined. */
+  const unlessRefused = async <T>(path: string, work: () => Promise<T>): Promise<T | undefined> => {
+    try {
+      return await work();
+    } catch (error) {
+      if (!isAccessError(error)) throw error;
+      unreadable.push(path);
+      return undefined;
+    }
+  };
+  const look = ({ path, kind }: Candidate): Promise<ArchiveStats | null | undefined> =>
+    unlessRefused(path, () => takeSnapshot(downloadsDir, path, kind));
 
+  const sightings: Sighting[] = [];
+  for (const candidate of discovery.candidates) {
+    const snapshot = await look(candidate);
+    if (snapshot !== undefined) sightings.push({ candidate, snapshot });
+  }
   const { changed, known, waiting } = await sortSightings(importer, sightings);
   const counts = { queued: 0, known, moved: 0 };
   const unsettled = [...waiting];
@@ -68,7 +89,8 @@ export async function scanDownloads(
   if (changed.length > 0) await delay(options.settleMs);
   const settled: Sighting[] = [];
   for (const sighting of changed) {
-    const { snapshot } = await look(sighting.candidate);
+    const snapshot = await look(sighting.candidate);
+    if (snapshot === undefined) continue;
     if (isSameSnapshot(sighting.snapshot, snapshot)) settled.push(sighting);
     else unsettled.push(sighting.candidate.path);
   }
@@ -76,13 +98,20 @@ export async function scanDownloads(
   const byPath = new Map(sightings.map((sighting) => [sighting.candidate.path, sighting]));
   // Each archive is recorded as soon as it is hashed, so stopping a long first scan loses little.
   for (const sighting of settled) {
-    const seen = await identify(downloadsDir, sighting);
-    if (seen === null) unsettled.push(sighting.candidate.path);
+    const { path } = sighting.candidate;
+    const seen = await unlessRefused(path, () => identify(downloadsDir, sighting));
+    if (seen === undefined) continue;
+    if (seen === null) unsettled.push(path);
     else counts[await recordSeen(importer, seen, byPath)] += 1;
   }
 
-  await refreshMissingFiles(importer, config);
-  return { ...counts, unsettled: unsettled.sort(), looseFiles };
+  return {
+    ...counts,
+    unsettled: unsettled.sort(),
+    unreadable: unreadable.sort(),
+    unreadablePacks: await refreshMissingFiles(importer, config),
+    looseFiles: discovery.looseFiles,
+  };
 }
 
 /** Separates archives that match their row, by path, size and time, from those to look into. */
@@ -102,9 +131,12 @@ async function sortSightings(
     const { path, kind } = sighting.candidate;
     const rows = (rowsByPath.get(path) ?? []).filter((row) => row.kind === kind);
     const row = rows.find((candidate) => matchesRow(candidate, sighting.snapshot));
-    if (row) {
+    if (row && row.failure === null) {
       known += 1;
       await ensureJob(ctx, row);
+    } else if (row) {
+      // Its import failed because of the archive itself, so only its hash can tell what it is now.
+      changed.push(sighting);
     } else if (rows.some((candidate) => candidate.state === "queued")) {
       // Its import is about to fail, because the content is no longer what was hashed. Only then
       // can the new content take over the row, so nothing is left behind.
@@ -121,7 +153,7 @@ async function ensureJob(ctx: Context, row: ArchiveRow): Promise<void> {
   if (row.state === "queued") await enqueueImport(ctx, row.id);
 }
 
-/** Hashes a settled candidate, or null when it changed or became unreadable meanwhile. */
+/** Hashes a settled candidate, or gives null when it changed meanwhile. */
 async function identify(downloadsDir: string, sighting: Sighting): Promise<SeenArchive | null> {
   const { candidate, snapshot } = sighting;
   if (snapshot === null) return null;
@@ -131,7 +163,7 @@ async function identify(downloadsDir: string, sighting: Sighting): Promise<SeenA
   try {
     sha256 = candidate.kind === "archive" ? await hashFile(full) : (await hashFolder(full)).sha256;
   } catch (error) {
-    if (isUnreadable(error)) return null;
+    if (isInFlux(error)) return null;
     throw error;
   }
   const after = await takeSnapshot(downloadsDir, candidate.path, candidate.kind);
@@ -152,6 +184,11 @@ async function recordSeen(
       // A copy is ignored for as long as the original is still where the row says.
       if (!isSamePath && matchesRow(row, original?.snapshot ?? null)) return "known";
       await updateArchiveLocation(tx, row.id, seen);
+      if (row.state === "failed" && row.failure !== null) {
+        // The archive is back, or was never really changed, so the reason to fail is gone.
+        await retryFailedArchive(tx, row.id);
+        return "queued";
+      }
       await ensureJob(tx, row);
       return isSamePath ? "known" : "moved";
     }
@@ -168,26 +205,35 @@ function packNameOf(seen: SeenArchive): string {
   return derivePackName(seen.kind === "archive" ? basename(name, extname(name)) : name);
 }
 
-/** Flags extracted files that are gone and clears the flag on those that returned (AC-D2). */
-async function refreshMissingFiles(ctx: Context, config: Config): Promise<void> {
+/**
+ * Flags extracted files that are gone and clears the flag on those that returned (AC-D2). A pack
+ * that cannot be read keeps its flags, and its folder is returned.
+ */
+async function refreshMissingFiles(ctx: Context, config: Config): Promise<string[]> {
+  const unreadable: string[] = [];
   for (const pack of await listImportedPacks(ctx)) {
-    const folder = join(config.libraryRoot, pack.rootPath);
-    const present = new Set<string>();
-    if (await pathExists(folder)) {
-      for await (const path of walkFiles(folder)) present.add(normalizeRelPath(path));
+    let present: ReadonlySet<string>;
+    try {
+      present = await listPresentFiles(join(config.libraryRoot, pack.rootPath));
+    } catch (error) {
+      if (!isAccessError(error) && !isInFlux(error)) throw error;
+      unreadable.push(pack.rootPath);
+      continue;
     }
     const files = await listFilePresence(ctx, pack.id);
     const gone = files.filter((file) => file.missing === 0 && !present.has(file.path));
     const returned = files.filter((file) => file.missing === 1 && present.has(file.path));
-    await setFilesMissing(
-      ctx,
-      gone.map((file) => file.id),
-      true,
-    );
-    await setFilesMissing(
-      ctx,
-      returned.map((file) => file.id),
-      false,
-    );
+    const ids = (list: typeof files): string[] => list.map((file) => file.id);
+    await setFilesMissing(ctx, ids(gone), true);
+    await setFilesMissing(ctx, ids(returned), false);
   }
+  return unreadable.sort();
+}
+
+async function listPresentFiles(folder: string): Promise<ReadonlySet<string>> {
+  const present = new Set<string>();
+  if (await pathExists(folder)) {
+    for await (const path of walkFiles(folder)) present.add(normalizeRelPath(path));
+  }
+  return present;
 }
