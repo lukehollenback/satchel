@@ -52,6 +52,23 @@ function failOnError(error: unknown): void {
   throw error instanceof Error ? error : new Error(String(error));
 }
 
+/**
+ * Gates that hold a scan in a test. All of them are released before the watchers are stopped,
+ * because `stop()` waits for the scan that is running, and a failed assertion must end the test
+ * with its message and not with a hang.
+ */
+class Gates {
+  readonly #all: Deferred[] = [];
+  open(): Deferred {
+    const gate = deferred();
+    this.#all.push(gate);
+    return gate;
+  }
+  releaseAll(): void {
+    for (const gate of this.#all) gate.resolve();
+  }
+}
+
 type Creatable = Partial<DownloadsWatcherOptions> & Pick<DownloadsWatcherOptions, "onChange">;
 
 interface Folder {
@@ -59,6 +76,8 @@ interface Folder {
   readonly downloads: string;
   /** A watcher with short times and no tolerance for errors, unless the test says otherwise. */
   readonly watcher: (options: Creatable) => DownloadsWatcher;
+  /** A gate that is released when the test ends, before its watchers stop. */
+  readonly gate: () => Deferred;
 }
 
 /**
@@ -71,13 +90,16 @@ async function folder(t: TestContext): Promise<Folder> {
   const downloads = join(root, "downloads");
   await mkdir(downloads);
   const watchers: DownloadsWatcher[] = [];
+  const gates = new Gates();
   t.after(async () => {
+    gates.releaseAll();
     await Promise.all(watchers.map((watcher) => watcher.stop()));
     await rm(root, { recursive: true, force: true });
   });
   return {
     root,
     downloads,
+    gate: () => gates.open(),
     watcher: (options) => {
       const watcher = new DownloadsWatcher({
         downloadsDir: downloads,
@@ -143,11 +165,11 @@ test("the watcher with real events", { concurrency: true }, async (t) => {
     "runs nothing after stop, and stop waits for a running scan",
     TEST_TIMEOUT,
     async (t) => {
-      const { downloads, watcher: create } = await folder(t);
+      const { downloads, watcher: create, gate } = await folder(t);
       const runs = countRuns();
       const seenByObserver = countRuns();
       const insideScan = deferred();
-      const letScanEnd = deferred();
+      const letScanEnd = gate();
       let finished = false;
       const watcher = create({
         rescanMs: 5,
@@ -302,6 +324,8 @@ async function withClock(
     readonly watcher: (options: Creatable) => DownloadsWatcher;
     readonly tick: (ms: number) => Promise<void>;
     readonly now: () => number;
+    /** A gate that is released when the test ends, before its watchers stop. */
+    readonly gate: () => Deferred;
   }) => Promise<void>,
 ): Promise<void> {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
@@ -309,8 +333,13 @@ async function withClock(
   // while the wall clock (`Date`) can be set by a test.
   let monotonic = 0;
   const watchers: DownloadsWatcher[] = [];
-  t.after(() => Promise.all(watchers.map((watcher) => watcher.stop())));
+  const gates = new Gates();
+  t.after(async () => {
+    gates.releaseAll();
+    await Promise.all(watchers.map((watcher) => watcher.stop()));
+  });
   await run({
+    gate: () => gates.open(),
     watcher: (options) => {
       const watcher = new DownloadsWatcher({
         downloadsDir: tmpdir(),
@@ -340,10 +369,10 @@ test(
   "changes during a scan cause exactly one more, and never an overlapping one",
   TEST_TIMEOUT,
   (t) =>
-    withClock(t, async ({ watcher: create, tick }) => {
+    withClock(t, async ({ watcher: create, tick, gate: openGate }) => {
       const starts: number[] = [];
       let isRunning = false;
-      let gate = deferred();
+      let gate = openGate();
       const watcher = create({
         onChange: async () => {
           assert.equal(isRunning, false, "two scans overlap");
@@ -363,7 +392,7 @@ test(
       assert.equal(starts.length, 1, "nothing starts while a scan is running");
       gate.resolve();
       await tick(0);
-      gate = deferred();
+      gate = openGate();
       await tick(50);
       assert.equal(starts.length, 2, "one more, after the changes");
       gate.resolve();
@@ -442,9 +471,9 @@ test(
 );
 
 test("a request made during a scan keeps its own delay", TEST_TIMEOUT, (t) =>
-  withClock(t, async ({ watcher: create, tick }) => {
+  withClock(t, async ({ watcher: create, tick, gate: openGate }) => {
     const starts: number[] = [];
-    const gate = deferred();
+    const gate = openGate();
     const watcher = create({
       maxWaitMs: 5_000,
       onChange: async () => {
@@ -570,9 +599,9 @@ test(
 );
 
 test("a scan that takes longer than the rescan time is not followed at once", TEST_TIMEOUT, (t) =>
-  withClock(t, async ({ watcher: create, tick }) => {
+  withClock(t, async ({ watcher: create, tick, gate: openGate }) => {
     let scans = 0;
-    let gate = deferred();
+    let gate = openGate();
     const watcher = create({
       rescanMs: 100,
       onChange: async () => {
@@ -584,13 +613,12 @@ test("a scan that takes longer than the rescan time is not followed at once", TE
     await tick(0);
     await tick(250);
     gate.resolve();
-    gate = deferred();
+    gate = openGate();
     await tick(0);
     await tick(99);
     assert.equal(scans, 1, "the next full scan is an interval after the end of this one");
     await tick(1);
     assert.equal(scans, 2);
-    gate.resolve();
   }),
 );
 

@@ -204,8 +204,8 @@ export class DownloadsWatcher {
     }
     const { rescanMs = DEFAULT_RESCAN_MS, retryMs = DEFAULT_RETRY_MS } = this.#options;
     // The full scan is due an interval after the last full one, and not after this scan, which a
-    // change may have caused. One that is overdue follows at once, and its failure waits for the
-    // retry time, so this cannot loop.
+    // change may have caused. One that is overdue is planned for now. A failed scan waits for the
+    // retry time, unless a change arrives during or after it, which plans a scan of its own.
     const due = Number.isFinite(this.#lastFullAt)
       ? Math.max(now, this.#lastFullAt + rescanMs)
       : now + rescanMs;

@@ -300,7 +300,7 @@ test("the watch command", { concurrency: true }, async (t) => {
   );
 
   await t.test(
-    "AC-A11 a folder that cannot be watched, and the system's limit, are told once and does not end the command",
+    "AC-A11 a folder that cannot be watched, and the system's limit, are told once and do not end the command",
     TEST_TIMEOUT,
     (t) => {
       const system = new EventEmitter();
