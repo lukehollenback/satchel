@@ -7,6 +7,7 @@ import { setTimeout } from "node:timers/promises";
 import { getRequestListener, type HttpBindings, RequestError } from "@hono/node-server";
 
 import { answerMalformed, createApp } from "./api/app.ts";
+import type { Pages } from "./api/pages.ts";
 import { ensureSigningSecret } from "./api/signing-secret.ts";
 import type { Config } from "./config.ts";
 import type { Context } from "./context.ts";
@@ -33,6 +34,8 @@ const SERVER_TIMEOUTS = { requestTimeout: 0, headersTimeout: 60_000 } as const;
 export interface ServeSession extends WatchSession {
   /** The same library with a connection that only reads. */
   readonly reading: Context;
+  /** What the browser gets to see. */
+  readonly pages: Pages;
 }
 
 export interface ServeOptions extends Omit<WatchOptions, "companion"> {
@@ -51,7 +54,7 @@ export async function serveCommand(session: ServeSession, options: ServeOptions)
 }
 
 function createServerCompanion(
-  { ctx, reading, config, line }: ServeSession,
+  { ctx, reading, pages, config, line }: ServeSession,
   signingSecret: string,
   graceMs: number,
 ): Companion {
@@ -79,6 +82,7 @@ function createServerCompanion(
       reading,
     }),
     uploads,
+    pages,
     onQueued: () => hooks?.wake(),
     reportError,
   });

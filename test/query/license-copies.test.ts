@@ -25,6 +25,7 @@ import {
   editShown,
   insertCopy,
   licenseIdOf,
+  PAGES_ALLOWED,
   propose,
   sha256,
 } from "../support/licenses.ts";
@@ -299,7 +300,7 @@ test("AC-L13 a pasted text is new unless it is the newest, and a sidecar never r
     const sidecar = parseSidecar(
       JSON.stringify(sidecarJson({ name: "Forest", license: { name: NAME, copies } })),
     );
-    const report = await applySidecar(ctx, archive?.id ?? "", sidecar);
+    const report = await applySidecar(ctx, archive?.id ?? "", sidecar, PAGES_ALLOWED);
     assert.deepEqual(report.warnings, []);
     assert.deepEqual(await texts(), ["One.", "Two.", "One."]);
     for (const source of ["pack_file", "sidecar"] as const) {

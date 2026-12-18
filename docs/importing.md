@@ -31,14 +31,18 @@ Nothing. They stay in `downloads/` with their own names, and Satchel never moves
 
 ## Running it
 
-You can run Satchel with Node or with Docker. Either way, `serve` is the command to leave running. It answers requests over HTTP at `http://localhost:8480`, where the web page will be. There is no page yet, only the API under `/api/v1`. `watch` does the same without the server. Both import what is in `downloads/` when they start, and then everything that arrives. They print one line for each archive that is imported, held or failed, and for each sidecar that is applied later. They also tell you once about each loose file, each sidecar without its archive and each folder that they cannot read, and they say when a scan failed or a folder cannot be watched.
+You can run Satchel with Node or with Docker. Either way, `serve` is the command to leave running. It answers requests over HTTP at `http://localhost:8480`, where you open it in a browser. The pages are at their beginning and only list packs and licenses. `watch` does the same without the server. Both import what is in `downloads/` when they start, and then everything that arrives. They print one line for each archive that is imported, held or failed, and for each sidecar that is applied later. They also tell you once about each loose file, each sidecar without its archive and each folder that they cannot read, and they say when a scan failed or a folder cannot be watched.
 
 ### With Node
 
-You need Node.js 24 and a copy of this repository. In its folder, install once:
+You need Node.js 24 and a copy of this repository. In its folder, install once, and build the web pages. Do both again after each update, or `serve` uses the old pages:
 
 ```bash
 npm ci
+```
+
+```bash
+npm run build
 ```
 
 Create the folders. Put your archives into `downloads/`, and keep `data/` on a local disk.
@@ -178,11 +182,11 @@ A loose file in `downloads/` is not an archive and not part of a folder pack, so
 
 ### License text needed
 
-Satchel keeps a copy of the text of each license that your packs have, because a web page can change or vanish. It takes the text from the pack's own license file, or reads the page at the license's address once. `watch` prints `License text saved → Forest License`, or `License text needed` with the reason when the site refuses or the page cannot be read. `import` prints what it imported first. Then it waits up to 2 minutes for the pages, and ends with a list of the licenses that still need a person. The next start reads the pages that were left. The packs are imported all the same. Satchel does not ask a site that refused again on its own, and tries a page that failed again at a start more than a day later.
+Satchel keeps a copy of the text of each license that your packs have, because a web page can change or vanish. It takes the text from the pack's own license file, or reads the page at the license's address once. `serve` and `watch` print `License text saved → Forest License`, or `License text needed` with the reason when the site refuses or the page cannot be read. `import` prints what it imported first. Then it waits up to 2 minutes for the pages, and ends with a list of the licenses that still need a person. The next start reads the pages that were left. The packs are imported all the same. Satchel does not ask a site that refused again on its own, and tries a page that failed again at a start more than a day later.
 
 Satchel reads a page only over `https`, from a site with a valid certificate, which keeps the links in packs away from your router and most other devices at home. An `http` address is tried as `https`. A page that exists only over `http`, or under a name that only your own network knows, needs a person. You will be able to paste the text on the license page, which does not exist yet.
 
-Reading a page tells its site that someone at your internet address asked for it. Set `LICENSE_FETCH=false` if you do not want that. Once you turn it on again, the pages that are still missing are read at the next start of `import` or `watch`.
+Reading a page tells its site that someone at your internet address asked for it. Set `LICENSE_FETCH=false` if you do not want that. Once you turn it on again, the pages that are still missing are read at the next start of `serve`, `import` or `watch`.
 
 ### Scan failed
 

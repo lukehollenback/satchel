@@ -14,6 +14,7 @@ import {
   wordFor,
 } from "../support/generated-packs.ts";
 import { archiveRows, scanAndImport, withImportLibrary } from "../support/importing.ts";
+import { PAGES_ALLOWED } from "../support/licenses.ts";
 import { writeSidecar } from "../support/sidecars.ts";
 
 const STATES = ["unknown", "proposed", "confirmed"] as const;
@@ -119,7 +120,7 @@ test("AC-S10 AC-S11 no sidecar raises a license state or moves a file to another
       const hasLicenses = random() < 0.5;
       const content = generatedSidecar(random, [...before.keys()], hasLicenses ? LICENSES : []);
       const sidecar = parseSidecar(JSON.stringify(content));
-      const report = await applySidecar(ctx, archive?.id ?? "", sidecar);
+      const report = await applySidecar(ctx, archive?.id ?? "", sidecar, PAGES_ALLOWED);
       counts.matched += report.matchedEntries;
       const warned = (text: string) => report.warnings.filter((warning) => warning.includes(text));
       counts.refused += warned("different licenses").length;

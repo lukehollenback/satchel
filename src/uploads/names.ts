@@ -28,7 +28,7 @@ export interface NamePlan {
   readonly refused: readonly RefusedName[];
 }
 
-/** Gives every announced file its path in `downloads/`, or the reason why it gets none (AC-U21). */
+/** Gives every announced file its path in `downloads/`, or the reason why it gets none (AC-U43). */
 export function planNames(announced: readonly AnnouncedFile[]): NamePlan {
   const files: PlannedFile[] = [];
   const refused: RefusedName[] = [];

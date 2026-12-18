@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { EventEmitter, once } from "node:events";
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { type ClientRequest, type IncomingMessage, request, type Server } from "node:http";
 import { type AddressInfo, connect, createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { json } from "node:stream/consumers";
-import { type TestContext, test } from "node:test";
+import { test } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { sql } from "kysely";
@@ -19,104 +18,31 @@ import {
   shelvesSchema,
 } from "../src/api/contract.ts";
 import { runCli } from "../src/cli.ts";
-import { loadConfig } from "../src/config.ts";
-import type { Context } from "../src/context.ts";
-import { createContext, openDatabase, openDatabaseForReading } from "../src/db/database.ts";
-import { describeAddress, type ServeOptions, serveCommand } from "../src/serve-command.ts";
+import { createContext, openDatabase } from "../src/db/database.ts";
+import { describeAddress, type ServeOptions } from "../src/serve-command.ts";
 import type { FolderWatcher } from "../src/watcher.ts";
 import { writeZip } from "./support/archives.ts";
 import { TEST_PERSON } from "./support/library.ts";
+import { TEST_INDEX } from "./support/pages.ts";
 import { addPack } from "./support/searchable-packs.ts";
+import { addressOf, arrive, openFolders, startServing } from "./support/serving.ts";
 import { randomText } from "./support/uploads.ts";
-import { FakeSignals, Output } from "./support/watching.ts";
+import { Output } from "./support/watching.ts";
 
 const TEST_TIMEOUT = { timeout: 15_000 };
-const FAST: ServeOptions = { settleMs: 0, debounceMs: 250, rescanMs: 60_000, retryMs: 10 };
 const JSON_TYPE = { "content-type": "application/json", "sec-fetch-site": "same-origin" };
-
-interface Folders {
-  readonly root: string;
-  readonly env: Record<string, string>;
-  readonly database: string;
-}
-
-/** A library folder for one test. `release` runs before it is removed. */
-async function openFolders(t: TestContext, release: () => Promise<void>): Promise<Folders> {
-  const root = await mkdtemp(join(tmpdir(), "satchel-serve-"));
-  t.after(async () => {
-    await release();
-    await rm(root, { recursive: true, force: true, maxRetries: 5 });
-  });
-  const env = {
-    LIBRARY_ROOT: join(root, "library"),
-    DATA_DIR: join(root, "data"),
-    BIND: "127.0.0.1:0",
-  };
-  await mkdir(join(root, "library", "downloads"), { recursive: true });
-  await mkdir(join(root, "data"));
-  return { root, env, database: join(root, "data", "satchel.sqlite") };
-}
-
-interface Serving {
-  readonly root: string;
-  readonly ctx: Context;
-  readonly output: Output;
-  readonly signals: FakeSignals;
-  readonly done: Promise<number>;
-}
-
-/** Starts the command on a new library. It ends in `t.after()`, also when the test times out. */
-async function startServing(
-  t: TestContext,
-  env: Record<string, string> = {},
-  options: Partial<ServeOptions> = {},
-): Promise<Serving> {
-  const closing: (() => Promise<unknown>)[] = [];
-  const folders = await openFolders(t, async () => {
-    for (const close of closing.toReversed()) await close();
-  });
-  const config = loadConfig({ ...folders.env, ...env });
-  const db = await openDatabase(folders.database);
-  closing.push(() => db.destroy());
-  const readingDb = await openDatabaseForReading(folders.database);
-  assert.ok(readingDb);
-  closing.push(() => readingDb.destroy());
-  const [ctx, reading] = [createContext(db, TEST_PERSON), createContext(readingDb, TEST_PERSON)];
-  const [output, signals] = [new Output(), new FakeSignals()];
-  const done = serveCommand(
-    { ctx, reading, config, line: output.line, readPage: null },
-    { ...FAST, ...options, signals },
-  );
-  closing.push(async () => {
-    signals.send();
-    await done;
-  });
-  return { root: folders.root, ctx, output, signals, done };
-}
-
-/** The address that the command printed. */
-async function addressOf(output: Output): Promise<string> {
-  await output.waitFor(/^Satchel is at /);
-  return output.matching(/^Satchel is at /)[0]?.replace("Satchel is at ", "") ?? "";
-}
-
-async function arrive(root: string, name: string, content: string): Promise<void> {
-  const staging = join(root, name);
-  await writeZip(staging, { [`${name}.dat`]: content });
-  await rename(staging, join(root, "library", "downloads", name));
-}
 
 test("AC-A22 serve imports what arrives and answers at its address", TEST_TIMEOUT, async (t) => {
   const { root, output, signals, done } = await startServing(t);
   const address = await addressOf(output);
-  await arrive(root, "forest.zip", "a");
+  await arrive(root, "forest.zip", { "forest.dat": "a" });
   await output.waitFor(/^Imported → forest\.zip/);
   const shelves = await (await fetch(`${address}/api/v1/shelves`)).json();
   assert.deepEqual(
     shelvesSchema.parse(shelves).items.map((shelf) => shelf.name),
     ["Forest"],
   );
-  assert.equal((await fetch(address)).status, 404, "The pages come later.");
+  assert.equal(await (await fetch(address)).text(), TEST_INDEX);
 
   // What a person decides in the browser is done by the same runner.
   await writeFile(join(root, "library", "downloads", "broken.zip"), "not a zip");
@@ -138,7 +64,7 @@ test("AC-A22 a port that is taken imports nothing and names BIND", TEST_TIMEOUT,
   await once(other, "listening");
   const { port } = other.address() as AddressInfo;
   const { root, ctx, output, done } = await startServing(t, { BIND: `127.0.0.1:${port}` });
-  await arrive(root, "forest.zip", "a");
+  await arrive(root, "forest.zip", { "forest.dat": "a" });
   assert.equal(await done, 1);
   assert.equal(output.matching(/another program uses it already.*BIND/).length, 1);
   assert.equal(output.matching(/^(Watching|Satchel is at)/).length, 0);
@@ -161,6 +87,7 @@ test("AC-A16 AC-A23 the guard sees the real host and address", TEST_TIMEOUT, asy
     assert.deepEqual([response.statusCode, error.code], [400, "bad_request"], host);
     assert.equal(response.headers["x-content-type-options"], "nosniff");
     assert.equal(response.headers["cross-origin-resource-policy"], "same-origin");
+    assert.match(String(response.headers["content-security-policy"]), /default-src 'self'/);
   }
 
   const logIn = (password: string) =>
@@ -248,7 +175,7 @@ test("AC-U3 a browser that goes away leaves no part of a file", TEST_TIMEOUT, as
   await output.waitFor(/^Imported → big\.zip/);
 });
 
-test("AC-U25 a refusal is told while the file is still being sent", TEST_TIMEOUT, async (t) => {
+test("AC-U47 a refusal is told while the file is still being sent", TEST_TIMEOUT, async (t) => {
   const { output } = await startServing(t);
   const { sending } = await startUpload(await addressOf(output), "a.zip", 10);
   sending.setHeader("content-length", 5 * 1024 * 1024);
@@ -260,7 +187,7 @@ test("AC-U25 a refusal is told while the file is still being sent", TEST_TIMEOUT
   sending.destroy();
 });
 
-test("AC-U27 a stop ends a file that is arriving and drops the upload", TEST_TIMEOUT, async (t) => {
+test("AC-U49 a stop ends a file that is arriving and drops the upload", TEST_TIMEOUT, async (t) => {
   const { root, output, signals, done } = await startServing(t, {}, { graceMs: 50 });
   const { id, sending } = await startUpload(await addressOf(output), "a.zip", 1024);
   sending.on("error", () => {});
@@ -337,7 +264,7 @@ test("serve says who can reach it without a password", () => {
 
 test("AC-A22 the program says that it builds the index first", TEST_TIMEOUT, async (t) => {
   let done: Promise<number> | null = null;
-  const { env, database } = await openFolders(t, async () => {
+  const { env, database, pagesDir } = await openFolders(t, async () => {
     process.emit("SIGINT");
     await done;
   });
@@ -348,7 +275,7 @@ test("AC-A22 the program says that it builds the index first", TEST_TIMEOUT, asy
   await db.destroy();
 
   const output = new Output();
-  done = runCli(["serve"], env, (text) => output.line(text.trimEnd()));
+  done = runCli(["serve"], env, (text) => output.line(text.trimEnd()), { pagesDir });
   const address = await addressOf(output);
   assert.match(output.lines[0] ?? "", /^Building the search index/);
   const shelves = await (await fetch(`${address}/api/v1/shelves?query=wall`)).json();
@@ -357,7 +284,29 @@ test("AC-A22 the program says that it builds the index first", TEST_TIMEOUT, asy
   assert.equal(await done, 0);
 
   const again = new Output();
-  done = runCli(["serve"], env, (text) => again.line(text.trimEnd()));
+  done = runCli(["serve"], env, (text) => again.line(text.trimEnd()), { pagesDir });
   await addressOf(again);
   assert.equal(again.matching(/^Building/).length, 0);
+});
+
+test("AC-A26 serve without built pages names npm run build", TEST_TIMEOUT, async (t) => {
+  let done: Promise<number> | null = null;
+  const { root, env } = await openFolders(t, async () => {
+    // Ends a server that should not have started.
+    process.emit("SIGINT");
+    await done;
+  });
+  const output = new Output();
+  const pagesDir = join(root, "not-built");
+  const serve = () => {
+    done = runCli(["serve"], env, (text) => output.line(text.trimEnd()), { pagesDir });
+    return done;
+  };
+  assert.equal(await serve(), 1);
+  assert.match(output.lines.join(), /^The pages are not built\..*npm run build/);
+  // A build that was stopped halfway is none either.
+  await mkdir(pagesDir);
+  assert.equal(await serve(), 1);
+  assert.equal(output.matching(/npm run build/).length, 2);
+  assert.deepEqual(await readdir(env.DATA_DIR ?? ""), [], "It touched nothing.");
 });

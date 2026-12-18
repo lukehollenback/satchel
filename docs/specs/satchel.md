@@ -63,10 +63,13 @@ One Node process runs the HTTP API, the web UI static files, the MCP endpoint an
 | Database | better-sqlite3, WAL, FTS5; Kysely for typed queries and migrations |
 | Validation | zod, shared by API and MCP schemas |
 | MCP | Official TypeScript MCP SDK |
-| Web UI | React, Vite, TanStack Query; `<model-viewer>` for GLB and glTF |
+| Web UI | React and TanStack Query, built by Vite into static files in `dist/web`; `<model-viewer>` for GLB and glTF |
+| Tests of the pages | playwright-core with an installed Chrome, or the browser that `SATCHEL_TEST_BROWSER` names |
 | Images | sharp |
 | Audio metadata | music-metadata; ffmpeg optional for waveforms |
 | Archives | zip built in; 7z and rar through an optional `7zz` binary |
+
+The server runs its TypeScript as it is. Only the pages have a build, `npm run build`, and what they need for it is a development dependency, because only the result is shipped.
 
 Every npm dependency is declared at an exact version and installed with `npm ci`. Container images and tools baked into the image use exact tags. Upgrades happen by pull request.
 
@@ -113,10 +116,11 @@ Satchel often runs in a home network without a password, and the people there us
 - **Answers** → none has a CORS header, so no other site can read one. All have `X-Content-Type-Options: nosniff` and `Cross-Origin-Resource-Policy: same-origin`, so no other site can show one either.
 - **Password** → `UI_PASSWORD` is compared in constant time. After 5 wrong tries within a minute, an address has to wait until the first of them is a minute old, also with the right password. The address is that of the connection, whatever a header says. The session is a cookie that scripts cannot read and that other sites cannot send (`HttpOnly`, `SameSite=Strict`). It is signed with a key made from `SIGNING_SECRET` and the password, so a new password ends every session. It lasts 30 days. On `https` at the host of `PUBLIC_BASE_URL` it is `Secure` as well. Logging out removes the cookie from that browser.
 - **Files of packs** → are found by the id that the database gave them, or by a pack and the path that the database has for the file, and never by a path on the disk. A path is compared after the same changes that the import made to the names (§5.3), so a model finds its textures by the names that it has for them. A link is not followed. A file is sent under its own type only when it is a raster image, audio, a font or glTF. Everything else is sent as `application/octet-stream` and as a download, SVG and HTML too. All of them carry `Content-Security-Policy: sandbox; default-src 'none'`. One range can be asked for, so audio can be played from the middle. A file that is gone from the disk gets 410 with its name.
+- **Pages** → the built files are read once at the start, and only those are sent, so no path in a request reaches the disk. Each address of a page (§11) gives the same `index.html`, also without a session, because it holds no data. Every other address gets 404. Files with a hash in their name may be kept for a year, and `index.html` is never kept, so an update shows at the next load. The policy of the pages lets them load scripts, styles, pictures and data only from Satchel itself, no other site can show them in a frame, and a link that leaves Satchel does not say where it came from.
 - **Errors** → `{ "error": { "code", "message" } }`. The message is a sentence for a person. An unexpected error is printed with its cause by `serve`, and the answer only says that it happened. An id that nothing has gets 404, one that is no id 400, and a change to something that is different by now 409.
 - **Limits** → every text, list and number in a request has a limit, and the body of a request is at most 2 MiB. Only a file of an upload may be larger, up to the size that was announced for it (§11.3). A request may take as long as it needs to arrive, because a large file over a slow network takes hours, but its headers have to be there within a minute.
 - **Reading while importing** → requests that read use a database connection of their own, so they do not wait for the transaction of an import. What writes gives way to waiting requests about every 10 milliseconds, also in the middle of a transaction. One statement cannot be interrupted, so none may read or write a whole large library. The longest one is the commit of a large pack.
-- **`serve`** → holds the library lock, opens the port before it starts any work, and prints the address. It says before the first request can be answered when the search index has to be built, because that can take a while after an update. A port that cannot be opened ends it with a message that names `BIND`. Without a password it warns when it can be reached from other computers. A signal stops it as it stops `watch`, and requests that are running may finish for 5 seconds. `watch` stays for a library that needs no server.
+- **`serve`** → needs the built pages, and without them it says to run `npm run build` and ends before it touches the library. It holds the library lock, opens the port before it starts any work, and prints the address. It says before the first request can be answered when the search index has to be built, because that can take a while after an update. A port that cannot be opened ends it with a message that names `BIND`. Without a password it warns when it can be reached from other computers. A signal stops it as it stops `watch`, and requests that are running may finish for 5 seconds. `watch` stays for a library that needs no server.
 
 ### 2.5 Acceptance criteria
 
@@ -143,7 +147,9 @@ Satchel often runs in a home network without a password, and the people there us
 - **AC-A21** `satchel status | head` ends without an error message and exits 0. An import whose output nobody reads any more is finished all the same.
 - **AC-A22** `satchel serve` imports what arrives and answers requests at the address that it prints. A signal ends the server, the watcher and the runner and exits 0. When its port is taken, it imports nothing, names `BIND` and exits 1. When the search index has to be built first, it says so.
 - **AC-A23** After 5 wrong passwords within a minute, an address gets 429 for the right one too, and another address can still log in. A session ends after 30 days and when the password changes, and a cookie that was made or changed by somebody else is none.
-- **AC-A24** `libraryVersion` is another one after files of a pack are found missing or back, after an archive moved, failed, was held, tried again or released, after a sidecar was applied, refused, listed or is settled, after a license copy was saved, asked for or could not be saved, and after a dismissal. A scan that finds nothing new leaves it.
+- **AC-A24** `libraryVersion` is another one after files of a pack are found missing or back, after an archive moved, failed, was held, tried again or released, after a sidecar was applied, refused, listed or is settled, after a license copy was saved, asked for or could not be saved, after a dismissal, and when a job ended. A scan that finds nothing new leaves it.
+- **AC-A25** The address of a page gives the app, with `UI_PASSWORD` set also without a session. Any other address gets 404. Every answer says which sources a page may use, hides where a link came from, and forbids guessing a type. A file with a hash in its name may be kept for a year, and the page itself never.
+- **AC-A26** `satchel serve` without the built pages exits 1 with a message that names `npm run build`, and creates no file.
 
 ## 3. Data Model
 
@@ -162,7 +168,7 @@ The pack is the unit of purchase and license. The asset is the unit people and a
 | `proposals` | Suggested changes awaiting review | entity, payload, actor, confidence, evidence, state |
 | `licenses`, `license_terms`, `term_definitions` | Licenses and their terms | §7 |
 | `license_copies` | Saved copies of license texts (§7.1) | license_id, source, url, file_id, sha256, media_type, text, taken_at, taken_by |
-| `license_copy_attempts` | The last time that a license's page could not be saved | license_id, url, state, reason, tried_at |
+| `license_copy_attempts` | The last visit to a license's page and how it ended | license_id, url, state (`saved`, `unchanged`, `refused`, `failed`), reason, tried_at |
 | `inbox_dismissals` | Inbox items that a person dismissed (§11.1) | item_key, fingerprint |
 | `preview_failures` | Why a preview could not be made (§8) | content_key, reason |
 | `entitlements`, `license_evidence` | A person's grant of a license, and the proof | §7 |
@@ -523,8 +529,9 @@ A web page can change or vanish, and an archive often holds only a link to its l
 - Every license page has the same "Copy" section, with two fields. "Source" links to the address or names the file in the pack. "Copy" shows the whole text with the date and way it was saved, and older copies can be chosen. Without a copy the same field takes the pasted text.
 - A license without a copy is marked "Copy missing" wherever its state is shown, in the same way as "Not confirmed". The mark says what a person can do about it.
 - Satchel does not look for changes on its own. "Check for Changes" on the license page takes a new copy, and shows the difference when there is one. A new copy changes neither terms nor confirmations.
+- The license page says when the page was last visited and how that ended: a new copy was saved, the text was the same as the newest copy, the site refused, or the visit failed, the last two with the reason. It says so also when the license has a copy, and while a visit waits or runs it says that instead. Only the last visit is kept.
 - Confirming a license records which copy was the newest at that time. A license without a copy can be confirmed, and the page says that there is none.
-- With `LICENSE_FETCH=false` nothing is fetched, and the Inbox asks for the text instead. Nothing is stored about it either, so the pages are read once it is turned on. Asking for a page by hand is refused, and the message names the setting.
+- With `LICENSE_FETCH=false` nothing is fetched and no visit is queued, and the Inbox asks for the text instead. Nothing is stored about it either, so the pages are read once it is turned on. Asking for a page by hand is refused, and the message names the setting.
 - A person can paste a text of at most 1 MiB for any license, with the address that it came from.
 
 ### 7.2 Acceptance criteria
@@ -556,8 +563,9 @@ A web page can change or vanish, and an archive often holds only a link to its l
 - **AC-L25** However many license pages are slow, a new archive is imported as soon as without them. `satchel import` prints the results of the archives before it waits for pages, waits for at most 2 minutes, ends without an error when pages are slow or refuse, and says how many licenses need a person.
 - **AC-L26** Copies in a sidecar keep their date and address. One dated in the future gets the time of the import. They change neither a curated license nor one that has a copy.
 - **AC-L27** Only a person can add a text by hand or ask for a page again. A request that comes while the page is being read leads to one more visit. An empty text and one over 1 MiB are refused.
-- **AC-L28** With `LICENSE_FETCH=false` no page is read, a request for one is refused, and the licenses without a text still count as needing a person.
+- **AC-L28** With `LICENSE_FETCH=false` no page is read, no visit waits for one, a request for one is refused, and the licenses without a text still count as needing a person.
 - **AC-L29** A page that failed is tried again at a start more than a day later. One that refused is only read again when a person asks.
+- **AC-L30** The license page shows the last visit to the page with its time and result, whichever of the four it was, and whether a visit waits or runs. Each result, and the end of each visit, gives another `libraryVersion`.
 
 ## 8. Search & Previews
 
@@ -704,11 +712,25 @@ Navigation, buttons and headings use Title Case. Body text uses sentence case.
 | Projects | Projects, fetched assets, credits export |
 | Settings | Paths, detected tools, auto-accept, tag and style vocabulary, export |
 
+| Address | Page |
+| --- | --- |
+| `/` | Library |
+| `/packs/:id` | Pack |
+| `/inbox` | Inbox |
+| `/licenses`, `/licenses/:id` | Licenses, and one of them |
+| `/settings` | Settings |
+
+- **Addresses** → the search, the filters and the open asset are in the query of the address, under the names that the API has for them. So back, a reload and a shared link open the same view. What an address holds that Satchel does not know is left out. Typing in the search does not fill the history of the browser with every letter.
+- **Header** → the name, the pages with the number of the Inbox (§11.1), the search and the theme. "Log Out" is there when a password is set. It ends the session of this browser and opens Satchel anew, so nothing of the library stays on the page. The first visit follows the theme of the system. The button changes it, and the browser remembers that.
+- **Fresh data** → an open page asks for the activity every 5 seconds while it can be seen, at once when it can be seen again, and not at all while it is hidden. When the library changed, the number of the Inbox follows at once. A list that a person is reading does not move. The page offers "Show Changes" instead, when something that it shows is older than the change.
+- **Login** → when the server asks for a password, the login opens over the page, which stays as it is below. After it the page reads again what it could not read. It never repeats by itself a request that changes something.
+- **Connection** → while Satchel cannot be reached, one line below the header says so, and the page keeps what it shows. The next answer removes the line, and what could not be read is read again.
+
 The API is JSON under `/api/v1`, uses the query layer and zod schemas that MCP uses, and adds the human-only actions: accept and reject proposals, confirm licenses, edit policies, trusted restore. `POST /export/sidecars` writes a sidecar beside each pack's archive in `downloads/`, replacing any sidecar already there.
 
 - **Changes** → the activity has a `libraryVersion`, which is another one after every change that is recorded as an event. So every change that a page can show records one (AC-A24). A preview that failed is recorded too, but changes nothing that a page shows, so it does not count. An open page asks for it every few seconds and offers the new state, so it costs one look at the newest events.
 - **Inbox** → the API gives the items of §11.1 in their order, and the activity has the number of those that need a person. A dismissal names the key and the fingerprint of the item that was shown, and gets 409 when the item is something else by now, was settled or cannot be dismissed.
-- **License text** → a person gives a text of at most 1 MiB, with the address that it came from if there is one. The answer says whether it is a new copy. Asking for the page again only queues the visit, and the activity shows when it ended. It gets 400 with the reason when no page can be read for the license (AC-L27, AC-L28).
+- **License text** → a person gives a text of at most 1 MiB, with the address that it came from if there is one. The answer says whether it is a new copy. Asking for the page again only queues the visit. The license has `isVisitPending` until it ended, and then `lastVisit` with the result (AC-L30). It gets 400 with the reason when no page can be read for the license (AC-L27, AC-L28).
 - **Evidence** → a license and a pack name the license files and readmes of each pack with the ids of the files, at most 50 for one pack and how many more there are. Licenses come first, so a person can read them before confirming.
 - **Copies** → shelves, packs and assets say whether the license that applies has a saved copy, or that there is no license.
 - **Captures** → an asset says when a picture of it is wanted from the browser, which is when it is a glTF model and no browser has sent one yet (§8).
@@ -735,7 +757,7 @@ The Inbox is the one place for work that only a person can do. There is no other
 | Proposals from agents | Pack | Each is accepted or rejected |
 | Packs ready for review | All of them together | They are reviewed |
 
-- Items come from the state of the library and are not stored, so one can never be out of date. All of them are read from one moment of the library. Only a dismissal is stored, and it is for one occurrence. A failed import that fails again is a new one, also with the same content and reason, because it failed only after a person, a scan or another file asked for it. So is a sidecar that is listed, refused or applied again, also when its content was dismissed before. A scan that finds nothing new ends no dismissal. That of a license copy lasts until the address changes, or until the page is refused instead of failing or the reverse, because Satchel may try a page again by itself.
+- Items come from the state of the library and are not stored, so one can never be out of date. All of them are read from one moment of the library. Only a dismissal is stored, and it is for one occurrence. A failed import that fails again is a new one, also with the same content and reason, because it failed only after a person, a scan or another file asked for it. So is a sidecar that is listed, refused or applied again, also when its content was dismissed before. A scan that finds nothing new ends no dismissal. That of a license copy lasts until the address changes, or until the page is refused instead of failing or the reverse, because Satchel may try a page again by itself. When new terms give a curated license a local copy (§7), the dismissal holds for that one too, because its address and its last visit are the same.
 - The items are in the order of the table. Packs ready for review are optional work (§10). They are the packs with the status `analyzed`, listed last, and they do not count. Proposals from agents come with milestone 5.
 - A pack in which everything is ignored asks for nothing about its license. None is to be confirmed, chosen or saved for it, and it is not in the number of packs. A problem with its sidecar stays in the Inbox.
 - **Confirm a license** → counts the packs in which the license is not confirmed everywhere (§7), and names the pack when there is only one. This is the number to show. The license in the item has numbers of its own, for the catalog, and they include ignored packs.
@@ -764,14 +786,22 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U13** A dismissed sidecar comes back when the sidecar changes again, also when it changes back to what was dismissed, and stays away while it does not change. The exception is a sidecar that an import refuses again. It comes back unchanged, because the import ran anew.
 - **AC-U14** A change that is committed while the Inbox is read hides no work. The list is as the library was at one moment.
 - **AC-U15** A dismissed license copy stays dismissed when Satchel tries the page again and it ends in the same way.
-- **AC-U20** An upload with a name that `downloads/` has already is refused before anything is sent, and again when it is committed, and the answer lists the names. Names that differ only in case or Unicode form are the same. What is there is never changed.
-- **AC-U21** A path that climbs out, a hidden or loose file, and two files that would get the same name are refused with the path and the reason. A name that some disk cannot hold is changed, and the answer says into what.
-- **AC-U22** A folder arrives in `downloads/` whole or not at all, and a sidecar is there before its archive or folder.
-- **AC-U23** After a commit that was killed at any point, every name in `downloads/` is a whole file or folder, and the next start of a command that changes the library adds the rest of the upload or none of it, and removes what was left over. A name that was taken meanwhile is not overwritten, and the command names the file that was not added.
-- **AC-U24** When `downloads/` is on another disk than the rest of the library, AC-U22 and AC-U23 hold in the same way.
-- **AC-U25** A file with more or fewer bytes than announced is refused and not kept, and an upload of more than `EXTRACT_MAX_BYTES` is refused before anything is sent. A file of more than 2 MiB is taken, and every other request of that size is refused.
-- **AC-U26** A full disk, a browser that goes away, a commit during a running file and a second commit each end in an error with a sentence for a person. Nothing of it is in `downloads/`, and no part of a file is kept. What had arrived whole can still be committed or dropped.
-- **AC-U27** An upload that gets nothing for an hour is removed, also in the middle of a file, and so is one that was dropped or not committed before Satchel ended.
+- **AC-U16** An address opens the same view again after a reload and with back and forward, with its search, filters and open asset.
+- **AC-U17** No page asks any server but Satchel for anything, and the policy that it is sent with forbids it.
+- **AC-U18** A session that ends while a person types opens the login over the page. After it, what was typed is still there, and nothing was sent by itself.
+- **AC-U19** A change of the library is offered with "Show Changes" and not forced. The list on the page stays as it is until then, and shows the change afterwards.
+- **AC-U20** The first visit follows the theme of the system, and a theme that was chosen with the button is still there after a reload.
+- **AC-U21** A server that cannot be reached is told in one line, once, while the page keeps what it shows. The line goes away by itself when the server answers again.
+- **AC-U22** A hidden page asks the server for nothing, and asks again as soon as it can be seen.
+- **AC-U23** "Log Out" is shown only when a password is set. After it the login is open, the page holds nothing of the library, and the session of this browser is gone.
+- **AC-U42** An upload with a name that `downloads/` has already is refused before anything is sent, and again when it is committed, and the answer lists the names. Names that differ only in case or Unicode form are the same. What is there is never changed.
+- **AC-U43** A path that climbs out, a hidden or loose file, and two files that would get the same name are refused with the path and the reason. A name that some disk cannot hold is changed, and the answer says into what.
+- **AC-U44** A folder arrives in `downloads/` whole or not at all, and a sidecar is there before its archive or folder.
+- **AC-U45** After a commit that was killed at any point, every name in `downloads/` is a whole file or folder, and the next start of a command that changes the library adds the rest of the upload or none of it, and removes what was left over. A name that was taken meanwhile is not overwritten, and the command names the file that was not added.
+- **AC-U46** When `downloads/` is on another disk than the rest of the library, AC-U44 and AC-U45 hold in the same way.
+- **AC-U47** A file with more or fewer bytes than announced is refused and not kept, and an upload of more than `EXTRACT_MAX_BYTES` is refused before anything is sent. A file of more than 2 MiB is taken, and every other request of that size is refused.
+- **AC-U48** A full disk, a browser that goes away, a commit during a running file and a second commit each end in an error with a sentence for a person. Nothing of it is in `downloads/`, and no part of a file is kept. What had arrived whole can still be committed or dropped.
+- **AC-U49** An upload that gets nothing for an hour is removed, also in the middle of a file, and so is one that was dropped or not committed before Satchel ended.
 
 ### 11.3 Uploads
 

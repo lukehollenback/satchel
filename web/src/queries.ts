@@ -1,0 +1,45 @@
+import { QueryClient, type UseQueryResult, useQuery } from "@tanstack/react-query";
+
+import { readJson } from "./api.ts";
+
+declare module "@tanstack/react-query" {
+  interface Register {
+    queryMeta: {
+      /** Follows the library at once, as a number does. Everything else waits for "Show Changes". */
+      readonly isLive?: boolean;
+    };
+  }
+}
+
+/**
+ * Keeps what was read. Nothing is read again by itself, because a list must not move while a
+ * person reads it (AC-U19). `live.ts` says when there is something new.
+ */
+export function createQueryClient(): QueryClient {
+  // Satchel can run on this computer, so it is asked also when the browser says it is offline.
+  const always = { networkMode: "always", retry: false } as const;
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        ...always,
+        staleTime: Number.POSITIVE_INFINITY,
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: false,
+      },
+      mutations: always,
+    },
+  });
+}
+
+/** Reads one address of the API. `T` is the answer that the contract has for it. */
+export function useRead<T>(
+  path: string,
+  params: URLSearchParams = new URLSearchParams(),
+  options: { readonly isLive?: boolean } = {},
+): UseQueryResult<T> {
+  return useQuery({
+    queryKey: [path, params.toString()],
+    queryFn: ({ signal }) => readJson<T>(path, params, signal),
+    meta: options,
+  });
+}

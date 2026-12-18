@@ -1,0 +1,74 @@
+import type { AssetCardView, PackDetailsView } from "../../src/api/contract.ts";
+
+// What people read. Each list has every value of the contract, or the types do not check.
+
+export type AssetKind = AssetCardView["kind"];
+export type LicenseState = AssetCardView["licenseState"];
+export type PackStatus = PackDetailsView["status"];
+type TermValue = NonNullable<PackDetailsView["license"]>["terms"][number]["value"];
+
+/** For headings and filters, in the order in which they are shown. */
+export const KIND_LABELS: Readonly<Record<AssetKind, string>> = {
+  sprite: "Sprites",
+  spritesheet: "Sprite Sheets",
+  animation: "Animations",
+  tileset: "Tilesets",
+  background: "Backgrounds",
+  icon: "Icons",
+  ui: "Interface",
+  vfx: "Effects",
+  texture: "Textures",
+  material: "Materials",
+  model: "Models",
+  hdri: "HDRIs",
+  shader: "Shaders",
+  audio_sfx: "Sounds",
+  audio_music: "Music",
+  font: "Fonts",
+  other: "Other Files",
+};
+
+export const LICENSE_STATE_LABELS: Readonly<Record<LicenseState, string>> = {
+  confirmed: "Confirmed",
+  proposed: "Not confirmed",
+  unknown: "No license found",
+};
+
+export const STATUS_LABELS: Readonly<Record<PackStatus, string>> = {
+  staged: "Being imported",
+  imported: "Imported",
+  analyzed: "Analyzed",
+  reviewed: "Reviewed",
+  ignored: "Ignored",
+};
+
+/** Silence is not permission, so it has words of its own (spec §7). */
+export const TERM_VALUE_LABELS: Readonly<Record<TermValue, string>> = {
+  yes: "Yes",
+  no: "No",
+  unknown: "Not stated",
+};
+
+const NUMBERS = new Intl.NumberFormat("en");
+const SIZES = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
+const UNITS = ["KB", "MB", "GB"] as const;
+
+export function formatNumber(value: number): string {
+  return NUMBERS.format(value);
+}
+
+/** "1 asset" or "1,382 assets". The noun is in the singular and takes an s. */
+export function formatCount(count: number, noun: string): string {
+  return `${formatNumber(count)} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+export function formatSize(bytes: number): string {
+  if (bytes < 1024) return formatCount(bytes, "byte");
+  let [size, unit] = [bytes / 1024, 0];
+  // What would be written as 1,024 is one of the next unit.
+  while (Math.round(size * 10) >= 10_240 && unit < UNITS.length - 1) {
+    size /= 1024;
+    unit += 1;
+  }
+  return `${SIZES.format(size)} ${UNITS[unit]}`;
+}

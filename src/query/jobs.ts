@@ -156,6 +156,14 @@ export async function claimNextJob(
   });
 }
 
+/**
+ * What a job did is stored before the job is marked as ended, so a page that loads in between still
+ * shows that it runs. This tells the page to look again (AC-A24).
+ */
+function recordEnd(ctx: Context, id: string): Promise<void> {
+  return ctx.events.record(ctx, { type: "job.ended", entity: "job", entityId: id });
+}
+
 /** Ends a job that ran, unless it is to run once more. */
 export async function finishJob(ctx: Context, id: string): Promise<void> {
   await inTransaction(ctx, async (tx) => {
@@ -165,6 +173,7 @@ export async function finishJob(ctx: Context, id: string): Promise<void> {
       .set({ state: "done", error: null, ...touchStamp(tx) })
       .where("id", "=", id)
       .execute();
+    await recordEnd(tx, id);
   });
 }
 
@@ -177,6 +186,7 @@ export async function failJob(ctx: Context, id: string, error: string): Promise<
       .set({ state: "failed", error, ...touchStamp(tx) })
       .where("id", "=", id)
       .execute();
+    await recordEnd(tx, id);
   });
 }
 

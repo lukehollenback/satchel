@@ -4,6 +4,7 @@ import { assertHuman, auditStamp, type Context, touchStamp } from "../context.ts
 import { inSnapshot, inTransaction } from "../db/database.ts";
 import { sortNaturally } from "../rules/search-words.ts";
 import { parseKeptFolders } from "./archives.ts";
+import { licenseCopyItemKey } from "./inbox-dismissals.ts";
 import { type LicenseSummary, listLicenses } from "./license-admin.ts";
 import { LICENSE_COPY_KEY } from "./license-copy-jobs.ts";
 import { listUses, type StoredUse } from "./license-uses.ts";
@@ -316,7 +317,7 @@ async function findMissingCopies(
       return [
         {
           type: "license-copy",
-          key: `license-copy:${id}`,
+          key: licenseCopyItemKey(id),
           // Satchel tries a page again by itself, so neither the time nor the reason is part of it.
           fingerprint: revisionOf([url, state]),
           needsPerson: true,

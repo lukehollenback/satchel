@@ -1,16 +1,8 @@
-// Runs the test files. The files are found here and not by the shell, because a quoted pattern
-// reaches `node --test` with its quotes on Windows, matches nothing and passes with no tests.
-import { spawnSync } from "node:child_process";
-import { glob } from "node:fs/promises";
+// Runs the tests that need no browser. `run-browser-tests.ts` runs the others.
+import { runTestFiles } from "./run-test-files.ts";
 
-const named = process.argv.slice(2);
-const files = [...named];
-if (named.length === 0) {
-  for await (const file of glob("test/**/*.test.ts")) files.push(file);
-}
-if (files.length === 0) {
-  console.error("No test files were found, so no test ran.");
-  process.exit(1);
-}
-const result = spawnSync(process.execPath, ["--test", ...files.sort()], { stdio: "inherit" });
-process.exit(result.status ?? 1);
+process.exitCode = await runTestFiles({
+  named: process.argv.slice(2),
+  pattern: "test/**/*.test.ts",
+  except: "test/browser/",
+});

@@ -10,7 +10,7 @@ import {
   NO_LICENSE_FILES,
   type PackLicenseFindings,
 } from "../query/license-copies.ts";
-import { enqueueLicenseCopies } from "../query/license-copy-jobs.ts";
+import { enqueueNewLicenseCopies, type PageReading } from "../query/license-copy-jobs.ts";
 import {
   ensureLicense,
   listLicenseNames,
@@ -82,6 +82,7 @@ export async function applySidecar(
   ctx: Context,
   archiveId: string,
   sidecar: Sidecar,
+  reading: PageReading,
   licenseFiles: PackLicenseFindings = NO_LICENSE_FILES,
 ): Promise<SidecarReport> {
   const capped = capUntrustedClaims(sidecar);
@@ -118,7 +119,7 @@ export async function applySidecar(
       ...(await describeAssets(author, capped, entries, contents.packLicense, licenses, packId)),
       ...licenses.warnings(),
     );
-    await enqueueLicenseCopies(tx, { packId });
+    await enqueueNewLicenseCopies(tx, { packId }, reading);
     await refreshPackStatus(author.ctx, target.packId);
     await refreshPackSearch(author.ctx, target.packId);
     const report: SidecarReport = {

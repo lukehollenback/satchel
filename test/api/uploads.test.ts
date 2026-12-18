@@ -102,7 +102,7 @@ test("AC-U3 an upload that breaks off leaves nothing in downloads", async (t) =>
   assert.deepEqual([await readdir(folder), await readdir(api.config.downloadsDir)], [[], []]);
 });
 
-test("AC-U20 a name that exists is refused and the old file is unchanged", async (t) => {
+test("AC-U42 a name that exists is refused and the old file is unchanged", async (t) => {
   const api = await openTestApi(t);
   const { downloadsDir } = api.config;
   await writeFile(join(downloadsDir, "Forest.ZIP"), "old");
@@ -143,7 +143,7 @@ test("AC-U20 a name that exists is refused and the old file is unchanged", async
   assert.deepEqual(await tree(downloadsDir), { ...before, "late.zip": "new", "other.zip": "new" });
 });
 
-test("AC-U21 a path that climbs out is refused", async (t) => {
+test("AC-U43 a path that climbs out is refused", async (t) => {
   const api = await openTestApi(t);
   const bad = [
     "../a.zip",
@@ -173,7 +173,7 @@ test("AC-U21 a path that climbs out is refused", async (t) => {
   assert.deepEqual(await readdir(api.config.libraryRoot), ["downloads"]);
 });
 
-test("AC-U21 names that no scan would take or that collide are refused with the reason", async (t) => {
+test("AC-U43 names that no scan would take or that collide are refused with the reason", async (t) => {
   const api = await openTestApi(t);
   const cases: readonly (readonly [string, readonly string[]])[] = [
     ["hidden", [".a.zip"]],
@@ -204,7 +204,7 @@ test("AC-U21 names that no scan would take or that collide are refused with the 
   assert.deepEqual([items.length, more], [50, 20]);
 });
 
-test("AC-U21 a name that a disk cannot hold is changed, and its sidecar follows", async (t) => {
+test("AC-U43 a name that a disk cannot hold is changed, and its sidecar follows", async (t) => {
   const api = await openTestApi(t);
   const files = {
     "con.zip": "archive",
@@ -234,7 +234,7 @@ test("AC-U21 a name that a disk cannot hold is changed, and its sidecar follows"
   ]);
 });
 
-test("AC-U25 a file larger than announced is refused", async (t) => {
+test("AC-U47 a file larger than announced is refused", async (t) => {
   const api = await openTestApi(t);
   const { id } = await openUpload(api, { "a.zip": "1234" });
   const folder = join(api.config.libraryRoot, ".satchel-tmp", "uploads", id);
@@ -255,7 +255,7 @@ test("AC-U25 a file larger than announced is refused", async (t) => {
   assert.deepEqual(await tree(api.config.downloadsDir), { "a.zip": "5678" });
 });
 
-test("AC-U25 all files together have a limit", async (t) => {
+test("AC-U47 all files together have a limit", async (t) => {
   const api = await openTestApi(t, { env: { EXTRACT_MAX_BYTES: "10" } });
   const open = (...sizes: number[]) =>
     api.post("/uploads", { files: sizes.map((size, n) => ({ path: `${n}.zip`, size })) });
@@ -265,7 +265,7 @@ test("AC-U25 all files together have a limit", async (t) => {
   for (const size of [-1, 1.5, 2 ** 60]) await assertRefused(await open(size), 400, "bad_request");
 });
 
-test("AC-U25 only a file of an upload may have more than 2 MiB", async (t) => {
+test("AC-U47 only a file of an upload may have more than 2 MiB", async (t) => {
   const api = await openTestApi(t);
   const data = randomText(2 * 1024 * 1024 + 1);
   const { id } = await openUpload(api, { "a.zip": data });
@@ -288,7 +288,7 @@ test("AC-U25 only a file of an upload may have more than 2 MiB", async (t) => {
   }
 });
 
-test("AC-U26 a full disk during a file is told, and the file can be sent again", async (t) => {
+test("AC-U48 a full disk during a file is told, and the file can be sent again", async (t) => {
   const api = await openTestApi(t);
   const { id } = await openUpload(api, { "a.zip": "archive", "x/b.png": "image" });
   const beforeOpen = async (path: string): Promise<void> => {

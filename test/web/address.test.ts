@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { facetsQuerySchema } from "../../src/api/contract.ts";
+import { ASSET_KINDS } from "../../src/rules/kinds.ts";
+import {
+  type Address,
+  filterParams,
+  type LibraryFilter,
+  readAddress,
+  writeAddress,
+} from "../../web/src/address.ts";
+import { pick, seededRandom } from "../support/generated-packs.ts";
+
+const ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+const OTHER_ID = "01BX5ZZKBKACTAV9WEVGEMMVRZ";
+const TEXTS = [
+  "a&b",
+  "#1",
+  "50%",
+  "%26",
+  "a+b c",
+  " wall ",
+  "🏰",
+  "é",
+  "=",
+  "?x=1",
+  "שלום",
+  "/../",
+];
+
+const read = (path: string): Address => readAddress(new URL(path, "http://localhost:8480"));
+
+function some<T>(random: () => number, items: readonly T[]): readonly T[] {
+  return items.filter(() => random() < 0.4);
+}
+
+function generatedFilter(random: () => number): LibraryFilter {
+  const [kind, tag] = [some(random, ASSET_KINDS), some(random, TEXTS)];
+  const licenseState = some(random, ["unknown", "proposed", "confirmed"] as const);
+  const status = some(random, ["staged", "imported", "reviewed"] as const);
+  return {
+    ...(random() < 0.6 ? { query: pick(random, TEXTS) + pick(random, TEXTS) } : {}),
+    ...(kind.length > 0 ? { kind } : {}),
+    ...(random() < 0.3 ? { collectionId: OTHER_ID } : {}),
+    ...(tag.length > 0 ? { tag } : {}),
+    ...(random() < 0.3 ? { tagMode: "any" } : {}),
+    ...(licenseState.length > 0 ? { licenseState } : {}),
+    ...(status.length > 0 ? { status } : {}),
+  };
+}
+
+test("AC-U16 every address is read back as it was written", () => {
+  const random = seededRandom(16);
+  for (let n = 0; n < 1000; n += 1) {
+    const asset = random() < 0.5 ? { asset: OTHER_ID } : {};
+    const filter = generatedFilter(random);
+    const addresses: readonly Address[] = [
+      { page: "library", ...asset, filter },
+      { page: "pack", id: ID, ...asset, filter },
+      { page: pick(random, ["inbox", "licenses", "settings"] as const), filter: {} },
+      { page: "license", id: ID, filter: {} },
+    ];
+    for (const address of addresses) {
+      const path = writeAddress(address);
+      assert.deepEqual(read(path), address, path);
+      assert.equal(writeAddress(read(path)), path);
+    }
+    // The API takes the same names and values.
+    const params = filterParams(filter);
+    const query = Object.fromEntries([...params.keys()].map((name) => [name, params.getAll(name)]));
+    assert.deepEqual(facetsQuerySchema.parse(query), filter);
+  }
+});
+
+test("AC-U16 an address is as short as it can be", () => {
+  assert.equal(writeAddress({ page: "library", filter: {} }), "/");
+  assert.equal(writeAddress({ page: "library", filter: { query: "", kind: [], tag: [] } }), "/");
+  const filter: LibraryFilter = { query: "stone wall", kind: ["icon", "ui"] };
+  assert.equal(
+    writeAddress({ page: "pack", id: ID, asset: OTHER_ID, filter }),
+    `/packs/${ID}?query=stone+wall&kind=icon&kind=ui&asset=${OTHER_ID}`,
+  );
+});
+
+test("what an address holds that Satchel does not know is left out", () => {
+  const library: Address = { page: "library", filter: {} };
+  for (const path of [
+    "/unknown",
+    "/packs/forest",
+    "/packs",
+    "/inbox/",
+    "/?kind=dragon&licenseState=maybe&status=lost&collectionId=1&asset=x&tagMode=all&color=red",
+    "/?query=&tag=&kind=",
+    "/?kind=toString",
+  ]) {
+    assert.deepEqual(read(path), library, path);
+  }
+  assert.deepEqual(read("/inbox?query=a&asset=1"), { page: "inbox", filter: {} });
+  // The server refuses more than this, and a page that only shows an error helps nobody.
+  const long = read(`/?query=${"a".repeat(1000)}&tag=${"b".repeat(1000)}&kind=ui&kind=ui`);
+  assert.deepEqual(long.filter, { query: "a".repeat(300), kind: ["ui"] });
+  const many = Array.from({ length: 30 }, (_, n) => `tag=t${n}`).join("&");
+  assert.equal(read(`/?${many}`).filter.tag?.length, 20);
+});

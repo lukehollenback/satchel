@@ -33,13 +33,19 @@ import {
   withImportLibrary,
 } from "../support/importing.ts";
 import { attemptRows, copyRows, fakeReader, jobRows } from "../support/license-copies.ts";
-import { addPack, confirmShown, editShown, licenseIdOf, propose } from "../support/licenses.ts";
+import {
+  addPack,
+  confirmShown,
+  editShown,
+  licenseIdOf,
+  PAGES_ALLOWED,
+  propose,
+} from "../support/licenses.ts";
 import { withQueryHook, writtenTable } from "../support/query-hook.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
 const PAGE = "https://example.com/license";
 const LICENSE = { name: "Example License", url: PAGE };
-const ALLOWED = { licenseFetch: true };
 
 async function addArchive(lib: ImportLibrary, name: string, license: object = LICENSE) {
   await writeZip(await lib.inDownloads(`${name}.zip`), { [`${name}.dat`]: name });
@@ -145,12 +151,15 @@ test("AC-L13 a later copy leaves the earlier ones, the terms and the confirmatio
     const before = await getLicense(ctx, licenseId);
 
     // The same page again is no new copy.
-    await requestLicenseCopy(ctx, licenseId, ALLOWED);
+    await requestLicenseCopy(ctx, licenseId, PAGES_ALLOWED);
     await runJobs(lib, readPage);
-    assert.deepEqual(await getLicense(ctx, licenseId), before);
+    const { lastVisit, ...same } = await getLicense(ctx, licenseId);
+    const { lastVisit: firstVisit, ...shown } = before;
+    assert.deepEqual(same, shown);
+    assert.deepEqual([firstVisit?.outcome, lastVisit?.outcome], ["saved", "unchanged"]);
 
     text = "Second.";
-    await requestLicenseCopy(ctx, licenseId, ALLOWED);
+    await requestLicenseCopy(ctx, licenseId, PAGES_ALLOWED);
     await runJobs(lib, readPage);
     const after = await getLicense(ctx, licenseId);
     assert.equal(asked.length, 3);
@@ -165,22 +174,25 @@ test("AC-L13 a later copy leaves the earlier ones, the terms and the confirmatio
     );
   }));
 
-test("a check that is refused keeps the copies and says why, and one that works forgets that", () =>
+test("a check that is refused keeps the copies and says why, until one works", () =>
   withImportLibrary(async (lib) => {
     const { ctx } = lib;
     const { licenseId } = await addUsedLicense(ctx);
     await savePersonCopy(ctx, { licenseId, text: "Pasted." });
-    await requestLicenseCopy(ctx, licenseId, ALLOWED);
+    await requestLicenseCopy(ctx, licenseId, PAGES_ALLOWED);
     await runJobs(lib, fakeReader(() => new PageRefusedError("No.")).readPage);
     assert.equal((await copyRows(ctx)).length, 1);
     assert.deepEqual(
       (await attemptRows(ctx)).map((row) => row.reason),
       ["No."],
     );
-    await requestLicenseCopy(ctx, licenseId, ALLOWED);
+    await requestLicenseCopy(ctx, licenseId, PAGES_ALLOWED);
     await runJobs(lib, fakeReader().readPage);
     assert.equal((await copyRows(ctx)).length, 2);
-    assert.deepEqual(await attemptRows(ctx), []);
+    assert.deepEqual(
+      (await attemptRows(ctx)).map(({ state, reason }) => [state, reason]),
+      [["saved", null]],
+    );
   }));
 
 test("only a license that has an address, a pack and no text is read on its own", () =>
@@ -201,7 +213,7 @@ test("only a license that has an address, a pack and no text is read on its own"
     await savePersonCopy(ctx, { licenseId: pasted, text: "Pasted." });
     const { readPage, asked } = fakeReader();
     // A person who gives a pack another license gets its text as well.
-    await assignLicense(ctx, [await addPack(ctx, "Ocean")], read);
+    await assignLicense(ctx, [await addPack(ctx, "Ocean")], read, PAGES_ALLOWED);
     assert.equal((await jobRows(ctx, LICENSE_COPY_JOB)).length, 1);
     await enqueueLicenseCopies(ctx);
     await runJobs(lib, readPage);
@@ -226,7 +238,7 @@ test("a text that arrives while the job waits makes the visit needless, unless a
     await ctx.db.deleteFrom("license_copies").execute();
     await enqueueLicenseCopies(ctx);
     await savePersonCopy(ctx, { licenseId, text: "Pasted." });
-    await requestLicenseCopy(ctx, licenseId, ALLOWED);
+    await requestLicenseCopy(ctx, licenseId, PAGES_ALLOWED);
     assert.equal(
       (await jobRows(ctx, LICENSE_COPY_JOB)).filter((job) => job.state === "queued").length,
       1,
@@ -241,7 +253,7 @@ test("the local copy of a license is read in its place, and a refusal holds for 
     const mit = await licenseIdOf(ctx, "mit");
     const packId = await addPack(ctx, "Forest");
     const edit = (note: string) => editShown(ctx, mit, { ai_training: { value: "no", note } });
-    await assignLicense(ctx, [packId], mit);
+    await assignLicense(ctx, [packId], mit, PAGES_ALLOWED);
     // The visit of the curated license waits, and then no pack has that one any more.
     const first = await edit("First.");
     const refused = fakeReader(() => new PageRefusedError("No."));
@@ -252,7 +264,7 @@ test("the local copy of a license is read in its place, and a refusal holds for 
       [first],
     );
 
-    await assignLicense(ctx, [packId], mit);
+    await assignLicense(ctx, [packId], mit, PAGES_ALLOWED);
     await runJobs(lib, refused.readPage);
     assert.equal(refused.asked.length, 2);
     const second = await edit("Second.");
@@ -284,13 +296,13 @@ test("AC-L27 only a person can ask for a page again, and only when there is one 
     const { licenseId } = await addUsedLicense(ctx);
     for (const source of ["agent", "importer"] as const) {
       const other = { ...ctx, actor: { source, name: "other" } };
-      await assert.rejects(requestLicenseCopy(other, licenseId, ALLOWED), /Only a human/);
+      await assert.rejects(requestLicenseCopy(other, licenseId, PAGES_ALLOWED), /Only a human/);
     }
-    await assert.rejects(requestLicenseCopy(ctx, "nothing", ALLOWED), /does not exist/);
+    await assert.rejects(requestLicenseCopy(ctx, "nothing", PAGES_ALLOWED), /does not exist/);
     const none = await createLicense(ctx, { name: "No Address" });
-    await assert.rejects(requestLicenseCopy(ctx, none, ALLOWED), /has no web address/);
+    await assert.rejects(requestLicenseCopy(ctx, none, PAGES_ALLOWED), /has no web address/);
     await assert.rejects(
-      requestLicenseCopy(ctx, await licenseIdOf(ctx, "mit"), ALLOWED),
+      requestLicenseCopy(ctx, await licenseIdOf(ctx, "mit"), PAGES_ALLOWED),
       /No pack has/,
     );
     assert.deepEqual(await jobRows(ctx, LICENSE_COPY_JOB), []);
@@ -377,7 +389,7 @@ test("a page that ended Satchel three times is not read again, and a person is a
     await runJobs(lib, readPage);
     assert.equal(asked.length, 0);
     assert.match((await listMissingCopies(ctx))[0]?.reason ?? "", /interrupted 3 times/);
-    await requestLicenseCopy(ctx, licenseId, ALLOWED);
+    await requestLicenseCopy(ctx, licenseId, PAGES_ALLOWED);
     await runJobs(lib, readPage);
     assert.equal(asked.length, 1);
   }));
@@ -419,8 +431,8 @@ test("AC-L27 a request that comes while the page is read leads to one more visit
       assert.equal(running, 1, "the second visit waits for the first");
       const page = await readPage(url, signal);
       // Two requests for the same thing are one.
-      if (visits === 1) await requestLicenseCopy(ctx, licenseId, ALLOWED);
-      if (visits === 1) await requestLicenseCopy(ctx, licenseId, ALLOWED);
+      if (visits === 1) await requestLicenseCopy(ctx, licenseId, PAGES_ALLOWED);
+      if (visits === 1) await requestLicenseCopy(ctx, licenseId, PAGES_ALLOWED);
       running -= 1;
       return page;
     });
@@ -434,7 +446,7 @@ test("AC-L13 a page that goes back to an older text gives a new copy", () =>
     const { ctx } = lib;
     const { licenseId } = await addUsedLicense(ctx);
     for (const text of ["First.", "Second.", "First.", "First."]) {
-      await requestLicenseCopy(ctx, licenseId, ALLOWED);
+      await requestLicenseCopy(ctx, licenseId, PAGES_ALLOWED);
       await runJobs(lib, fakeReader(() => text).readPage);
     }
     const { copies } = await getLicense(ctx, licenseId);
@@ -499,16 +511,17 @@ test("a stored reason is short and one line, and a stored address is one that ma
     await enqueueLicenseCopies(ctx);
     await runJobs(lib, fakeReader(() => new PageRefusedError(reason)).readPage);
     const [attempt] = await attemptRows(ctx);
-    assert.match(attempt?.reason ?? "", /^Line one\. Line\[31m two\. /);
-    assert.ok((attempt?.reason.length ?? 999) <= 200);
-    assert.ok(attempt?.reason.isWellFormed());
+    const stored = attempt?.reason ?? assert.fail("There is no reason.");
+    assert.match(stored, /^Line one\. Line\[31m two\. /);
+    assert.ok(stored.length <= 200);
+    assert.ok(stored.isWellFormed());
 
     for (const [url, stored] of [
       ["https://example.com/moved", "https://example.com/moved"],
       [`https://example.com/${"a".repeat(2048)}`, PAGE],
     ] as const) {
       const { readPage } = fakeReader(() => `Found at ${stored}.`);
-      await requestLicenseCopy(ctx, licenseId, ALLOWED);
+      await requestLicenseCopy(ctx, licenseId, PAGES_ALLOWED);
       await runJobs(lib, async (asked, signal) => ({ ...(await readPage(asked, signal)), url }));
       assert.equal((await getLicense(ctx, licenseId)).copies[0]?.url, stored);
     }

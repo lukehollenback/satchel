@@ -9,6 +9,7 @@ import type { z } from "zod";
 
 import { createApp } from "../../src/api/app.ts";
 import { errorSchema } from "../../src/api/contract.ts";
+import { readBuiltPages } from "../../src/api/pages.ts";
 import { type Config, loadConfig } from "../../src/config.ts";
 import type { Context } from "../../src/context.ts";
 import { createContext, openDatabase, openDatabaseForReading } from "../../src/db/database.ts";
@@ -16,6 +17,7 @@ import { createPreviewStore } from "../../src/previews/preview-store.ts";
 import type { Renderer } from "../../src/previews/renderer.ts";
 import { UploadStore } from "../../src/uploads/upload-store.ts";
 import { TEST_PERSON } from "./library.ts";
+import { writeTestPages } from "./pages.ts";
 
 export const API_HOST = "localhost:8480";
 /** What a browser sends with a request of Satchel's own page. */
@@ -102,6 +104,7 @@ export async function openTestApi(
       ...(renderer ? { renderer } : {}),
     }),
     uploads,
+    pages: await readBuiltPages(await writeTestPages(join(root, "pages"))),
     onQueued: () => {
       wakes += 1;
     },

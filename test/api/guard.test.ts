@@ -159,7 +159,9 @@ test("AC-A17 every changing route refuses a request from another site", async (t
 
 test("AC-A17 every reading route refuses another site, and no page does", async (t) => {
   const api = await openTestApi(t);
-  const routes = api.app.routes.filter(({ method }) => method === "GET");
+  const routes = api.app.routes.filter(
+    ({ method, path }) => method === "GET" && path.startsWith("/api/"),
+  );
   assert.ok(routes.length >= 12, `${routes.length} routes`);
   const ask = (path: string, site?: string, method = "GET") =>
     raw(api, path.replace(/:\w+(\{[^}]*\})?/g, "01ARZ3NDEKTSV4RRFFQ69G5FAV"), {
@@ -176,7 +178,7 @@ test("AC-A17 every reading route refuses another site, and no page does", async 
   }
   await assertRefused(await ask("/api/v1/nothing", "cross-site"), 403, "wrong_origin");
   await assertRefused(await ask("/%61pi/v1/licenses", "cross-site"), 403, "wrong_origin");
-  await assertRefused(await ask("/licenses", "cross-site"), 404, "not_found");
+  assert.equal((await ask("/licenses", "cross-site")).status, 200, "A link leads to a page.");
 });
 
 test("AC-A17 every changing route refuses a body that a form can send", async (t) => {

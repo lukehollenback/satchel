@@ -139,7 +139,11 @@ export async function applyLateSidecar(
       )
     : NO_LICENSE_FILES;
   await inTransaction(importer, async (tx) => {
-    await reportSidecar(tx, archiveId, await applySidecar(tx, archiveId, sidecar, licenseFiles));
+    await reportSidecar(
+      tx,
+      archiveId,
+      await applySidecar(tx, archiveId, sidecar, config, licenseFiles),
+    );
     await markSidecarApplied(tx, archiveId, file);
   });
   return "applied";
