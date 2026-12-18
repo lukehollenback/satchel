@@ -43,7 +43,18 @@ WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci --omit=dev
 
-# Stage 3 → what runs. The code is TypeScript that Node runs as it is, so there is no build step.
+# Stage 3 → the pages for the browser. They are the same files on each architecture. The packages that
+# build them stay here, and only the result goes on.
+FROM ${NODE_IMAGE} AS pages
+WORKDIR /app
+COPY package.json package-lock.json .npmrc ./
+RUN npm ci
+COPY tsconfig.json ./
+COPY src ./src
+COPY web ./web
+RUN npm run build
+
+# Stage 4 → what runs. The server is TypeScript that Node runs as it is, so it has no build step.
 FROM ${NODE_IMAGE}
 ENV NODE_ENV=production \
     LIBRARY_ROOT=/library \
@@ -57,6 +68,7 @@ COPY --chmod=0644 --from=sevenzip /opt/7zip/License.txt /opt/7zip/SOURCE.txt /us
 COPY --chmod=a+rX --from=dependencies /app/node_modules ./node_modules
 COPY --chmod=a+rX package.json package-lock.json LICENSE ./
 COPY --chmod=a+rX src ./src
+COPY --chmod=a+rX --from=pages /app/dist/web ./dist/web
 # Open to every user id, so a named volume works for the id that `user:` picks. Mounted folders
 # bring their own owner. With a read-only root file system, only these two and /tmp can be written,
 # and /tmp can be small, because archives are unpacked in the library.

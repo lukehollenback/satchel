@@ -106,14 +106,14 @@ test("AC-U17 no page asks another server for anything", TEST_TIMEOUT, async (t) 
   const license = await site.ctx.db.selectFrom("licenses").select("id").executeTakeFirstOrThrow();
   const paths = ["/", `/packs/${pack.id}`, "/inbox", "/licenses", `/licenses/${license.id}`];
   // `openSite` notes each request to another host, and fails the test for it.
-  const page = await site.open("/settings", { expected: [/Content Security Policy/] });
+  const page = await site.open("/settings", { expected: [/blocked\.example\.test/] });
   for (const path of paths) {
     await page.goto(path, { waitUntil: "networkidle" });
     await page.getByRole("heading", { level: 1 }).waitFor();
   }
   const blocked = `new Promise((done) => {
     addEventListener("securitypolicyviolation", (event) => done(event.effectiveDirective));
-    fetch("https://example.test/").catch(() => {});
+    fetch("https://blocked.example.test/").catch(() => {});
   })`;
   assert.equal(await page.evaluate(blocked), "connect-src");
 });
@@ -227,7 +227,9 @@ test("AC-U22 a hidden page asks for nothing", TEST_TIMEOUT, async (t) => {
       Object.defineProperty(document, "visibilityState", { value: "${state}", configurable: true });
       document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
     }`);
-  const answer = () => page.waitForResponse("**/api/v1/activity");
+  // Sooner than the next time that a page which can be seen would ask anyway.
+  const timeout = POLL_MS / 2;
+  const answer = () => page.waitForResponse("**/api/v1/activity", { timeout });
   await Promise.all([answer(), page.clock.fastForward(POLL_MS)]);
   await become("hidden");
   asked = 0;

@@ -7,7 +7,7 @@ description: How to build, test and check a change to Satchel on this machine, i
 
 ## Build
 
-There is no build. Node.js 24 runs the `.ts` files as they are, so the code must use erasable syntax only (no `enum`, no parameter properties) and relative imports end in `.ts`.
+The server has no build. Node.js 24 runs the `.ts` files as they are, so the code must use erasable syntax only (no `enum`, no parameter properties) and relative imports end in `.ts`. Only the pages in `web/` are built, by `npm run build` into `dist/web`. `serve` reads them at its start and refuses to start without them, so build and start again after a change there.
 
 ```bash
 npm ci
@@ -44,6 +44,19 @@ Gotchas the tests show:
 - When a full run hangs, `ps -eo pid,etime,command | grep "node --test"` shows which file, as the last argument.
 - `npm run sidecar-schema` rewrites `docs/sidecar.schema.json`, and a test fails when it is out of date.
 
+## Check the pages
+
+```bash
+npm run check:web
+```
+
+This checks the types of `web/`, builds it and runs `test/browser/` in a real browser. It must pass before a commit too. It uses the installed Google Chrome, or the program that `SATCHEL_TEST_BROWSER` names, and without one it fails and says so. It never downloads a browser. After a build, `npm run test:web -- test/browser/start.test.ts` runs one file.
+
+- `openSite` in `test/support/browser.ts` runs `serve` with the built pages and a library of its own, and `site.open("/inbox")` opens a page. A test fails by itself when a page writes an error to the console or asks another host for something. An answer such as 401 is an error in the console too, so a test that causes one names it in `expected`.
+- The clock of a page goes on as usual, and `page.clock.fastForward(5000)` moves it. Use that for the activity, which a page asks for every 5 seconds, and never wait for it.
+- The tests do not know `document`. Use locators, or give `page.evaluate` a text.
+- What needs no browser is in `test/web/`, and belongs to `npm run check`.
+
 ## Run it by hand
 
 Use a new temp library, never a real one. Only one process may change a library at a time, so a stuck run shows as "Another Satchel process is using this library."
@@ -64,7 +77,7 @@ wait $WATCH; echo $?
 
 While it runs, `import` must be refused with exit 1, and `status` must work. A second signal during a stop exits at once with 1, and the next start finishes the interrupted import. A stop also aborts a scan that is hashing, so SIGTERM during a first scan of a large library does not wait for it. Afterwards check that no `node` process of yours is left (`ps aux | grep "cli.ts"`), and remove `$S`.
 
-`serve` does the same and answers over HTTP. Give it a free port, and take the address from its output:
+`serve` does the same and answers over HTTP, after `npm run build`. Give it a free port, and take the address from its output:
 
 ```bash
 LIBRARY_ROOT="$S/library" DATA_DIR="$S/data" BIND=127.0.0.1:0 node src/cli.ts serve &
