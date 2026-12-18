@@ -7,10 +7,31 @@ import { AddCopy } from "./add-copy.tsx";
 import { Comparison } from "./comparison.tsx";
 import { fileAddress } from "./file-address.ts";
 import type { LicenseDraft } from "./license-draft.ts";
+import { PlainText } from "./plain-text.tsx";
 import { Problem } from "./problem.tsx";
 import { problemOf, useChange } from "./use-change.ts";
 
 type Copy = LicenseDetailsView["copies"][number];
+
+/** Which copy is shown. It holds until there is a newer one. */
+interface View {
+  readonly newestId: string | undefined;
+  /** Null for the newest one. */
+  readonly copyId: string | null;
+  readonly isCompared: boolean;
+}
+
+/** A text that the person does not know yet is shown with what is different in it. */
+function viewOf(newest: Copy | undefined, knownIds: ReadonlySet<string>): View {
+  const isNews = newest !== undefined && !knownIds.has(newest.id);
+  return { newestId: newest?.id, copyId: null, isCompared: isNews };
+}
+
+/** What came of adding a text. It is over when there is a newer copy than that one. */
+interface Result {
+  readonly copyId: string;
+  readonly text: string;
+}
 
 export interface CopySectionProps {
   readonly license: LicenseDetailsView;
@@ -21,32 +42,33 @@ export interface CopySectionProps {
 /** The text of the license, in the same two fields on every page (spec §7.1, AC-L17). */
 export function CopySection({ license, draft, onSaved }: CopySectionProps) {
   const { copies } = license;
-  const [chosenId, setChosenId] = useState<string | null>(null);
-  const [firstId] = useState(copies[0]?.id);
-  const [isCompared, setIsCompared] = useState<boolean | null>(null);
+  const newest = copies[0];
+  const [view, setView] = useState(() => viewOf(newest, draft.known.copyIds));
   const [isAdding, setIsAdding] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
+  const [result, setResult] = useState<Result | null>(null);
+  // Another text is what the person waited for, whatever they looked at before (AC-U34).
+  if (view.newestId !== newest?.id) setView(viewOf(newest, draft.known.copyIds));
 
   const index = Math.max(
-    copies.findIndex((copy) => copy.id === chosenId),
+    copies.findIndex((copy) => copy.id === view.copyId),
     0,
   );
   const copy = copies[index];
   const older = copies[index + 1];
-  // Another text that came while the page is open is what the person waited for (AC-U34).
-  const isNews = index === 0 && firstId !== undefined && copy?.id !== firstId;
-  const isComparing = isCompared ?? isNews;
+  const isResultOld = result !== null && copies.findIndex(({ id }) => id === result.copyId) > 0;
   // What was typed stays, also when a copy came from elsewhere meanwhile (AC-U33).
   const isAddShown = copy === undefined || isAdding || draft.text !== "";
 
   const saved = (copyId: string, isNew: boolean): void => {
     if (isNew) onSaved(copyId);
-    setChosenId(null);
-    setIsCompared(null);
+    setView({ ...view, copyId: null, isCompared: false });
     setIsAdding(false);
-    setResult(
-      isNew ? "The copy is saved." : "The newest copy has this text already, so nothing was added.",
-    );
+    setResult({
+      copyId,
+      text: isNew
+        ? "The copy is saved."
+        : "The newest copy has this text already, so nothing was added.",
+    });
   };
 
   return (
@@ -71,10 +93,9 @@ export function CopySection({ license, draft, onSaved }: CopySectionProps) {
                   Show the Copy of
                   <select
                     value={copy.id}
-                    onChange={(event) => {
-                      setChosenId(event.target.value);
-                      setIsCompared(false);
-                    }}
+                    onChange={(event) =>
+                      setView({ ...view, copyId: event.target.value, isCompared: false })
+                    }
                   >
                     {copies.map((each, place) => (
                       <option key={each.id} value={each.id}>
@@ -92,12 +113,12 @@ export function CopySection({ license, draft, onSaved }: CopySectionProps) {
                   <button
                     type="button"
                     className="plain"
-                    aria-expanded={isComparing}
-                    onClick={() => setIsCompared(!isComparing)}
+                    aria-expanded={view.isCompared}
+                    onClick={() => setView({ ...view, isCompared: !view.isCompared })}
                   >
-                    {isComparing ? "Hide the Comparison" : "Compare With the Copy Before"}
+                    {view.isCompared ? "Hide the Comparison" : "Compare With the Copy Before"}
                   </button>
-                  {isComparing && (
+                  {view.isCompared && (
                     <Comparison
                       before={older.text}
                       after={copy.text}
@@ -130,9 +151,9 @@ export function CopySection({ license, draft, onSaved }: CopySectionProps) {
             </p>
           )}
           <p role="status" className="good">
-            {result}
+            {isResultOld ? null : result?.text}
           </p>
-          {license.url !== null && <Visits license={license} />}
+          {license.url !== null && <Visits license={license} onCheck={() => setResult(null)} />}
         </dd>
       </dl>
     </section>
@@ -146,7 +167,7 @@ function adviceFor({ url, isVisitPending }: LicenseDetailsView): string {
   return "Open the source, copy its text and paste it here.";
 }
 
-/** Where the text that is shown is from, or where one can be found. */
+/** Where the text that is shown is from, or where one can be found when there is none. */
 function Source({
   license: { url, uses },
   copy,
@@ -154,13 +175,13 @@ function Source({
   readonly license: LicenseDetailsView;
   readonly copy: Copy | undefined;
 }) {
-  const address = copy?.url ?? url;
+  const address = copy === undefined ? url : copy.url;
   const fileId = copy?.fileId ?? null;
+  if (fileId === null && address === null) {
+    return <span className="quiet">{describeNoAddress(copy)}</span>;
+  }
   const pack = uses.find(({ documents }) => documents.some((file) => file.fileId === fileId));
   const path = pack?.documents.find((file) => file.fileId === fileId)?.path;
-  if (fileId === null && address === null) {
-    return <span className="quiet">No address is known for this license.</span>;
-  }
   return (
     <>
       {fileId !== null && (
@@ -187,7 +208,22 @@ function Source({
   );
 }
 
-/** The whole text as it was saved, and never as a page (AC-L15). */
+/** The address of the license is none of the text, which can be from anywhere (AC-U76). */
+function describeNoAddress(copy: Copy | undefined): string {
+  switch (copy?.source) {
+    case undefined:
+      return "No address is known for this license.";
+    case "person":
+      return "Added by hand";
+    case "sidecar":
+      return "Came with a sidecar, without an address";
+    case "pack_file":
+      return "A file of a pack that is not there any more";
+    case "web_page":
+      return "A web page";
+  }
+}
+
 function CopyText({ copy: { text } }: { readonly copy: Copy }) {
   if (text === null) {
     return (
@@ -197,13 +233,7 @@ function CopyText({ copy: { text } }: { readonly copy: Copy }) {
       </p>
     );
   }
-  return (
-    // It scrolls, so the keyboard has to reach it.
-    // biome-ignore lint/a11y/noNoninteractiveTabindex: See above.
-    <div className="copy-text" role="document" aria-label="Copy" tabIndex={0} dir="auto">
-      {text}
-    </div>
-  );
+  return <PlainText label="Copy" text={text} />;
 }
 
 function describeOrigin({ source, takenAt }: Copy): string {
@@ -221,7 +251,13 @@ function describeOrigin({ source, takenAt }: Copy): string {
 }
 
 /** When the page at the address was last read, and what came of it (AC-L30, AC-U34). */
-function Visits({ license }: { readonly license: LicenseDetailsView }) {
+function Visits({
+  license,
+  onCheck,
+}: {
+  readonly license: LicenseDetailsView;
+  readonly onCheck: () => void;
+}) {
   const { id, isVisitPending, lastVisit } = license;
   const check = useChange({ send: () => sendJson("POST", `/licenses/${id}/check`, {}) });
   return (
@@ -230,7 +266,10 @@ function Visits({ license }: { readonly license: LicenseDetailsView }) {
         type="button"
         className="plain"
         disabled={isVisitPending || check.isPending}
-        onClick={() => check.mutate(undefined)}
+        onClick={() => {
+          onCheck();
+          check.make(undefined);
+        }}
       >
         Check for Changes
       </button>

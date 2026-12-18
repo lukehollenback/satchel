@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 
+import { toneOf } from "../term-tone.ts";
 import { TERM_VALUE_LABELS } from "../words.ts";
+import { markDirections } from "./direction-marks.ts";
 import {
+  cleanNote,
   hasNewValue,
   type Term,
   type TermDraft,
   type TermDrafts,
   type TermKey,
 } from "./term-drafts.ts";
-import { toneOf } from "./term-tone.ts";
 
 const VALUES = ["yes", "no", "unknown"] as const;
 const MAX_NOTE = 10_000;
@@ -51,10 +53,15 @@ function TermRow({ term, draft, onEdit }: TermRowProps) {
   const isNew = hasNewValue(term, draft);
   return (
     <li>
-      <span id={`term-${key}`} className="term" title={question}>
+      <span id={`term-${key}`} className="term">
         {label}
       </span>
-      <div className="answers" role="radiogroup" aria-labelledby={`term-${key}`}>
+      <div
+        className="answers"
+        role="radiogroup"
+        aria-labelledby={`term-${key}`}
+        aria-describedby={`question-${key}`}
+      >
         {VALUES.map((value) => (
           <label
             key={value}
@@ -71,6 +78,7 @@ function TermRow({ term, draft, onEdit }: TermRowProps) {
         ))}
       </div>
       <div className="reasons">
+        <p id={`question-${key}`}>{question}</p>
         <TermNote
           label={label}
           saved={term.note ?? ""}
@@ -79,7 +87,7 @@ function TermRow({ term, draft, onEdit }: TermRowProps) {
         />
         {sourceText !== null && (
           <blockquote>
-            <p dir="auto">{sourceText}</p>
+            <p dir="auto">{markDirections(sourceText)}</p>
             {isNew && (
               <p>
                 This source was quoted for the answer {TERM_VALUE_LABELS[term.value]}, so it goes
@@ -117,7 +125,12 @@ function TermNote({ label, saved, typed, onType }: TermNoteProps) {
         maxLength={MAX_NOTE}
         value={typed ?? saved}
         onChange={(event) => onType(event.target.value)}
-        onBlur={() => setIsOpen(false)}
+        onFocus={() => setIsOpen(true)}
+        onBlur={() => {
+          setIsOpen(false);
+          // Only white space around it is different, which is never saved (AC-U73).
+          if (typed !== undefined && cleanNote(typed) === saved) onType(saved);
+        }}
       />
     );
   }
@@ -125,7 +138,7 @@ function TermNote({ label, saved, typed, onType }: TermNoteProps) {
     <>
       {saved !== "" && (
         <p className="note" dir="auto">
-          {saved}
+          {markDirections(saved)}
         </p>
       )}
       <button

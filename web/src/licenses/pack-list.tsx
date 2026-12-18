@@ -1,8 +1,8 @@
 import { memo, useMemo } from "react";
 
 import { Link } from "../navigation.tsx";
-import { formatCount, formatSize } from "../words.ts";
-import { fileAddress } from "./file-address.ts";
+import { formatCount } from "../words.ts";
+import { DocumentLinks } from "./document-links.tsx";
 import type { LicenseUse } from "./pack-choices.ts";
 
 interface Group {
@@ -141,17 +141,7 @@ const PackRow = memo(function PackRow({ use, isChosen, onChoose }: PackRowProps)
           {name}
         </Link>
         {part !== null && <span className="quiet">{part}</span>}
-        {documents.map(({ fileId, path, size }) => (
-          <span key={fileId} className="file">
-            <a href={fileAddress(fileId)} download dir="auto">
-              {path}
-            </a>{" "}
-            <span className="quiet">{formatSize(size)}</span>
-          </span>
-        ))}
-        {moreDocuments > 0 && (
-          <span className="quiet">and {formatCount(moreDocuments, "more file")}</span>
-        )}
+        <DocumentLinks documents={documents} moreDocuments={moreDocuments} />
       </div>
     </li>
   );

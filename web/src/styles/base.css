@@ -170,6 +170,33 @@ main:focus {
   gap: 2px 16px;
 }
 
+/* An answer that nobody gave. */
+.unsure {
+  color: var(--warn);
+}
+
+/* What a license says about the terms that decide most often. */
+.flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 20px;
+  margin: 6px 0 0;
+}
+
+.flag {
+  display: flex;
+  gap: 7px;
+}
+
+.flags dt {
+  color: var(--quiet);
+}
+
+.flags dd {
+  margin: 0;
+  font-weight: 600;
+}
+
 /* One thing on each line. */
 .lines {
   list-style: none;

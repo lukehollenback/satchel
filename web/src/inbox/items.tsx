@@ -2,11 +2,11 @@ import type { DecideRequest, DismissRequest, InboxItemView } from "../../../src/
 import { sendJson } from "../api.ts";
 import { LicenseStateLabel } from "../license-state.tsx";
 import { Link } from "../navigation.tsx";
+import { TermFlags } from "../term-flags.tsx";
 import { formatCount, formatNumber } from "../words.ts";
 import { ChooseLicense } from "./choose-license.tsx";
 import { type ItemAction, type Tell, useItemActions } from "./item-actions.tsx";
 import { ActionButton, ItemFrame, Name } from "./item-frame.tsx";
-import { TermSummary } from "./term-summary.tsx";
 
 type ItemOf<T extends InboxItemView["type"]> = Extract<InboxItemView, { readonly type: T }>;
 
@@ -66,7 +66,7 @@ function ConfirmLicense({ item }: { readonly item: ItemOf<"confirm-license"> }) 
         )}
       </p>
       <LicenseStateLabel state="proposed" hasCopy={license.hasCopy} />
-      <TermSummary terms={license.terms} />
+      <TermFlags terms={license.terms} />
     </ItemFrame>
   );
 }

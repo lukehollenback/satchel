@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import type {
   Confirmed,
@@ -9,93 +9,97 @@ import type {
 } from "../../../src/api/contract.ts";
 import { sendJson } from "../api.ts";
 import { LicenseStateLabel } from "../license-state.tsx";
-import { go } from "../navigation.tsx";
+import { go, readCurrentAddress } from "../navigation.tsx";
 import { formatCount } from "../words.ts";
 import { CopySection } from "./copy-section.tsx";
+import { changeDraft, moveDraft, useLicenseDraft } from "./draft-store.ts";
 import { LicenseBar } from "./license-bar.tsx";
-import { describeChanges, type Mine, NOTHING_MINE } from "./license-changes.ts";
-import { changeDraft, moveDraft, useLicenseDraft } from "./license-draft.ts";
-import { changedPacks, choose, isChosen, type LicenseUse } from "./pack-choices.ts";
+import { describeChanges } from "./license-changes.ts";
+import { choosePacks, dismissNews, learnOwn, noteOwn, refuse } from "./license-draft.ts";
+import { isChosen, type LicenseUse } from "./pack-choices.ts";
 import { describePacks, stateOf } from "./pack-counts.ts";
 import { PackList } from "./pack-list.tsx";
-import { dropSent, listTermEdits } from "./term-drafts.ts";
+import { listTermEdits, type TermDrafts } from "./term-drafts.ts";
 import { TermList } from "./term-list.tsx";
 import { problemOf, useChange } from "./use-change.ts";
 import { WhatChanged } from "./what-changed.tsx";
 
+interface TermsToSave {
+  readonly request: EditTermsRequest;
+  /** What they were made from. */
+  readonly drafts: TermDrafts;
+}
+
 /** One license with all that a person decides about it (spec §11). */
 export function LicenseView({ license }: { readonly license: LicenseDetailsView }) {
   const { id, name, url, uses, copies, packs } = license;
-  const draft = useLicenseDraft(id);
-  /** The license as the person knows it. What differs from it is told as news (AC-U32). */
-  const [known, setKnown] = useState(license);
-  const [mine, setMine] = useState<Mine>(NOTHING_MINE);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const draft = useLicenseDraft(license);
+  const { known, decidedOn, choices, refusal, madeFrom } = draft;
   const [result, setResult] = useState<string | null>(null);
+  const news = useRef<HTMLElement>(null);
 
   const edits = listTermEdits(license.terms, draft.terms);
-  const changed = useMemo(() => changedPacks(known, license), [known, license]);
-  const changes = useMemo(() => describeChanges(known, license, mine), [known, license, mine]);
-  const chosen = useMemo(
-    () => uses.filter((use) => isChosen(use, draft.choices, changed)),
-    [uses, draft.choices, changed],
+  const changes = useMemo(() => describeChanges(known, license), [known, license]);
+  const isUndecided = useMemo(
+    () => decidedOn === null || describeChanges(decidedOn, license).length > 0,
+    [decidedOn, license],
   );
+  const chosen = useMemo(() => uses.filter((use) => isChosen(use, choices)), [uses, choices]);
 
-  /** The person knows this state now. What was not selected because it changed stays so. */
-  const acknowledge = (): void => {
-    const open = uses.filter(
-      ({ packId, revision }) =>
-        changed.has(packId) && draft.choices.get(packId)?.revision !== revision,
-    );
-    changeDraft(id, ({ choices }) => ({ choices: choose(choices, open, false) }));
-    setKnown(license);
-    setRefusal(null);
+  /** When the state after a change of one's own was read, also when it looks like the one before. */
+  const learn = (isRead: boolean): void => {
+    if (isRead) changeDraft(id, (before) => learnOwn(before, license));
   };
-  const refuse = (message: string): void => {
+  const onConflict = (message: string): void =>
+    changeDraft(id, (before) => refuse(before, message));
+  /** What was said about the last thing goes when a person does the next one. */
+  const clearResult = (): void => {
     setResult(null);
-    setRefusal(message);
+    changeDraft(id, (before) =>
+      before.madeFrom === null ? before : { ...before, madeFrom: null },
+    );
   };
 
   const save = useChange({
-    send: (request: EditTermsRequest) =>
+    send: ({ request }: TermsToSave) =>
       sendJson<Created>("PATCH", `/licenses/${id}/terms`, request),
-    onSent: (saved, { terms }) => {
-      // The server took it, so what the page showed was the newest state.
-      acknowledge();
-      if (saved.id === id) {
-        setMine((before) => ({ ...before, terms: { ...before.terms, ...terms } }));
-        return;
+    onSent: (saved, { drafts }) => {
+      changeDraft(id, (before) => noteOwn(before, license, { terms: drafts }));
+      if (saved.id === id) return;
+      moveDraft(id, saved.id, uses.length > 0);
+      // Who opened another page in the meantime stays there (AC-U77).
+      const shown = readCurrentAddress();
+      if (shown.page === "license" && shown.id === id) {
+        go({ page: "license", id: saved.id, filter: {} }, { isReplacing: true });
       }
-      changeDraft(id, (before) => ({ terms: dropSent(before.terms, terms) }));
-      moveDraft(id, saved.id, name);
-      go({ page: "license", id: saved.id, filter: {} }, { isReplacing: true });
     },
-    onShown: (_, { terms }) => {
-      changeDraft(id, (before) => ({ terms: dropSent(before.terms, terms) }));
+    onRead: (_, __, isRead) => {
+      learn(isRead);
       setResult("The terms are saved.");
     },
-    onConflict: refuse,
+    onConflict,
   });
 
   const confirm = useChange({
     send: (request: ConfirmLicenseRequest) =>
       sendJson<Confirmed>("POST", `/licenses/${id}/confirmations`, request),
     onSent: (_, request) => {
-      acknowledge();
-      const packIds = new Set([...mine.packIds, ...request.packs.map((pack) => pack.packId)]);
-      setMine((before) => ({ ...before, packIds }));
+      const packIds = new Set(request.packs.map((pack) => pack.packId));
+      const confirmed = uses.filter((use) => packIds.has(use.packId));
+      changeDraft(id, (before) => noteOwn(before, license, { uses: confirmed }));
     },
-    onShown: ({ confirmed }) => setResult(`Confirmed for ${formatCount(confirmed, "pack")}.`),
-    onConflict: refuse,
+    onRead: ({ confirmed }, _, isRead) => {
+      learn(isRead);
+      setResult(`Confirmed for ${formatCount(confirmed, "pack")}.`);
+    },
+    onConflict,
   });
 
   const onChoose = useCallback(
     (packsToChange: readonly LicenseUse[], isWanted: boolean) =>
-      changeDraft(id, ({ choices }) => ({ choices: choose(choices, packsToChange, isWanted) })),
-    [id],
+      changeDraft(id, (before) => choosePacks(before, license, packsToChange, isWanted)),
+    [id, license],
   );
-  const onCopySaved = (copyId: string): void =>
-    setMine((before) => ({ ...before, copyIds: new Set([...before.copyIds, copyId]) }));
 
   return (
     <>
@@ -111,42 +115,64 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
       <p className="quiet">
         {describePacks(packs, uses.length === 1 ? " has this license" : " have this license")}.
       </p>
-      {draft.copiedFrom !== null && (
+      {madeFrom !== null && (
         <p className="good">
-          The terms are saved. This is your own copy of <bdi>{draft.copiedFrom}</bdi>, and the packs
-          that had that license have this one now.
+          The terms are saved. This is your own copy of <bdi>{madeFrom.name}</bdi>
+          {madeFrom.hadPacks && ", and the packs that had that license have this one now"}.
         </p>
       )}
-      <WhatChanged refusal={refusal} changes={changes} onDismiss={acknowledge} />
+      <WhatChanged
+        box={news}
+        refusal={refusal}
+        changes={changes}
+        onDismiss={() => changeDraft(id, (before) => dismissNews(before, license))}
+      />
       <TermList
         terms={license.terms}
         drafts={draft.terms}
         onEdit={(key, edit) => {
-          setResult(null);
-          changeDraft(id, ({ terms }) => ({
-            terms: { ...terms, [key]: { ...terms[key], ...edit } },
+          clearResult();
+          changeDraft(id, (before) => ({
+            ...before,
+            terms: { ...before.terms, [key]: { ...before.terms[key], ...edit } },
           }));
         }}
       />
-      <CopySection license={license} draft={draft} onSaved={onCopySaved} />
+      <CopySection
+        license={license}
+        draft={draft}
+        onSaved={(copyId) =>
+          changeDraft(id, (before) => noteOwn(before, license, { copyIds: [copyId] }))
+        }
+      />
       <PackList uses={uses} chosen={chosen} onChoose={onChoose} />
       <LicenseBar
         license={license}
         editCount={Object.keys(edits).length}
         chosenCount={chosen.length}
         isBusy={save.isPending || confirm.isPending}
+        isRefused={refusal !== null}
+        hasNews={refusal !== null || changes.length > 0}
+        isUndecided={isUndecided}
         result={result}
         problem={problemOf(save.error) ?? problemOf(confirm.error)}
+        onShowNews={() => news.current?.focus()}
         onSave={() => {
-          setResult(null);
+          clearResult();
           confirm.reset();
-          save.mutate({ revision: license.revision, terms: edits });
+          save.make({
+            request: { revision: license.revision, terms: edits },
+            drafts: draft.terms,
+          });
         }}
-        onDiscard={() => changeDraft(id, () => ({ terms: {} }))}
+        onDiscard={() => {
+          clearResult();
+          changeDraft(id, (before) => ({ ...before, terms: {} }));
+        }}
         onConfirm={() => {
-          setResult(null);
+          clearResult();
           save.reset();
-          confirm.mutate({
+          confirm.make({
             revision: license.revision,
             packs: chosen.map(({ packId, revision }) => ({ packId, revision })),
           });

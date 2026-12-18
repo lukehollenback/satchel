@@ -31,22 +31,36 @@ export async function readJson<T>(
   path: string,
   params?: URLSearchParams,
   signal?: AbortSignal,
-  limitMs = READ_LIMIT_MS,
+  limitMs?: number,
 ): Promise<T> {
   const query = params === undefined || params.size === 0 ? "" : `?${params}`;
+  return (await read(`${path}${query}`, parseJson, signal, limitMs)) as T;
+}
+
+/** Reads a file as it is, in the same way. */
+export async function readBytes(path: string, signal?: AbortSignal): Promise<Uint8Array> {
+  return read(path, async (response) => new Uint8Array(await response.arrayBuffer()), signal);
+}
+
+async function read<T>(
+  path: string,
+  parse: Parse<T>,
+  signal?: AbortSignal,
+  limitMs = READ_LIMIT_MS,
+): Promise<T> {
   const limit = new AbortController();
   const timer = setTimeout(() => {
     limit.abort(new DOMException(`There was no answer in ${limitMs} ms.`, TIMEOUT));
   }, limitMs);
   const signals = signal === undefined ? [limit.signal] : [limit.signal, signal];
   try {
-    return await request<T>(`${path}${query}`, { signal: AbortSignal.any(signals) });
+    return await request(path, { signal: AbortSignal.any(signals) }, parse);
   } catch (error) {
     if (!isOfEarlierSession(error)) throw error;
   } finally {
     clearTimeout(timer);
   }
-  return readJson<T>(path, params, signal, limitMs);
+  return read(path, parse, signal, limitMs);
 }
 
 /** Whether it was refused for a session that a login has replaced in the meantime (AC-U46). */
@@ -56,24 +70,31 @@ function isOfEarlierSession(error: unknown): boolean {
 }
 
 /** Changes something. It is sent once and never again by itself (spec §11). */
-export function sendJson<T = void>(
+export async function sendJson<T = void>(
   method: "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body: unknown,
 ): Promise<T> {
   const headers = { "Content-Type": "application/json" };
-  return request<T>(path, { method, headers, body: JSON.stringify(body) });
+  return (await request(path, { method, headers, body: JSON.stringify(body) }, parseJson)) as T;
 }
 
-async function request<T>(path: string, init: RequestInit): Promise<T> {
+type Parse<T> = (response: Response) => Promise<T>;
+
+const parseJson: Parse<unknown> = async (response) => {
+  const text = await response.text();
+  // Some answers say all with their status.
+  return text === "" ? undefined : JSON.parse(text);
+};
+
+/** Gives what `parse` makes of a good answer. A refusal is always JSON. */
+async function request<T>(path: string, init: RequestInit, parse: Parse<T>): Promise<T> {
   const turn = connection.startRequest();
   let response: Response;
   let body: unknown;
   try {
     response = await fetch(`${API}${path}`, init);
-    const text = await response.text();
-    // Some answers say all with their status.
-    body = text === "" ? undefined : JSON.parse(text);
+    body = await (response.ok ? parse : parseJson)(response);
   } catch (cause) {
     // Not JSON means that something else answered, for example a proxy in front of Satchel.
     if (isGivenUp(init.signal)) throw cause;

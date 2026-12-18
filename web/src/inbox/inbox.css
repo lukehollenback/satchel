@@ -63,31 +63,6 @@
   display: none;
 }
 
-.term-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px 20px;
-  margin: 6px 0 0;
-}
-
-.term-summary > div {
-  display: flex;
-  gap: 7px;
-}
-
-.term-summary dt {
-  color: var(--quiet);
-}
-
-.term-summary dd {
-  margin: 0;
-  font-weight: 600;
-}
-
-.term-summary .unstated {
-  color: var(--warn);
-}
-
 .choice {
   display: grid;
   flex: 0 0 100%;

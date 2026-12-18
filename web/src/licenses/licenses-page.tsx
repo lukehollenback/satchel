@@ -5,9 +5,9 @@ import { LicenseStateLabel } from "../license-state.tsx";
 import { Link } from "../navigation.tsx";
 import { Loaded, Page } from "../page.tsx";
 import { useRead } from "../queries.ts";
+import { TermFlags } from "../term-flags.tsx";
 import { AddLicense } from "./add-license.tsx";
 import { describePacks, stateOf } from "./pack-counts.ts";
-import { TermFlags } from "./term-flags.tsx";
 
 export function LicensesPage() {
   const licenses = useRead<Licenses>("/licenses");

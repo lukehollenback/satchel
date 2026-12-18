@@ -3,8 +3,20 @@ import { test } from "node:test";
 
 import type { LicenseDetailsView } from "../../src/api/contract.ts";
 import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
-import { describeChanges, NOTHING_MINE } from "../../web/src/licenses/license-changes.ts";
-import { changedPacks, isChosen, type PackChoices } from "../../web/src/licenses/pack-choices.ts";
+import { markDirections } from "../../web/src/licenses/direction-marks.ts";
+import { knownOf } from "../../web/src/licenses/known-license.ts";
+import { describeChanges } from "../../web/src/licenses/license-changes.ts";
+import {
+  choosePacks,
+  dismissNews,
+  firstDraft,
+  type LicenseDraft,
+  learnOwn,
+  noteOwn,
+  refuse,
+  settleDraft,
+} from "../../web/src/licenses/license-draft.ts";
+import { isChosen } from "../../web/src/licenses/pack-choices.ts";
 import { dropSent, listTermEdits, type TermDrafts } from "../../web/src/licenses/term-drafts.ts";
 
 type Term = LicenseDetailsView["terms"][number];
@@ -88,13 +100,16 @@ test("AC-U31 only answers and notes that differ are sent", () => {
 });
 
 test("AC-U31 what was changed while the rest was being saved stays", () => {
-  const sent = { commercial_use: { value: "yes", note: "One." }, modification: { value: "no" } };
+  const sent: TermDrafts = {
+    commercial_use: { value: "yes", note: "One." },
+    modification: { value: "no" },
+  };
   const drafts: TermDrafts = {
     commercial_use: { value: "yes", note: "One. Two." },
     modification: { value: "no" },
     ai_training: { value: "no" },
   };
-  assert.deepEqual(dropSent(drafts, sent as ReturnType<typeof listTermEdits>), {
+  assert.deepEqual(dropSent(drafts, sent), {
     commercial_use: { note: "One. Two." },
     ai_training: { value: "no" },
   });
@@ -117,7 +132,7 @@ test("AC-U32 each thing that changed is named, and packs by their names", () => 
       use("Added"),
     ],
   });
-  assert.deepEqual(describeChanges(before, after, NOTHING_MINE), [
+  assert.deepEqual(describeChanges(knownOf(before), after), [
     { text: "Its address is https://example.com/license now." },
     { text: "Allows Changes has another note." },
     { text: "Allows AI Training is No now." },
@@ -130,38 +145,12 @@ test("AC-U32 each thing that changed is named, and packs by their names", () => 
     },
     { text: "This pack was confirmed:", packs: ["Agreed"] },
   ]);
-  assert.deepEqual(describeChanges(before, before, NOTHING_MINE), []);
-});
-
-test("AC-U32 what the person did is no news, and what came with it is", () => {
-  const before = license({ uses: [use("Mine"), use("Theirs")] });
-  const after = license({
-    terms: terms({
-      ai_training: { value: "no", note: "Mine." },
-      modification: { value: "no" },
-      seat_limited: { value: "yes" },
-    }),
-    copies: [copy("mine")],
-    uses: [use("Mine", { state: "confirmed" }), use("Theirs", { state: "confirmed" })],
-  });
-  const mine = {
-    copyIds: new Set(["mine"]),
-    packIds: new Set(["Mine"]),
-    terms: {
-      ai_training: { value: "no", note: " Mine. " },
-      modification: { value: "yes" },
-    },
-  } as const;
-  assert.deepEqual(describeChanges(before, after, mine), [
-    { text: "Allows Changes is No now." },
-    { text: "Limited per Person is Yes now." },
-    { text: "This pack was confirmed:", packs: ["Theirs"] },
-  ]);
+  assert.deepEqual(describeChanges(knownOf(before), before), []);
 });
 
 test("AC-U32 a curated license that lost its packs tells where they may be", () => {
-  const before = license({ isCurated: true, uses: [use("A"), use("B")] });
-  const [gone, where] = describeChanges(before, license({ isCurated: true }), NOTHING_MINE);
+  const before = knownOf(license({ isCurated: true, uses: [use("A"), use("B")] }));
+  const [gone, where] = describeChanges(before, license({ isCurated: true }));
   assert.deepEqual(gone, {
     text: "These packs do not have the license any more:",
     packs: ["A", "B"],
@@ -169,31 +158,146 @@ test("AC-U32 a curated license that lost its packs tells where they may be", () 
   assert.match(where?.text ?? "", /local copy/);
 });
 
-test("AC-L9 AC-U32 a choice holds for the pack as it was shown", () => {
-  const none: PackChoices = new Map();
-  const same = new Set<string>();
-  for (const [evidence, isSelected] of [
-    ["same", true],
-    ["mentioned", false],
-    ["different", false],
-    ["none", false],
-  ] as const) {
-    assert.equal(isChosen(use("A", { evidence }), none, same), isSelected, evidence);
-  }
-  assert.equal(isChosen(use("A", { state: "confirmed" }), none, same), false);
+const textsOf = (draft: LicenseDraft, shown: LicenseDetailsView) =>
+  describeChanges(draft.known, shown).map((change) => change.text);
+const chosenOf = ({ choices }: LicenseDraft, shown: LicenseDetailsView) =>
+  shown.uses.filter((each) => isChosen(each, choices)).map((each) => each.name);
 
-  const choices: PackChoices = new Map([
-    ["A", { revision: "1", isChosen: false }],
-    ["B", { revision: "1", isChosen: true }],
-  ]);
-  const before = license({ uses: [use("A"), use("B", { evidence: "none" }), use("C")] });
-  const after = license({
-    uses: [use("A"), use("B", { evidence: "none", revision: "2" }), use("C", { revision: "2" })],
+test("AC-U72 what the person did is no news, and what came with it is", () => {
+  const before = license({
+    terms: terms({ commercial_use: { value: "yes", sourceText: "You may." } }),
+    uses: [use("Mine"), use("Theirs")],
   });
-  const chosen = (shown: LicenseDetailsView) =>
-    shown.uses
-      .filter((each) => isChosen(each, choices, changedPacks(before, shown)))
-      .map((each) => each.name);
-  assert.deepEqual(chosen(before), ["B", "C"]);
-  assert.deepEqual(chosen(after), [], "Nothing that changed stays selected.");
+  const sent: TermDrafts = {
+    ai_training: { value: "no", note: " Mine. " },
+    commercial_use: { value: "no" },
+    modification: { value: "yes" },
+  };
+  const draft = noteOwn({ ...firstDraft(before), terms: sent }, before, {
+    terms: sent,
+    copyIds: ["mine"],
+    uses: [use("Mine")],
+  });
+  assert.equal(settleDraft(draft, before), draft, "The new state was not read yet.");
+  const after = license({
+    terms: terms({
+      ai_training: { value: "no", note: "Mine." },
+      commercial_use: { value: "no" },
+      modification: { value: "no" },
+      seat_limited: { value: "yes" },
+    }),
+    copies: [copy("mine"), copy("theirs")],
+    uses: [use("Mine", { state: "confirmed" }), use("Theirs", { state: "confirmed" })],
+  });
+  const settled = settleDraft(draft, after);
+  assert.deepEqual(textsOf(settled, after), [
+    "Allows Changes is No now.",
+    "Limited per Person is Yes now.",
+    "There is another copy of its text.",
+    "This pack was confirmed:",
+  ]);
+  assert.deepEqual(settled.terms, {}, "What was sent does not go over a newer answer.");
+  // What was theirs before is theirs again.
+  const later = { ...after, terms: before.terms };
+  assert.ok(textsOf(settled, later).includes("Allows AI Training is Not stated now."));
+  // The same when it happened before the page read anything.
+  assert.deepEqual(textsOf(learnOwn(draft, before), before).slice(0, 3), [
+    "Allows Commercial Use is Yes now.",
+    "Allows Changes is Not stated now.",
+    "Allows AI Training is Not stated now.",
+  ]);
+});
+
+test("AC-L9 AC-U71 only the first look selects packs by itself", () => {
+  const evidence = ["same", "mentioned", "different", "none"] as const;
+  const before = license({
+    uses: [
+      ...evidence.map((each) => use(each, { evidence: each })),
+      use("Agreed", { state: "confirmed" }),
+    ],
+  });
+  const first = firstDraft(before);
+  assert.deepEqual(chosenOf(first, before), ["same"]);
+  const none = before.uses.filter((each) => each.name === "none");
+  const draft = choosePacks(first, before, none, true);
+  assert.deepEqual(chosenOf(draft, before), ["same", "none"]);
+
+  const changed = {
+    ...before,
+    uses: [use("same", { revision: "2" }), use("Lake"), use("Agreed"), ...none],
+  };
+  const settled = settleDraft(draft, changed);
+  assert.deepEqual(chosenOf(settled, changed), ["none"]);
+  // With the old evidence again, or with the pack in the list again, the old choice stays gone.
+  assert.deepEqual(chosenOf(settleDraft(settled, before), before), ["none"]);
+  const confirmed = license({ uses: [use("none", { evidence: "none", state: "confirmed" })] });
+  const over = settleDraft(draft, confirmed);
+  assert.deepEqual(chosenOf(settleDraft(over, before), before), []);
+});
+
+test("AC-U72 only dismissing the news or selecting a pack is a decision", () => {
+  const before = license({ uses: [use("A")] });
+  const after = license({ uses: [use("A"), use("B")] });
+  const isOpen = ({ decidedOn }: LicenseDraft) =>
+    decidedOn !== null && describeChanges(decidedOn, after).length === 0;
+  const draft = settleDraft(firstDraft(before), after);
+  assert.ok(!isOpen(draft));
+  assert.ok(!isOpen(choosePacks(draft, after, [use("A")], false)));
+  const selected = choosePacks(draft, after, [use("A")], true);
+  assert.ok(isOpen(selected));
+  assert.equal(textsOf(selected, after).length, 1, "The news is still to be read.");
+  assert.ok(!isOpen(refuse(selected, "No.")));
+  const dismissed = dismissNews(refuse(selected, "No."), after);
+  assert.ok(isOpen(dismissed));
+  assert.deepEqual([dismissed.refusal, textsOf(dismissed, after)], [null, []]);
+});
+
+test("AC-U73 a draft that says what is saved is dropped", () => {
+  const before = license({ terms: terms({ modification: { value: "yes", note: "Old." } }) });
+  const settle = (drafts: TermDrafts) =>
+    settleDraft({ ...firstDraft(before), terms: drafts }, before).terms;
+  assert.deepEqual(settle({ modification: { value: "yes", note: "Old." } }), {});
+  assert.deepEqual(settle({ ai_training: { value: "unknown", note: "" } }), {});
+  // A person who types a space is about to type a word.
+  assert.deepEqual(settle({ modification: { value: "yes", note: "Old. " } }), {
+    modification: { note: "Old. " },
+  });
+});
+
+test("AC-U31 AC-U72 the local copy of a license is known like the license before", () => {
+  const curated = license({
+    isCurated: true,
+    copies: [copy("new"), copy("old")],
+    uses: [use("A"), use("B")],
+  });
+  const known = { ...knownOf(curated), copyIds: new Set(["old"]), uses: [use("A")] };
+  const sent: TermDrafts = { ai_training: { value: "no" } };
+  const draft = noteOwn({ ...firstDraft(curated), known }, curated, { terms: sent });
+  const local = license({
+    id: "local",
+    name: "Example License (local copy)",
+    terms: terms({ ai_training: { value: "no" } }),
+    copies: [copy("later"), copy("new-2"), copy("old-2")],
+    uses: curated.uses,
+  });
+  const settled = settleDraft(draft, local);
+  assert.deepEqual([...settled.known.copyIds], ["old-2"]);
+  assert.deepEqual(textsOf(settled, local), [
+    "There is a newer copy of its text.",
+    "This pack has the license now:",
+  ]);
+});
+
+test("AC-U75 characters that turn the direction of text are written as codes", () => {
+  assert.equal(
+    markDirections("You may \u202enot\u202c use it."),
+    "You may [U+202E]not[U+202C] use it.",
+  );
+  const all = [0x61c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202d, 0x2066, 0x2067, 0x2068, 0x2069];
+  const marked = markDirections(String.fromCharCode(...all));
+  assert.equal(
+    marked,
+    all.map((code) => `[U+${code.toString(16).toUpperCase().padStart(4, "0")}]`).join(""),
+  );
+  assert.equal(markDirections("ליער\n Wald"), "ליער\n Wald");
 });

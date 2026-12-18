@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { type RefObject, useEffect } from "react";
 
 import { formatNumber } from "../words.ts";
 import type { Change } from "./license-changes.ts";
@@ -6,6 +6,8 @@ import type { Change } from "./license-changes.ts";
 const MAX_NAMED = 3;
 
 export interface WhatChangedProps {
+  /** Takes the focus when a person should read it. */
+  readonly box: RefObject<HTMLElement | null>;
   /** Why the last change was refused, when that was because the page was out of date. */
   readonly refusal: string | null;
   readonly changes: readonly Change[];
@@ -13,12 +15,11 @@ export interface WhatChangedProps {
 }
 
 /** What is not as the person knew it, until they have seen it (AC-L18, AC-U32). */
-export function WhatChanged({ refusal, changes, onDismiss }: WhatChangedProps) {
-  const box = useRef<HTMLElement>(null);
+export function WhatChanged({ box, refusal, changes, onDismiss }: WhatChangedProps) {
   // After a refusal a person has to look here first. News that comes by itself moves nothing.
   useEffect(() => {
     if (refusal !== null) box.current?.focus();
-  }, [refusal]);
+  }, [box, refusal]);
   return (
     <div role="status">
       {(refusal !== null || changes.length > 0) && (

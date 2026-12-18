@@ -2,6 +2,7 @@ import { useMemo } from "react";
 
 import { formatCount } from "../words.ts";
 import { compareLines, type LineBlock } from "./compare-lines.ts";
+import { markDirections } from "./direction-marks.ts";
 
 export interface ComparisonProps {
   readonly title: string;
@@ -11,7 +12,10 @@ export interface ComparisonProps {
 
 /** The lines that went and came, each group named in words (AC-U34). */
 export function Comparison({ title, before, after }: ComparisonProps) {
-  const blocks = useMemo(() => compareLines(before, after), [before, after]);
+  const blocks = useMemo(
+    () => compareLines(markDirections(before), markDirections(after)),
+    [before, after],
+  );
   const isSame = blocks.every((block) => block.kind === "same");
   return (
     <section className="comparison" aria-labelledby="comparison">

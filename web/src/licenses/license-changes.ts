@@ -1,7 +1,8 @@
 import type { LicenseDetailsView } from "../../../src/api/contract.ts";
 import { TERM_VALUE_LABELS } from "../words.ts";
-import { changedPacks, type LicenseUse } from "./pack-choices.ts";
-import type { Term, TermEdits } from "./term-drafts.ts";
+import type { KnownLicense } from "./known-license.ts";
+import type { LicenseUse } from "./pack-choices.ts";
+import type { Term } from "./term-drafts.ts";
 
 /** One thing that is not as the page showed it. The names of packs are for a place of their own. */
 export interface Change {
@@ -9,31 +10,20 @@ export interface Change {
   readonly packs?: readonly string[];
 }
 
-/** What the person did on this page themselves, which is no news to them. */
-export interface Mine {
-  readonly copyIds: ReadonlySet<string>;
-  /** The packs that they confirmed. */
-  readonly packIds: ReadonlySet<string>;
-  readonly terms: TermEdits;
-}
-
-export const NOTHING_MINE: Mine = { copyIds: new Set(), packIds: new Set(), terms: {} };
-
-/** Says what changed between two states of a license (AC-U32). */
+/** Says what differs from the license that the person knows (AC-U32, AC-U72). */
 export function describeChanges(
-  before: LicenseDetailsView,
+  before: KnownLicense,
   after: LicenseDetailsView,
-  mine: Mine,
 ): readonly Change[] {
   return [
     ...describeRecord(before, after),
-    ...describeTerms(before.terms, after.terms, mine.terms),
-    ...describeCopies(before, after, mine.copyIds),
-    ...describePacks(before, after, mine.packIds),
+    ...describeTerms(before.terms, after.terms),
+    ...describeCopies(before, after),
+    ...describePacks(before, after),
   ];
 }
 
-function describeRecord(before: LicenseDetailsView, after: LicenseDetailsView): readonly Change[] {
+function describeRecord(before: KnownLicense, after: LicenseDetailsView): readonly Change[] {
   return [
     ...(after.name === before.name ? [] : [{ text: `Its name is ${after.name} now.` }]),
     ...(after.url === before.url
@@ -47,50 +37,37 @@ function describeRecord(before: LicenseDetailsView, after: LicenseDetailsView): 
   ];
 }
 
-function describeTerms(
-  before: readonly Term[],
-  after: readonly Term[],
-  mine: TermEdits,
-): readonly Change[] {
+function describeTerms(before: readonly Term[], after: readonly Term[]): readonly Change[] {
   const shown = new Map(before.map((term) => [term.key, term]));
   return after.flatMap(({ key, label, value, note, sourceText }) => {
     const old = shown.get(key);
-    const own = mine[key];
-    if (value !== old?.value && value !== own?.value) {
+    if (value !== old?.value) {
       return [{ text: `${label} is ${TERM_VALUE_LABELS[value]} now.` }];
     }
-    if (note !== old?.note && (note ?? "") !== own?.note?.trim()) {
+    if (note !== old.note) {
       return [{ text: `${label} has another note.` }];
     }
-    // A new answer takes the quote of the old one away.
-    if (sourceText !== old?.sourceText && value === old?.value) {
+    if (sourceText !== old.sourceText) {
       return [{ text: `${label} has another source.` }];
     }
     return [];
   });
 }
 
-function describeCopies(
-  before: LicenseDetailsView,
-  after: LicenseDetailsView,
-  mine: ReadonlySet<string>,
-): readonly Change[] {
-  const newest = after.copies[0]?.id;
-  if (newest === undefined || newest === before.copies[0]?.id || mine.has(newest)) return [];
-  const isFirst = before.copies.length === 0;
-  return [
-    { text: isFirst ? "There is a copy of its text now." : "There is a newer copy of its text." },
-  ];
+function describeCopies(before: KnownLicense, { copies }: LicenseDetailsView): readonly Change[] {
+  const place = copies.findIndex((copy) => !before.copyIds.has(copy.id));
+  if (place === -1) return [];
+  if (before.copyIds.size === 0) return [{ text: "There is a copy of its text now." }];
+  // One that the person added after it is the newest.
+  const which = place === 0 ? "a newer" : "another";
+  return [{ text: `There is ${which} copy of its text.` }];
 }
 
-function describePacks(
-  before: LicenseDetailsView,
-  after: LicenseDetailsView,
-  mine: ReadonlySet<string>,
-): readonly Change[] {
+function describePacks(before: KnownLicense, after: LicenseDetailsView): readonly Change[] {
   const shown = new Map(before.uses.map((use) => [use.packId, use]));
   const left = new Set(after.uses.map((use) => use.packId));
-  const changed = changedPacks(before, after);
+  const isChanged = ({ packId, revision }: LicenseUse): boolean =>
+    shown.has(packId) && shown.get(packId)?.revision !== revision;
   const stateNow = (state: LicenseUse["state"]): readonly LicenseUse[] =>
     after.uses.filter((use) => {
       const old = shown.get(use.packId);
@@ -117,15 +94,11 @@ function describePacks(
         ]
       : []),
     ...namePacks(
-      after.uses.filter((use) => use.state === "proposed" && changed.has(use.packId)),
+      after.uses.filter((use) => use.state === "proposed" && isChanged(use)),
       "This pack has other evidence now, or other assets with the license, so it is not selected:",
       "These packs have other evidence now, or other assets with the license, so they are not selected:",
     ),
-    ...namePacks(
-      stateNow("confirmed").filter((use) => !mine.has(use.packId)),
-      "This pack was confirmed:",
-      "These packs were confirmed:",
-    ),
+    ...namePacks(stateNow("confirmed"), "This pack was confirmed:", "These packs were confirmed:"),
     ...namePacks(
       stateNow("proposed"),
       "This pack is not confirmed any more:",

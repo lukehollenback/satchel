@@ -24,17 +24,27 @@ export function AddLicense() {
 
 function NewLicense({ onCancel }: { readonly onCancel: () => void }) {
   const nameField = useRef<HTMLInputElement>(null);
+  const isShown = useRef(true);
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
   const add = useChange({
     send: (request: CreateLicenseRequest) => sendJson<Created>("POST", "/licenses", request),
-    onSent: ({ id }) => go({ page: "license", id, filter: {} }),
+    onSent: ({ id }) => {
+      // Who cancelled or went to another page is not taken away from there (AC-U77).
+      if (isShown.current) go({ page: "license", id, filter: {} });
+    },
   });
-  useEffect(() => nameField.current?.focus(), []);
+  useEffect(() => {
+    isShown.current = true;
+    nameField.current?.focus();
+    return () => {
+      isShown.current = false;
+    };
+  }, []);
 
   const submit = (event: SubmitEvent): void => {
     event.preventDefault();
-    add.mutate({ name, url: address.trim() || null });
+    add.make({ name, url: address.trim() || null });
   };
   // A name that is taken is a conflict too, and there is nothing else to say about it here.
   const problem = add.error === null ? null : (problemOf(add.error) ?? add.error.message);

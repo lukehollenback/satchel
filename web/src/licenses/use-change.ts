@@ -1,4 +1,5 @@
-import { type UseMutationResult, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRef } from "react";
 
 import { ApiError } from "../api.ts";
 import { refreshAfterChange } from "../live.ts";
@@ -7,10 +8,18 @@ export interface ChangeSteps<TInput, TResult> {
   readonly send: (input: TInput) => Promise<TResult>;
   /** Comes before the page reads the new state. */
   readonly onSent?: (result: TResult, input: TInput) => void;
-  /** Comes when the page shows the new state. */
-  readonly onShown?: (result: TResult, input: TInput) => void;
+  /** Comes when the new state was read, or could not be read. */
+  readonly onRead?: (result: TResult, input: TInput, isRead: boolean) => void;
   /** The page was out of date, and shows the new state by now. The message is the server's. */
   readonly onConflict?: (message: string) => void;
+}
+
+export interface Change<TInput> {
+  /** Does nothing while the last one is under way. */
+  readonly make: (input: TInput) => void;
+  readonly isPending: boolean;
+  readonly error: Error | null;
+  readonly reset: () => void;
 }
 
 /**
@@ -20,32 +29,49 @@ export interface ChangeSteps<TInput, TResult> {
 export function useChange<TInput, TResult>({
   send,
   onSent,
-  onShown,
+  onRead,
   onConflict,
-}: ChangeSteps<TInput, TResult>): UseMutationResult<TResult, Error, TInput> {
+}: ChangeSteps<TInput, TResult>): Change<TInput> {
   const client = useQueryClient();
-  const refresh = async (): Promise<void> => {
+  // Known at once, while the next render is still to come.
+  const isSending = useRef(false);
+  const refresh = async (): Promise<boolean> => {
     try {
       await refreshAfterChange(client);
+      return true;
     } catch (error) {
       // The change itself was answered. That the server is gone now is told for the whole page,
       // which offers the new state once it is back.
       if (!(error instanceof ApiError)) throw error;
+      return false;
     }
   };
-  return useMutation({
+  const { mutate, isPending, error, reset } = useMutation({
     mutationFn: send,
     onSuccess: async (result, input) => {
       onSent?.(result, input);
-      await refresh();
-      onShown?.(result, input);
+      const isRead = await refresh();
+      onRead?.(result, input, isRead);
     },
     onError: async (error) => {
       if (!isConflict(error)) return;
       await refresh();
       onConflict?.(error.message);
     },
+    onSettled: () => {
+      isSending.current = false;
+    },
   });
+  return {
+    make: (input) => {
+      if (isSending.current) return;
+      isSending.current = true;
+      mutate(input);
+    },
+    isPending,
+    error,
+    reset,
+  };
 }
 
 function isConflict(error: Error): boolean {

@@ -2,50 +2,43 @@ import type { LicenseDetailsView } from "../../../src/api/contract.ts";
 
 export type LicenseUse = LicenseDetailsView["uses"][number];
 
-/** What a person said about a pack. It holds only while the pack is as it was shown then. */
-export interface PackChoice {
-  readonly revision: string;
-  readonly isChosen: boolean;
-}
-
-/** By the id of the pack. */
-export type PackChoices = ReadonlyMap<string, PackChoice>;
+/**
+ * The packs that are selected, by id, each with the revision that the page showed then. A pack that
+ * is not in it is not selected, and neither is one that is another one by now (AC-U71).
+ */
+export type PackChoices = ReadonlyMap<string, string>;
 
 /**
- * Whether a pack is to be confirmed. Until a person says something, that is so only when a license
- * file of the pack belongs to the license, and nothing about it changed while the page was open
- * (AC-L9, AC-U32).
+ * What is selected when a person sees a license for the first time: the packs with a license file
+ * that belongs to it (AC-L9). After that only the person selects anything.
  */
-export function isChosen(
-  { packId, state, evidence, revision }: LicenseUse,
-  choices: PackChoices,
-  changed: ReadonlySet<string>,
-): boolean {
-  if (state === "confirmed") return false;
-  const choice = choices.get(packId);
-  if (choice?.revision === revision) return choice.isChosen;
-  return evidence === "same" && !changed.has(packId);
+export function firstChoices(uses: readonly LicenseUse[]): PackChoices {
+  return choose(
+    new Map(),
+    uses.filter((use) => use.state === "proposed" && use.evidence === "same"),
+    true,
+  );
 }
 
-/** The packs whose evidence or assets are not what the page showed before. */
-export function changedPacks(
-  before: LicenseDetailsView,
-  after: LicenseDetailsView,
-): ReadonlySet<string> {
-  const shown = new Map(before.uses.map((use) => [use.packId, use.revision]));
-  const isChanged = ({ packId, revision }: LicenseUse): boolean =>
-    shown.has(packId) && shown.get(packId) !== revision;
-  return new Set(after.uses.filter(isChanged).map((use) => use.packId));
+export function isChosen({ packId, state, revision }: LicenseUse, choices: PackChoices): boolean {
+  return state === "proposed" && choices.get(packId) === revision;
 }
 
-/** The choices with one for each of these packs. */
+/** Without the choices that their pack outgrew, so that none of them can come back. */
+export function dropOutdated(choices: PackChoices, uses: readonly LicenseUse[]): PackChoices {
+  const chosen = uses.filter((use) => isChosen(use, choices));
+  return chosen.length === choices.size ? choices : choose(new Map(), chosen, true);
+}
+
 export function choose(
   choices: PackChoices,
   uses: readonly LicenseUse[],
   isWanted: boolean,
 ): PackChoices {
-  const added = uses.map(
-    ({ packId, revision }) => [packId, { revision, isChosen: isWanted }] as const,
-  );
-  return new Map([...choices, ...added]);
+  const changed = new Map(choices);
+  for (const { packId, revision } of uses) {
+    if (isWanted) changed.set(packId, revision);
+    else changed.delete(packId);
+  }
+  return changed;
 }

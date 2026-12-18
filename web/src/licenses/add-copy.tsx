@@ -3,7 +3,8 @@ import { type ChangeEvent, type SubmitEvent, useRef, useState } from "react";
 import type { SaveCopyRequest, SavedCopy } from "../../../src/api/contract.ts";
 import { isBlank } from "../../../src/rules/plain-text.ts";
 import { sendJson } from "../api.ts";
-import { changeDraft, type LicenseDraft } from "./license-draft.ts";
+import { changeDraft } from "./draft-store.ts";
+import type { LicenseDraft } from "./license-draft.ts";
 import { Problem } from "./problem.tsx";
 import { readTextFile } from "./text-file.ts";
 import { problemOf, useChange } from "./use-change.ts";
@@ -21,11 +22,13 @@ export interface AddCopyProps {
 export function AddCopy({ licenseId, draft, onStart, onSaved }: AddCopyProps) {
   const field = useRef<HTMLTextAreaElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const edit = (typed: Partial<Pick<LicenseDraft, "text" | "address">>): void =>
+    changeDraft(licenseId, (before) => ({ ...before, ...typed }));
   const save = useChange({
     send: (request: SaveCopyRequest) =>
       sendJson<SavedCopy>("POST", `/licenses/${licenseId}/copies`, request),
     onSent: ({ id, isNew }) => {
-      changeDraft(licenseId, () => ({ text: "", address: "" }));
+      edit({ text: "", address: "" });
       onSaved(id, isNew);
     },
   });
@@ -42,7 +45,7 @@ export function AddCopy({ licenseId, draft, onStart, onSaved }: AddCopyProps) {
       return;
     }
     setProblem(null);
-    changeDraft(licenseId, () => ({ text: read.text }));
+    edit({ text: read.text });
     field.current?.focus();
   };
 
@@ -56,7 +59,7 @@ export function AddCopy({ licenseId, draft, onStart, onSaved }: AddCopyProps) {
       return;
     }
     setProblem(null);
-    save.mutate({ text: draft.text, url: draft.address.trim() || null });
+    save.make({ text: draft.text, url: draft.address.trim() || null });
   };
 
   return (
@@ -68,7 +71,7 @@ export function AddCopy({ licenseId, draft, onStart, onSaved }: AddCopyProps) {
         rows={9}
         dir="auto"
         value={draft.text}
-        onChange={(event) => changeDraft(licenseId, () => ({ text: event.target.value }))}
+        onChange={(event) => edit({ text: event.target.value })}
       />
       <label>
         Address of This Text
@@ -77,7 +80,7 @@ export function AddCopy({ licenseId, draft, onStart, onSaved }: AddCopyProps) {
           placeholder="https://, if you have it from a page"
           maxLength={MAX_ADDRESS}
           value={draft.address}
-          onChange={(event) => changeDraft(licenseId, () => ({ address: event.target.value }))}
+          onChange={(event) => edit({ address: event.target.value })}
         />
       </label>
       <div className="buttons">
