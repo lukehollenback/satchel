@@ -5,7 +5,13 @@ import { join, relative, sep } from "node:path";
 
 import { ArchiveError, type ArchiveErrorReason } from "../../src/archive/extract.ts";
 
+/** `os.tmpdir()` reads TMPDIR on macOS and Linux, and TEMP or TMP on Windows. */
 const TEMP_VARIABLES = ["TMPDIR", "TEMP", "TMP"] as const;
+
+/** The variables that make a folder the system's temp folder, for this process or another. */
+export function tempEnvironment(folder: string): Record<string, string> {
+  return Object.fromEntries(TEMP_VARIABLES.map((name) => [name, folder]));
+}
 
 export interface Sandbox {
   /** Where a test puts its input zip. */
@@ -31,9 +37,8 @@ export async function createWorkspace(): Promise<Workspace> {
   const root = await mkdtemp(join(tmpdir(), "satchel-test-"));
   const temp = join(root, "tmp");
   await mkdir(temp);
-  // `os.tmpdir()` reads TMPDIR on macOS and Linux, and TEMP or TMP on Windows.
   const previous = TEMP_VARIABLES.map((name) => [name, process.env[name]] as const);
-  for (const name of TEMP_VARIABLES) process.env[name] = temp;
+  Object.assign(process.env, tempEnvironment(temp));
   let count = 0;
   return {
     temp,
