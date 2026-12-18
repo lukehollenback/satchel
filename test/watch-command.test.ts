@@ -300,7 +300,7 @@ test("the watch command", { concurrency: true }, async (t) => {
   );
 
   await t.test(
-    "AC-A11 a folder that cannot be watched is told once and does not end the command",
+    "AC-A11 a folder that cannot be watched, and the system's limit, are told once and does not end the command",
     TEST_TIMEOUT,
     (t) => {
       const system = new EventEmitter();
@@ -309,8 +309,9 @@ test("the watch command", { concurrency: true }, async (t) => {
       return withWatch(
         t,
         async ({ lib, output, signals, done }) => {
+          // The limit belongs to the system, so it is told once, not for each folder.
           system.emit("error", failure("ENOSPC", "/library/downloads/a"));
-          system.emit("error", failure("ENOSPC", "/library/downloads/a"));
+          system.emit("error", failure("ENOSPC", "/library/downloads/b"));
           system.emit("error", failure("EACCES", "/library/downloads/locked"));
           const [limit] = output.matching(/limit for watched folders/);
           assert.match(limit ?? "", /ENOSPC.*fs\.inotify\.max_user_watches/);

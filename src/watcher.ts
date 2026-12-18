@@ -49,6 +49,11 @@ export interface DownloadsWatcherOptions {
   /** Scans again after this long when the last scan failed. */
   readonly retryMs?: number;
   readonly watchFolder?: WatchFolder;
+  /**
+   * The clock that plans are made with, in milliseconds. It must never go back, so that setting
+   * the system's clock cannot delay a scan. Default `performance.now`.
+   */
+  readonly now?: () => number;
 }
 
 /** When the next scan is planned, and why. */
@@ -78,8 +83,11 @@ export class DownloadsWatcher {
   #lastFullAt = Number.NEGATIVE_INFINITY;
   #stopped = false;
 
+  readonly #now: () => number;
+
   constructor(options: DownloadsWatcherOptions) {
     this.#options = options;
+    this.#now = options.now ?? (() => performance.now());
   }
 
   /**
@@ -118,7 +126,7 @@ export class DownloadsWatcher {
    */
   request(delayMs: number): void {
     if (this.#stopped) return;
-    const now = Date.now();
+    const now = this.#now();
     this.#firstChangeAt ??= now;
     if (this.#running !== null) {
       // Planned when the scan ends, and with the longest delay that was asked for.
@@ -148,7 +156,7 @@ export class DownloadsWatcher {
   #arm(plan: Plan): void {
     this.#clearTimer();
     this.#plan = plan;
-    this.#timer = setTimeout(() => void this.#run(plan.kind === "timed"), plan.at - Date.now());
+    this.#timer = setTimeout(() => void this.#run(plan.kind === "timed"), plan.at - this.#now());
   }
 
   #clearTimer(): void {
@@ -162,7 +170,7 @@ export class DownloadsWatcher {
     this.#firstChangeAt = null;
     this.#delayDuringScan = 0;
     const isFull =
-      isTimed || Date.now() - this.#lastFullAt >= (this.#options.rescanMs ?? DEFAULT_RESCAN_MS);
+      isTimed || this.#now() - this.#lastFullAt >= (this.#options.rescanMs ?? DEFAULT_RESCAN_MS);
     const running = (async () => {
       const failed = await this.#scan(isFull);
       // Cleared before anything is planned, so no request can fall between the two.
@@ -177,7 +185,7 @@ export class DownloadsWatcher {
   async #scan(isFull: boolean): Promise<boolean> {
     try {
       await this.#options.onChange({ signal: this.#abort.signal, isFull });
-      if (isFull) this.#lastFullAt = Date.now();
+      if (isFull) this.#lastFullAt = this.#now();
       return false;
     } catch (error) {
       // A scan that was stopped by `stop()` is the answer to a request, not a failure.
@@ -189,13 +197,19 @@ export class DownloadsWatcher {
 
   #planAfterScan(failed: boolean): void {
     if (this.#stopped) return;
-    const now = Date.now();
+    const now = this.#now();
     if (this.#firstChangeAt !== null) {
       this.#planChange(now, this.#delayDuringScan);
       return;
     }
     const { rescanMs = DEFAULT_RESCAN_MS, retryMs = DEFAULT_RETRY_MS } = this.#options;
-    this.#arm({ at: now + (failed ? retryMs : rescanMs), kind: "timed" });
+    // The full scan is due an interval after the last full one, and not after this scan, which a
+    // change may have caused. One that is overdue follows at once, and its failure waits for the
+    // retry time, so this cannot loop.
+    const due = Number.isFinite(this.#lastFullAt)
+      ? Math.max(now, this.#lastFullAt + rescanMs)
+      : now + rescanMs;
+    this.#arm({ at: failed ? now + retryMs : due, kind: "timed" });
   }
 
   #reportWatchError(cause: unknown): void {
@@ -203,7 +217,8 @@ export class DownloadsWatcher {
       cause instanceof Error ? cause : new Error(String(cause))
     ) as NodeJS.ErrnoException;
     const { code, path } = error;
-    const key = `${code ?? ""}\0${path ?? ""}`;
+    // The limit for watched folders belongs to the system, so it is told once, not for each folder.
+    const key = code === "ENOSPC" ? code : `${code ?? ""}\0${path ?? ""}`;
     if (this.#reported.has(key)) return;
     this.#reported.add(key);
     this.#options.onWatchError(error);

@@ -266,7 +266,9 @@ test(
     await watcher.start();
     system.emit("error", failure("EACCES", "/a"));
     system.emit("error", failure("EACCES", "/b"));
+    // The limit for watched folders belongs to the system, so it is told once, not per folder.
     system.emit("error", failure("ENOSPC", "/a"));
+    system.emit("error", failure("ENOSPC", "/b"));
     system.emit("error", failure("ENOSPC", "/a"));
     assert.deepEqual(told, ["EACCES /a", "EACCES /b", "ENOSPC /a"]);
     await runs.reached(2);
@@ -303,6 +305,9 @@ async function withClock(
   }) => Promise<void>,
 ): Promise<void> {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  // The monotonic clock that the watcher is given. It moves with the ticks and never goes back,
+  // while the wall clock (`Date`) can be set by a test.
+  let monotonic = 0;
   const watchers: DownloadsWatcher[] = [];
   t.after(() => Promise.all(watchers.map((watcher) => watcher.stop())));
   await run({
@@ -315,12 +320,14 @@ async function withClock(
         maxWaitMs: 200,
         rescanMs: 10_000,
         retryMs: 100,
+        now: () => monotonic,
         ...options,
       });
       watchers.push(watcher);
       return watcher;
     },
     tick: async (ms) => {
+      monotonic += ms;
       t.mock.timers.tick(ms);
       // Lets the promises of a scan that ended run, before the next look.
       await new Promise((resolve) => setImmediate(resolve));
@@ -361,7 +368,8 @@ test(
       assert.equal(starts.length, 2, "one more, after the changes");
       gate.resolve();
       await tick(0);
-      await tick(9_999);
+      // The full scan ended at 50, and the rescan is counted from there, so it comes at 10050.
+      await tick(9_949);
       assert.equal(starts.length, 2, "and no other until the rescan");
       await tick(1);
       assert.equal(starts.length, 3);
@@ -504,6 +512,110 @@ test("a scan that a change caused leaves the full checks to the timed ones", TES
     assert.equal(full.at(-1), false);
   }),
 );
+
+test(
+  "a full scan comes one interval after the last full one, whatever came between",
+  TEST_TIMEOUT,
+  (t) =>
+    withClock(t, async ({ watcher: create, tick }) => {
+      const scans: { at: number; isFull: boolean }[] = [];
+      const watcher = create({
+        rescanMs: 1_000,
+        onChange: async ({ isFull }) => void scans.push({ at: Date.now(), isFull }),
+      });
+      watcher.request(0);
+      await tick(0);
+      // A change scan at 900 must not move the next full scan from 1000 to 1900.
+      await tick(850);
+      watcher.request(50);
+      await tick(50);
+      await tick(99);
+      assert.deepEqual(scans, [
+        { at: 0, isFull: true },
+        { at: 900, isFull: false },
+      ]);
+      await tick(1);
+      assert.deepEqual(scans.at(-1), { at: 1_000, isFull: true });
+    }),
+);
+
+test(
+  "a failed full scan is tried again after the retry time, also after a change scan",
+  TEST_TIMEOUT,
+  (t) =>
+    withClock(t, async ({ watcher: create, tick }) => {
+      const scans: boolean[] = [];
+      const watcher = create({
+        rescanMs: 120,
+        retryMs: 500,
+        onChange: async ({ isFull }) => {
+          scans.push(isFull);
+          if (isFull && scans.length > 1) throw new Error("Not mounted.");
+        },
+        onError: () => {},
+      });
+      watcher.request(0);
+      await tick(0);
+      await tick(100);
+      watcher.request(10);
+      await tick(10);
+      assert.deepEqual(scans, [true, false], "a change scan at 110");
+      await tick(10);
+      assert.deepEqual(scans, [true, false, true], "the full scan at 120, and not at 230");
+      await tick(499);
+      assert.equal(scans.length, 3, "its failure is tried again after the retry time, not at once");
+      await tick(1);
+      assert.equal(scans.length, 4);
+    }),
+);
+
+test("a scan that takes longer than the rescan time is not followed at once", TEST_TIMEOUT, (t) =>
+  withClock(t, async ({ watcher: create, tick }) => {
+    let scans = 0;
+    let gate = deferred();
+    const watcher = create({
+      rescanMs: 100,
+      onChange: async () => {
+        scans += 1;
+        await gate.promise;
+      },
+    });
+    watcher.request(0);
+    await tick(0);
+    await tick(250);
+    gate.resolve();
+    gate = deferred();
+    await tick(0);
+    await tick(99);
+    assert.equal(scans, 1, "the next full scan is an interval after the end of this one");
+    await tick(1);
+    assert.equal(scans, 2);
+    gate.resolve();
+  }),
+);
+
+test("plans never read the wall clock, which can be set back", TEST_TIMEOUT, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(Date, "now", () => {
+    throw new Error("The wall clock was read.");
+  });
+  const starts: number[] = [];
+  const watcher = new DownloadsWatcher({
+    downloadsDir: tmpdir(),
+    onError: failOnError,
+    onWatchError: failOnError,
+    debounceMs: 50,
+    onChange: async () => void starts.push(starts.length),
+  });
+  t.after(() => watcher.stop());
+  watcher.request(0);
+  t.mock.timers.tick(0);
+  await new Promise((resolve) => setImmediate(resolve));
+  watcher.request(50);
+  t.mock.timers.tick(50);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(starts.length, 2);
+});
 
 test("the watcher ignores what discovery ignores", () => {
   const root = join(tmpdir(), "downloads");
