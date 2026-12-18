@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { discoverCandidates, type RecordedPaths } from "../../src/import/discover.ts";
+import { allowReading, CAN_DENY_READING, denyReading } from "../support/access.ts";
 import { writeTree } from "../support/importing.ts";
 
 const NOTHING: RecordedPaths = { archives: [], folders: [] };
@@ -103,16 +104,16 @@ test("AC-I25 a folder that holds a recorded folder pack stays an organizer too",
 });
 
 test("AC-I25 a recorded archive that the disk hides still keeps its folder an organizer", async () => {
-  if (process.getuid?.() === 0 || process.platform === "win32") return;
+  if (!CAN_DENY_READING) return;
   let locked = "";
   const { candidates, unreadable } = await discover(
     ["set/b.zip", "set/readme.txt", "set/inner/a.zip"],
     async (root) => {
       locked = join(root, "set/inner");
-      await chmod(locked, 0);
+      denyReading(locked);
     },
     { archives: ["set/inner/a.zip"], folders: [] },
-    () => chmod(locked, 0o755),
+    async () => allowReading(locked),
   );
   assert.deepEqual(
     candidates.map(({ path }) => path),
@@ -189,8 +190,7 @@ test("a missing downloads folder is an error that says what to check", async () 
 });
 
 test("a folder that cannot be read is reported and does not hide the others", async () => {
-  // Permissions do not stop Windows or root.
-  if (process.getuid?.() === 0 || process.platform === "win32") return;
+  if (!CAN_DENY_READING) return;
   const root = await mkdtemp(join(tmpdir(), "satchel-discover-"));
   const locked = ["lost+found", "bundle/locked", "art/locked"].map((path) => join(root, path));
   try {
@@ -202,7 +202,7 @@ test("a folder that cannot be read is reported and does not hide the others", as
       "bundle/locked/d.zip": "x",
       "art/locked/e.zip": "x",
     });
-    for (const folder of locked) await chmod(folder, 0);
+    for (const folder of locked) denyReading(folder);
     const result = await discoverCandidates(root, NOTHING);
     assert.deepEqual(
       result.candidates.map((candidate) => candidate.path),
@@ -211,7 +211,7 @@ test("a folder that cannot be read is reported and does not hide the others", as
     );
     assert.deepEqual(result.unreadable, ["bundle/locked", "lost+found"]);
   } finally {
-    for (const folder of locked) await chmod(folder, 0o755);
+    for (const folder of locked) allowReading(folder);
     await rm(root, { recursive: true, force: true });
   }
 });

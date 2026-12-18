@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { chmodSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -11,6 +10,7 @@ import { createImportHandlers } from "../src/import/import-archive.ts";
 import { countArchivesByState, IMPORT_JOB } from "../src/query/archives.ts";
 import { type ProcessSignals, type WatchOptions, watchCommand } from "../src/watch-command.ts";
 import type { WatchFolder } from "../src/watcher.ts";
+import { allowReading, CAN_DENY_READING, denyReading } from "./support/access.ts";
 import { writeZip, type ZipEntries } from "./support/archives.ts";
 import { deferred } from "./support/deferred.ts";
 import { type ImportLibrary, openImportLibrary } from "./support/importing.ts";
@@ -209,8 +209,7 @@ test("the watch command", { concurrency: true }, async (t) => {
   );
 
   await t.test("AC-A15 folders that cannot be read are told once", TEST_TIMEOUT, async (t) => {
-    // Permissions do not stop Windows or root.
-    if (process.getuid?.() === 0 || process.platform === "win32") return;
+    if (!CAN_DENY_READING) return;
     const locked: string[] = [];
     await withWatch(
       t,
@@ -220,7 +219,7 @@ test("the watch command", { concurrency: true }, async (t) => {
         await mkdir(await lib.inDownloads("locked"));
         for (const path of [await lib.inDownloads("locked"), lib.inLibrary("unsorted/forest")]) {
           locked.push(path);
-          await chmod(path, 0);
+          denyReading(path);
         }
         await output.waitFor(/^Could not be read in downloads → locked$/);
         await output.waitFor(/^Pack folder that could not be read.* → unsorted\/forest$/);
@@ -235,7 +234,7 @@ test("the watch command", { concurrency: true }, async (t) => {
         options: () => ({ rescanMs: 50 }),
         // The library can only be removed once its folders can be read again.
         release: () => {
-          for (const path of locked) chmodSync(path, 0o755);
+          for (const path of locked) allowReading(path);
         },
       },
     );

@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Context } from "../../src/context.ts";
 import { createImportHandlers } from "../../src/import/import-archive.ts";
 import { requestSidecar } from "../../src/query/sidecars.ts";
+import { CAN_DENY_READING, denyReading } from "../support/access.ts";
 import { writeZip } from "../support/archives.ts";
 import { dumpLibrary } from "../support/dump.ts";
 import {
@@ -323,11 +324,11 @@ test("a sidecar that is a link, too large or unreadable is refused without being
   await t.test("not text", () =>
     refused((path) => writeFile(path, Buffer.from([0x7b, 0xff, 0xfe])), /UTF-8/),
   );
-  if (process.getuid?.() !== 0 && process.platform !== "win32") {
+  if (CAN_DENY_READING) {
     await t.test("no access", () =>
       refused(async (path) => {
         await writeFile(path, "{}");
-        await chmod(path, 0);
+        denyReading(path);
       }, /denied/),
     );
   }

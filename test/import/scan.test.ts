@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { appendFile, chmod, copyFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { scanDownloads } from "../../src/import/scan.ts";
 import { claimNextJob, failJob } from "../../src/query/jobs.ts";
+import { allowReading, CAN_DENY_READING, denyReading } from "../support/access.ts";
 import { writeZip } from "../support/archives.ts";
 import {
   archiveRows,
@@ -419,9 +420,8 @@ test("archives and packs that cannot be read are reported, and everything else g
       await lib.inDownloads("art/deep"),
       await lib.inDownloads("lost+found"),
     ];
-    // Permissions do not stop Windows or root.
-    if (process.getuid?.() === 0 || process.platform === "win32") return;
-    for (const path of locked) await chmod(path, 0);
+    if (!CAN_DENY_READING) return;
+    for (const path of locked) denyReading(path);
     try {
       const result = await scanAndImport(lib);
       assert.deepEqual(result.unreadable, ["art", "lost+found", "secret.zip"]);
@@ -435,7 +435,7 @@ test("archives and packs that cannot be read are reported, and everything else g
       assert.equal(flags["a.dat"], 0, "a pack that cannot be read keeps its flags");
       assert.equal(flags["c.dat"], 1, "a readable pack is still checked");
     } finally {
-      for (const path of locked) await chmod(path, 0o755);
+      for (const path of locked) allowReading(path);
     }
   }));
 
