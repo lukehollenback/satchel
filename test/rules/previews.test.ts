@@ -18,17 +18,19 @@ test("another image stands in for a primary file that cannot be read, then a fon
   assert.equal(choose("hero.psd", "z.png", "hero.jpg"), "hero.jpg");
   assert.equal(choose("tree.glb", "bark.webp"), "bark.webp");
   assert.equal(choose("font.zip", "a.otf", "b.svg"), "b.svg");
-  assert.equal(choose("font.zip", "b.otf", "a.woff2"), "a.woff2");
+  assert.equal(choose("font.zip", "b.otf", "a.woff"), "a.woff");
+  assert.equal(choose("font.woff2", "b.ttf"), "b.ttf");
 });
 
 test("an asset without a readable file has no preview", () => {
   assert.equal(choose("tree.glb"), null);
   assert.equal(choose("hit.wav", "hero.psd", "notes"), null);
+  assert.equal(choose("font.woff2"), null);
   assert.equal(choosePreviewFile([]), null);
 });
 
 test("small images, and those that a style or tag calls so, are pixel art", () => {
-  const asset = { width: 512, height: 512, style: null, tags: [] as string[] };
+  const asset = { width: 512, height: 512, style: null, tags: [] as string[], path: "a.png" };
   assert.equal(isPixelArt(asset), false);
   assert.equal(isPixelArt({ ...asset, width: 128, height: 64 }), true);
   assert.equal(isPixelArt({ ...asset, width: 129, height: 16 }), false);
@@ -38,4 +40,11 @@ test("small images, and those that a style or tag calls so, are pixel art", () =
   }
   assert.equal(isPixelArt({ ...asset, tags: ["pixel", "art"] }), false);
   assert.equal(isPixelArt({ ...asset, width: null, height: null }), false);
+});
+
+test("an SVG is never pixel art, because it scales without loss", () => {
+  const icon = { width: 24, height: 24, style: null, tags: [] as string[], path: "icons/a.SVG" };
+  assert.equal(isPixelArt(icon), false);
+  assert.equal(isPixelArt({ ...icon, style: "Pixel Art", tags: ["pixel-art"] }), false);
+  assert.equal(isPixelArt({ ...icon, path: "icons/svg.png" }), true);
 });

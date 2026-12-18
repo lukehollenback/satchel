@@ -206,9 +206,10 @@ interface Search {
   readonly match: string | null;
   /** Whether matches are sorted by how good they are, and not by name. */
   readonly isRanked: boolean;
-  /** An asset needs one tag out of each group. */
-  readonly tagGroups: readonly (readonly string[])[];
 }
+
+/** The ids of the tags that a filter names. An asset needs one out of each group. */
+type TagGroups = readonly (readonly string[])[];
 
 /**
  * Looks up what a filter needs. A list that goes on keeps its `order`, also when an import has
@@ -227,12 +228,7 @@ async function openSearch(
     const key = JSON.stringify(["is ranked", match, maxRanked]);
     return remember(ctx, key, async () => !(await hasMoreMatches(ctx, match, maxRanked)));
   };
-  return {
-    filter,
-    match,
-    isRanked: await isRanked(),
-    tagGroups: await findTagGroups(ctx, filter),
-  };
+  return { filter, match, isRanked: await isRanked() };
 }
 
 const orderOf = ({ isRanked }: Search): SortOrder => (isRanked ? "rank" : "name");
@@ -279,11 +275,14 @@ async function hasMoreMatches(ctx: Context, match: string, limit: number): Promi
   return rows.length > 0;
 }
 
-/** Tags are named as a person reads them, and two that differ only in case or category are one. */
+/**
+ * Tags are named as a person reads them, and two that differ only in case or category are one. An
+ * import can add such a tag at any time, so whoever keeps a result looks the ids up as part of it.
+ */
 async function findTagGroups(
   ctx: Context,
   { tags = [], tagMode = "all" }: AssetFilter,
-): Promise<readonly (readonly string[])[]> {
+): Promise<TagGroups> {
   if (tags.length === 0) return [];
   const rows = await ctx.db.selectFrom("tags").select(["id", "name"]).execute();
   const idsByName = Map.groupBy(rows, (row) => foldName(row.name));
@@ -299,7 +298,8 @@ async function findTagGroups(
  * the tags first, which is faster for many rows and slower for few.
  */
 function matchesFilter(
-  { filter, tagGroups }: Search,
+  filter: AssetFilter,
+  tagGroups: TagGroups,
   scope: "few packs" | "library",
 ): RawBuilder<boolean> {
   const { kinds, licenseStates, statuses, packId, collectionId } = filter;
@@ -356,14 +356,19 @@ async function countMatches(ctx: Context, search: Search): Promise<readonly Matc
   const { kinds, licenseStates, collectionId, ...common } = search.filter;
   const key = keyOf(`matches by ${orderOf(search)}`, common);
   return remember(ctx, key, async () => {
-    const query = groupMatches({ ...search, filter: common });
+    // Looked up in here and not before, or a tag that was added in between would be missing from a
+    // count that is kept as a newer one.
+    const tagGroups = await findTagGroups(ctx, common);
+    const query = groupMatches({ ...search, filter: common }, tagGroups);
     return (await query.execute(ctx.db)).rows;
   });
 }
 
-function groupMatches(search: Search): RawBuilder<MatchGroup> {
-  const { match, isRanked } = search;
-  const isFound = matchesFilter(search, "library");
+function groupMatches(
+  { filter, match, isRanked }: Search,
+  tagGroups: TagGroups,
+): RawBuilder<MatchGroup> {
+  const isFound = matchesFilter(filter, tagGroups, "library");
   const group = sql`s.pack_id AS "packId", s.kind, s.license_state AS "licenseState",
     count(*) AS count`;
   if (isRanked) {
@@ -421,8 +426,10 @@ async function findAssets(
   after: SortPlace | null,
 ): Promise<readonly FoundAsset[]> {
   if (packIds.length === 0) return [];
+  const tagGroups = await findTagGroups(ctx, search.filter);
+  const isFound = matchesFilter(search.filter, tagGroups, "few packs");
   if (search.match !== null) {
-    return findTextMatches(ctx, search, search.match, packIds, limit, after);
+    return findTextMatches(ctx, search, isFound, packIds, limit, after);
   }
   const found: FoundAsset[] = [];
   for (const packId of packIds) {
@@ -430,7 +437,7 @@ async function findAssets(
     const { rows } = await sql<FoundAsset>`
       SELECT s.asset_id AS id, s.pack_id AS "packId", s.name_key AS "nameKey", 0 AS rank
       FROM asset_search AS s
-      WHERE s.pack_id = ${packId} AND ${matchesFilter(search, "few packs")}
+      WHERE s.pack_id = ${packId} AND ${isFound}
         ${after ? sql`AND (s.name_key, s.asset_id) > (${after.nameKey}, ${after.id})` : sql``}
       ORDER BY s.name_key, s.asset_id LIMIT ${limit}
     `.execute(ctx.db);
@@ -445,13 +452,12 @@ async function findAssets(
  */
 async function findTextMatches(
   ctx: Context,
-  search: Search,
-  match: string,
+  { match, isRanked }: Search,
+  isFound: RawBuilder<boolean>,
   packIds: readonly string[],
   limit: number,
   after: SortPlace | null,
 ): Promise<readonly FoundAsset[]> {
-  const { isRanked } = search;
   const inPacks = sql`assets_fts MATCH ${match} AND ${isRowOf(packIds)}`;
   const rank = isRanked ? sql`ranks.rank` : sql`0`;
   const { rows } = await sql<FoundAsset>`
@@ -462,7 +468,7 @@ async function findTextMatches(
       ) AS place
       FROM ${isRanked ? sql`ranks CROSS JOIN asset_search AS s ON s.row_no = ranks.row_no` : sql`asset_search AS s`}
       WHERE s.pack_id IN (${sql.join(packIds)})
-        AND ${matchesFilter(search, "few packs")}
+        AND ${isFound}
         ${isRanked ? sql`` : sql`AND +s.row_no IN (SELECT rowid FROM assets_fts WHERE ${inPacks})`}
         ${after ? sql`AND (${rank}, s.name_key, s.asset_id) > (${after.rank}, ${after.nameKey}, ${after.id})` : sql``}
     )

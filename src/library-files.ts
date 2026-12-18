@@ -26,7 +26,10 @@ export async function pathExists(path: string): Promise<boolean> {
   }
 }
 
-/** Reads a file, but never more than the size that was checked, even when it grows meanwhile. */
+/**
+ * Reads a regular file that `lstat` has seen with this size. It never reads more than that, even
+ * when the file grows meanwhile.
+ */
 export async function readAtMost(path: string, size: number): Promise<Buffer> {
   // A link put there after the check is refused by the system. Windows has no such flag.
   const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));

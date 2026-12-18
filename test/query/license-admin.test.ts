@@ -979,8 +979,12 @@ test("AC-L9 packs without evidence are told apart", () =>
       "Store Only": { "readme.txt": "More at https://example.com/store." },
       "Address In Readme": { "readme.txt": `Licensed under ${own}.` },
       "Address In License": { "License.txt": "http://www.OpenSource.org/license/mit/" },
-      "Words After The Address": { "License.txt": `${own}#BUT-NO-COMMERCIAL-USE` },
-      "Words As User Name": { "License.txt": "https://no-ai@opensource.org/license/mit" },
+      "Words After The Address": {
+        "License.txt": `${own}#BUT-NO-COMMERCIAL-USE-AND-NO-AI-TRAINING`,
+      },
+      "Words As User Name": {
+        "License.txt": "https://no-commercial-use@opensource.org/license/mit",
+      },
       "Words As Password": { "License.txt": "https://:no-ai@opensource.org/license/mit" },
       "Words In The Path": { "License.txt": "https://opensource.org/NO-AI/../license/mit" },
       "Encoded Words In The Path": {
@@ -1182,17 +1186,16 @@ test("AC-L9 the address of a license in a sidecar only mentions the license", ()
     await apply("Another Address", own);
     await apply("Alone");
     await apply("No Address", own);
+    const listRows = () =>
+      ctx.db.selectFrom("license_evidence").selectAll().where("file_id", "is", null).execute();
+    const rows = await listRows();
     await apply("No Address", own);
+    assert.deepEqual(await listRows(), rows);
     const after = await evidence();
     assert.deepEqual(
       [after["Another Address"], after.Alone, after["No Address"]],
       ["mentioned", "mentioned", "mentioned"],
     );
-    const rows = await ctx.db
-      .selectFrom("license_evidence")
-      .select("url")
-      .where("file_id", "is", null)
-      .execute();
     assert.equal(rows.length, 6);
   }));
 

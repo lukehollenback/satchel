@@ -8,3 +8,8 @@ const CONTROLS = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
 export function toPrintable(text: string): string {
   return text.replace(BREAKS, " ").replace(CONTROLS, "\uFFFD");
 }
+
+/** Ends a message of another program, which often has no period, so that more can follow it. */
+export function asSentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}

@@ -1,16 +1,11 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 
 import Database from "better-sqlite3";
 import { sql } from "kysely";
 
 import type { Context } from "../../src/context.ts";
-import { createContext, inTransaction, openDatabase } from "../../src/db/database.ts";
+import { inTransaction } from "../../src/db/database.ts";
 import { insertPackContents } from "../../src/query/assets.ts";
 import { assignLicense, createLicense } from "../../src/query/license-admin.ts";
 import { createStagedPack } from "../../src/query/packs.ts";
@@ -29,7 +24,8 @@ import {
   scanAndImport,
   withImportLibrary,
 } from "../support/importing.ts";
-import { TEST_PERSON } from "../support/library.ts";
+import { killWhileOpening } from "../support/killed-process.ts";
+import { openDatabaseFolder } from "../support/library.ts";
 import { confirmShown, editShown, licenseIdOf } from "../support/licenses.ts";
 import { withQueryHook, writtenTable } from "../support/query-hook.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
@@ -207,10 +203,20 @@ test("AC-Q8 a change that fails leaves the index as it was", () =>
     assert.deepEqual(await readIndex(lib.ctx), before);
   }));
 
+/** Uses the file without Satchel, and closes it also when `use` fails. */
+function withSqlite(file: string, use: (sqlite: Database.Database) => void): void {
+  const sqlite = new Database(file);
+  try {
+    use(sqlite);
+  } finally {
+    sqlite.close();
+  }
+}
+
 /** Turns a library back into one of milestone 1, which had its packs but nothing to search. */
 function removeIndex(file: string): void {
-  const sqlite = new Database(file);
-  sqlite.exec(`
+  withSqlite(file, (sqlite) =>
+    sqlite.exec(`
     DROP TABLE asset_search; DROP TABLE assets_fts; DROP TABLE inbox_dismissals;
     DROP TABLE preview_failures; DROP TABLE license_copy_attempts;
     ALTER TABLE packs DROP COLUMN confirmed_copy_id;
@@ -221,16 +227,13 @@ function removeIndex(file: string): void {
     DROP INDEX asset_tags_tag_id;
     DELETE FROM kysely_migration WHERE name = '0002-browse';
     PRAGMA user_version = 0;
-  `);
-  sqlite.close();
+  `),
+  );
 }
 
 test("AC-Q8 AC-A9 a library from before the index gets it at the next start, also after a kill", async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), "satchel-index-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
-  const file = join(folder, "satchel.sqlite");
-  const db = await openDatabase(file);
-  const ctx = createContext(db, TEST_PERSON);
+  const { file, open } = await openDatabaseFolder(t);
+  const ctx = await open();
   for (const name of ["First", "Second"]) {
     const packId = await createStagedPack(ctx, name, name);
     const path = `${name}/stone_wall.png`;
@@ -261,30 +264,17 @@ test("AC-Q8 AC-A9 a library from before the index gets it at the next start, als
       ],
     );
   }
-  await db.destroy();
+  await ctx.db.destroy();
   removeIndex(file);
 
-  const databaseUrl = new URL("../../src/db/database.ts", import.meta.url).href;
-  const script = `import Database from ${JSON.stringify(import.meta.resolve("better-sqlite3"))};
-    import { openDatabase } from ${JSON.stringify(databaseUrl)};
-    const { prepare } = Database.prototype;
-    let texts = 0;
-    Database.prototype.prepare = function (text) {
-      if (text.startsWith('insert into "assets_fts"') && ++texts === 2) {
-        process.kill(process.pid, "SIGKILL");
-      }
-      return prepare.call(this, text);
-    };
-    await openDatabase(${JSON.stringify(file)});`;
-  const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
-    stdio: "inherit",
+  // It dies while it indexes the second pack, so the first one was already written.
+  await killWhileOpening(file, 'insert into "assets_fts"', 2);
+  withSqlite(file, (sqlite) => {
+    assert.equal(sqlite.pragma("user_version", { simple: true }), 0);
+    assert.equal(sqlite.prepare("SELECT count(*) FROM asset_search").pluck().get(), 0);
   });
-  const [, signal] = await once(child, "exit");
-  assert.equal(signal, "SIGKILL", "It died while it indexed the second pack.");
 
-  const reopened = await openDatabase(file);
-  t.after(() => reopened.destroy());
-  const { assets, orphans } = await readIndex(createContext(reopened, TEST_PERSON));
+  const { assets, orphans } = await readIndex(await open());
   assert.equal(assets.length, 2);
   assert.ok(assets.every((asset) => asset.words.some(([, , term]) => term === "stonewall")));
   assert.deepEqual(orphans, []);

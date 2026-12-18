@@ -80,6 +80,8 @@ async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly
   return rows.map((row) => {
     const preview = isOwnPreview(row) ? row : (others.get(row.id) ?? null);
     const { width, height } = row.width === null && preview ? preview : row;
+    const { path } = preview ?? row;
+    const own = tags.get(row.id) ?? [];
     return {
       id: row.id,
       packId: row.packId,
@@ -88,7 +90,7 @@ async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly
       path: row.path,
       width,
       height,
-      isPixelArt: isPixelArt({ width, height, style: row.style, tags: tags.get(row.id) ?? [] }),
+      isPixelArt: isPixelArt({ width, height, style: row.style, tags: own, path }),
       previewKey: preview?.sha256 ?? null,
       licenseState: row.licenseState as LicenseState,
       isAgentNamed: row.source === "agent" && row.accepted_at === null,
@@ -97,7 +99,7 @@ async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly
 }
 
 /** The names of the tags of each asset and of its pack. */
-async function loadTags(
+export async function loadTags(
   ctx: Context,
   ids: readonly string[],
 ): Promise<ReadonlyMap<string, readonly string[]>> {
@@ -119,6 +121,7 @@ async function loadTags(
 }
 
 interface PreviewFile {
+  readonly path: string;
   readonly sha256: string;
   readonly width: number | null;
   readonly height: number | null;

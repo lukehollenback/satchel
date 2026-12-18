@@ -10,7 +10,7 @@ import { inChunks } from "./chunks.ts";
  * Raise this when the rules change that decide what is in the index. The next start then builds it
  * again for the whole library.
  */
-const SEARCH_INDEX_VERSION = 1;
+const SEARCH_INDEX_VERSION = 2;
 
 /** The state of the license that applies to an asset, its own or else its pack's (spec §7). */
 const APPLIED_LICENSE_STATE = sql<string>`coalesce(
