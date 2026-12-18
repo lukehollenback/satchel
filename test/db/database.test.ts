@@ -372,6 +372,25 @@ test("opening a database for reading gives null when nothing is set up, and crea
     assert.equal(await openDatabaseForReading(join(folder, "half.sqlite")), null);
   }));
 
+test("a file that is no database is closed again when opening it fails", (t) =>
+  withFolder(async (folder) => {
+    const file = join(folder, "satchel.sqlite");
+    await writeFile(file, "This is not a database. ".repeat(500));
+    const opened = new Set<Database.Database>();
+    const { pragma } = Database.prototype;
+    t.mock.method(Database.prototype, "pragma", function (this: Database.Database, ...args: []) {
+      opened.add(this);
+      return Reflect.apply(pragma, this, args);
+    });
+    await assert.rejects(openDatabaseForReading(file), /not a database/);
+    await assert.rejects(openDatabase(file), /not a database/);
+    // Windows refuses to replace a file that is still open.
+    assert.deepEqual(
+      [...opened].map((database) => database.open),
+      [false, false],
+    );
+  }));
+
 /** Opens the database and checks that it is whole: every table is there and can be used. */
 async function assertOpensWhole(file: string): Promise<void> {
   const db = await openDatabase(file);

@@ -29,11 +29,10 @@ const MIGRATIONS = { "0001-initial": initialMigration, "0002-browse": browseMigr
  * the next start can finish (AC-A9). The command line holds the library lock meanwhile (spec §2).
  */
 export async function openDatabase(file: string): Promise<Kysely<DatabaseSchema>> {
-  // The timeout is set as the file is opened, so it covers the pragmas too.
-  const sqlite = new Database(file, { timeout: BUSY_TIMEOUT_MS });
-  sqlite.pragma("foreign_keys = ON");
-  if (file !== ":memory:") sqlite.pragma("journal_mode = WAL");
-  const db = createKysely(sqlite);
+  const db = openFile(file, {}, (sqlite) => {
+    sqlite.pragma("foreign_keys = ON");
+    if (file !== ":memory:") sqlite.pragma("journal_mode = WAL");
+  });
   try {
     await assertNotNewer(db);
     const { error } = await new Migrator({
@@ -58,7 +57,7 @@ export async function openDatabase(file: string): Promise<Kysely<DatabaseSchema>
  */
 export async function openDatabaseForReading(file: string): Promise<Kysely<DatabaseSchema> | null> {
   if (statSync(file, { throwIfNoEntry: false }) === undefined) return null;
-  const db = createKysely(new Database(file, { readonly: true, timeout: BUSY_TIMEOUT_MS }));
+  const db = openFile(file, { readonly: true });
   try {
     if ((await listDoneMigrations(db)).length > 0) {
       await assertNotNewer(db);
@@ -93,9 +92,25 @@ async function assertNotNewer(db: Kysely<DatabaseSchema>): Promise<void> {
   );
 }
 
-function createKysely(database: Database.Database): Kysely<DatabaseSchema> {
-  // A negative size is in KiB, and a positive one in pages.
-  database.pragma(`cache_size = -${CACHE_KIB}`);
+/**
+ * Opens a file and sets it up. A pragma is the first thing that reads the file, so it fails when
+ * the file is no database. The file is closed then, because Windows cannot replace an open one.
+ */
+function openFile(
+  file: string,
+  options: Database.Options,
+  setUp: (database: Database.Database) => void = () => {},
+): Kysely<DatabaseSchema> {
+  // The timeout is set as the file is opened, so it covers the pragmas too.
+  const database = new Database(file, { ...options, timeout: BUSY_TIMEOUT_MS });
+  try {
+    setUp(database);
+    // A negative size is in KiB, and a positive one in pages.
+    database.pragma(`cache_size = -${CACHE_KIB}`);
+  } catch (error) {
+    database.close();
+    throw error;
+  }
   return new Kysely<DatabaseSchema>({ dialect: new ImmediateSqliteDialect({ database }) });
 }
 
