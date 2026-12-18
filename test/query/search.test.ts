@@ -314,6 +314,85 @@ test("AC-Q3 AC-Q10 paging over shelves and pack assets neither repeats nor skips
     }
   }));
 
+/** Ten matches in one pack and in ten packs, some better than others. */
+async function addTenMatches(ctx: Context): Promise<string> {
+  const assets = Array.from({ length: 10 }, (_, n) => ({
+    name: n % 3 === 0 ? `Wall ${n}` : `Part ${n}`,
+    paths: [`wall/${n}.png`],
+  }));
+  for (const [n, asset] of assets.slice(1).entries()) await addPack(ctx, `Pack ${n}`, [asset]);
+  return addPack(ctx, "Pack 9", assets);
+}
+
+test("AC-Q3 a list keeps the order it began with when the number of matches changes", () =>
+  withLibrary(async (ctx) => {
+    const packId = await addTenMatches(ctx);
+    const query = "wall";
+    const [many, few] = [{ maxRanked: 100 }, { maxRanked: 1 }];
+    const shelves = { limit: 100, perShelf: 1 };
+    const filter = { query, packId };
+    const runs = [
+      { before: many, after: few },
+      { before: few, after: many },
+    ];
+    for (const { before, after } of runs) {
+      const whole = await searchShelves(ctx, { query }, shelves, before);
+      const first = await searchShelves(ctx, { query }, { ...shelves, limit: 4 }, before);
+      const cursor = first.nextCursor ?? "";
+      const rest = await searchShelves(ctx, { query }, { ...shelves, cursor }, after);
+      const idsOf = (items: typeof whole.items) => items.map((shelf) => shelf.packId);
+      assert.deepEqual(idsOf([...first.items, ...rest.items]), idsOf(whole.items));
+
+      const all = await listPackAssets(ctx, filter, { limit: 100 }, before);
+      assert.equal(all.items.length, 10);
+      const start = await listPackAssets(ctx, filter, { limit: 4 }, before);
+      const next = start.nextCursor ?? "";
+      const end = await listPackAssets(ctx, filter, { limit: 100, cursor: next }, after);
+      assert.deepEqual([...start.items, ...end.items], all.items);
+    }
+  }));
+
+test("AC-Q3 a cursor of another search or of another list is refused", () =>
+  withLibrary(async (ctx) => {
+    const packId = await addTenMatches(ctx);
+    const filter = { query: "Wall_", kinds: ["sprite", "icon"], tags: [] } as const;
+    const shelves = { limit: 4, perShelf: 1 };
+    const cursor = (await searchShelves(ctx, filter, shelves)).nextCursor ?? "";
+    const next = (await listPackAssets(ctx, { ...filter, packId }, { limit: 4 })).nextCursor ?? "";
+    const others: readonly AssetFilter[] = [
+      {},
+      { query: "wall" },
+      { ...filter, query: "wall part" },
+      { ...filter, kinds: ["sprite"] },
+      { ...filter, licenseStates: ["unknown"] },
+      { ...filter, statuses: ["imported"] },
+      { ...filter, collectionId: "another" },
+      { ...filter, tags: ["tree"] },
+    ];
+    for (const other of others) {
+      const label = JSON.stringify(other);
+      await assert.rejects(
+        searchShelves(ctx, other, { ...shelves, cursor }),
+        InvalidCursorError,
+        label,
+      );
+      await assert.rejects(
+        listPackAssets(ctx, { ...other, packId }, { limit: 4, cursor: next }),
+        InvalidCursorError,
+        label,
+      );
+    }
+    const inPack = { ...filter, packId };
+    await assert.rejects(listPackAssets(ctx, inPack, { limit: 4, cursor }), InvalidCursorError);
+    await assert.rejects(
+      searchShelves(ctx, inPack, { ...shelves, cursor: next }),
+      InvalidCursorError,
+    );
+    // The same search in other words.
+    const same = { query: " wall", kinds: ["icon", "sprite", "icon"], statuses: [] } as const;
+    assert.equal((await searchShelves(ctx, same, { ...shelves, cursor })).items.length, 4);
+  }));
+
 test("a cursor that no list made is refused", () =>
   withLibrary(async (ctx) => {
     const packId = await addPack(ctx, "Tiles", [{ name: "One" }]);
@@ -324,6 +403,7 @@ test("a cursor that no list made is refused", () =>
       encode(null),
       encode([1, "a"]),
       encode(["1", "a", "b"]),
+      encode([1, "a", "b"]),
     ]) {
       await assert.rejects(searchShelves(ctx, {}, { ...FIRST_PAGE, cursor }), InvalidCursorError);
       await assert.rejects(
@@ -446,6 +526,14 @@ test("AC-Q9 a query of quotes, stars and operators is plain text", () =>
       assert.deepEqual(await find(ctx, { query }), {}, query);
     }
     assert.deepEqual(await find(ctx, { query: "wall ".repeat(3000) }), { Tiles: ["Wall"] });
+
+    // Many emoji end in an invisible mark, which is neither a letter nor a digit.
+    const emoji = "\u2764\ufe0f";
+    await addPack(ctx, "Cards", [{ name: `Heart ${emoji}` }]);
+    for (const query of [`Heart ${emoji}`, `${emoji} heart`, `heart${emoji}`]) {
+      assert.deepEqual(await find(ctx, { query }), { Cards: [`Heart ${emoji}`] }, query);
+    }
+    assert.equal(Object.keys(await find(ctx, { query: emoji })).length, 2);
   }));
 
 test("a card says what its asset is shown with", () =>

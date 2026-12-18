@@ -483,6 +483,7 @@ Full-text search covers asset name, description, tags, pack and collection names
 
 - **Words** → names, paths and queries are split by one rule, at every character that is not a letter or a digit, between letters and digits, and at camel case. A part such as `Stone_wall02` is also found as one word, `stonewall02`. Case and accents do not matter.
 - **Query** → every word has to match, and the last one may be unfinished. It is plain text, so quotes, stars and words such as `OR` have no special meaning. A query without a letter or digit is no query.
+- **Cursors** → a cursor belongs to one list and one search, and is refused by any other. A list keeps the order that it began with, also when an import changes the number of matches while a person scrolls.
 - **Tags** → an asset has its own tags and those of its pack. Tags that differ only in case or spacing are one.
 - **Order of shelves** → without a query by the pack's name, and with one by the best match in the pack. Numbers in names sort in natural order, so "Pack 2" comes before "Pack 12". A query with more than 100,000 matches keeps the order of names, because a word that so many assets have does not say which is better.
 - **Order in a pack** → the best match first, or by name without a query. The assets on a shelf are the first ones of that list.

@@ -6,7 +6,15 @@ import { choosePreviewFile, isPixelArt } from "../rules/previews.ts";
 import { naturalSortKey, wordRuns } from "../rules/search-words.ts";
 import { foldName } from "../rules/words.ts";
 import { inChunks } from "./chunks.ts";
-import { comparePlaces, decodeCursor, encodeCursor, type Page, type SortPlace } from "./cursors.ts";
+import {
+  comparePlaces,
+  decodeCursor,
+  encodeCursor,
+  listKey,
+  type Page,
+  type SortOrder,
+  type SortPlace,
+} from "./cursors.ts";
 import type { LicenseState } from "./licenses.ts";
 import type { PackStatus } from "./packs.ts";
 
@@ -95,8 +103,10 @@ export async function searchShelves(
   page: { readonly cursor?: string; readonly limit: number; readonly perShelf: number },
   { maxRanked = MAX_RANKED }: SearchOptions = {},
 ): Promise<Page<Shelf>> {
-  const after = page.cursor === undefined ? null : decodeCursor(page.cursor);
-  const search = await openSearch(ctx, filter, maxRanked);
+  const key = keyOf("shelves", filter);
+  const from = page.cursor === undefined ? null : decodeCursor(key, page.cursor);
+  const after = from?.place ?? null;
+  const search = await openSearch(ctx, filter, maxRanked, from?.order);
   const matches = new Map((await countByPack(ctx, search)).map((row) => [row.packId, row]));
   const packs = await ctx.db.selectFrom("packs").select(["id", "name"]).execute();
   const places = packs
@@ -120,7 +130,7 @@ export async function searchShelves(
       const total = matches.get(id)?.total ?? 0;
       return pack ? [{ ...pack, total, assets: cards.get(id) ?? [] }] : [];
     }),
-    nextCursor: hasMore ? encodeCursor(last) : null,
+    nextCursor: hasMore ? encodeCursor(key, { order: orderOf(search), place: last }) : null,
   };
 }
 
@@ -131,14 +141,18 @@ export async function listPackAssets(
   page: { readonly cursor?: string; readonly limit: number },
   { maxRanked = MAX_RANKED }: SearchOptions = {},
 ): Promise<Page<AssetCard>> {
-  const after = page.cursor === undefined ? null : decodeCursor(page.cursor);
-  const search = await openSearch(ctx, filter, maxRanked);
-  const found = await findAssets(ctx, search, [filter.packId], page.limit + 1, after);
+  const key = keyOf("assets", filter);
+  const from = page.cursor === undefined ? null : decodeCursor(key, page.cursor);
+  const search = await openSearch(ctx, filter, maxRanked, from?.order);
+  const found = await findAssets(ctx, search, [filter.packId], page.limit + 1, from?.place ?? null);
   const shown = found.slice(0, page.limit);
   const last = shown.at(-1);
   return {
     items: await loadCards(ctx, shown),
-    nextCursor: last && found.length > shown.length ? encodeCursor(last) : null,
+    nextCursor:
+      last && found.length > shown.length
+        ? encodeCursor(key, { order: orderOf(search), place: last })
+        : null,
   };
 }
 
@@ -216,14 +230,47 @@ interface Search {
   readonly tagGroups: readonly (readonly string[])[];
 }
 
-async function openSearch(ctx: Context, filter: AssetFilter, maxRanked: number): Promise<Search> {
+/**
+ * Looks up what a filter needs. A list that goes on keeps its `order`, also when an import has
+ * changed the number of matches since, or it would repeat some items and skip others.
+ */
+async function openSearch(
+  ctx: Context,
+  filter: AssetFilter,
+  maxRanked: number,
+  order?: SortOrder,
+): Promise<Search> {
   const match = toMatch(filter.query ?? "");
+  const isRanked = async (): Promise<boolean> => {
+    if (order !== undefined) return order === "rank";
+    return match !== null && maxRanked > 0 && !(await hasMoreMatches(ctx, match, maxRanked));
+  };
   return {
     filter,
     match,
-    isRanked: match !== null && maxRanked > 0 && !(await hasMoreMatches(ctx, match, maxRanked)),
+    isRanked: await isRanked(),
     tagGroups: await findTagGroups(ctx, filter),
   };
+}
+
+const orderOf = ({ isRanked }: Search): SortOrder => (isRanked ? "rank" : "name");
+
+/** The same for two filters that find the same assets, however they are written. */
+function keyOf(list: "shelves" | "assets", filter: AssetFilter): string {
+  const { query = "", kinds, packId, collectionId, tags = [], tagMode, licenseStates } = filter;
+  const sorted = (values: readonly string[] = []): readonly string[] => [...new Set(values)].sort();
+  const tagNames = sorted(tags.map(foldName));
+  return listKey([
+    list,
+    toMatch(query),
+    sorted(kinds),
+    packId ?? null,
+    collectionId ?? null,
+    tagNames,
+    tagNames.length > 1 && tagMode === "any",
+    sorted(licenseStates),
+    sorted(filter.statuses),
+  ]);
 }
 
 /**
