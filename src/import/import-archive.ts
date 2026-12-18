@@ -11,6 +11,7 @@ import {
   type ExtractOptions,
   extractArchive,
   listArchive,
+  listFolderPack,
 } from "../archive/extract.ts";
 import { hashFolder } from "../archive/hash.ts";
 import type { Config } from "../config.ts";
@@ -43,6 +44,7 @@ import {
   markArchiveFailed,
   markArchiveImported,
   type PathAndSize,
+  type PossibleUpdate,
 } from "../query/archives.ts";
 import {
   type AssetCounts,
@@ -100,15 +102,15 @@ class ImportError extends Error {
   }
 }
 
-/** Stops an import until a person decides about a possible update of `packId`. */
+/** Stops an import until a person decides about a possible update. */
 class NeedsDecision extends Error {
-  readonly packId: string;
+  readonly update: PossibleUpdate;
   /** A sidecar that cannot be used, and so cannot speak for the archive. */
   readonly refused: RefusedSidecar | null;
 
-  constructor(packId: string, refused: RefusedSidecar | null) {
+  constructor(update: PossibleUpdate, refused: RefusedSidecar | null) {
     super("The archive may be a new version of a pack in the library.");
-    this.packId = packId;
+    this.update = update;
     this.refused = refused;
   }
 }
@@ -245,9 +247,9 @@ async function endImport(run: ImportRun, error: unknown): Promise<void> {
   // A folder that could not be removed stays reserved, so the next run looks there again.
   const rootPath = (cleanupProblem && run.rootPath) ?? unreservedRootPath(target.id);
   if (error instanceof NeedsDecision && cleanupProblem === null) {
-    const { packId, refused } = error;
+    const { update, refused } = error;
     return inTransaction(ctx, async (tx) => {
-      await holdArchive(tx, target, packId, rootPath);
+      await holdArchive(tx, target, update, rootPath);
       if (refused) await markSidecarRefused(tx, target.id, refused.file, refused.problem);
     });
   }
@@ -269,15 +271,16 @@ async function runImport(run: ImportRun): Promise<string> {
   const source = await locateSource(run);
   const found = await findSidecar(config.downloadsDir, target.path, run.pause);
 
-  // A folder is listed by its scan, and compared by content in the last step.
-  const listed = target.kind === "archive" ? await listArchive(source, extractOptions) : null;
+  const isArchive = target.kind === "archive";
+  const names = await (isArchive ? listArchive : listFolderPack)(source, extractOptions);
+  // A folder is compared by content in the last step.
+  const listed = isArchive ? names : null;
   // A flag that is already set means a person chose to import this archive.
-  let possibleUpdateOf =
-    target.possible_update_of ?? (await checkForUpdate(run, found, listed ?? []));
+  let possibleUpdateOf = target.possible_update_of ?? (await checkForUpdate(run, found, names));
 
   const wantedPath = await chooseFolder(run, found?.sidecar ?? null);
   run.rootPath = await reserveFolder(run, wantedPath);
-  const extract = target.kind === "archive" ? extractArchive : copyFolderPack;
+  const extract = isArchive ? extractArchive : copyFolderPack;
   const extraction = await extract(source, run.packFolder, extractOptions);
   await assertMarkerNameIsFree(run);
   const extracted = await listExtracted(run);
@@ -362,9 +365,9 @@ async function checkForUpdate(
   found: FoundSidecar | null,
   files: readonly PathAndSize[],
 ): Promise<string | null> {
-  const packId = await findPossibleUpdate(ctx, target.path, files);
-  if (packId !== null && !found?.sidecar) throw new NeedsDecision(packId, found);
-  return packId;
+  const update = await findPossibleUpdate(ctx, target.path, files);
+  if (update !== null && !found?.sidecar) throw new NeedsDecision(update, found);
+  return update?.packId ?? null;
 }
 
 /** The library folder that fits the pack's name and collection, those of its sidecar first. */

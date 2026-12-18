@@ -172,6 +172,39 @@ test("a changed sidecar waits for a person, who applies it", () =>
     assert.equal((await only(lib)).sidecar_pending, 0);
   }));
 
+test("AC-U13 a listed sidecar is listed anew only when it changes again", () =>
+  withPack(async (lib) => {
+    await writeSidecar(lib, "pack.zip", sidecarJson({ name: "One" }));
+    await scanAndImport(lib);
+    assert.equal((await only(lib)).sidecar_listed, null);
+    await writeSidecar(lib, "pack.zip", sidecarJson({ name: "Two" }));
+    await scan(lib);
+    const first = await only(lib);
+    assert.match(first.sidecar_listed ?? "", /^[0-9a-f]{64}$/);
+    await scan(lib);
+    assert.deepEqual(await only(lib), first, "A scan that finds nothing new writes nothing.");
+
+    await writeSidecar(lib, "pack.zip", sidecarJson({ name: "Three" }));
+    await scan(lib);
+    const second = await only(lib);
+    assert.equal(second.sidecar_pending, 1);
+    assert.notEqual(second.sidecar_listed, first.sidecar_listed);
+
+    await writeSidecar(lib, "pack.zip", "{ not json");
+    await scan(lib);
+    await requestSidecar(lib.ctx, second.id);
+    await runJobs(lib);
+    const refused = await only(lib);
+    assert.deepEqual([refused.sidecar_pending, refused.sidecar_listed], [0, null]);
+
+    await writeSidecar(lib, "pack.zip", sidecarJson({ name: "Three" }));
+    await scan(lib);
+    await requestSidecar(lib.ctx, second.id);
+    await runJobs(lib);
+    const applied = await only(lib);
+    assert.deepEqual([applied.sidecar_pending, applied.sidecar_listed], [0, null]);
+  }));
+
 test("a sidecar that is gone is no longer listed, and what it said stays", () =>
   withPack(async (lib) => {
     const path = await writeSidecar(lib, "pack.zip", sidecarJson({ name: "One" }));
@@ -180,8 +213,11 @@ test("a sidecar that is gone is no longer listed, and what it said stays", () =>
     await scan(lib);
     await rm(path);
     await scan(lib);
-    const { sidecar_pending, sidecar_path } = await only(lib);
-    assert.deepEqual([sidecar_pending, sidecar_path, await packName(lib)], [0, null, "One"]);
+    const { sidecar_pending, sidecar_listed, sidecar_path } = await only(lib);
+    assert.deepEqual(
+      [sidecar_pending, sidecar_listed, sidecar_path, await packName(lib)],
+      [0, null, null, "One"],
+    );
   }));
 
 test("a sidecar that moved along with its archive is still the applied one", () =>

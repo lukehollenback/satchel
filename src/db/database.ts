@@ -56,14 +56,21 @@ export async function openDatabase(file: string): Promise<Kysely<DatabaseSchema>
 
 /**
  * Opens the database without changing it, so it needs no lock and disturbs no other process. Gives
- * null when there is no database yet, or when its first migration has not finished.
+ * null when there is no database yet, or when its first migration has not finished. One that an
+ * older version left is refused, because it can lack columns that are read (AC-A10).
  */
 export async function openDatabaseForReading(file: string): Promise<Kysely<DatabaseSchema> | null> {
   if (statSync(file, { throwIfNoEntry: false }) === undefined) return null;
   const db = openFile(file, { readonly: true });
   try {
-    if ((await listDoneMigrations(db)).length > 0) {
+    const done = await listDoneMigrations(db);
+    if (done.length > 0) {
       await assertNotNewer(db);
+      if (Object.keys(MIGRATIONS).some((name) => !done.includes(name))) {
+        throw new Error(
+          "This library was last used by an older version of Satchel. Run satchel import or satchel watch once to update it. Nothing was changed.",
+        );
+      }
       return db;
     }
   } catch (error) {

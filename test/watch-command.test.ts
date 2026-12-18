@@ -169,7 +169,9 @@ test("the watch command", { concurrency: true }, async (t) => {
       await arrive(lib, "one/pack.zip", { "a.png": "a" });
       await output.waitFor(/^Imported → one\/pack\.zip/);
       await arrive(lib, "two/pack.zip", { "b.png": "b" });
-      await output.waitFor(/^Held as a possible update → \S+ two\/pack\.zip → may update "Pack"$/);
+      await output.waitFor(
+        /^Held as a possible update → \S+ two\/pack\.zip → may update "Pack", 0 of 1 files are the same$/,
+      );
     }),
   );
 

@@ -54,11 +54,16 @@ export interface ArchivesTable extends Audited {
   sidecar_sha256: string | null;
   /** Set when a sidecar changed after one was applied. A person decides about it. */
   sidecar_pending: Generated<number>;
+  /** The fingerprint of that sidecar, so that another change is noticed. Null when none is listed. */
+  sidecar_listed: string | null;
   /** The fingerprint of the last sidecar that could not be used, so it is not tried again. */
   sidecar_refused: string | null;
   sidecar_error: string | null;
   pack_id: string | null;
   possible_update_of: string | null;
+  /** How many files a held archive has, and how many of them the pack has too. Null otherwise. */
+  held_files: number | null;
+  held_same_files: number | null;
 }
 
 /** Files in `downloads/` that were read once and hold what an archive at another path holds. */

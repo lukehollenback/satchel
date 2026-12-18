@@ -165,12 +165,14 @@ export async function scanDownloads(
   for (const { id, sighting, action } of await listSidecarWork(importer, sightings)) {
     signal?.throwIfAborted();
     const { path, sidecarPath } = sighting.candidate;
+    const { sidecar: fingerprint } = sighting;
     const isSettled =
       action !== "wait" &&
-      (await lookAtSidecar(downloadsDir, sighting.candidate)) === sighting.sidecar;
+      fingerprint !== HELD &&
+      (await lookAtSidecar(downloadsDir, sighting.candidate)) === fingerprint;
     const isQueued = isSettled
       ? await unlessHeld(() =>
-          takeSidecarAction(importer, config, { id, path, sidecarPath }, action),
+          takeSidecarAction(importer, config, { id, path, sidecarPath, fingerprint }, action),
         )
       : HELD;
     if (isQueued === HELD) unsettled.push(sidecarPath ?? path);
