@@ -739,7 +739,7 @@ Without `UI_PASSWORD`, anyone who can reach the port can take human-only actions
 
 A shelf exists so that a pack with thousands of icons cannot bury a pack with ten. The shelves are the only overview, and there is no view that mixes the assets of all packs.
 
-- **Shelf** → a line with the name, vendor, number of matching assets and license of the pack, and below it at most 3 rows of cells. When not all assets fit, "Show All" with their number takes the last two cells and opens the pack with the same search and filters. An asset that does not fit into the place that is left is skipped, and the next ones fill it.
+- **Shelf** → a line with the name, vendor, number of matching assets and license of the pack, and below it at most 3 rows of cells. When not all assets fit, "Show All" with their number takes the last two cells and opens the pack with the same search and filters. An asset that does not fit into the place that is left is skipped, and smaller ones after it fill it. What is still free then is filled with the skipped ones, made smaller, so a shelf has no hole while its pack has more assets.
 - **Cells** → squares of one size. An icon, and an asset without a picture, takes one. Another image takes 1 to 4 along its longer side, for up to 64, 192 and 512 px and above, and a background always 4, each in its own proportions. Each asset takes the first free place in the order of the list, so small ones fill the gaps that large ones leave. More assets never move those that are there. A slider sets the size of a cell from 52 to 132 px, and the browser remembers it.
 - **Pictures** → a cell shows the preview (§8). It shows the kind and the file name when there is none. Names, vendors and paths are shown as text, in the direction of their writing, and are cut off where their place ends. The whole name is in the text alternative.
 - **Loading** → shelves are read 30 at a time, the next ones before a person reaches the end. Only shelves and cells within 400 px of the view are in the page, and the one that has the focus.
@@ -802,7 +802,7 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U21** A server that cannot be reached is told in one line, once, while the page keeps what it shows. The line goes away by itself when the server answers again.
 - **AC-U22** A hidden page asks the server for nothing, and asks again as soon as it can be seen.
 - **AC-U23** "Log Out" is shown only when a password is set. After it the login is open, the page holds nothing of the library, and the session of this browser is gone.
-- **AC-U24** No two cells overlap, none leaves its columns, and none covers "Show All". More assets move no cell that is there.
+- **AC-U24** No two cells overlap, none leaves its columns, and none covers "Show All". A shelf has no free cell while its pack has more assets. More assets move no cell that is there.
 - **AC-U25** The arrow keys reach every cell of a shelf and the next shelf. `/` goes to the search, except while a person types, and Escape closes the open asset.
 - **AC-U26** Back from a pack, the library shows the same shelves at the same place, also when it had read more of them. A new search starts at the top.
 - **AC-U27** A choice without a match is dimmed and stays. Clearing the search and the filters shows all again. An answer to an older search never replaces that of a newer one.

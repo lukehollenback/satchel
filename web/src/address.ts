@@ -29,8 +29,8 @@ export interface Address {
 
 // The server refuses more than these.
 const MAX_QUERY = 300;
-const MAX_TAG = 300;
-const MAX_TAGS = 20;
+export const MAX_TAG = 300;
+export const MAX_TAGS = 20;
 
 /** Reads an address that anybody may have written. What is not known is left out (spec §11). */
 export function readAddress(url: URL): Address {

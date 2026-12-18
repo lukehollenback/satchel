@@ -28,6 +28,27 @@ export const KIND_LABELS: Readonly<Record<AssetKind, string>> = {
   other: "Other Files",
 };
 
+/** For one asset. */
+export const KIND_NAMES: Readonly<Record<AssetKind, string>> = {
+  sprite: "Sprite",
+  spritesheet: "Sprite sheet",
+  animation: "Animation",
+  tileset: "Tileset",
+  background: "Background",
+  icon: "Icon",
+  ui: "Interface",
+  vfx: "Effect",
+  texture: "Texture",
+  material: "Material",
+  model: "Model",
+  hdri: "HDRI",
+  shader: "Shader",
+  audio_sfx: "Sound",
+  audio_music: "Music",
+  font: "Font",
+  other: "Other file",
+};
+
 export const LICENSE_STATE_LABELS: Readonly<Record<LicenseState, string>> = {
   confirmed: "Confirmed",
   proposed: "Not confirmed",
