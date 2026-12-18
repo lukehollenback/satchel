@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { test } from "node:test";
+import { promisify } from "node:util";
 
 import { parseFrameData } from "../../src/previews/frame-data.ts";
 
@@ -136,4 +138,26 @@ test("AC-Q11 data made of unfinished tags is read in a moment", () => {
   parse(`a.png\n${" ".repeat(500_000)}a`);
   parse(`{"frames":[${"{},".repeat(300_000)}{}]}`);
   assert.ok(performance.now() - started < 5000);
+});
+
+test("AC-Q11 wrong frames take little memory", async () => {
+  // Each is about 1 MiB. The process has 64 MB for all of its objects, and ends when it needs more.
+  const program = `
+    import { parseFrameData } from ${JSON.stringify(new URL("../../src/previews/frame-data.ts", import.meta.url))};
+    const numbers = "1,".repeat(500_000) + "1";
+    const named = Array.from({ length: 90_000 }, (_, n) => '"' + n + 'a":1').join();
+    for (const data of [
+      '{"frames":[' + numbers + "]}",
+      '{"frames":[' + "{},".repeat(340_000) + "{}]}",
+      '{"frames":{' + named + "}}",
+      '{"textures":[' + numbers + "]}",
+      '{"textures":[{"frames":[' + numbers + "]}]}",
+    ]) console.log(data.length <= 1024 * 1024 && parseFrameData(Buffer.from(data)));`;
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    "--max-old-space-size=64",
+    "--input-type=module",
+    "--eval",
+    program,
+  ]);
+  assert.deepEqual(stdout.trim().split(/\r?\n/), Array(5).fill("null"));
 });

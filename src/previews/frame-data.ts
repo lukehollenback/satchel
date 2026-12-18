@@ -65,8 +65,9 @@ const jsonFrame = z.object({
   sourceSize: size.optional(),
   duration: z.number().optional(),
 });
+/** The frames are checked one by one, because an error for each wrong one takes much memory. */
 const jsonSheet = z.object({
-  frames: z.union([z.array(jsonFrame), z.record(z.string(), jsonFrame)]),
+  frames: z.custom<object>((value) => typeof value === "object" && value !== null),
 });
 /** Some packers list the images, and only one image is beside this data. */
 const jsonSheetList = z.object({ textures: z.tuple([jsonSheet]) });
@@ -81,24 +82,34 @@ function parseJson(text: string): readonly SheetFrame[] | null {
   const list = jsonSheetList.safeParse(json);
   const sheet = list.success ? list.data.textures[0] : jsonSheet.safeParse(json).data;
   if (!sheet) return null;
-  return Object.values(sheet.frames)
-    .slice(0, MAX_FRAMES)
-    .map(({ frame: { x, y, w, h }, rotated, spriteSourceSize, sourceSize, duration }) => ({
-      x,
-      y,
-      // The size is that of the upright frame, which was turned clockwise to store it.
-      width: rotated ? h : w,
-      height: rotated ? w : h,
-      turn: rotated ? 270 : 0,
-      left: spriteSourceSize?.x ?? 0,
-      top: spriteSourceSize?.y ?? 0,
-      fullWidth: sourceSize?.w ?? w,
-      fullHeight: sourceSize?.h ?? h,
-      delayMs:
-        duration === undefined
-          ? null
-          : Math.round(Math.min(Math.max(duration, MIN_DELAY_MS), MAX_DELAY_MS)),
-    }));
+  const frames: SheetFrame[] = [];
+  for (const value of Object.values(sheet.frames).slice(0, MAX_FRAMES)) {
+    const { data } = jsonFrame.safeParse(value);
+    if (!data) return null;
+    frames.push(toSheetFrame(data));
+  }
+  return frames;
+}
+
+function toSheetFrame(data: z.infer<typeof jsonFrame>): SheetFrame {
+  const { rotated, spriteSourceSize, sourceSize, duration } = data;
+  const { x, y, w, h } = data.frame;
+  return {
+    x,
+    y,
+    // The size is that of the upright frame, which was turned clockwise to store it.
+    width: rotated ? h : w,
+    height: rotated ? w : h,
+    turn: rotated ? 270 : 0,
+    left: spriteSourceSize?.x ?? 0,
+    top: spriteSourceSize?.y ?? 0,
+    fullWidth: sourceSize?.w ?? w,
+    fullHeight: sourceSize?.h ?? h,
+    delayMs:
+      duration === undefined
+        ? null
+        : Math.round(Math.min(Math.max(duration, MIN_DELAY_MS), MAX_DELAY_MS)),
+  };
 }
 
 // The lengths are limited, so that data full of unfinished tags is not read again for each of them.
