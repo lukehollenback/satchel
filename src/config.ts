@@ -10,6 +10,8 @@ export interface Config {
   readonly extractMaxBytes: number;
   readonly extractMaxFiles: number;
   readonly sevenZipPath: string | null;
+  /** Whether the web pages of licenses may be read (spec §7.1). */
+  readonly licenseFetch: boolean;
 }
 
 const SIZE_UNITS: Readonly<Record<string, number>> = {
@@ -41,6 +43,7 @@ const envSchema = z.object({
   EXTRACT_MAX_BYTES: sizeSchema,
   EXTRACT_MAX_FILES: countSchema,
   SEVENZIP_PATH: z.string().optional(),
+  LICENSE_FETCH: z.enum(["true", "false"], "Expected true or false."),
 });
 
 /** Reads the environment into a typed config, failing fast and naming each bad variable. */
@@ -52,6 +55,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     EXTRACT_MAX_BYTES: env.EXTRACT_MAX_BYTES ?? "20GiB",
     EXTRACT_MAX_FILES: env.EXTRACT_MAX_FILES ?? "200000",
     SEVENZIP_PATH: env.SEVENZIP_PATH || undefined,
+    LICENSE_FETCH: env.LICENSE_FETCH ?? "true",
   });
   if (!parsed.success) {
     const problems = parsed.error.issues
@@ -69,5 +73,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     extractMaxBytes: values.EXTRACT_MAX_BYTES,
     extractMaxFiles: values.EXTRACT_MAX_FILES,
     sevenZipPath: values.SEVENZIP_PATH ?? null,
+    licenseFetch: values.LICENSE_FETCH === "true",
   };
 }

@@ -13,7 +13,13 @@ import { isWebAddress } from "../rules/web-address.ts";
 import { inChunks } from "./chunks.ts";
 import { InvalidInputError, NotFoundError } from "./errors.ts";
 import { recordProvenance } from "./fields.ts";
-import { type LicenseCopyView, listLicenseCopies, listNewestCopyIds } from "./license-copies.ts";
+import {
+  addLicenseCopy,
+  type LicenseCopyView,
+  listLicenseCopies,
+  listNewestCopyIds,
+} from "./license-copies.ts";
+import { enqueueLicenseCopies, enqueueRequestedCopy, isLicenseUsed } from "./license-copy-jobs.ts";
 import { moveToLocalCopy } from "./license-local-copy.ts";
 import { describeUses, type LicenseUse, listUses, type StoredUse } from "./license-uses.ts";
 import { findLicenseByName, insertLicense, setPackLicense } from "./licenses.ts";
@@ -21,6 +27,8 @@ import { revisionOf } from "./revision.ts";
 import { refreshLicenseStates } from "./search-index.ts";
 
 const MAX_PACKS_NAMED = 3;
+/** Far more than any license text. A page that is pasted whole can be large. */
+const MAX_PASTED_BYTES = 1024 * 1024;
 
 /** The library no longer is as the person saw it, or a name is taken. Nothing was changed. */
 export class LicenseConflictError extends Error {
@@ -229,13 +237,16 @@ export async function editLicenseTerms(
         terms: Object.fromEntries(changes.map(({ key, from, to }) => [key, { from, to }])),
       },
     });
+    // A visit that waits for the curated license finds no pack there any more.
+    if (holderId !== id) await enqueueLicenseCopies(tx, { licenseId: holderId });
     return holderId;
   });
 }
 
 /**
  * Gives packs another license, which a person then has to confirm. That holds for a pack that had
- * the same one confirmed too. Assets with a license of their own keep it.
+ * the same one confirmed too. Assets with a license of their own keep it. When the page of the
+ * license was never read, a visit is queued, so the caller must wake the runner afterwards.
  */
 export async function assignLicense(
   ctx: Context,
@@ -264,6 +275,49 @@ export async function assignLicense(
     }
     await recordProvenance(tx, "pack", changed, ["license"]);
     await refreshLicenseStates(tx, changed);
+    if (changed.length > 0) await enqueueLicenseCopies(tx, { licenseId });
+  });
+}
+
+/** A text that a person adds by hand, with the address that it came from. */
+export interface PersonCopy {
+  readonly licenseId: string;
+  readonly text: string;
+  readonly url?: string | null | undefined;
+}
+
+/** Saves a text that a person pasted or uploaded, for any license (AC-L27). */
+export async function savePersonCopy(
+  ctx: Context,
+  { licenseId, text, url }: PersonCopy,
+): Promise<{ readonly id: string; readonly isNew: boolean }> {
+  assertHuman(ctx, "add the text of a license");
+  assertWebAddress(url);
+  if (Buffer.byteLength(text) > MAX_PASTED_BYTES) {
+    throw new InvalidInputError("The license text is larger than 1 MiB.");
+  }
+  return inTransaction(ctx, async (tx) => {
+    await getLicenseRow(tx, licenseId);
+    const mediaType = "text/plain";
+    return addLicenseCopy(tx, { licenseId, source: "person", url, mediaType, text });
+  });
+}
+
+/**
+ * Asks for the page of a license again, whatever is known about it ("Check for Changes"). The caller
+ * must wake the runner afterwards. A text that changed becomes a new copy beside the others.
+ */
+export async function requestLicenseCopy(ctx: Context, licenseId: string): Promise<void> {
+  assertHuman(ctx, "ask for the page of a license");
+  await inTransaction(ctx, async (tx) => {
+    const { name, url } = await getLicenseRow(tx, licenseId);
+    if (url === null) {
+      throw new InvalidInputError(`The license "${name}" has no web address to read.`);
+    }
+    if (!(await isLicenseUsed(tx, licenseId))) {
+      throw new InvalidInputError(`No pack has the license "${name}", so its page is not read.`);
+    }
+    await enqueueRequestedCopy(tx, licenseId);
   });
 }
 

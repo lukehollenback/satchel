@@ -50,9 +50,9 @@ interface IdleWaiter {
 
 /**
  * Runs queued jobs in-process, at most `concurrency` at a time, and beside them those that were set
- * `aside`. Of the jobs that can take a free place, the oldest one starts first. It never polls: when the queue is
- * empty or the workers are full it sleeps until `wake()`, which callers invoke after enqueueing
- * and which the runner invokes itself whenever a handler finishes.
+ * `aside`. Of the jobs that can take a free place, the oldest one starts first. It never polls: when
+ * the queue is empty or the workers are full it sleeps until `wake()`, which callers invoke after
+ * enqueueing and which the runner invokes itself whenever a handler finishes.
  *
  * A handler that throws only fails its own job. A database error in the runner's own bookkeeping
  * is fatal: the runner reports the first one to `onFatal`, claims nothing more, and rejects

@@ -52,6 +52,20 @@ function listEvidence(ctx: Context, packIds: readonly string[]): Promise<Evidenc
     .execute();
 }
 
+/** The license files of a pack as they were imported. */
+export function listLicenseFiles(
+  { db }: Context,
+  packId: string,
+): Promise<{ readonly path: string; readonly size: number; readonly sha256: string }[]> {
+  return db
+    .selectFrom("license_evidence")
+    .innerJoin("files", "files.id", "license_evidence.file_id")
+    .select(["files.rel_path as path", "files.size", "files.sha256"])
+    .where("license_evidence.pack_id", "=", packId)
+    .where("license_evidence.kind", "=", "license_file")
+    .execute();
+}
+
 /** One piece for another license, or a license file that fits none, outweighs all the others. */
 function judgePack(
   rows: readonly EvidenceRow[],

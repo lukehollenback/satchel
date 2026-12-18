@@ -18,6 +18,7 @@ import { type Context, IMPORTER, withActor } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import type { JobHandler, JobStart } from "../jobs/job-runner.ts";
 import { findOnDisk, pathExists, removeFolderInside, walkFiles } from "../library-files.ts";
+import { readPackLicenseFiles } from "../licenses/pack-license-file.ts";
 import {
   ARCHIVE_EXTENSIONS,
   foldersAbove,
@@ -53,6 +54,7 @@ import {
 } from "../query/assets.ts";
 import { findCollection } from "../query/collections.ts";
 import { MAX_JOB_STARTS } from "../query/jobs.ts";
+import { NO_LICENSE_FILES } from "../query/license-copies.ts";
 import {
   refreshPackStatus,
   TEMP_FOLDER,
@@ -286,6 +288,9 @@ async function runImport(run: ImportRun): Promise<string> {
   // What was extracted must be what was hashed, or the archive would be known by a wrong hash.
   await assertSourceUnchanged(run, source);
 
+  const licenseFiles = found?.sidecar?.pack.license
+    ? await readPackLicenseFiles(run.packFolder, files)
+    : NO_LICENSE_FILES;
   const drafts = planAssets(files, target.packName);
   const rootPath = await moveIntoPlace(run, wantedPath, extracted);
   const keptFolders = await findKeptFolders(run, rootPath);
@@ -298,7 +303,9 @@ async function runImport(run: ImportRun): Promise<string> {
     const fileIds = await insertPackContents(tx, target.packId, drafts.map(toNewAsset), files);
     await insertEvidence(tx, target.packId, collectEvidence(files, fileIds));
     await refreshPackStatus(tx, target.packId);
-    const sidecar = found?.sidecar ? await applySidecar(tx, target.id, found.sidecar) : null;
+    const sidecar = found?.sidecar
+      ? await applySidecar(tx, target.id, found.sidecar, licenseFiles)
+      : null;
     // A sidecar indexes the pack when it is applied, and a large pack must not be indexed twice.
     if (sidecar === null) await refreshPackSearch(tx, target.packId);
     const report: ImportReport = {

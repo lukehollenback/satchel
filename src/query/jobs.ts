@@ -60,14 +60,24 @@ export async function restartJobCount(ctx: Context, dedupeKey: string): Promise<
     .execute();
 }
 
+/** Gives a job that still waits another payload and a new count of starts. */
+export async function renewQueuedJob(ctx: Context, id: string, payload: unknown): Promise<void> {
+  await ctx.db
+    .updateTable("jobs")
+    .set({ payload: JSON.stringify(payload ?? null), attempts: 0, ...touchStamp(ctx) })
+    .where("id", "=", id)
+    .where("state", "=", "queued")
+    .execute();
+}
+
 /** Which jobs to look at, by their type. */
 export type JobTypes =
   { readonly only: readonly string[] } | { readonly except: readonly string[] };
 
 /**
- * Moves the oldest queued job of these types to running and counts the attempt. Null when nothing is queued. A job
- * whose stored payload cannot be decoded is failed in the same transaction and skipped, so one
- * corrupt row cannot block the queue.
+ * Moves the oldest queued job of these types to running and counts the attempt. Null when nothing
+ * is queued. A job whose stored payload cannot be decoded is failed in the same transaction and
+ * skipped, so one corrupt row cannot block the queue.
  */
 export async function claimNextJob(
   ctx: Context,

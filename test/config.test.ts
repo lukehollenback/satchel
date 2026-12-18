@@ -44,6 +44,16 @@ test("reads optional overrides", () => {
   assert.equal(config.sevenZipPath, "/usr/bin/7zz");
 });
 
+test("AC-L28 pages are read unless LICENSE_FETCH says false, and nothing else is guessed", () => {
+  const env = { LIBRARY_ROOT: "/library" };
+  assert.equal(loadConfig(env).licenseFetch, true);
+  assert.equal(loadConfig({ ...env, LICENSE_FETCH: "true" }).licenseFetch, true);
+  assert.equal(loadConfig({ ...env, LICENSE_FETCH: "false" }).licenseFetch, false);
+  for (const value of ["", "no", "0", "FALSE"]) {
+    assert.throws(() => loadConfig({ ...env, LICENSE_FETCH: value }), /LICENSE_FETCH/, value);
+  }
+});
+
 test("rejects a malformed size and names the variable", () => {
   assert.throws(
     () => loadConfig({ LIBRARY_ROOT: "/library", EXTRACT_MAX_BYTES: "lots" }),

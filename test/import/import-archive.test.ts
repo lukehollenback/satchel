@@ -444,7 +444,11 @@ async function importWithCrashesAt(
   addAfter = -1,
 ): Promise<{ readonly steps: readonly Step[]; readonly isAdded: boolean }> {
   const root = await mkdtemp(join(tmpdir(), "satchel-crash-"));
-  const config: Config = loadConfig({ LIBRARY_ROOT: root, DATA_DIR: join(root, "data") });
+  const config: Config = loadConfig({
+    LIBRARY_ROOT: root,
+    DATA_DIR: join(root, "data"),
+    LICENSE_FETCH: "false",
+  });
   const databaseFile = join(root, "test.sqlite");
   let steps: Step[] = [];
   let isAdded = false;

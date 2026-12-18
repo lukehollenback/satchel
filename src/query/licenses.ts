@@ -8,8 +8,10 @@ import {
   type LicenseTermKey,
   type LicenseTermValue,
 } from "../rules/license-terms.ts";
+import { isBlank } from "../rules/plain-text.ts";
 import { foldName } from "../rules/words.ts";
 import type { SidecarEntitlement, SidecarLicense } from "../sidecar/schema.ts";
+import { addLicenseCopy, hasLicenseText, listNewestCopyIds } from "./license-copies.ts";
 import { findFreeSlug } from "./slugs.ts";
 
 export interface LicenseMatch {
@@ -21,7 +23,7 @@ export interface LicenseMatch {
 
 /**
  * Finds the license that a sidecar names, or creates a local one (spec §6.4). An existing license
- * keeps its name and terms, and what the sidecar says differently is reported.
+ * keeps its name, terms and texts, and what the sidecar says differently is reported.
  */
 export async function ensureLicense(ctx: Context, license: SidecarLicense): Promise<LicenseMatch> {
   return inTransaction(ctx, async (tx) => {
@@ -30,14 +32,53 @@ export async function ensureLicense(ctx: Context, license: SidecarLicense): Prom
     if (!existing) {
       const { name, slug, url } = license;
       const licenseId = await insertLicense(tx, { name, slug, url }, termsOf(license));
-      return { licenseId, conflicts: [], warnings: [] };
+      const warnings = await takeCopies(tx, { id: licenseId, name }, license);
+      return { licenseId, conflicts: [], warnings };
     }
     return {
       licenseId: existing.id,
       conflicts: await findConflicts(tx, existing, license),
-      warnings: findNameMismatch(existing, license),
+      warnings: [
+        ...findNameMismatch(existing, license),
+        ...(await takeCopies(tx, existing, license)),
+      ],
     };
   });
+}
+
+/**
+ * Saves the texts that a sidecar has for a license, with their dates and addresses. Anyone can write
+ * a sidecar, so a curated license and one that has a text keep theirs, and a warning says so
+ * (AC-L26). An empty text says nothing.
+ */
+async function takeCopies(
+  ctx: Context,
+  { id: licenseId, name }: Pick<LicenseRow, "id" | "name">,
+  license: SidecarLicense,
+): Promise<readonly string[]> {
+  const copies = (license.copies ?? []).filter((copy) => !isBlank(copy.text));
+  if (copies.length === 0) return [];
+  if (await canTakeCopies(ctx, licenseId)) {
+    for (const { text, url, taken_at: takenAt } of copies) {
+      const mediaType = "text/plain";
+      await addLicenseCopy(ctx, { licenseId, source: "sidecar", url, mediaType, text, takenAt });
+    }
+    return [];
+  }
+  for (const { text } of copies) {
+    if (await hasLicenseText(ctx, licenseId, text)) continue;
+    return [`The license "${name}" keeps its saved texts, so those in the sidecar were left out.`];
+  }
+  return [];
+}
+
+async function canTakeCopies(ctx: Context, licenseId: string): Promise<boolean> {
+  const { is_curated } = await ctx.db
+    .selectFrom("licenses")
+    .select("is_curated")
+    .where("id", "=", licenseId)
+    .executeTakeFirstOrThrow();
+  return is_curated === 0 && (await listNewestCopyIds(ctx, licenseId)).size === 0;
 }
 
 /** The license that a sidecar with this name and no slug means (spec §6.4). */

@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
-import { constants, type Stats } from "node:fs";
-import { lstat, open } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 
-import { findOnDisk, isAccessError, isNotFound } from "../library-files.ts";
+import { findOnDisk, isAccessError, isNotFound, readAtMost } from "../library-files.ts";
 import { SIDECAR_SUFFIX } from "../paths.ts";
 import { parseSidecar, type Sidecar, SidecarError } from "./schema.ts";
 
@@ -39,31 +38,13 @@ export async function readSidecarFile(
     if (stats.size > MAX_BYTES) {
       return refuse("It is larger than 32 MiB.", `${stats.size}:${stats.mtimeMs}`);
     }
-    const bytes = await readAtMost(full, stats);
+    const bytes = await readAtMost(full, stats.size);
     const fingerprint = createHash("sha256").update(bytes).digest("hex");
     return { path, fingerprint, content: { bytes } };
   } catch (error) {
     if (isNotFound(error)) return null;
     if (isAccessError(error)) return refuse("Access to it was denied.", "denied");
     throw error;
-  }
-}
-
-/** Never reads more than the size that was checked, even when the file grows meanwhile. */
-async function readAtMost(path: string, { size }: Stats): Promise<Buffer> {
-  // A link put there after the check is refused by the system. Windows has no such flag.
-  const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  try {
-    const bytes = Buffer.alloc(size);
-    let length = 0;
-    while (length < size) {
-      const { bytesRead } = await handle.read(bytes, length, size - length);
-      if (bytesRead === 0) break;
-      length += bytesRead;
-    }
-    return bytes.subarray(0, length);
-  } finally {
-    await handle.close();
   }
 }
 

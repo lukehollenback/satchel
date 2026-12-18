@@ -1,4 +1,5 @@
-import { lstat, readdir, realpath, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readdir, realpath, rm } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 
 import { normalizeRelPath } from "./paths.ts";
@@ -22,6 +23,24 @@ export async function pathExists(path: string): Promise<boolean> {
   } catch (error) {
     if (isNotFound(error)) return false;
     throw error;
+  }
+}
+
+/** Reads a file, but never more than the size that was checked, even when it grows meanwhile. */
+export async function readAtMost(path: string, size: number): Promise<Buffer> {
+  // A link put there after the check is refused by the system. Windows has no such flag.
+  const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const bytes = Buffer.alloc(size);
+    let length = 0;
+    while (length < size) {
+      const { bytesRead } = await handle.read(bytes, length, size - length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    return bytes.subarray(0, length);
+  } finally {
+    await handle.close();
   }
 }
 

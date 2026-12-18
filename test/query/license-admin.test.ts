@@ -1220,6 +1220,10 @@ test("AC-L9 a license file belongs to the license with a copy of the same conten
     const { ctx } = lib;
     const terms = "Use it in any game. Do not sell it alone.";
     const link = "https://example.com/license-page";
+    const takenAt = "2026-05-01T00:00:00.000Z";
+    // With a copy of its own, the license takes none from the packs, whichever comes first.
+    const { licenseId: example } = await ensureLicense(ctx, { name: "Example License" });
+    await insertCopy(ctx, example, { text: "Pasted.", takenAt });
     const evidence = await evidenceFor(
       lib,
       "Example License",
@@ -1239,7 +1243,6 @@ test("AC-L9 a license file belongs to the license with a copy of the same conten
         const file = (await fileRows(ctx)).find(
           (row) => row.pack_id === pack?.id && row.rel_path === "License.txt",
         );
-        const takenAt = "2026-05-01T00:00:00.000Z";
         // The text of a copy can differ from its file, so the content of the file counts.
         const ofFile = { source: "pack_file", fileId: file?.id ?? "" } as const;
         await insertCopy(ctx, licenseId, { text: "As plain text.", takenAt, ...ofFile });
@@ -1249,7 +1252,6 @@ test("AC-L9 a license file belongs to the license with a copy of the same conten
           source: "web_page",
           url: link,
         });
-        await insertCopy(ctx, licenseId, { text: "Pasted.", takenAt });
         const mit = await licenseIdOf(ctx, "mit");
         await insertCopy(ctx, mit, { text: `The text of MIT. See ${link}`, takenAt });
       },
