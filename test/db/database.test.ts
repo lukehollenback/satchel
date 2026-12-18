@@ -441,3 +441,15 @@ test("AC-A9 a process killed inside a migration leaves nothing, and the next ope
     assert.deepEqual(tablesOnDisk(file), []);
     await assertOpensWhole(file);
   }));
+
+test("AC-I28 a commit is flushed to the disk when it returns", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "satchel-durable-"));
+  const db = await openDatabase(join(folder, "library.sqlite"));
+  t.after(async () => {
+    await db.destroy();
+    await rm(folder, { recursive: true, force: true });
+  });
+  const { rows } = await sql<{ synchronous: number }>`PRAGMA synchronous`.execute(db);
+  // 2 is FULL. A WAL database opens with 1, which can lose the last commits in a power loss.
+  assert.deepEqual(rows, [{ synchronous: 2 }]);
+});
