@@ -275,17 +275,19 @@ test("AC-U27 a stop ends a file that is arriving and drops the upload", TEST_TIM
 });
 
 test("a commit is scanned where the system tells of no change", TEST_TIMEOUT, async (t) => {
-  const watchFolder: ServeOptions["watchFolder"] = () => {
-    const silent = new EventEmitter();
-    setImmediate(() => silent.emit("ready"));
-    return Object.assign(silent, { close: async () => {} }) as unknown as FolderWatcher;
-  };
+  const silent = new EventEmitter();
+  const watchFolder: ServeOptions["watchFolder"] = () =>
+    Object.assign(silent, { close: async () => {} }) as unknown as FolderWatcher;
   const { root, output } = await startServing(t, {}, { watchFolder });
   const address = await addressOf(output);
-  await output.waitFor(/^Watching/);
-  // Nothing scans by itself after the second scan, which finds this file.
-  await writeFile(join(root, "library", "downloads", "loose.txt"), "x");
-  await output.waitFor(/^Loose file, not imported → loose\.txt/);
+  // Nothing scans by itself after the second scan. The first one ends before its file is told, so
+  // only the second one can find the second file.
+  await writeFile(join(root, "library", "downloads", "one.txt"), "x");
+  while (silent.listenerCount("ready") === 0) await nextTurn();
+  silent.emit("ready");
+  await output.waitFor(/^Loose file, not imported → one\.txt/);
+  await writeFile(join(root, "library", "downloads", "two.txt"), "x");
+  await output.waitFor(/^Loose file, not imported → two\.txt/);
   const zip = join(root, "a.zip");
   await writeZip(zip, { "a.dat": "a" });
   const data = await readFile(zip);

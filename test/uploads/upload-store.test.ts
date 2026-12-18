@@ -389,20 +389,28 @@ test("AC-U27 dropping an upload ends the file that is arriving", TEST_TIMEOUT, a
 test("AC-U27 an upload that gets nothing for an hour is removed", TEST_TIMEOUT, async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const lib = await openUploadLibrary(t);
-  const hour = 60 * 60 * 1000;
-  const files = { "a.zip": "archive a", "b.zip": "archive b" };
+  const almost = 60 * 60 * 1000 - 1;
+  const files = { "pack/empty.txt": "", "a.zip": "1234", "b.zip": "1234" };
   const { id } = await lib.store.open(announce(files));
-  t.mock.timers.tick(hour - 1);
-  // Each file that arrives starts the hour again.
-  await lib.store.receive(id, "a.zip", streamOf("archive a"));
-  const stalled = assert.rejects(
-    lib.store.receive(id, "b.zip", stalledBody("arch").body),
-    UploadNotFoundError,
-  );
-  t.mock.timers.tick(hour - 1);
+  t.mock.timers.tick(almost);
+  // Each file that arrives starts the hour again, and so does each part of one.
+  await lib.store.receive(id, "pack/empty.txt", null);
+  t.mock.timers.tick(almost);
+  /** Sends a byte each time the one before was taken, with almost an hour in between. */
+  const slowBody = (bytes: number): ReadableStream<Uint8Array> => {
+    let sent = 0;
+    const pull = (controller: ReadableStreamDefaultController<Uint8Array>): void => {
+      if (sent > 0) t.mock.timers.tick(almost);
+      if (sent === 4) controller.close();
+      else if (sent < bytes) controller.enqueue(new TextEncoder().encode(String(sent)));
+      else t.mock.timers.tick(1);
+      sent += 1;
+    };
+    return new ReadableStream({ pull }, { highWaterMark: 0 });
+  };
+  await lib.store.receive(id, "a.zip", slowBody(4));
   assert.deepEqual(await lib.leftovers(), [id]);
-  t.mock.timers.tick(1);
-  await stalled;
+  await assert.rejects(lib.store.receive(id, "b.zip", slowBody(2)), UploadNotFoundError);
   await assert.rejects(lib.store.commit(id), UploadNotFoundError);
   // Waits for what is being removed, and knows nothing of this upload any more.
   await lib.store.close();
