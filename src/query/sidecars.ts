@@ -1,0 +1,101 @@
+import { type Context, touchStamp } from "../context.ts";
+import { inTransaction } from "../db/database.ts";
+import { getArchiveReport, getImportTarget } from "./archives.ts";
+import { enqueueJob } from "./jobs.ts";
+
+export const APPLY_SIDECAR_JOB = "apply-sidecar";
+
+/** Queues applying the sidecar of an imported archive. The caller must wake the runner. */
+export async function enqueueSidecar(ctx: Context, archiveId: string): Promise<void> {
+  await enqueueJob(ctx, APPLY_SIDECAR_JOB, { archiveId }, `${APPLY_SIDECAR_JOB}:${archiveId}`);
+}
+
+/** Queues it because a person asked. The caller must wake the runner. */
+export async function requestSidecar(ctx: Context, archiveId: string): Promise<void> {
+  const { state } = await getImportTarget(ctx, archiveId);
+  if (state !== "imported") {
+    throw new Error(`The archive "${archiveId}" is not imported, so it cannot take a sidecar.`);
+  }
+  await enqueueSidecar(ctx, archiveId);
+}
+
+interface SeenSidecar {
+  readonly path: string;
+  readonly fingerprint: string;
+}
+
+/** Remembers the sidecar that was applied, so that it is never applied or listed again. */
+export async function markSidecarApplied(
+  ctx: Context,
+  archiveId: string,
+  { path, fingerprint }: SeenSidecar,
+): Promise<void> {
+  await ctx.db
+    .updateTable("archives")
+    .set({
+      sidecar_path: path,
+      sidecar_sha256: fingerprint,
+      sidecar_pending: 0,
+      sidecar_refused: null,
+      sidecar_error: null,
+      ...touchStamp(ctx),
+    })
+    .where("id", "=", archiveId)
+    .execute();
+}
+
+/** Remembers a sidecar that cannot be used and why. It is tried again once it changes. */
+export async function markSidecarRefused(
+  ctx: Context,
+  archiveId: string,
+  { path, fingerprint }: SeenSidecar,
+  error: string,
+): Promise<void> {
+  await ctx.db
+    .updateTable("archives")
+    .set({
+      sidecar_path: path,
+      sidecar_pending: 0,
+      sidecar_refused: fingerprint,
+      sidecar_error: error,
+      ...touchStamp(ctx),
+    })
+    .where("id", "=", archiveId)
+    .execute();
+}
+
+/** Lists a changed sidecar for a person, or drops what was listed. An earlier refusal is over. */
+export async function noteSidecar(
+  ctx: Context,
+  archiveId: string,
+  path: string | null,
+  isPending: boolean,
+): Promise<void> {
+  await ctx.db
+    .updateTable("archives")
+    .set({
+      sidecar_path: path,
+      sidecar_pending: isPending ? 1 : 0,
+      sidecar_refused: null,
+      sidecar_error: null,
+      ...touchStamp(ctx),
+    })
+    .where("id", "=", archiveId)
+    .execute();
+}
+
+/** Puts the result of a late sidecar into the report of the import. */
+export async function reportSidecar(
+  ctx: Context,
+  archiveId: string,
+  sidecar: unknown,
+): Promise<void> {
+  await inTransaction(ctx, async (tx) => {
+    const report: unknown = JSON.parse((await getArchiveReport(tx, archiveId)) ?? "{}");
+    await tx.db
+      .updateTable("archives")
+      .set({ report: JSON.stringify({ ...(report as object), sidecar }), ...touchStamp(tx) })
+      .where("id", "=", archiveId)
+      .execute();
+  });
+}

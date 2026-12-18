@@ -31,6 +31,11 @@ export const EXPLICIT_ANIMATION_WORDS: ReadonlySet<string> = words(
 
 export const ICON_WORDS: ReadonlySet<string> = words("icon icons");
 
+/** Names that are equal but for case and spacing give the same key, so `Tile Sets` is `tilesets`. */
+export function foldName(name: string): string {
+  return name.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+}
+
 export function hasAnyWord(found: readonly string[], wanted: ReadonlySet<string>): boolean {
   return found.some((word) => wanted.has(word));
 }

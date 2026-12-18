@@ -22,16 +22,22 @@ import { scanDownloads } from "./import/scan.ts";
 import { type JobHandler, JobRunner } from "./jobs/job-runner.ts";
 import { toPrintable } from "./printable.ts";
 import {
+  type ArchiveRow,
   countArchivesByState,
   getArchiveReport,
+  IMPORT_JOB,
   listArchives,
   retryFailedArchive,
 } from "./query/archives.ts";
 import { countDuplicateFiles } from "./query/assets.ts";
 import { countPacksByStatus } from "./query/packs.ts";
+import { APPLY_SIDECAR_JOB, requestSidecar } from "./query/sidecars.ts";
+import type { SidecarReport } from "./sidecar/apply.ts";
 
 const SETTLE_MS = 2000;
 const DATABASE_FILE = "satchel.sqlite";
+/** A sidecar can name any number of files that do not exist. */
+const MAX_PATHS_SHOWN = 20;
 const OWNER: Actor = { source: "human", name: "owner" };
 
 const USAGE = `Usage: satchel <command>
@@ -40,6 +46,7 @@ const USAGE = `Usage: satchel <command>
   status                    Show counts, and the archives that are held or failed.
   held import|ignore <id…>  Import possible updates as separate packs, or ignore them.
   retry <id…>               Try failed archives again.
+  apply-sidecar <id…>       Apply the changed sidecars of imported archives.
 `;
 
 type Write = (text: string) => void;
@@ -124,6 +131,9 @@ function parseCommand(argv: readonly string[]): Command | null {
   if (name === "retry" && rest.length > 0) {
     return { changesLibrary: true, run: (session) => retryCommand(session, rest) };
   }
+  if (name === "apply-sidecar" && rest.length > 0) {
+    return { changesLibrary: true, run: (session) => applySidecarCommand(session, rest) };
+  }
   const [decision, ...ids] = rest;
   if (name === "held" && (decision === "import" || decision === "ignore") && ids.length > 0) {
     return { changesLibrary: true, run: (session) => heldCommand(session, decision, ids) };
@@ -139,7 +149,9 @@ async function importCommand(session: Session): Promise<number> {
   listUnder(session, "Skipped, could not be read in downloads", scan.unreadable);
   listUnder(session, "Not checked for missing files, could not be read", scan.unreadablePacks);
   listUnder(session, "Loose files, not imported", scan.looseFiles);
-  return runImports(session);
+  const code = await runJobs(session);
+  listSidecars(session, await listArchives(ctx));
+  return code;
 }
 
 async function heldCommand(
@@ -151,7 +163,7 @@ async function heldCommand(
   await inTransaction(session.ctx, async (tx) => {
     for (const id of ids) await releaseHeldArchive(tx, id, decision);
   });
-  if (decision === "import") return runImports(session);
+  if (decision === "import") return runJobs(session);
   session.line(`Ignored → ${ids.length}.`);
   return 0;
 }
@@ -160,13 +172,20 @@ async function retryCommand(session: Session, ids: readonly string[]): Promise<n
   await inTransaction(session.ctx, async (tx) => {
     for (const id of ids) await retryFailedArchive(tx, id);
   });
-  return runImports(session);
+  return runJobs(session);
+}
+
+async function applySidecarCommand(session: Session, ids: readonly string[]): Promise<number> {
+  await inTransaction(session.ctx, async (tx) => {
+    for (const id of ids) await requestSidecar(tx, id);
+  });
+  return runJobs(session);
 }
 
 /** Runs the queue until it is empty and reports on the archives this run handled. */
-async function runImports(session: Session): Promise<number> {
+async function runJobs(session: Session): Promise<number> {
   const { ctx, config, line } = session;
-  const handled: HandledArchives = new Map();
+  const handled: HandledArchives = { [IMPORT_JOB]: new Map(), [APPLY_SIDECAR_JOB]: new Map() };
   let isFatal = false;
   const runner = new JobRunner({
     ctx,
@@ -187,69 +206,145 @@ async function runImports(session: Session): Promise<number> {
   // Handlers still running must settle before the database closes under them.
   await Promise.allSettled([runner.stop()]);
   if (isFatal) return 1;
-  return (await reportImports(session, handled)) === 0 ? 0 : 1;
+  await reportJobs(session, handled);
+  const errors = Object.values(handled).flatMap((archives) => [...archives.values()]);
+  return errors.every((error) => error === null) ? 0 : 1;
 }
 
-/** The archives one run worked on, each once, with the last error or null. */
-type HandledArchives = Map<string, string | null>;
+/** For each type of job, the archives one run worked on, each once, with the last error or null. */
+type HandledArchives = Record<
+  typeof IMPORT_JOB | typeof APPLY_SIDECAR_JOB,
+  Map<string, string | null>
+>;
 
 /** Notes which archives were worked on, since the runner itself only knows jobs. */
 function recordingHandlers(
-  handlers: Readonly<Record<string, JobHandler>>,
+  handlers: Readonly<Record<keyof HandledArchives, JobHandler>>,
   handled: HandledArchives,
-): Record<string, JobHandler> {
-  return Object.fromEntries(
-    Object.entries(handlers).map(([type, handler]): [string, JobHandler] => [
-      type,
-      async (payload) => {
-        const { archiveId: id } = payload as { archiveId: string };
-        try {
-          await handler(payload);
-          handled.set(id, null);
-        } catch (error) {
-          handled.set(id, error instanceof Error ? error.message : String(error));
-          throw error;
-        }
-      },
-    ]),
+): Record<keyof HandledArchives, JobHandler> {
+  const record =
+    (type: keyof HandledArchives): JobHandler =>
+    async (payload) => {
+      const { archiveId: id } = payload as { archiveId: string };
+      try {
+        await handlers[type](payload);
+        handled[type].set(id, null);
+      } catch (error) {
+        handled[type].set(id, error instanceof Error ? error.message : String(error));
+        throw error;
+      }
+    };
+  return { [IMPORT_JOB]: record(IMPORT_JOB), [APPLY_SIDECAR_JOB]: record(APPLY_SIDECAR_JOB) };
+}
+
+async function reportJobs(session: Session, handled: HandledArchives): Promise<void> {
+  const { ctx } = session;
+  const paths = new Map((await listArchives(ctx)).map((row) => [row.id, row.path]));
+  const pathOf = (id: string): string => paths.get(id) ?? "unknown archive";
+  const imports = handled[IMPORT_JOB];
+  const sidecars = await reportImports(session, imports);
+  for (const [id, error] of handled[APPLY_SIDECAR_JOB]) {
+    const text = error === null ? await getArchiveReport(ctx, id) : null;
+    const report = text === null ? null : (JSON.parse(text) as ImportReport).sidecar;
+    if (report) sidecars.set(id, report);
+  }
+  reportSidecars(session, sidecars, pathOf);
+  const failures = Object.values(handled).flatMap((archives) =>
+    [...archives].filter(([, error]) => error !== null),
+  );
+  listUnder(
+    session,
+    "Failed",
+    failures.map(([id, error]) => `${id} ${pathOf(id)} → ${error}`),
   );
 }
 
-/** Prints totals and failures, and returns how many archives failed. */
-async function reportImports(session: Session, handled: HandledArchives): Promise<number> {
-  const { ctx, line } = session;
+/** Prints the totals of the imports, and returns what their sidecars did by archive. */
+async function reportImports(
+  { ctx, line }: Session,
+  handled: ReadonlyMap<string, string | null>,
+): Promise<Map<string, SidecarReport>> {
+  const sidecars = new Map<string, SidecarReport>();
+  if (handled.size === 0) {
+    line("Archives → nothing to import.");
+    return sidecars;
+  }
   const totals = { files: 0, assets: 0, animations: 0, ignored: 0, warnings: 0 };
   let imported = 0;
   let held = 0;
-  const failures = [...handled].filter(([, error]) => error !== null);
+  let failed = 0;
   for (const [id, error] of handled) {
-    if (error !== null) continue;
-    const report = await getArchiveReport(ctx, id);
-    if (report === null) {
+    if (error !== null) {
+      failed += 1;
+      continue;
+    }
+    const text = await getArchiveReport(ctx, id);
+    if (text === null) {
       held += 1;
       continue;
     }
     imported += 1;
-    const { files, assets, animations, ignored, warnings } = JSON.parse(report) as ImportReport;
-    totals.files += files;
-    totals.assets += assets;
-    totals.animations += animations;
-    totals.ignored += ignored;
-    totals.warnings += warnings.length;
+    const report = JSON.parse(text) as ImportReport;
+    totals.files += report.files;
+    totals.assets += report.assets;
+    totals.animations += report.animations;
+    totals.ignored += report.ignored;
+    totals.warnings += report.warnings.length;
+    if (report.sidecar) sidecars.set(id, report.sidecar);
   }
-  line(
-    `Archives → ${imported} imported, ${held} held as possible updates, ${failures.length} failed.`,
-  );
+  line(`Archives → ${imported} imported, ${held} held as possible updates, ${failed} failed.`);
   line(
     `Contents → ${totals.files} files, ${totals.assets} assets, ${totals.animations} animations, ${totals.ignored} ignored, ${totals.warnings} warnings.`,
   );
-  const paths = new Map((await listArchives(ctx)).map((row) => [row.id, row.path]));
+  return sidecars;
+}
+
+/** Prints what the applied sidecars did, and every path and term that a person may want to fix. */
+function reportSidecars(
+  session: Session,
+  reports: ReadonlyMap<string, SidecarReport>,
+  pathOf: (id: string) => string,
+): void {
+  if (reports.size === 0) return;
+  const all = [...reports.values()];
+  const matched = all.reduce((sum, report) => sum + report.matchedEntries, 0);
+  const ignored = all.reduce((sum, report) => sum + report.ignoredEntries.length, 0);
+  session.line(
+    `Sidecars → ${reports.size} applied, ${matched} entries matched, ${ignored} ignored.`,
+  );
+  const listPaths = (title: string, pick: (report: SidecarReport) => readonly string[]): void =>
+    listUnder(
+      session,
+      title,
+      [...reports].flatMap(([id, report]) => {
+        const items = pick(report);
+        const shown: string[] = items.slice(0, MAX_PATHS_SHOWN);
+        if (items.length > shown.length) shown.push(`${items.length - shown.length} more`);
+        return shown.map((item) => `${pathOf(id)} → ${item}`);
+      }),
+    );
+  listPaths("Sidecar paths without a file in the pack", (report) => report.unmatchedPaths);
+  listPaths("Sidecar paths that could be more than one file", (report) => report.ambiguousPaths);
+  listPaths("Sidecar warnings", (report) => report.warnings);
+  // Many sidecars can name the same license, and one mention of each difference is enough.
+  const conflicts = new Set(all.flatMap((report) => report.licenseConflicts));
+  listUnder(session, "License terms that were not changed", [...conflicts]);
+}
+
+/** Lists the sidecars that wait for a person. */
+function listSidecars(session: Session, rows: readonly ArchiveRow[]): void {
   listUnder(
     session,
-    "Failed",
-    failures.map(([id, error]) => `${id} ${paths.get(id) ?? "unknown archive"} → ${error}`),
+    "Sidecars that changed, waiting for apply-sidecar",
+    rows.filter((row) => row.sidecar_pending === 1).map((row) => `${row.id} ${row.path}`),
   );
-  return failures.length;
+  listUnder(
+    session,
+    "Sidecars that could not be used",
+    rows
+      .filter((row) => row.sidecar_error !== null)
+      .map((row) => `${row.id} ${row.path} → ${row.sidecar_error}`),
+  );
 }
 
 async function statusCommand(session: Session): Promise<number> {
@@ -272,6 +367,7 @@ async function statusCommand(session: Session): Promise<number> {
       .filter((row) => row.state === "failed")
       .map((row) => `${row.id} ${row.path} → ${row.error}`),
   );
+  listSidecars(session, rows);
   return 0;
 }
 

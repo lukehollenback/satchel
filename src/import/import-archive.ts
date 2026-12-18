@@ -17,7 +17,7 @@ import type { Config } from "../config.ts";
 import { type Context, IMPORTER, withActor } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import type { JobHandler } from "../jobs/job-runner.ts";
-import { ARCHIVE_EXTENSIONS, slugify } from "../paths.ts";
+import { ARCHIVE_EXTENSIONS, slugify, toSafeRelPath } from "../paths.ts";
 import {
   addReportWarning,
   assertImportIsCurrent,
@@ -36,29 +36,39 @@ import {
   markArchiveImported,
   type PathAndSize,
 } from "../query/archives.ts";
-import { insertEvidence, insertPackContents, type NewEvidence } from "../query/assets.ts";
+import {
+  type AssetCounts,
+  countPackAssets,
+  insertEvidence,
+  insertPackContents,
+  type NewEvidence,
+} from "../query/assets.ts";
+import { findCollection } from "../query/collections.ts";
 import {
   refreshPackStatus,
   TEMP_FOLDER,
   tryReserveRootPath,
   unreservedRootPath,
 } from "../query/packs.ts";
+import { APPLY_SIDECAR_JOB, markSidecarApplied, markSidecarRefused } from "../query/sidecars.ts";
 import { isLicenseFile } from "../rules/evidence.ts";
+import { applySidecar, type SidecarReport } from "../sidecar/apply.ts";
+import { type Sidecar, SidecarError } from "../sidecar/schema.ts";
+import { openSidecar, readSidecarFile, type SidecarFile } from "../sidecar/sidecar-file.ts";
 import { holdsOnlyMarkedFiles, markerName, removeMarker, writeMarker } from "./import-marker.ts";
+import { applyLateSidecar } from "./late-sidecar.ts";
 import { findOnDisk, pathExists, removeFolderInside, walkFiles } from "./library-files.ts";
 import { mapConcurrent } from "./map-concurrent.ts";
-import { type AssetDraft, planAssets } from "./plan-assets.ts";
+import { planAssets, toNewAsset } from "./plan-assets.ts";
 import { type ProbedFile, probeFile } from "./probe.ts";
 import { matchesRow, takeSnapshot } from "./snapshot.ts";
 
 /** What one import did. It is stored on the archive and shown to the person. */
-export interface ImportReport {
+export interface ImportReport extends AssetCounts {
   readonly files: number;
-  /** Assets that can be searched. Those that are not assets count as `ignored`. */
-  readonly assets: number;
-  readonly animations: number;
-  readonly ignored: number;
   readonly warnings: readonly string[];
+  /** Null when the pack has no sidecar, or one that could not be used. */
+  readonly sidecar: SidecarReport | null;
 }
 
 const PROBES_PER_JOB_SLOT = 8;
@@ -85,6 +95,12 @@ class NeedsDecision extends Error {
   }
 }
 
+/** The sidecar that an import found, with its metadata or the reason why it cannot be used. */
+type FoundSidecar = { readonly file: SidecarFile } & (
+  | { readonly sidecar: Sidecar }
+  | { readonly sidecar: null; readonly problem: string }
+);
+
 /** One run of the import job. */
 interface ImportRun {
   readonly ctx: Context;
@@ -102,10 +118,11 @@ interface ImportRun {
  *
  * 1. Remove what an earlier run of this import left behind.
  * 2. Reserve the pack's folder in the database. The pack stays `staged`.
+ *    The sidecar is read first, because its names decide the folder.
  * 3. Extract into `.satchel-tmp/<archiveId>`, then hash, probe and plan there.
  * 4. Put a marker file that lists the pack's files into that folder, and rename the folder to the
  *    reserved path.
- * 5. Write every row, the report and the final status in one transaction.
+ * 5. Write every row, apply the sidecar, and write the report in one transaction.
  * 6. Remove the marker file.
  *
  * The rename and the transaction cannot be one step, so the rename comes first: a crash between
@@ -199,14 +216,16 @@ async function runImport(run: ImportRun): Promise<string> {
   // This comes before anything that can stop the import, or a moved folder could stay orphaned.
   await discardFolders(run);
   const source = await locateSource(run);
+  const found = await findSidecar(run);
 
   // A folder is listed by its scan, and compared by content in the last step.
   const listed = target.kind === "archive" ? await listArchive(source, extractOptions) : null;
   // A flag that is already set means a person chose to import this archive.
   let possibleUpdateOf =
-    target.possible_update_of ?? (await checkForUpdate(ctx, target, listed ?? []));
+    target.possible_update_of ?? (await checkForUpdate(run, found, listed ?? []));
 
-  run.rootPath = await reserveFolder(run);
+  const wantedPath = await chooseFolder(run, found?.sidecar ?? null);
+  run.rootPath = await reserveFolder(run, wantedPath);
   const extract = target.kind === "archive" ? extractArchive : copyFolderPack;
   const extraction = await extract(source, run.tempFolder, extractOptions);
   await assertMarkerNameIsFree(run);
@@ -217,22 +236,31 @@ async function runImport(run: ImportRun): Promise<string> {
   await assertSourceUnchanged(run, source);
 
   const drafts = planAssets(files, target.packName);
-  const rootPath = await moveIntoPlace(run, extracted);
+  const rootPath = await moveIntoPlace(run, wantedPath, extracted);
 
   await inTransaction(ctx, async (tx) => {
     await assertImportIsCurrent(tx, target, rootPath);
     // Imports run side by side, and nested archives are only listed once extracted. This second
     // check sees every pack committed so far, and the whole list of files.
-    possibleUpdateOf ??= await checkForUpdate(tx, target, files);
+    possibleUpdateOf ??= await checkForUpdate({ ...run, ctx: tx }, found, files);
     const fileIds = await insertPackContents(tx, target.packId, drafts.map(toNewAsset), files);
     await insertEvidence(tx, target.packId, collectEvidence(files, fileIds));
     await refreshPackStatus(tx, target.packId);
-    const report = createReport(files, drafts, [
-      ...(await listKeptFolders(tx, target.id)).map(keptFolderWarning),
-      ...extraction.warnings,
-      ...warnings,
-    ]);
+    const sidecar = found?.sidecar ? await applySidecar(tx, target.id, found.sidecar) : null;
+    const report: ImportReport = {
+      files: files.length,
+      ...(await countPackAssets(tx, target.packId)),
+      warnings: [
+        ...(await listKeptFolders(tx, target.id)).map(keptFolderWarning),
+        ...(found?.sidecar === null ? [found.problem] : []),
+        ...extraction.warnings,
+        ...warnings,
+      ],
+      sidecar,
+    };
     await markArchiveImported(tx, target.id, { report, possibleUpdateOf });
+    if (found?.sidecar) await markSidecarApplied(tx, target.id, found.file);
+    else if (found) await markSidecarRefused(tx, target.id, found.file, found.problem);
     await tx.events.record(tx, {
       type: "pack.imported",
       entity: "pack",
@@ -275,20 +303,42 @@ function sourceChanged(target: ImportTarget): ImportError {
   );
 }
 
+/** Looks on the disk and not in the row, because a sidecar may have come or gone since the scan. */
+async function findSidecar({ config, target }: ImportRun): Promise<FoundSidecar | null> {
+  const file = await readSidecarFile(config.downloadsDir, target.path);
+  if (file === null) return null;
+  try {
+    return { file, sidecar: openSidecar(file) };
+  } catch (error) {
+    if (!(error instanceof SidecarError)) throw error;
+    return { file, sidecar: null, problem: error.message };
+  }
+}
+
 /** Returns the pack this may be an update of, and stops unless a sidecar speaks for the archive. */
 async function checkForUpdate(
-  ctx: Context,
-  target: ImportTarget,
+  { ctx, target }: ImportRun,
+  found: FoundSidecar | null,
   files: readonly PathAndSize[],
 ): Promise<string | null> {
   const packId = await findPossibleUpdate(ctx, target.path, files);
-  if (packId !== null && target.sidecar_path === null) throw new NeedsDecision(packId);
+  if (packId !== null && found === null) throw new NeedsDecision(packId);
   return packId;
 }
 
+/** The library folder that fits the pack's name and collection, those of its sidecar first. */
+async function chooseFolder({ ctx, target }: ImportRun, sidecar: Sidecar | null): Promise<string> {
+  const collectionName = sidecar?.pack.collection;
+  const collectionSlug = collectionName
+    ? (await findCollection(ctx, collectionName)).slug
+    : target.collectionSlug;
+  const packSlug = sidecar ? slugify(sidecar.pack.name) : target.packSlug;
+  // A slug can still be a name that Windows reserves, such as `con`.
+  return toSafeRelPath(`${collectionFolder(collectionSlug)}/${packSlug}`);
+}
+
 /** Gives the pack a library folder that no other pack holds and that is not on disk yet. */
-async function reserveFolder({ ctx, config, target }: ImportRun): Promise<string> {
-  const wanted = `${collectionFolder(target.collectionSlug)}/${target.packSlug}`;
+async function reserveFolder({ ctx, config, target }: ImportRun, wanted: string): Promise<string> {
   for (let attempt = 1; ; attempt += 1) {
     const rootPath = attempt === 1 ? wanted : `${wanted}-${attempt}`;
     if (await pathExists(join(config.libraryRoot, rootPath))) continue;
@@ -368,9 +418,13 @@ async function probeFiles(
 }
 
 /** Marks the extracted folder and renames it to the reserved path, or to the next free one. */
-async function moveIntoPlace(run: ImportRun, extracted: readonly PathAndSize[]): Promise<string> {
+async function moveIntoPlace(
+  run: ImportRun,
+  wantedPath: string,
+  extracted: readonly PathAndSize[],
+): Promise<string> {
   for (;;) {
-    const rootPath = run.rootPath ?? (await reserveFolder(run));
+    const rootPath = run.rootPath ?? (await reserveFolder(run, wantedPath));
     run.rootPath = rootPath;
     const destination = join(run.config.libraryRoot, rootPath);
     await mkdir(dirname(destination), { recursive: true });
@@ -440,10 +494,6 @@ const SYSTEM_ERRORS: Readonly<Record<string, string>> = {
   EROFS: "The library cannot be written to, because its disk is read-only.",
 };
 
-function toNewAsset({ group, name, kind, status }: AssetDraft) {
-  return { name, kind, status, primary: group.primary, members: group.members };
-}
-
 /** License files, and each distinct web address with the first file that names it. */
 function collectEvidence(
   files: readonly ProbedFile[],
@@ -464,21 +514,6 @@ function collectEvidence(
   return evidence;
 }
 
-function createReport(
-  files: readonly ProbedFile[],
-  drafts: readonly AssetDraft[],
-  warnings: readonly string[],
-): ImportReport {
-  const imported = drafts.filter((draft) => draft.status === "imported");
-  return {
-    files: files.length,
-    assets: imported.length,
-    animations: imported.filter((draft) => draft.kind === "animation").length,
-    ignored: drafts.length - imported.length,
-    warnings,
-  };
-}
-
 /** A person's answer about a possible update. The caller must wake the runner afterwards. */
 export async function releaseHeldArchive(
   ctx: Context,
@@ -489,17 +524,21 @@ export async function releaseHeldArchive(
   else await ignoreHeldArchive(ctx, archiveId);
 }
 
-const importPayloadSchema = z.object({ archiveId: z.string() });
+const payloadSchema = z.object({ archiveId: z.string() });
 
-/** The job handlers that let a runner import archives. */
+/** The job handlers that let a runner import archives and apply late sidecars. */
 export function createImportHandlers(
   ctx: Context,
   config: Config,
-): Readonly<Record<string, JobHandler>> {
+): Readonly<Record<typeof IMPORT_JOB | typeof APPLY_SIDECAR_JOB, JobHandler>> {
   return {
     [IMPORT_JOB]: async (payload) => {
-      const { archiveId } = importPayloadSchema.parse(payload);
+      const { archiveId } = payloadSchema.parse(payload);
       await importArchive(ctx, config, archiveId);
+    },
+    [APPLY_SIDECAR_JOB]: async (payload) => {
+      const { archiveId } = payloadSchema.parse(payload);
+      await applyLateSidecar(ctx, config, archiveId);
     },
   };
 }

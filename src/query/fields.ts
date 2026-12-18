@@ -1,8 +1,10 @@
-import type { Updateable } from "kysely";
+import type { ExpressionBuilder, Updateable } from "kysely";
 
-import { actorLabel, type Context, touchStamp } from "../context.ts";
+import { actorLabel, auditStamp, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
-import type { AssetsTable, PacksTable } from "../db/schema.ts";
+import type { AssetsTable, DatabaseSchema, PacksTable } from "../db/schema.ts";
+import { slugify } from "../paths.ts";
+import { inChunks } from "./chunks.ts";
 
 export type FieldEntity = "pack" | "asset";
 
@@ -42,57 +44,21 @@ export async function writeFields(
   }
 
   return inTransaction(ctx, async (tx) => {
-    const written: string[] = [];
-    const blocked: string[] = [];
-    const changes: Record<string, string | null> = {};
-    for (const [field, value] of Object.entries(values)) {
-      if (await isProtectedFrom(tx, entity, id, field)) {
-        blocked.push(field);
-      } else {
-        written.push(field);
-        changes[field] = value;
-      }
-    }
+    const locked = await listProtectedFields(tx, entity, id);
+    const fields = Object.keys(values);
+    const written = fields.filter((field) => !locked.has(field));
+    const blocked = fields.filter((field) => locked.has(field));
     if (written.length === 0) {
       return { written, protected: blocked };
     }
 
-    await updateEntity(tx, entity, id, changes);
-    const at = tx.now().toISOString();
-    const by = actorLabel(tx.actor);
-    for (const field of written) {
-      await tx.db
-        .insertInto("provenance")
-        .values({
-          id: tx.newId(),
-          entity,
-          entity_id: id,
-          field,
-          source: tx.actor.source,
-          actor: tx.actor.name,
-          confidence: origin.confidence ?? null,
-          evidence: origin.evidence ?? null,
-          set_at: at,
-          accepted_at: null,
-          created_at: at,
-          created_by: by,
-          updated_at: at,
-          updated_by: by,
-        })
-        .onConflict((conflict) =>
-          conflict.columns(["entity", "entity_id", "field"]).doUpdateSet({
-            source: tx.actor.source,
-            actor: tx.actor.name,
-            confidence: origin.confidence ?? null,
-            evidence: origin.evidence ?? null,
-            set_at: at,
-            accepted_at: null,
-            updated_at: at,
-            updated_by: by,
-          }),
-        )
-        .execute();
-    }
+    await updateEntity(
+      tx,
+      entity,
+      id,
+      Object.fromEntries(written.map((field) => [field, values[field] ?? null])),
+    );
+    await recordProvenance(tx, entity, [id], written, origin);
     await tx.events.record(tx, {
       type: "metadata.changed",
       entity,
@@ -125,23 +91,128 @@ export async function acceptFields(ctx: Context, entity: FieldEntity, id: string
   });
 }
 
-async function isProtectedFrom(
+/**
+ * The fields of an entity that the acting party may not change, because a person wrote or accepted
+ * their value (spec §3). Nothing is protected from a person.
+ */
+export async function listProtectedFields(
   ctx: Context,
   entity: FieldEntity,
   id: string,
-  field: string,
-): Promise<boolean> {
-  if (ctx.actor.source === "human") {
-    return false;
-  }
-  const existing = await ctx.db
+): Promise<ReadonlySet<string>> {
+  if (ctx.actor.source === "human") return new Set();
+  const rows = await ctx.db
     .selectFrom("provenance")
-    .select(["source", "accepted_at"])
+    .select("field")
     .where("entity", "=", entity)
     .where("entity_id", "=", id)
+    .where((eb) => eb.or([eb("source", "=", "human"), eb("accepted_at", "is not", null)]))
+    .execute();
+  return new Set(rows.map((row) => row.field));
+}
+
+/**
+ * Records that the acting party set these fields on each of the entities. `writeFields` does it by
+ * itself. Use this for what is not a plain field, such as a status, a collection or a license.
+ */
+export async function recordProvenance(
+  ctx: Context,
+  entity: FieldEntity,
+  ids: readonly string[],
+  fields: readonly string[],
+  origin: FieldOrigin = {},
+): Promise<void> {
+  const stamp = auditStamp(ctx);
+  for (const chunk of inChunks(ids)) {
+    await ctx.db
+      .insertInto("provenance")
+      .values(
+        chunk.flatMap((id) =>
+          fields.map((field) => ({
+            id: ctx.newId(),
+            entity,
+            entity_id: id,
+            field,
+            source: ctx.actor.source,
+            actor: ctx.actor.name,
+            confidence: origin.confidence ?? null,
+            evidence: origin.evidence ?? null,
+            set_at: stamp.created_at,
+            accepted_at: null,
+            ...stamp,
+          })),
+        ),
+      )
+      .onConflict((conflict) =>
+        conflict.columns(["entity", "entity_id", "field"]).doUpdateSet((eb) => ({
+          source: eb.ref("excluded.source"),
+          actor: eb.ref("excluded.actor"),
+          confidence: eb.ref("excluded.confidence"),
+          evidence: eb.ref("excluded.evidence"),
+          set_at: eb.ref("excluded.set_at"),
+          accepted_at: null,
+          updated_at: eb.ref("excluded.updated_at"),
+          updated_by: eb.ref("excluded.updated_by"),
+        })),
+      )
+      .execute();
+  }
+}
+
+/** Gives an asset the same record of where a value came from that another one has. */
+export async function copyProvenance(
+  ctx: Context,
+  fromId: string,
+  toId: string,
+  field: string,
+): Promise<void> {
+  const row = await ctx.db
+    .selectFrom("provenance")
+    .selectAll()
+    .where("entity", "=", "asset")
+    .where("entity_id", "=", fromId)
     .where("field", "=", field)
     .executeTakeFirst();
-  return existing !== undefined && (existing.source === "human" || existing.accepted_at !== null);
+  if (!row) return;
+  await ctx.db
+    .insertInto("provenance")
+    .values({ ...row, id: ctx.newId(), entity_id: toId, ...auditStamp(ctx) })
+    .execute();
+}
+
+/**
+ * Moves what a person wrote or accepted on one asset to another, before the first one is removed.
+ * Returns the fields that could not move, because a person had decided about them there too.
+ */
+export async function inheritDecisions(
+  ctx: Context,
+  fromId: string,
+  toId: string,
+): Promise<readonly string[]> {
+  const decided = await listProtectedFields(ctx, "asset", fromId);
+  if (decided.size === 0) return [];
+  const taken = await listProtectedFields(ctx, "asset", toId);
+  const movable = [...decided].filter(
+    (field) => ALLOWED_FIELDS.asset.includes(field) && !taken.has(field),
+  );
+  if (movable.length > 0) {
+    const from: Readonly<Record<string, unknown>> = await ctx.db
+      .selectFrom("assets")
+      .selectAll()
+      .where("id", "=", fromId)
+      .executeTakeFirstOrThrow();
+    const values = movable.map((field) => [field, from[field] as string | null]);
+    await updateEntity(ctx, "asset", toId, Object.fromEntries(values));
+    const rowsOf = (id: string) => (eb: ExpressionBuilder<DatabaseSchema, "provenance">) =>
+      eb.and([eb("entity", "=", "asset"), eb("entity_id", "=", id), eb("field", "in", movable)]);
+    await ctx.db.deleteFrom("provenance").where(rowsOf(toId)).execute();
+    await ctx.db
+      .updateTable("provenance")
+      .set({ entity_id: toId, ...touchStamp(ctx) })
+      .where(rowsOf(fromId))
+      .execute();
+  }
+  return [...decided].filter((field) => !movable.includes(field));
 }
 
 async function updateEntity(
@@ -151,6 +222,8 @@ async function updateEntity(
   changes: Record<string, string | null>,
 ): Promise<void> {
   const stamp = touchStamp(ctx);
+  // A pack's slug follows its name. Its folder does not (spec §4).
+  const slug = entity === "pack" && changes.name ? { slug: slugify(changes.name) } : {};
   // The allow-list above guarantees the keys are real columns, which the type system cannot see
   // through a string-keyed record, so the cast is confined to these two lines.
   const result =
@@ -162,7 +235,7 @@ async function updateEntity(
           .executeTakeFirst()
       : await ctx.db
           .updateTable("packs")
-          .set({ ...changes, ...stamp } as Updateable<PacksTable>)
+          .set({ ...changes, ...slug, ...stamp } as Updateable<PacksTable>)
           .where("id", "=", id)
           .executeTakeFirst();
   if (result.numUpdatedRows === 0n) {

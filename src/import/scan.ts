@@ -1,4 +1,4 @@
-import { basename, extname, join } from "node:path";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { hashFile, hashFolder } from "../archive/hash.ts";
@@ -21,18 +21,23 @@ import {
 } from "../query/archives.ts";
 import { listFilePresence, setFilesMissing } from "../query/assets.ts";
 import { listImportedPacks } from "../query/packs.ts";
-import { derivePackName } from "../rules/naming.ts";
+import { readSidecarFile } from "../sidecar/sidecar-file.ts";
 import { type Candidate, discoverCandidates } from "./discover.ts";
 import { markerName, removeMarker } from "./import-marker.ts";
+import { chooseSidecarAction, type SidecarAction, takeSidecarAction } from "./late-sidecar.ts";
 import { findOnDisk, isAccessError, pathExists, walkFiles } from "./library-files.ts";
+import { packNameOf } from "./plan-assets.ts";
 import { isInFlux, isSameSnapshot, matchesRow, takeSnapshot } from "./snapshot.ts";
 
 export interface ScanResult {
-  /** New archives, new content for a failed or held one, and failures worth trying again. */
+  /**
+   * New archives, new content for a failed or held one, failures worth trying again, and held
+   * ones that got a sidecar.
+   */
   readonly queued: number;
   readonly known: number;
   readonly moved: number;
-  /** Archives that were still changing. The next scan tries them again. */
+  /** Archives and sidecars that were still changing. The next scan tries them again. */
   readonly unsettled: readonly string[];
   /** What the disk refused to read in `downloads/`. */
   readonly unreadable: readonly string[];
@@ -45,7 +50,11 @@ export interface ScanResult {
 interface Sighting {
   readonly candidate: Candidate;
   readonly snapshot: ArchiveStats | null;
+  /** The fingerprint of its sidecar, or null without one. */
+  readonly sidecar: string | null;
 }
+
+type Outcome = "queued" | "known" | "moved";
 
 /**
  * Compares `downloads/` with the database and queues what is new (spec §5.1). It never changes
@@ -74,25 +83,34 @@ export async function scanDownloads(
       return undefined;
     }
   };
-  const look = ({ path, kind }: Candidate): Promise<ArchiveStats | null | undefined> =>
-    unlessRefused(path, () => takeSnapshot(downloadsDir, path, kind));
+  const look = (candidate: Candidate): Promise<Sighting | undefined> =>
+    unlessRefused(candidate.path, async () => ({
+      candidate,
+      snapshot: await takeSnapshot(downloadsDir, candidate.path, candidate.kind),
+      sidecar: await lookAtSidecar(downloadsDir, candidate),
+    }));
 
   const sightings: Sighting[] = [];
   for (const candidate of discovery.candidates) {
-    const snapshot = await look(candidate);
-    if (snapshot !== undefined) sightings.push({ candidate, snapshot });
+    const sighting = await look(candidate);
+    if (sighting !== undefined) sightings.push(sighting);
   }
   const { changed, known, waiting } = await sortSightings(importer, sightings);
-  const counts = { queued: 0, known, moved: 0 };
+  const outcomes = new Map<string, Outcome>(known.map((path) => [path, "known"]));
   const unsettled = [...waiting];
 
-  // One wait covers the whole batch, however many archives are new.
-  if (changed.length > 0) await delay(options.settleMs);
+  // One wait covers the whole batch, however many archives and sidecars are new.
+  if (changed.length > 0 || (await listSidecarWork(importer, sightings)).length > 0) {
+    await delay(options.settleMs);
+  }
   const settled: Sighting[] = [];
   for (const sighting of changed) {
-    const snapshot = await look(sighting.candidate);
-    if (snapshot === undefined) continue;
-    if (isSameSnapshot(sighting.snapshot, snapshot)) settled.push(sighting);
+    const now = await look(sighting.candidate);
+    if (now === undefined) continue;
+    // Its import will need the whole sidecar, because the names in it decide the folder.
+    const isSettled =
+      isSameSnapshot(sighting.snapshot, now.snapshot) && sighting.sidecar === now.sidecar;
+    if (isSettled) settled.push(sighting);
     else unsettled.push(sighting.candidate.path);
   }
 
@@ -103,16 +121,64 @@ export async function scanDownloads(
     const seen = await unlessRefused(path, () => identify(downloadsDir, sighting));
     if (seen === undefined) continue;
     if (seen === null) unsettled.push(path);
-    else counts[await recordSeen(importer, seen, byPath)] += 1;
+    else outcomes.set(path, await recordSeen(importer, seen, byPath));
   }
 
+  // This comes last, because a moved archive must be known at its new path first.
+  for (const { id, sighting, action } of await listSidecarWork(importer, sightings)) {
+    const { path, sidecarPath } = sighting.candidate;
+    if ((await lookAtSidecar(downloadsDir, sighting.candidate)) !== sighting.sidecar) {
+      unsettled.push(sidecarPath ?? path);
+      continue;
+    }
+    await takeSidecarAction(importer, id, sidecarPath, action);
+    if (action === "release") outcomes.set(path, "queued");
+  }
+
+  const count = (outcome: Outcome): number =>
+    [...outcomes.values()].filter((other) => other === outcome).length;
   return {
-    ...counts,
+    queued: count("queued"),
+    known: count("known"),
+    moved: count("moved"),
     unsettled: unsettled.sort(),
     unreadable: unreadable.sort(),
     unreadablePacks: await refreshMissingFiles(importer, config),
     looseFiles: discovery.looseFiles,
   };
+}
+
+async function lookAtSidecar(
+  downloadsDir: string,
+  { path, sidecarPath }: Candidate,
+): Promise<string | null> {
+  if (sidecarPath === null) return null;
+  return (await readSidecarFile(downloadsDir, path))?.fingerprint ?? null;
+}
+
+interface SidecarWork {
+  readonly id: string;
+  readonly sighting: Sighting;
+  readonly action: SidecarAction;
+}
+
+/**
+ * Compares the sidecars with what is recorded about them. An archive can be unchanged and still
+ * have a new sidecar, so every sighting that matches its row is checked.
+ */
+async function listSidecarWork(
+  ctx: Context,
+  sightings: readonly Sighting[],
+): Promise<readonly SidecarWork[]> {
+  const rowsByPath = Map.groupBy(await listArchives(ctx), (row) => row.path);
+  return sightings.flatMap((sighting) => {
+    const { path, kind, sidecarPath } = sighting.candidate;
+    const row = rowsByPath
+      .get(path)
+      ?.find((other) => other.kind === kind && matchesRow(other, sighting.snapshot));
+    const action = row && chooseSidecarAction(row, sidecarPath, sighting.sidecar);
+    return action ? [{ id: row.id, sighting, action }] : [];
+  });
 }
 
 /** Separates archives that match their row, by path, size and time, from those to look into. */
@@ -121,19 +187,20 @@ async function sortSightings(
   sightings: readonly Sighting[],
 ): Promise<{
   readonly changed: readonly Sighting[];
-  readonly known: number;
+  /** Their paths, like those in `waiting`. */
+  readonly known: readonly string[];
   readonly waiting: readonly string[];
 }> {
   const rowsByPath = Map.groupBy(await listArchives(ctx), (row) => row.path);
   const changed: Sighting[] = [];
   const waiting: string[] = [];
-  let known = 0;
+  const known: string[] = [];
   for (const sighting of sightings) {
     const { path, kind } = sighting.candidate;
     const rows = (rowsByPath.get(path) ?? []).filter((row) => row.kind === kind);
     const row = rows.find((candidate) => matchesRow(candidate, sighting.snapshot));
     if (row && row.failure === null) {
-      known += 1;
+      known.push(path);
       await ensureJob(ctx, row);
     } else if (row) {
       // Its import failed because of the archive itself, so only its hash can tell what it is now.
@@ -176,7 +243,7 @@ async function recordSeen(
   ctx: Context,
   seen: SeenArchive,
   sightings: ReadonlyMap<string, Sighting>,
-): Promise<"queued" | "known" | "moved"> {
+): Promise<Outcome> {
   return inTransaction(ctx, async (tx) => {
     const row = await findArchiveByHash(tx, seen.sha256);
     if (row) {
@@ -198,12 +265,6 @@ async function recordSeen(
     else await addArchive(tx, seen, packNameOf(seen));
     return "queued";
   });
-}
-
-function packNameOf(seen: SeenArchive): string {
-  const name = basename(seen.path);
-  // A dot in a folder name is part of the name.
-  return derivePackName(seen.kind === "archive" ? basename(name, extname(name)) : name);
 }
 
 /**

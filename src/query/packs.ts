@@ -12,6 +12,16 @@ const STATUS_ORDER = ["staged", "imported", "analyzed", "reviewed"] as const;
 export type PackStatus = (typeof STATUS_ORDER)[number] | "ignored";
 
 /**
+ * The status after something other than a person asks for `wanted`. It never goes down (spec §6.3).
+ * What was set aside as no asset can become one, and the reverse, but not once it was reviewed.
+ */
+export function raiseStatus(current: PackStatus, wanted: PackStatus): PackStatus {
+  if (current === "ignored") return wanted;
+  if (wanted === "ignored") return current === "reviewed" ? current : wanted;
+  return STATUS_ORDER.indexOf(wanted) > STATUS_ORDER.indexOf(current) ? wanted : current;
+}
+
+/**
  * Where a pack points until its import reserves a real folder: the folder it is extracted to.
  * Every pack needs a unique path from the start, and this one can never be a finished pack's.
  */
@@ -98,6 +108,41 @@ export async function refreshPackStatus(ctx: Context, packId: string): Promise<v
     const status = STATUS_ORDER.find((candidate) => present.has(candidate)) ?? "ignored";
     await setPackStatus(tx, packId, status);
   });
+}
+
+export interface PackLicensing {
+  readonly licenseId: string | null;
+  readonly licenseState: string;
+  readonly entitlementId: string | null;
+  /** True when the entitlement came from a sidecar and no person took it over. */
+  readonly hasImportedEntitlement: boolean;
+}
+
+export async function getPackLicensing(ctx: Context, packId: string): Promise<PackLicensing> {
+  const row = await ctx.db
+    .selectFrom("packs")
+    .leftJoin("provenance", (join) =>
+      join
+        .onRef("provenance.entity_id", "=", "packs.id")
+        .on("provenance.entity", "=", "pack")
+        .on("provenance.field", "=", "entitlement"),
+    )
+    .select([
+      "packs.license_id",
+      "packs.license_state",
+      "packs.entitlement_id",
+      "provenance.source",
+      "provenance.accepted_at",
+    ])
+    .where("packs.id", "=", packId)
+    .executeTakeFirstOrThrow();
+  return {
+    licenseId: row.license_id,
+    licenseState: row.license_state,
+    entitlementId: row.entitlement_id,
+    hasImportedEntitlement:
+      row.source !== null && row.source !== "human" && row.accepted_at === null,
+  };
 }
 
 export interface PackFolder {

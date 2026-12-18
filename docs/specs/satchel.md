@@ -119,7 +119,7 @@ The pack is the unit of purchase and license. The asset is the unit people and a
 | --- | --- | --- |
 | `collections` | Top-level grouping | name, slug |
 | `packs` | One purchased or downloaded pack | collection_id, name, slug, description, vendor, source_url, version, root_path, status, license_id, license_state, entitlement_id |
-| `archives` | Every archive or folder seen in `downloads/` | path, sha256, size, first_seen_at, state, error, report, sidecar_sha256, pack_id, possible_update_of |
+| `archives` | Every archive or folder seen in `downloads/` | path, sha256, size, first_seen_at, state, error, report, sidecar_path, sidecar_sha256, sidecar_pending, sidecar_error, pack_id, possible_update_of |
 | `assets` | A logical item made of one or more files | pack_id, name, kind, description, style, status, primary_file_id, license_id (override), license_state (for the override), preview_path |
 | `files` | Every extracted file | pack_id, asset_id, rel_path, sha256, size, mime, width, height, duration_ms, frame_count, frame_index, form, missing |
 | `tags`, `pack_tags`, `asset_tags` | Tag vocabulary and assignments | category; source and confidence per assignment |
@@ -161,7 +161,7 @@ The pack is the unit of purchase and license. The asset is the unit people and a
   <collection-slug>/<pack-slug>/...   extracted files, original internal structure kept
 ```
 
-Satchel owns this layout. It never writes to, renames or deletes an archive. A pack with no collection goes under `unsorted/`. Changing a pack's collection or name later changes metadata only → its folder does not move. To have packs land in their collection's folder, copy sidecars in before or together with the archives.
+Satchel owns this layout. It never writes to, renames or deletes an archive. A pack with no collection goes under `unsorted/`. Changing a pack's collection or name later changes metadata only → its folder does not move. To have packs land in their collection's folder, copy sidecars in before or together with the archives. A collection whose name differs from an existing one only in case or spacing is the same collection.
 
 ## 5. Import
 
@@ -290,12 +290,12 @@ A sidecar sits beside its archive as `<archive filename>.satchel.json`, or is up
 
 Only `format`, `version`, `archive.name` and `pack.name` are required. An asset entry also needs `files`, and may have `primary_file`, `standalone`, `style`, `status` and `license`. A pack may have an `entitlement`, and a license a `slug`. A value that is null, empty or absent says nothing. Files a sidecar does not mention go through normal grouping, and an asset it does not describe keeps what the importer derived. An exported sidecar also carries entitlements, per-field provenance and group membership, so a round trip loses nothing.
 
-A sidecar is untrusted input. A file over 32 MiB, or one that is not a regular file, such as a symbolic link, is refused unread. So is one with more than 100,000 assets or 500,000 paths and tags, with a string over its limit, with an unknown field, or with an address that is not `http` or `https`. Nothing in a sidecar is used as a path on disk. File paths are only compared with the pack's own, and the names of the pack and its collection become folder names as plain lowercase words.
+A sidecar is untrusted input. A file over 32 MiB, or one that is not a regular file, such as a symbolic link, is refused unread. So is one with more than 100,000 assets, 500,000 paths and tags or 100 different asset licenses, with a string over its limit, with an unknown field, or with an address that is not `http` or `https`. Nothing in a sidecar is used as a path on disk. File paths are only compared with the pack's own, and the names of the pack and its collection become folder names as plain lowercase words.
 
 ### 6.1 Entries and groups
 
 - An entry with several files is a group → those files become that asset.
-- An entry with one file describes whichever asset that file ends up in. It does not break up an animation. When several such entries land on one asset, the one for its first file applies and the rest are reported.
+- An entry with one file describes whichever asset that file ends up in. It does not break up an animation. When several such entries land on one asset, the one for its first file applies and the rest are reported. The first file is the first frame of an animation, and the primary file of any other asset.
 - An entry with several files of which the pack has only one is treated as an entry with one file.
 - A file belongs to the first group that names it. A later entry that claims a file of that group is reported and not applied.
 - An entry with `"standalone": true` makes its file an asset of its own. Export writes this where the automatic rules would otherwise group the file.
@@ -309,9 +309,15 @@ A sidecar whose `archive.sha256` is set and differs from the archive is still ap
 ### 6.3 When a sidecar is applied
 
 - It is applied automatically once per pack → at import, or when a sidecar first appears for a pack that never had one.
-- A sidecar that changes later is listed in the Inbox, and a person chooses to apply it. A file Satchel exported itself is recognized and ignored.
+- A scan notices a sidecar that appeared or changed beside an unchanged archive. One that is still being written waits for the next scan, and so does a new archive beside it.
+- A held archive that gets a sidecar is imported, and keeps its flag as a possible update (§5.1).
+- An invalid sidecar is listed with its error, and tried again only after it changes.
+- A late sidecar never moves a pack on disk. Everything it changes is written in one transaction.
+- A sidecar that changes later is listed in the Inbox and by `satchel status`, and a person chooses to apply it, also with `satchel apply-sidecar`. A file Satchel exported itself is recognized and ignored.
 - Applying never changes a protected field, lowers a status, or replaces a confirmed license. It does replace other values.
-- When applying regroups files, the asset that holds the new group's first file keeps its id. Project records of absorbed assets move to it, and their open proposals close.
+- When applying regroups files, the asset that holds the new group's first file keeps its id. If several new groups start in one asset, the one with most of its files does. Project records of absorbed assets move to it, and their open proposals close.
+- Only groups that the sidecar makes, and groups that lose files to them, change. What a person wrote about an absorbed asset moves to the group where nothing of theirs is in the way, and is reported otherwise.
+- An asset's own license follows its files into a new asset. If a group adds files for which that license was not confirmed, its state goes back to `proposed`, and the report says so.
 
 ### 6.4 Trust
 
@@ -322,10 +328,13 @@ Anyone can write a sidecar, so by default it cannot claim a person's authority.
 | License state `confirmed` | Becomes `proposed` | Kept |
 | Status `reviewed` | Becomes `analyzed` | Kept |
 | Provenance `human` | Becomes `importer` | Kept |
+| Provenance `accepted` | Dropped | Kept |
+
+Values without provenance in the sidecar get the source `importer` and the actor `sidecar`.
 
 Trusted restore is an action a person takes in the UI for chosen packs. It has no MCP tool. It replaces current values, including newer edits by a person, so it first shows what would change.
 
-A license named in a sidecar is matched to an existing record by slug, then by exact name. Otherwise a new local license is created, and any term the sidecar does not give is `unknown`. Two sidecars naming the same license share one record. When a later sidecar gives different terms for an existing license, the existing terms are kept and the difference is reported.
+A license named in a sidecar is matched to an existing record by slug, then by exact name, then by a name that is itself a slug, such as `MIT`. Otherwise a new local license is created, and any term the sidecar does not give is `unknown`. Two sidecars naming the same license share one record. When a later sidecar gives different terms for an existing license, the existing terms are kept and the difference is reported.
 
 ### 6.5 Acceptance criteria
 

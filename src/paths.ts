@@ -1,6 +1,9 @@
 /** Archive types the importer recognizes by extension. */
 export const ARCHIVE_EXTENSIONS = [".zip", ".7z", ".rar"] as const;
 
+/** What the name of an archive or folder gets to name its sidecar (spec §6). */
+export const SIDECAR_SUFFIX = ".satchel.json";
+
 const FORBIDDEN_CHARACTERS = /[<>:"|?*\p{Cc}]/gu;
 const DEVICE_NAMES = /^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[1-9\u00b9\u00b2\u00b3])$/i;
 
@@ -36,13 +39,18 @@ export function isArchiveLeftover(path: string): boolean {
   return segments.includes("__MACOSX") || name.startsWith("._") || name === ".DS_Store";
 }
 
-/** Lowercase ASCII words joined by `-`. Never empty. */
+const MAX_SLUG = 100;
+
+/** Lowercase ASCII words joined by `-`, short enough for a folder name. Never empty. */
 export function slugify(text: string): string {
   const slug = text
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+    .slice(0, MAX_SLUG + 1)
+    .replace(/^-+/, "")
+    .slice(0, MAX_SLUG)
+    .replace(/-+$/, "");
   return slug === "" ? "untitled" : slug;
 }

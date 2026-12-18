@@ -92,6 +92,7 @@ const STATEMENTS: readonly string[] = [
     kept_folders TEXT NOT NULL DEFAULT '[]',
     report TEXT, sidecar_path TEXT, sidecar_sha256 TEXT,
     sidecar_pending INTEGER NOT NULL DEFAULT 0 CHECK (sidecar_pending IN (0, 1)),
+    sidecar_refused TEXT, sidecar_error TEXT,
     pack_id TEXT REFERENCES packs(id), possible_update_of TEXT REFERENCES packs(id)`,
   ),
 
@@ -113,7 +114,7 @@ const STATEMENTS: readonly string[] = [
     `pack_id TEXT NOT NULL REFERENCES packs(id), asset_id TEXT REFERENCES assets(id),
     rel_path TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, mime TEXT,
     width INTEGER, height INTEGER, duration_ms INTEGER, frame_count INTEGER, frame_index INTEGER,
-    form TEXT, missing INTEGER NOT NULL DEFAULT 0 CHECK (missing IN (0, 1))`,
+    form TEXT, texture_refs TEXT, missing INTEGER NOT NULL DEFAULT 0 CHECK (missing IN (0, 1))`,
     "UNIQUE (pack_id, rel_path)",
   ),
   "CREATE INDEX files_sha256 ON files (sha256)",

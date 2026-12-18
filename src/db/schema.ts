@@ -48,8 +48,13 @@ export interface ArchivesTable extends Audited {
   kept_folders: Generated<string>;
   report: string | null;
   sidecar_path: string | null;
+  /** The sidecar that was applied last. */
   sidecar_sha256: string | null;
+  /** Set when a sidecar changed after one was applied. A person decides about it. */
   sidecar_pending: Generated<number>;
+  /** The fingerprint of the last sidecar that could not be used, so it is not tried again. */
+  sidecar_refused: string | null;
+  sidecar_error: string | null;
   pack_id: string | null;
   possible_update_of: string | null;
 }
@@ -82,6 +87,8 @@ export interface FilesTable extends Audited {
   frame_count: number | null;
   frame_index: number | null;
   form: string | null;
+  /** A JSON list of the pack's files that a model names, because grouping may run again later. */
+  texture_refs: string | null;
   missing: Generated<number>;
 }
 

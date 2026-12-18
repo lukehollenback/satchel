@@ -1,0 +1,707 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { withActor } from "../../src/context.ts";
+import type { ImportReport } from "../../src/import/import-archive.ts";
+import { acceptFields, writeFields } from "../../src/query/fields.ts";
+import { applySidecar } from "../../src/sidecar/apply.ts";
+import { parseSidecar } from "../../src/sidecar/schema.ts";
+import { writeZip, type ZipEntries } from "../support/archives.ts";
+import { dumpLibrary } from "../support/dump.ts";
+import {
+  archiveRows,
+  assetRows,
+  fileRows,
+  filesUnder,
+  type ImportLibrary,
+  packRows,
+  scanAndImport,
+  withImportLibrary,
+} from "../support/importing.ts";
+import { makeGlb, makePng } from "../support/media.ts";
+import { withQueryHook, writtenTable } from "../support/query-hook.ts";
+import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
+
+type Json = Record<string, unknown>;
+
+const AGENT = { source: "agent", actor: "my-indexer", confidence: 0.8 };
+
+/** Imports one archive, with a sidecar beside it or without. */
+async function importPack(
+  lib: ImportLibrary,
+  entries: ZipEntries,
+  sidecar: Json | string | null = null,
+  name = "pack.zip",
+): Promise<void> {
+  await writeZip(await lib.inDownloads(name), entries);
+  if (sidecar !== null) await writeSidecar(lib, name, sidecar);
+  await scanAndImport(lib);
+}
+
+async function reportOf(lib: ImportLibrary, path = "pack.zip"): Promise<ImportReport> {
+  const row = (await archiveRows(lib.ctx)).find((archive) => archive.path === path);
+  assert.equal(row?.state, "imported", row?.error ?? "");
+  return JSON.parse(row.report ?? "");
+}
+
+async function sidecarReportOf(lib: ImportLibrary, path = "pack.zip") {
+  const { sidecar } = await reportOf(lib, path);
+  assert.ok(sidecar, "The sidecar was not applied.");
+  return sidecar;
+}
+
+async function applyTo(lib: ImportLibrary, sidecar: Json, path = "pack.zip") {
+  const row = (await archiveRows(lib.ctx)).find((archive) => archive.path === path);
+  return applySidecar(lib.ctx, row?.id ?? "", parseSidecar(JSON.stringify(sidecar)));
+}
+
+/** The files of each asset in frame and path order, by the asset's name. */
+async function groupsOf({ ctx }: ImportLibrary): Promise<Record<string, string[]>> {
+  const files = (await fileRows(ctx)).sort((a, b) => (a.frame_index ?? 0) - (b.frame_index ?? 0));
+  return Object.fromEntries(
+    (await assetRows(ctx)).map((asset) => [
+      asset.name,
+      files.filter((file) => file.asset_id === asset.id).map((file) => file.rel_path),
+    ]),
+  );
+}
+
+const dats = (...names: string[]): ZipEntries =>
+  Object.fromEntries(names.map((name) => [`${name}.dat`, name]));
+
+async function frames(count: number, prefix = "Walk_"): Promise<ZipEntries> {
+  const names = Array.from({ length: count }, (_, n) => `${prefix}${`${n}`.padStart(2, "0")}.png`);
+  const images = names.map(async (name, n) => [name, await makePng(8, 8, `rgb(${n}, 0, 9)`)]);
+  return Object.fromEntries(await Promise.all(images));
+}
+
+const LICENSE = {
+  name: "Example License",
+  url: "https://example.com/license",
+  state: "proposed",
+  terms: { commercial_use: { value: "yes", source_quote: "Use it." } },
+};
+
+/** A pack in which a sidecar has every kind of effect on the automatic groups. */
+async function richPack(): Promise<ZipEntries> {
+  return {
+    ...(await frames(9, "Hero/Walk/walk_")),
+    "Icons/PNG/shadow/1.png": await makePng(8, 8, "red"),
+    "Icons/PNG/without_shadow/1.png": await makePng(16, 16, "red"),
+    "Icons/PSD/1.psd": "psd",
+    "Models/bush.glb": makeGlb({ images: [{ uri: "../Maps/bark.png" }] }),
+    "Models/tree.glb": makeGlb({ images: [{ uri: "../Maps/bark.png" }] }),
+    "Maps/bark.png": await makePng(8, 8, "brown"),
+    "loose/a.png": await makePng(8, 8, "blue"),
+    "loose/b.png": await makePng(8, 8, "green"),
+    "loose/c.png": await makePng(8, 8, "white"),
+    "elm.png": await makePng(8, 8, "olive"),
+    "7.png": await makePng(8, 8, "navy"),
+    "readme.txt": "See https://example.com/store.",
+  };
+}
+
+const RICH_SIDECAR = sidecarJson(
+  {
+    description: "Hand-painted forest tiles.",
+    vendor: "Example Studio",
+    collection: "Tilesets",
+    source_url: "https://example.com/forest-tiles",
+    version: null,
+    status: "analyzed",
+    tags: ["forest", "Tileset"],
+    license: LICENSE,
+    entitlement: { store: "Example Store", order_ref: "A-1", seats: 1 },
+  },
+  [
+    // Splits the walk into two shorter ones.
+    { name: "Mid Step", files: ["Hero/Walk/walk_04.png"], standalone: true, tags: ["hero"] },
+    { name: "Walk Start", description: "It begins.", files: ["Hero/Walk/walk_02.png"] },
+    { name: "Small Icon", files: ["Icons/PNG/shadow/1.png"] },
+    { name: "Big Icon", kind: "icon", files: ["Icons/PNG/without_shadow/1.png"] },
+    // Frees the texture that the first model had taken, so the second one gets it.
+    { name: "Bush", files: ["Models/bush.glb", "loose/c.png"], status: "imported" },
+    {
+      kind: "animation",
+      style: "pixel art",
+      files: ["loose/b.png", "loose/a.png"],
+      primary_file: "loose/a.png",
+      provenance: { source: "importer", actor: "other-tool" },
+      license: { name: "CC0 1.0" },
+    },
+    { name: "Notes", files: ["readme.txt"] },
+  ],
+  { provenance: AGENT },
+);
+
+test("AC-S1 a pack takes its metadata, groups and status from its sidecar", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(
+      lib,
+      dats("oak", "elm"),
+      sidecarJson(
+        {
+          description: "Hand-painted.",
+          vendor: "Example Studio",
+          source_url: "https://example.com/a",
+          version: "2",
+          collection: "Tilesets",
+          status: "analyzed",
+          tags: ["forest"],
+          license: LICENSE,
+        },
+        [
+          {
+            name: "Oak Tree",
+            kind: "sprite",
+            description: "Large.",
+            style: "pixel art",
+            tags: ["tree", "Forest"],
+            files: ["oak.dat"],
+            provenance: { ...AGENT, confidence: 0.5 },
+          },
+        ],
+        { provenance: AGENT },
+      ),
+    );
+    const { packs, tags } = await dumpLibrary(lib.ctx);
+    const [pack] = packs as (Json & { assets: Json[] })[];
+    assert.deepEqual(
+      [pack?.name, pack?.slug, pack?.description, pack?.vendor, pack?.source_url, pack?.version],
+      [
+        "Forest Tiles",
+        "forest-tiles",
+        "Hand-painted.",
+        "Example Studio",
+        "https://example.com/a",
+        "2",
+      ],
+    );
+    assert.deepEqual(
+      [pack?.collection, pack?.status, pack?.license, pack?.license_state],
+      ["Tilesets", "analyzed", "example-license", "proposed"],
+    );
+    assert.deepEqual(pack?.tags, [{ confidence: 0.8, source: "agent", tag: "forest" }]);
+    const [elm, oak] = pack?.assets ?? [];
+    assert.deepEqual([elm?.name, elm?.kind, elm?.status], ["Elm", "other", "analyzed"]);
+    assert.deepEqual(
+      [oak?.name, oak?.kind, oak?.description, oak?.style, oak?.status],
+      ["Oak Tree", "sprite", "Large.", "pixel art", "analyzed"],
+    );
+    assert.deepEqual(oak?.tags, [
+      { confidence: 0.5, source: "agent", tag: "forest" },
+      { confidence: 0.5, source: "agent", tag: "tree" },
+    ]);
+    assert.equal(tags.length, 2, "A tag that differs only by case is one tag.");
+    const provenance = (oak?.provenance ?? []) as Json[];
+    const name = provenance.find((row) => row.field === "name");
+    assert.deepEqual([name?.source, name?.actor, name?.confidence], ["agent", "my-indexer", 0.5]);
+    assert.deepEqual(await filesUnder(lib.inLibrary("tilesets/forest-tiles")), [
+      "elm.dat",
+      "oak.dat",
+    ]);
+  }));
+
+test("AC-S2 a sidecar that arrives late gives the same library as one from the start", async () => {
+  const entries = await richPack();
+  let fromStart: unknown;
+  await withImportLibrary(async (lib) => {
+    await importPack(lib, entries, RICH_SIDECAR);
+    fromStart = await dumpLibrary(lib.ctx);
+    assert.deepEqual((await groupsOf(lib)).Tree, ["Maps/bark.png", "Models/tree.glb"]);
+    assert.deepEqual((await groupsOf(lib))["Walk Start"]?.length, 4);
+    assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), []);
+  });
+  await withImportLibrary(async (lib) => {
+    await importPack(lib, entries);
+    assert.notDeepEqual(await dumpLibrary(lib.ctx), fromStart);
+    await writeSidecar(lib, "pack.zip", RICH_SIDECAR);
+    await scanAndImport(lib);
+    assert.deepEqual(await dumpLibrary(lib.ctx), fromStart);
+    assert.equal((await packRows(lib.ctx))[0]?.root_path, "unsorted/pack", "It does not move.");
+
+    // As a job that runs again would do.
+    await applyTo(lib, RICH_SIDECAR);
+    assert.deepEqual(await dumpLibrary(lib.ctx), fromStart);
+  });
+});
+
+test("AC-S2 AC-A4 an application that fails at any write changes nothing and can run again", async () => {
+  const entries = await richPack();
+  await withImportLibrary(async (lib) => {
+    await importPack(lib, entries);
+    const before = await dumpLibrary(lib.ctx);
+    const [archive] = await archiveRows(lib.ctx);
+    const sidecar = parseSidecar(JSON.stringify(RICH_SIDECAR));
+    let writes = 0;
+    for (let failAt = 1; ; failAt += 7) {
+      writes = 0;
+      const failing = withQueryHook(lib.ctx, {
+        before: (node) => {
+          if (writtenTable(node) === null) return;
+          writes += 1;
+          if (writes === failAt) throw new Error("Injected failure.");
+        },
+      });
+      try {
+        await applySidecar(failing, archive?.id ?? "", sidecar);
+        break;
+      } catch (error) {
+        assert.match(String(error), /Injected/);
+      }
+      assert.deepEqual(await dumpLibrary(lib.ctx), before);
+    }
+    assert.ok(writes > 30, `Only ${writes} writes were tried.`);
+  });
+});
+
+test("AC-S4 an import never yields a confirmed license, a reviewed status or a person's value", () =>
+  withImportLibrary(async (lib) => {
+    const human = { source: "human", actor: "owner", accepted: true };
+    const license = { ...LICENSE, state: "confirmed" };
+    const sidecar = sidecarJson(
+      { status: "reviewed", license, tags: ["forest"], collection: "Tiles" },
+      [
+        {
+          name: "Oak",
+          files: ["oak.dat"],
+          status: "reviewed",
+          license,
+          tags: ["tree"],
+          provenance: human,
+        },
+      ],
+      { provenance: human },
+    );
+    const assertCapped = async (): Promise<void> => {
+      const [pack] = await packRows(lib.ctx);
+      const [asset] = await assetRows(lib.ctx);
+      assert.deepEqual(
+        [pack?.status, pack?.license_state, asset?.status, asset?.license_state],
+        ["analyzed", "proposed", "analyzed", "proposed"],
+      );
+      for (const table of ["provenance", "pack_tags", "asset_tags"] as const) {
+        const rows = await lib.ctx.db.selectFrom(table).select("source").execute();
+        assert.ok(rows.length > 0 && rows.every((row) => row.source === "importer"), table);
+      }
+      const accepted = await lib.ctx.db
+        .selectFrom("provenance")
+        .select("id")
+        .where("accepted_at", "is not", null)
+        .execute();
+      assert.equal(accepted.length, 0);
+    };
+    await importPack(lib, dats("oak"), sidecar);
+    await assertCapped();
+    await applyTo(lib, sidecar);
+    await assertCapped();
+  }));
+
+test("AC-S5 AC-S6 the report counts the entries that matched and lists the paths that did not", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(
+      lib,
+      { "Pack/a/1.dat": "a1", "Pack/b/1.dat": "b1", "Pack/b/2.dat": "b2", "Pack/c.dat": "c" },
+      sidecarJson({}, [
+        { name: "Two", files: ["Pack/b/2.dat"] },
+        { name: "Which", files: ["1.dat"] },
+        { name: "Gone", files: ["gone.dat"] },
+        { name: "Again", files: ["b/2.dat"] },
+      ]),
+    );
+    assert.deepEqual(await sidecarReportOf(lib), {
+      matchedEntries: 1,
+      unmatchedPaths: ["gone.dat"],
+      ambiguousPaths: ["1.dat"],
+      ignoredEntries: ["b/2.dat"],
+      licenseConflicts: [],
+      warnings: [],
+    });
+    assert.deepEqual(Object.keys(await groupsOf(lib)), ["A 1", "B 1", "C", "Two"]);
+  }));
+
+test("AC-S7 an invalid sidecar warns with the field and reason, and the pack still imports", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, dats("oak"), sidecarJson({ status: "great" }));
+    const report = await reportOf(lib);
+    assert.equal(report.sidecar, null);
+    assert.equal(report.warnings.length, 1);
+    assert.match(report.warnings[0] ?? "", /sidecar.*pack\.status → /);
+    const [pack] = await packRows(lib.ctx);
+    assert.deepEqual([pack?.name, pack?.status], ["Pack", "imported"]);
+  }));
+
+test("AC-S8 one entry for the first frame describes the whole animation", () =>
+  withImportLibrary(async (lib) => {
+    const entry = { name: "Hero Walk", tags: ["hero"], files: ["Walk_00.png"] };
+    await importPack(lib, await frames(24), sidecarJson({}, [entry]));
+    const assets = await assetRows(lib.ctx);
+    assert.deepEqual(
+      assets.map((asset) => [asset.name, asset.kind]),
+      [["Hero Walk", "animation"]],
+    );
+    const files = await fileRows(lib.ctx);
+    assert.deepEqual(
+      files.map((file) => file.frame_index),
+      Array.from({ length: 24 }, (_, n) => n),
+    );
+    assert.equal((await sidecarReportOf(lib)).matchedEntries, 1);
+  }));
+
+test("entries for both versions of an icon leave the group whole, and the main file's applies", () =>
+  withImportLibrary(async (lib) => {
+    // Extraction drops the folder around everything, and the sidecar still names it.
+    const entries = {
+      "Icons/PNG/shadow/1.png": await makePng(8, 8),
+      "Icons/PNG/without_shadow/1.png": await makePng(16, 16),
+    };
+    const sidecar = sidecarJson({}, [
+      { name: "With Shadow", files: ["Icons/PNG/shadow/1.png"] },
+      { name: "Potion", files: ["Icons/PNG/without_shadow/1.png"] },
+    ]);
+    await importPack(lib, entries, sidecar);
+    assert.deepEqual(await groupsOf(lib), {
+      Potion: ["PNG/shadow/1.png", "PNG/without_shadow/1.png"],
+    });
+    const report = await sidecarReportOf(lib);
+    assert.deepEqual(
+      [report.matchedEntries, report.ignoredEntries],
+      [1, ["Icons/PNG/shadow/1.png"]],
+    );
+  }));
+
+test("an entry with several files becomes that asset, even without an animation word", () =>
+  withImportLibrary(async (lib) => {
+    const entry = {
+      name: "Coin",
+      kind: "animation",
+      files: ["b_2.png", "b_1.png", "b_3.png"],
+      primary_file: "b_1.png",
+    };
+    const files = { ...(await frames(5, "b_")), "x.dat": "x" };
+    const renamed = Object.fromEntries(
+      Object.entries(files).map(([name, data]) => [name.replace("_0", "_"), data]),
+    );
+    await importPack(lib, renamed, sidecarJson({}, [entry]));
+    assert.deepEqual((await groupsOf(lib)).Coin, ["b_2.png", "b_1.png", "b_3.png"]);
+    const coin = (await assetRows(lib.ctx)).find((asset) => asset.name === "Coin");
+    const primary = (await fileRows(lib.ctx)).find((file) => file.id === coin?.primary_file_id);
+    assert.equal(primary?.rel_path, "b_1.png");
+    assert.equal((await assetRows(lib.ctx)).length, 4);
+  }));
+
+test("a standalone entry keeps its frame out of the animation", () =>
+  withImportLibrary(async (lib) => {
+    const entry = { name: "Pose", files: ["Walk_00.png"], standalone: true };
+    await importPack(lib, await frames(6), sidecarJson({}, [entry]));
+    const groups = await groupsOf(lib);
+    assert.deepEqual(groups.Pose, ["Walk_00.png"]);
+    assert.equal(Object.keys(groups).length, 2);
+    assert.deepEqual(
+      (await fileRows(lib.ctx)).map((file) => file.frame_index),
+      [null, 0, 1, 2, 3, 4],
+    );
+  }));
+
+test("the asset of a new group's first file keeps its id, and one without files is removed", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, dats("a", "b", "c"));
+    const before = await assetRows(lib.ctx);
+    const idOf = (name: string) => before.find((asset) => asset.name === name)?.id;
+    await applyTo(lib, sidecarJson({}, [{ name: "Both", files: ["b.dat", "a.dat"] }]));
+    const after = await assetRows(lib.ctx);
+    assert.deepEqual(
+      after.map((asset) => [asset.name, asset.id]),
+      [
+        ["Both", idOf("B")],
+        ["C", idOf("C")],
+      ],
+    );
+    const orphans = await lib.ctx.db
+      .selectFrom("provenance")
+      .select("id")
+      .where("entity_id", "=", idOf("A") ?? "")
+      .execute();
+    assert.equal(orphans.length, 0);
+  }));
+
+test("a split leaves the id and a person's name with the part that has most of the files", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, await frames(6));
+    const [walk] = await assetRows(lib.ctx);
+    await writeFields(lib.ctx, "asset", walk?.id ?? "", { name: "My Walk" });
+    const entry = { name: "Pose", files: ["Walk_00.png"], standalone: true };
+    await applyTo(lib, sidecarJson({}, [entry]));
+    const assets = await assetRows(lib.ctx);
+    assert.deepEqual(
+      assets.map((asset) => asset.name),
+      ["My Walk", "Pose"],
+    );
+    assert.equal(assets[0]?.id, walk?.id);
+  }));
+
+test("AC-D4 applying never changes a protected field, lowers a status or replaces a confirmed license", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, dats("oak", "elm"), sidecarJson({ license: LICENSE }));
+    const [pack] = await packRows(lib.ctx);
+    const [elm, oak] = await assetRows(lib.ctx);
+    const agent = withActor(lib.ctx, { source: "agent", name: "indexer" });
+    await writeFields(lib.ctx, "pack", pack?.id ?? "", { name: "Mine" });
+    await writeFields(lib.ctx, "asset", oak?.id ?? "", { name: "My Oak" });
+    await writeFields(agent, "asset", elm?.id ?? "", { description: "Accepted." });
+    await acceptFields(lib.ctx, "asset", elm?.id ?? "");
+    await lib.ctx.db.updateTable("packs").set({ license_state: "confirmed" }).execute();
+    await lib.ctx.db.updateTable("assets").set({ status: "reviewed" }).execute();
+
+    const report = await applyTo(
+      lib,
+      sidecarJson(
+        { name: "Theirs", vendor: "Example Studio", status: "imported", license: { name: "MIT" } },
+        [
+          { files: ["oak.dat"], name: "Their Oak", description: "New.", status: "ignored" },
+          { files: ["elm.dat"], name: "Their Elm", description: "Replaced." },
+        ],
+      ),
+    );
+    const [after] = await packRows(lib.ctx);
+    assert.deepEqual(
+      [after?.name, after?.slug, after?.vendor, after?.status, after?.license_state],
+      ["Mine", "mine", "Example Studio", "reviewed", "confirmed"],
+    );
+    assert.equal(after?.license_id, pack?.license_id);
+    assert.match(report.warnings.join(), /confirmed/);
+    assert.deepEqual(
+      (await assetRows(lib.ctx)).map((row) => [row.name, row.description, row.status]),
+      [
+        ["Elm", "Accepted.", "reviewed"],
+        ["My Oak", "New.", "reviewed"],
+      ],
+    );
+  }));
+
+test("what a person decided about an absorbed asset moves to the group, or is reported", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, dats("a", "b", "c"));
+    const [a, b, c] = await assetRows(lib.ctx);
+    await writeFields(lib.ctx, "asset", b?.id ?? "", { name: "My B", description: "Mine." });
+    await writeFields(lib.ctx, "asset", c?.id ?? "", { name: "My C" });
+    const entry = { name: "Theirs", description: "Theirs.", files: ["a.dat", "b.dat", "c.dat"] };
+    const report = await applyTo(lib, sidecarJson({}, [entry]));
+    const assets = await assetRows(lib.ctx);
+    assert.deepEqual(
+      assets.map((asset) => [asset.id, asset.name, asset.description]),
+      [[a?.id, "My B", "Mine."]],
+    );
+    assert.equal(report.warnings.length, 1);
+    assert.match(report.warnings[0] ?? "", /name.*"c\.dat"/);
+  }));
+
+test("a later sidecar that takes one file of a group leaves the others as if never grouped", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, dats("a", "b", "c"));
+    const first = { name: "First", description: "One.", files: ["a.dat", "b.dat"] };
+    await applyTo(lib, sidecarJson({}, [first]));
+    const id = (await assetRows(lib.ctx)).find((asset) => asset.name === "First")?.id;
+    await applyTo(lib, sidecarJson({}, [{ name: "Second", files: ["a.dat", "c.dat"] }]));
+    assert.deepEqual(await groupsOf(lib), { B: ["b.dat"], Second: ["a.dat", "c.dat"] });
+    const [b, second] = await assetRows(lib.ctx);
+    assert.deepEqual([second?.id, b?.description], [id, null]);
+  }));
+
+test("a license that a person confirmed follows its files, or its loss is reported", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, { ...(await frames(6)), "x.dat": "x", "y.dat": "y" });
+    const { id: licenseId } = await lib.ctx.db
+      .selectFrom("licenses")
+      .select("id")
+      .where("slug", "=", "cc-by-4.0")
+      .executeTakeFirstOrThrow();
+    const confirm = (name: string) =>
+      lib.ctx.db
+        .updateTable("assets")
+        .set({ license_id: licenseId, license_state: "confirmed" })
+        .where("name", "=", name)
+        .execute();
+    await confirm((await assetRows(lib.ctx)).find((row) => row.kind === "animation")?.name ?? "");
+    await confirm("Y");
+    const report = await applyTo(
+      lib,
+      sidecarJson({}, [
+        { name: "Pose", files: ["Walk_00.png"], standalone: true },
+        { name: "Mixed", files: ["x.dat", "y.dat", "Walk_01.png"] },
+      ]),
+    );
+    const states = (await assetRows(lib.ctx)).map((row) => [row.name, row.license_state]);
+    assert.deepEqual(Object.fromEntries(states), {
+      Mixed: null,
+      "Pack Walk": "confirmed",
+      Pose: "confirmed",
+    });
+    const [walk, other, ...rest] = [...report.warnings].sort();
+    assert.match(walk ?? "", /license.*"Walk_01\.png"/);
+    assert.match(other ?? "", /license.*"y\.dat"/);
+    assert.deepEqual(rest, []);
+  }));
+
+test("AC-S4 a group cannot bring more files under a license that a person confirmed", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, dats("a", "b", "c"));
+    const { id } = await lib.ctx.db
+      .selectFrom("licenses")
+      .select("id")
+      .where("slug", "=", "mit")
+      .executeTakeFirstOrThrow();
+    await lib.ctx.db
+      .updateTable("assets")
+      .set({ license_id: id, license_state: "confirmed" })
+      .where("name", "!=", "C")
+      .execute();
+    const licenses = async () =>
+      (await assetRows(lib.ctx)).map((row) => [row.name, row.license_id, row.license_state]);
+
+    const same = await applyTo(lib, sidecarJson({}, [{ name: "AB", files: ["a.dat", "b.dat"] }]));
+    assert.deepEqual(same.warnings, [], "Both files already had the license.");
+    assert.deepEqual((await licenses())[0], ["AB", id, "confirmed"]);
+
+    const entry = { name: "All", files: ["a.dat", "b.dat", "c.dat"] };
+    const wider = await applyTo(lib, sidecarJson({}, [entry]));
+    assert.deepEqual(await licenses(), [["All", id, "proposed"]]);
+    assert.equal(wider.warnings.length, 1);
+    assert.match(wider.warnings[0] ?? "", /"a\.dat".*confirm/);
+  }));
+
+test("a person's tags stay, and the sidecar replaces the others", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, dats("oak"), sidecarJson({ tags: ["old", "mine"] }, [], {}));
+    await lib.ctx.db
+      .updateTable("pack_tags")
+      .set({ source: "human" })
+      .where("tag_id", "in", (eb) => eb.selectFrom("tags").select("id").where("name", "=", "mine"))
+      .execute();
+    await applyTo(lib, sidecarJson({ tags: ["new", "Mine"] }));
+    const { packs } = await dumpLibrary(lib.ctx);
+    assert.deepEqual(packs[0]?.tags, [
+      { confidence: null, source: "human", tag: "mine" },
+      { confidence: null, source: "importer", tag: "new" },
+    ]);
+    await applyTo(lib, sidecarJson({ tags: [], description: "" }));
+    assert.equal((await dumpLibrary(lib.ctx)).packs[0]?.tags.length, 2, "Empty says nothing.");
+  }));
+
+test("sidecars that name one license share it, and each conflict is reported once", () =>
+  withImportLibrary(async (lib) => {
+    const license = (value: string) => ({ name: "Shared", terms: { ai_training: { value } } });
+    await importPack(lib, dats("a"), sidecarJson({ license: license("no") }), "one.zip");
+    const assets = ["b", "c", "d"].map((name) => ({
+      files: [`${name}.dat`],
+      license: license("yes"),
+    }));
+    await importPack(
+      lib,
+      dats("b", "c", "d"),
+      sidecarJson({ name: "Two", license: license("yes") }, assets),
+      "two.zip",
+    );
+    const [one, two] = await packRows(lib.ctx);
+    assert.equal(one?.license_id, two?.license_id);
+    assert.ok(
+      (await assetRows(lib.ctx)).slice(1).every((row) => row.license_id === one?.license_id),
+    );
+    const { licenseConflicts } = await sidecarReportOf(lib, "two.zip");
+    assert.deepEqual(licenseConflicts, [
+      'The license "Shared" keeps "ai_training" as "no", but the sidecar says "yes".',
+    ]);
+    const term = await lib.ctx.db
+      .selectFrom("license_terms")
+      .select("value")
+      .where("license_id", "=", one?.license_id ?? "")
+      .where("term_key", "=", "ai_training")
+      .executeTakeFirst();
+    assert.equal(term?.value, "no");
+  }));
+
+test("a sidecar made for another archive is applied with a warning", () =>
+  withImportLibrary(async (lib) => {
+    const archive = { name: "pack.zip", sha256: "0".repeat(64) };
+    await importPack(lib, dats("oak"), sidecarJson({}, [], { archive }));
+    assert.match((await sidecarReportOf(lib)).warnings.join(), /different archive/);
+    assert.equal((await packRows(lib.ctx))[0]?.name, "Forest Tiles");
+
+    const { sha256 } = (await archiveRows(lib.ctx))[0] ?? {};
+    const same = { name: "pack.zip", sha256: sha256?.toUpperCase() };
+    assert.deepEqual((await applyTo(lib, sidecarJson({}, [], { archive: same }))).warnings, []);
+  }));
+
+test("a collection that differs only in case or spacing is the same one", () =>
+  withImportLibrary(async (lib) => {
+    for (const [n, collection] of ["Tile Sets", " tile  SETS", "tilesets", "C++", "C#"].entries()) {
+      const sidecar = sidecarJson({ name: `Pack ${n}`, collection });
+      await importPack(lib, dats(`file${n}`), sidecar, `p${n}x.zip`);
+    }
+    const collections = await lib.ctx.db.selectFrom("collections").selectAll().execute();
+    assert.deepEqual(
+      collections.map(({ name, slug }) => [name, slug]),
+      [
+        ["Tile Sets", "tile-sets"],
+        ["C++", "c"],
+        ["C#", "c-2"],
+      ],
+    );
+    assert.deepEqual(
+      (await packRows(lib.ctx)).map((pack) => pack.root_path),
+      ["tile-sets/pack-0", "tile-sets/pack-1", "tile-sets/pack-2", "c/pack-3", "c-2/pack-4"],
+    );
+  }));
+
+test("hostile names stay inside the library and become plain folders", () =>
+  withImportLibrary(async (lib) => {
+    const names = [
+      ["../../evil", "../..", "untitled/evil"],
+      ["x".repeat(300), "Downloads", `downloads-2/${"x".repeat(100)}`],
+      ["CON", "aux", "aux_/con_"],
+      ["\u001b]0;title\u0007", "__proto__", "proto/0-title"],
+    ];
+    for (const [n, [name, collection]] of names.entries()) {
+      const sidecar = sidecarJson({ name, collection });
+      await importPack(lib, dats(`file${n}`), sidecar, `p${n}x.zip`);
+    }
+    const roots = (await packRows(lib.ctx)).map((pack) => pack.root_path).sort();
+    const expected = names.map(([, , path]) => path);
+    assert.deepEqual(roots, expected.sort());
+    for (const root of roots) assert.equal((await filesUnder(lib.inLibrary(root))).length, 1);
+  }));
+
+test("AC-I2 a possible update with its own sidecar is imported and still flagged", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, dats("a"), null, "forest_v1.zip");
+    await importPack(lib, dats("b"), sidecarJson(), "forest_v2.zip");
+    const [first, second] = await archiveRows(lib.ctx);
+    assert.equal(second?.state, "imported");
+    assert.equal(second?.possible_update_of, first?.pack_id);
+    assert.equal((await sidecarReportOf(lib, "forest_v2.zip")).matchedEntries, 0);
+  }));
+
+test("a pack of 8,500 described files is imported and described again in seconds", () =>
+  withImportLibrary(async (lib) => {
+    const paths = Array.from({ length: 8500 }, (_, n) => `set${n % 50}/item ${n} of.dat`);
+    const sidecar = sidecarJson(
+      { status: "analyzed", collection: "Big" },
+      paths.map((path, n) => ({
+        name: `Item ${n}`,
+        kind: "icon",
+        description: `The item with the number ${n}.`,
+        tags: ["item", `set ${n % 50}`],
+        files: [path],
+        provenance: AGENT,
+      })),
+    );
+    await importPack(lib, Object.fromEntries(paths.map((path, n) => [path, `${n}`])), sidecar);
+    assert.equal((await sidecarReportOf(lib)).matchedEntries, paths.length);
+    const start = performance.now();
+    await applyTo(lib, sidecar);
+    const elapsedMs = performance.now() - start;
+    assert.ok(elapsedMs < 10_000, `Applying took ${elapsedMs} ms.`);
+    const assets = await assetRows(lib.ctx);
+    assert.ok(assets.every((asset) => asset.status === "analyzed" && asset.kind === "icon"));
+    assert.equal((await packRows(lib.ctx))[0]?.status, "analyzed");
+  }));

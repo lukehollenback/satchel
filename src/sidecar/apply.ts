@@ -1,0 +1,305 @@
+import { type Context, withActor } from "../context.ts";
+import { inTransaction } from "../db/database.ts";
+import { packNameOf } from "../import/plan-assets.ts";
+import { getImportTarget, type ImportTarget } from "../query/archives.ts";
+import { assignCollection } from "../query/collections.ts";
+import { listProtectedFields, recordProvenance, writeFields } from "../query/fields.ts";
+import {
+  ensureLicense,
+  setAssetLicense,
+  setPackEntitlement,
+  setPackLicense,
+} from "../query/licenses.ts";
+import { getPackLicensing, raiseStatus, refreshPackStatus } from "../query/packs.ts";
+import {
+  listPackAssets,
+  listPackFiles,
+  type PackAsset,
+  type PackFile,
+  setAssetStatus,
+  setPrimaryFile,
+} from "../query/regroup.ts";
+import { replaceTags, type TagAssignment } from "../query/tags.ts";
+import { entryLabel, type MatchedEntry, matchEntries } from "./match.ts";
+import { regroup } from "./regroup.ts";
+import type { Sidecar, SidecarLicense, SidecarPack, SidecarProvenance } from "./schema.ts";
+import { capUntrustedClaims } from "./trust.ts";
+
+/** What applying a sidecar did. Each entry was applied, ignored, or has no file in the pack. */
+export interface SidecarReport {
+  /** Entries that describe an asset now. */
+  readonly matchedEntries: number;
+  readonly unmatchedPaths: readonly string[];
+  readonly ambiguousPaths: readonly string[];
+  /** The first path of each entry that lost to another one for the same asset. */
+  readonly ignoredEntries: readonly string[];
+  readonly licenseConflicts: readonly string[];
+  readonly warnings: readonly string[];
+}
+
+const DEFAULT_PROVENANCE: SidecarProvenance = { source: "importer", actor: "sidecar" };
+
+/** A context that acts as whoever the sidecar names, and how sure they were. */
+interface Author {
+  readonly ctx: Context;
+  readonly confidence: number | null;
+  readonly origin: { readonly confidence?: number };
+}
+
+function authorOf(ctx: Context, provenance: SidecarProvenance): Author {
+  const { source, actor, confidence = null } = provenance;
+  return {
+    ctx: withActor(ctx, { source, name: actor }),
+    confidence,
+    origin: confidence === null ? {} : { confidence },
+  };
+}
+
+/**
+ * Applies a sidecar to a pack whose files are cataloged (spec §6). An import calls it after it
+ * wrote the plain rows, and a late sidecar comes through here too, so both give the same library
+ * (AC-S2). It is one transaction, or a part of the caller's, and applying the same sidecar again
+ * changes nothing. Claims of a person's authority are always lowered.
+ */
+export async function applySidecar(
+  ctx: Context,
+  archiveId: string,
+  sidecar: Sidecar,
+): Promise<SidecarReport> {
+  const capped = capUntrustedClaims(sidecar);
+  return inTransaction(ctx, async (tx) => {
+    const author = authorOf(tx, capped.provenance ?? DEFAULT_PROVENANCE);
+    const target = await getImportTarget(tx, archiveId);
+    const files = await listPackFiles(tx, target.packId);
+    if (files.length === 0) throw new Error(`The archive "${archiveId}" is not imported yet.`);
+    const licenses = new LicenseShelf();
+    const matched = matchEntries(
+      capped,
+      files.map((file) => file.path),
+    );
+    const warnings = [
+      ...checkArchive(capped, target),
+      ...(await regroup(
+        author.ctx,
+        { packId: target.packId, firstName: packNameOf(target) },
+        matched,
+      )),
+      ...(await describePack(author, target.packId, capped.pack, licenses)),
+    ];
+
+    const entries = await findEntries(author.ctx, target.packId, matched);
+    warnings.push(...(await describeAssets(author, target.packId, capped, entries, licenses)));
+    await refreshPackStatus(author.ctx, target.packId);
+    const report: SidecarReport = {
+      matchedEntries: entries.byAsset.size,
+      unmatchedPaths: matched.unmatched,
+      ambiguousPaths: matched.ambiguous,
+      ignoredEntries: [...matched.ignored, ...entries.ignored],
+      licenseConflicts: licenses.conflicts(),
+      warnings,
+    };
+    await author.ctx.events.record(author.ctx, {
+      type: "sidecar.applied",
+      entity: "pack",
+      entityId: target.packId,
+      payload: { entries: capped.assets?.length ?? 0, matched: report.matchedEntries },
+    });
+    return report;
+  });
+}
+
+function checkArchive({ archive }: Sidecar, target: ImportTarget): readonly string[] {
+  if (!archive.sha256 || archive.sha256.toLowerCase() === target.sha256) return [];
+  return ["The sidecar was made for a different archive, because the sha256 in it does not match."];
+}
+
+/** The licenses that one sidecar names, each looked up once however many assets have it. */
+class LicenseShelf {
+  readonly #ids = new Map<string, string>();
+  readonly #conflicts = new Set<string>();
+
+  async idOf(ctx: Context, license: SidecarLicense): Promise<string> {
+    const key = JSON.stringify(license);
+    const known = this.#ids.get(key);
+    if (known !== undefined) return known;
+    const { licenseId, conflicts } = await ensureLicense(ctx, license);
+    this.#ids.set(key, licenseId);
+    for (const conflict of conflicts) this.#conflicts.add(conflict);
+    return licenseId;
+  }
+
+  conflicts(): readonly string[] {
+    return [...this.#conflicts];
+  }
+}
+
+/** A license that is assigned counts as proposed, whatever else the sidecar says (spec §7). */
+function stateOf(license: SidecarLicense): "proposed" | "confirmed" {
+  return license.state === "confirmed" ? "confirmed" : "proposed";
+}
+
+/** The given fields that say something. One that is null, empty or absent does not (spec §6). */
+function statedFields<K extends string>(
+  values: Readonly<Partial<Record<K, string | null | undefined>>>,
+  fields: readonly K[],
+): Record<string, string> {
+  return Object.fromEntries(
+    fields.flatMap((field) => (values[field] ? [[field, values[field] as string]] : [])),
+  );
+}
+
+async function describePack(
+  { ctx, confidence, origin }: Author,
+  packId: string,
+  pack: SidecarPack,
+  licenses: LicenseShelf,
+): Promise<readonly string[]> {
+  const fields = statedFields(pack, ["name", "description", "vendor", "source_url", "version"]);
+  await writeFields(ctx, "pack", packId, fields, origin);
+  const locked = await listProtectedFields(ctx, "pack", packId);
+  if (pack.collection && !locked.has("collection")) {
+    await assignCollection(ctx, packId, pack.collection);
+    await recordProvenance(ctx, "pack", [packId], ["collection"], origin);
+  }
+  if (pack.tags?.length) {
+    const { source } = ctx.actor;
+    await replaceTags(ctx, "pack", [{ id: packId, tags: pack.tags, source, confidence }]);
+  }
+
+  const warnings: string[] = [];
+  const current = await getPackLicensing(ctx, packId);
+  let { licenseId } = current;
+  if (pack.license) {
+    const wantedId = await licenses.idOf(ctx, pack.license);
+    if (current.licenseState !== "confirmed" && !locked.has("license")) {
+      licenseId = wantedId;
+      await setPackLicense(ctx, packId, wantedId, stateOf(pack.license));
+      await recordProvenance(ctx, "pack", [packId], ["license"], origin);
+    } else if (licenseId !== wantedId) {
+      warnings.push("The pack keeps its license, because a person chose or confirmed it.");
+    }
+  }
+  if (pack.entitlement && Object.values(pack.entitlement).some(Boolean)) {
+    if (!pack.license || licenseId !== (await licenses.idOf(ctx, pack.license))) {
+      warnings.push(
+        "The entitlement was left out, because it needs a license and the pack does not have the one in the sidecar.",
+      );
+    } else if (current.entitlementId === null || current.hasImportedEntitlement) {
+      await setPackEntitlement(ctx, packId, licenseId, pack.entitlement, current.entitlementId);
+      await recordProvenance(ctx, "pack", [packId], ["entitlement"], origin);
+    }
+  }
+  return warnings;
+}
+
+interface AssetEntries {
+  readonly byAsset: ReadonlyMap<string, MatchedEntry>;
+  readonly ignored: readonly string[];
+}
+
+/**
+ * Finds the one entry that describes each asset. A group's own entry does, or else the entry for
+ * the asset's first file, and others for the same asset are ignored (spec §6.1).
+ */
+async function findEntries(
+  ctx: Context,
+  packId: string,
+  matched: ReturnType<typeof matchEntries>,
+): Promise<AssetEntries> {
+  const files = await listPackFiles(ctx, packId);
+  const assetAt = new Map(files.map((file) => [file.path, file.assetId]));
+  const byAsset = new Map(
+    matched.groups.map((entry) => [assetAt.get(entry.files[0] ?? "") ?? "", entry]),
+  );
+  const ignored: string[] = [];
+  for (const file of files) {
+    const entry = matched.descriptions.get(file.path);
+    if (!entry) continue;
+    if (byAsset.has(file.assetId)) ignored.push(entryLabel(entry));
+    else byAsset.set(file.assetId, entry);
+  }
+  return { byAsset, ignored };
+}
+
+async function describeAssets(
+  packAuthor: Author,
+  packId: string,
+  { pack }: Sidecar,
+  { byAsset }: AssetEntries,
+  licenses: LicenseShelf,
+): Promise<readonly string[]> {
+  const files = new Map((await listPackFiles(packAuthor.ctx, packId)).map((f) => [f.path, f]));
+  const warnings: string[] = [];
+  const tags: TagAssignment[] = [];
+  const statuses = new StatusChanges();
+  for (const asset of await listPackAssets(packAuthor.ctx, packId)) {
+    const entry = byAsset.get(asset.id);
+    const author = entry?.asset.provenance
+      ? authorOf(packAuthor.ctx, entry.asset.provenance)
+      : packAuthor;
+    if (entry) {
+      warnings.push(...(await describeAsset(author, asset, entry, files, licenses)));
+      if (entry.asset.tags?.length) {
+        const { source } = author.ctx.actor;
+        const { confidence } = author;
+        tags.push({ id: asset.id, tags: entry.asset.tags, source, confidence });
+      }
+    }
+    if (asset.decided.has("status")) continue;
+    if (entry?.asset.status) {
+      statuses.add(author, asset, entry.asset.status);
+    } else if (pack.status && asset.status !== "ignored") {
+      // A status on the pack is one on each of its assets that is not ignored (spec §3).
+      statuses.add(packAuthor, asset, pack.status);
+    }
+  }
+  await replaceTags(packAuthor.ctx, "asset", tags);
+  await statuses.write();
+  return warnings;
+}
+
+async function describeAsset(
+  { ctx, origin }: Author,
+  current: PackAsset,
+  { asset, primary }: MatchedEntry,
+  files: ReadonlyMap<string, PackFile>,
+  licenses: LicenseShelf,
+): Promise<readonly string[]> {
+  const fields = statedFields(asset, ["name", "kind", "description", "style"]);
+  if (Object.keys(fields).length > 0) await writeFields(ctx, "asset", current.id, fields, origin);
+  const primaryFile = files.get(primary ?? "");
+  if (primaryFile && !primaryFile.isPrimary) await setPrimaryFile(ctx, current.id, primaryFile.id);
+  if (!asset.license) return [];
+  const licenseId = await licenses.idOf(ctx, asset.license);
+  if (current.licenseState === "confirmed" || current.decided.has("license")) {
+    if (current.licenseId === licenseId) return [];
+    return [
+      `The asset of "${asset.files[0]}" keeps its license, because a person chose or confirmed it.`,
+    ];
+  }
+  await setAssetLicense(ctx, current.id, licenseId, stateOf(asset.license));
+  await recordProvenance(ctx, "asset", [current.id], ["license"], origin);
+  return [];
+}
+
+type Status = NonNullable<SidecarPack["status"]>;
+
+/** Collects status changes, so that thousands of assets take a few statements. */
+class StatusChanges {
+  readonly #batches = new Map<string, { author: Author; status: Status; ids: string[] }>();
+
+  add(author: Author, asset: PackAsset, wanted: Status): void {
+    const status = raiseStatus(asset.status, wanted) as Status;
+    if (status === asset.status) return;
+    const key = JSON.stringify([author.ctx.actor, author.confidence, status]);
+    const batch = this.#batches.get(key) ?? { author, status, ids: [] };
+    batch.ids.push(asset.id);
+    this.#batches.set(key, batch);
+  }
+
+  async write(): Promise<void> {
+    for (const { author, status, ids } of this.#batches.values()) {
+      await setAssetStatus(author.ctx, ids, status, author.origin);
+    }
+  }
+}

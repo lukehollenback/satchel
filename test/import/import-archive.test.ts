@@ -138,6 +138,7 @@ test("AC-I1 an archive becomes a folder, one pack, files, groups and a report", 
       animations: 1,
       ignored: 1,
       warnings: [],
+      sidecar: null,
     });
     assert.deepEqual(await filesUnder(lib.inLibrary(".satchel-tmp")), []);
   }));
@@ -1178,6 +1179,7 @@ test("a pack of 8,500 files imports with one asset each", () =>
       animations: 0,
       ignored: 0,
       warnings: [],
+      sidecar: null,
     });
     assert.equal((await fileRows(lib.ctx)).length, count);
     const assets = await assetRows(lib.ctx);

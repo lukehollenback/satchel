@@ -2,7 +2,7 @@ import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { extname, join } from "node:path";
 
-import { ARCHIVE_EXTENSIONS, normalizeRelPath } from "../paths.ts";
+import { ARCHIVE_EXTENSIONS, normalizeRelPath, SIDECAR_SUFFIX } from "../paths.ts";
 import type { ArchiveKind } from "../query/archives.ts";
 import { compareText } from "../rules/path-parts.ts";
 import { isAccessError } from "./library-files.ts";
@@ -21,7 +21,6 @@ export interface Discovery {
   readonly unreadable: readonly string[];
 }
 
-const SIDECAR_SUFFIX = ".satchel.json";
 const PARTIAL_EXTENSIONS: ReadonlySet<string> = new Set([".part", ".crdownload", ".tmp"]);
 const SYSTEM_NAMES: ReadonlySet<string> = new Set(["__macosx", "thumbs.db", "desktop.ini"]);
 
@@ -129,8 +128,9 @@ function isArchive(entry: Dirent): boolean {
   return entry.isFile() && (ARCHIVE_EXTENSIONS as readonly string[]).includes(extension);
 }
 
+/** A link with such a name counts too. It is refused later, with a reason (spec §6). */
 function isSidecar(entry: Dirent): boolean {
-  return entry.isFile() && entry.name.endsWith(SIDECAR_SUFFIX);
+  return !entry.isDirectory() && entry.name.endsWith(SIDECAR_SUFFIX);
 }
 
 function sidecarOf(name: string, folder: string, names: ReadonlySet<string>): string | null {

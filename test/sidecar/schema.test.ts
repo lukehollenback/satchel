@@ -173,6 +173,16 @@ test("every string and list has a limit, and a refusal stays short and cheap", (
   );
 });
 
+test("a sidecar can name only so many licenses, because each one becomes a record", () => {
+  const assets = (count: number) =>
+    Array.from({ length: 500 }, (_, n) => ({
+      files: [`${n}.png`],
+      license: { name: `許諾 ${"あ".repeat(n % count)}` },
+    }));
+  assert.equal(parse(sidecarJson({}, assets(100))).assets?.length, 500);
+  assert.throws(() => parse(sidecarJson({}, assets(101))), /assets → .*100.*licenses/);
+});
+
 test("a sidecar for a pack of 8,500 described assets is accepted", () => {
   const assets = Array.from({ length: 8500 }, (_, n) => ({
     name: `Item ${n}`,

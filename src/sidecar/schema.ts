@@ -11,6 +11,8 @@ const MAX_FILES_PER_ASSET = 100_000;
 /** File paths and tags of all assets together. */
 const MAX_LISTED = 500_000;
 const MAX_TAGS = 100;
+/** Different ones in one sidecar. Each can become a record with ten terms. */
+const MAX_LICENSES = 100;
 const MAX_LABEL = 300;
 const MAX_PROSE = 10_000;
 const MAX_URL = 2048;
@@ -131,7 +133,15 @@ const schema = z.strictObject({
   }),
   provenance: provenanceSchema.nullish(),
   pack: packSchema,
-  assets: z.array(assetSchema).max(MAX_ASSETS).nullish(),
+  assets: z
+    .array(assetSchema)
+    .max(MAX_ASSETS)
+    .refine(
+      (assets) =>
+        new Set(assets.flatMap(({ license }) => license?.name ?? [])).size <= MAX_LICENSES,
+      `Expected at most ${MAX_LICENSES} different licenses.`,
+    )
+    .nullish(),
 });
 
 /** The sidecar format (spec §6). Unknown keys are refused, so a misspelled field is noticed. */

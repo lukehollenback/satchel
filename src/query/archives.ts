@@ -45,6 +45,8 @@ const ARCHIVE_COLUMNS = [
   "sidecar_path",
   "sidecar_sha256",
   "sidecar_pending",
+  "sidecar_refused",
+  "sidecar_error",
   "pack_id",
   "possible_update_of",
   "created_at",

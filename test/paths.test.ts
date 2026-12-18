@@ -51,6 +51,8 @@ test("slugify gives lowercase ASCII words and never an empty string", () => {
   assert.equal(slugify("Café Ünïcode"), "cafe-unicode");
   assert.equal(slugify("  --  "), "untitled");
   assert.equal(slugify("日本語"), "untitled");
+  assert.equal(slugify(`${"x".repeat(99)} y`), "x".repeat(99));
+  assert.equal(slugify("x".repeat(300)), "x".repeat(100));
 });
 
 test("ARCHIVE_EXTENSIONS lists the supported archive types", () => {

@@ -2,6 +2,7 @@ import { sql } from "kysely";
 
 import { auditStamp, type Context, touchStamp } from "../context.ts";
 import { inChunks } from "./chunks.ts";
+import { recordProvenance } from "./fields.ts";
 
 export interface NewFile {
   readonly path: string;
@@ -12,6 +13,8 @@ export interface NewFile {
   readonly height: number | null;
   readonly durationMs: number | null;
   readonly frameCount: number | null;
+  /** Files of the pack that a model names. */
+  readonly references: readonly string[];
 }
 
 export interface NewAsset {
@@ -41,29 +44,14 @@ export async function insertPackContents(
 ): Promise<ReadonlyMap<string, string>> {
   const stamp = auditStamp(ctx);
   const fileIds = new Map(files.map((file) => [file.path, ctx.newId()]));
-  const placed = assets.map((asset) => ({ ...asset, id: ctx.newId() }));
+  const assetIds = await insertAssets(ctx, packId, assets, fileIds);
   const places = new Map(
-    placed.flatMap((asset) =>
-      asset.members.map((member) => [member.path, { ...member, assetId: asset.id }] as const),
+    assets.flatMap((asset, index) =>
+      asset.members.map(
+        (member) => [member.path, { ...member, assetId: assetIds[index] ?? null }] as const,
+      ),
     ),
   );
-
-  for (const chunk of inChunks(placed)) {
-    await ctx.db
-      .insertInto("assets")
-      .values(
-        chunk.map(({ id, name, kind, status, primary }) => ({
-          id,
-          pack_id: packId,
-          name,
-          kind,
-          status,
-          primary_file_id: known(fileIds, primary),
-          ...stamp,
-        })),
-      )
-      .execute();
-  }
   for (const chunk of inChunks(files)) {
     await ctx.db
       .insertInto("files")
@@ -84,32 +72,45 @@ export async function insertPackContents(
             frame_count: file.frameCount,
             frame_index: place.frameIndex,
             form: place.form,
+            texture_refs: toTextureRefs(file, fileIds),
             ...stamp,
           };
         }),
       )
       .execute();
   }
-  for (const chunk of inChunks(placed)) {
-    await ctx.db
-      .insertInto("provenance")
-      .values(
-        chunk.flatMap(({ id }) =>
-          FIRST_FIELDS.map((field) => ({
-            id: ctx.newId(),
-            entity: "asset",
-            entity_id: id,
-            field,
-            source: ctx.actor.source,
-            actor: ctx.actor.name,
-            set_at: stamp.created_at,
-            ...stamp,
-          })),
-        ),
-      )
-      .execute();
-  }
   return fileIds;
+}
+
+/** Writes assets with the provenance of their first values, and returns their ids in order. */
+export async function insertAssets(
+  ctx: Context,
+  packId: string,
+  assets: readonly NewAsset[],
+  fileIds: ReadonlyMap<string, string>,
+): Promise<readonly string[]> {
+  const stamp = auditStamp(ctx);
+  const rows = assets.map(({ name, kind, status, primary }) => ({
+    id: ctx.newId(),
+    pack_id: packId,
+    name,
+    kind,
+    status,
+    primary_file_id: known(fileIds, primary),
+    ...stamp,
+  }));
+  for (const chunk of inChunks(rows)) {
+    await ctx.db.insertInto("assets").values(chunk).execute();
+  }
+  const ids = rows.map((row) => row.id);
+  await recordProvenance(ctx, "asset", ids, FIRST_FIELDS);
+  return ids;
+}
+
+/** Only files of the pack are kept, so a hostile model cannot fill the database with names. */
+function toTextureRefs(file: NewFile, fileIds: ReadonlyMap<string, string>): string | null {
+  const found = new Set(file.references.filter((path) => fileIds.has(path)));
+  return found.size === 0 ? null : JSON.stringify([...found]);
 }
 
 /** A path that is absent would mean the plan and the files disagree, which is a bug. */
@@ -176,6 +177,29 @@ export async function setFilesMissing(
       .where("id", "in", chunk)
       .execute();
   }
+}
+
+export interface AssetCounts {
+  /** Assets that can be searched. Those that are not assets count as `ignored`. */
+  readonly assets: number;
+  readonly animations: number;
+  readonly ignored: number;
+}
+
+export async function countPackAssets(ctx: Context, packId: string): Promise<AssetCounts> {
+  const rows = await ctx.db
+    .selectFrom("assets")
+    .select((eb) => ["status", "kind", eb.fn.countAll<number>().as("count")])
+    .where("pack_id", "=", packId)
+    .groupBy(["status", "kind"])
+    .execute();
+  const total = (list: typeof rows): number => list.reduce((sum, row) => sum + row.count, 0);
+  const searchable = rows.filter((row) => row.status !== "ignored");
+  return {
+    assets: total(searchable),
+    animations: total(searchable.filter((row) => row.kind === "animation")),
+    ignored: total(rows) - total(searchable),
+  };
 }
 
 /** How many files share their content with a file in another pack (AC-D3). */

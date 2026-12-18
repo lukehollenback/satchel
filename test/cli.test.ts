@@ -9,6 +9,7 @@ import { sql } from "kysely";
 import { runCli } from "../src/cli.ts";
 import { openDatabase } from "../src/db/database.ts";
 import { markZipEncrypted, writeZip } from "./support/archives.ts";
+import { sidecarJson } from "./support/sidecars.ts";
 
 interface CliLibrary {
   readonly root: string;
@@ -97,6 +98,58 @@ test("the command line", { concurrency: true }, async (t) => {
       }),
     ),
 
+    t.test("AC-S6 sidecars are reported, listed when they changed, and applied on request", () =>
+      withCli(async ({ root, run }) => {
+        const at = (path: string) => join(root, "downloads", path);
+        const write = (path: string, content: unknown) =>
+          writeFile(at(`${path}.satchel.json`), JSON.stringify(content));
+        const evil = "evil\u001b]0;title\u0007\u202e";
+        const entries = [
+          { files: ["a.dat"], name: "First" },
+          { files: [`${evil}.dat`] },
+          ...Array.from({ length: 30 }, (_, n) => ({ files: [`gone-${n}.dat`] })),
+        ];
+        await writeZip(at("forest.zip"), { "a.dat": "a" });
+        await writeZip(at("ocean.zip"), { "b.dat": "b" });
+        await write("forest.zip", sidecarJson({}, entries));
+        await write("ocean.zip", sidecarJson({ status: "great" }));
+        const first = await run("import");
+        assert.equal(first.code, 0);
+        assert.match(first.output, /Sidecars → 1 applied, 1 entries matched, 0 ignored/);
+        assert.match(first.output, /forest\.zip → evil.*\.dat/);
+        assert.match(first.output, /forest\.zip → 11 more/, "A long list is cut short.");
+        assert.match(first.output, /not be used:\n.*ocean\.zip.*pack\.status/);
+        assert.doesNotMatch(first.output.replaceAll("\n", ""), /[\p{Cc}\u202e]/u);
+
+        const license = { name: "MIT", terms: { modification: { value: "no" } } };
+        await write("forest.zip", sidecarJson({ name: "Renamed", license }));
+        await write("ocean.zip", sidecarJson({ name: "Ocean" }));
+        const second = await run("import");
+        assert.equal(second.code, 0);
+        assert.match(second.output, /Sidecars → 1 applied/);
+        assert.match(second.output, /changed.*:\n.*forest\.zip/);
+        const status = await run("status");
+        assert.match(status.output, /changed.*:\n.*forest\.zip/);
+        assert.doesNotMatch(status.output, /not be used/);
+
+        const id = idOf(status.output, "forest.zip");
+        const wrong = await run("apply-sidecar", id, "missing");
+        assert.equal(wrong.code, 1);
+        assert.match((await run("status")).output, /changed/, "All or nothing.");
+        const applied = await run("apply-sidecar", id);
+        assert.equal(applied.code, 0);
+        assert.match(applied.output, /Sidecars → 1 applied/);
+        assert.match(applied.output, /"MIT License" keeps "modification" as "yes"/);
+        assert.doesNotMatch((await run("status")).output, /changed/);
+
+        await write("forest.zip", "nonsense");
+        const broken = await run("apply-sidecar", id);
+        assert.equal(broken.code, 1);
+        assert.match(broken.output, /Failed:\n.*forest\.zip/);
+        assert.match((await run("status")).output, /not be used:\n.*forest\.zip/);
+      }),
+    ),
+
     t.test("a fatal runner error is reported and exits 1", () =>
       withCli(async ({ root, run }) => {
         await mkdir(join(root, "data"));
@@ -133,6 +186,7 @@ test("the command line", { concurrency: true }, async (t) => {
           ["held", "import"],
           ["held", "burn", "x"],
           ["retry"],
+          ["apply-sidecar"],
           ["status", "--loud"],
         ]) {
           const { code, output } = await run(...argv);

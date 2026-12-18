@@ -1,0 +1,91 @@
+import type { Config } from "../config.ts";
+import { type Context, IMPORTER, withActor } from "../context.ts";
+import { inTransaction } from "../db/database.ts";
+import { type ArchiveRow, getImportTarget, importHeldArchive } from "../query/archives.ts";
+import {
+  enqueueSidecar,
+  markSidecarApplied,
+  markSidecarRefused,
+  noteSidecar,
+  reportSidecar,
+} from "../query/sidecars.ts";
+import { applySidecar } from "../sidecar/apply.ts";
+import { type Sidecar, SidecarError } from "../sidecar/schema.ts";
+import { openSidecar, readSidecarFile, type SidecarFile } from "../sidecar/sidecar-file.ts";
+
+/**
+ * What a scan does about the sidecar of an archive that it knows:
+ *
+ * - `release` imports a held archive, because its sidecar speaks for it (spec §5.1).
+ * - `apply` queues the first sidecar of an imported pack.
+ * - `list` shows a person that an applied sidecar changed.
+ * - `clear` drops what was listed, because the sidecar is gone or is the applied one again.
+ */
+export type SidecarAction = "release" | "apply" | "list" | "clear";
+
+/** Null when there is nothing to do, which is the answer for a sidecar that did not change. */
+export function chooseSidecarAction(
+  row: ArchiveRow,
+  sidecarPath: string | null,
+  fingerprint: string | null,
+): SidecarAction | null {
+  if (row.state === "held") return fingerprint === null ? null : "release";
+  // An import that is still to come looks for the sidecar itself.
+  if (row.state !== "imported") return null;
+  if (fingerprint === null || fingerprint === row.sidecar_sha256) {
+    const isNoted =
+      row.sidecar_path === sidecarPath && row.sidecar_pending === 0 && row.sidecar_refused === null;
+    return isNoted ? null : "clear";
+  }
+  if (fingerprint === row.sidecar_refused) return null;
+  if (row.sidecar_sha256 === null) return "apply";
+  return row.sidecar_pending === 1 ? null : "list";
+}
+
+export async function takeSidecarAction(
+  ctx: Context,
+  archiveId: string,
+  sidecarPath: string | null,
+  action: SidecarAction,
+): Promise<void> {
+  if (action === "release") await importHeldArchive(ctx, archiveId);
+  else if (action === "apply") await enqueueSidecar(ctx, archiveId);
+  else await noteSidecar(ctx, archiveId, sidecarPath, action === "list");
+}
+
+/**
+ * Applies the sidecar of a pack that is already imported (spec §6.3). Everything is written in one
+ * transaction together with the sidecar's hash, so after a crash the job either starts over or
+ * finds that nothing is left to do.
+ */
+export async function applyLateSidecar(
+  ctx: Context,
+  config: Config,
+  archiveId: string,
+): Promise<void> {
+  const importer = withActor(ctx, IMPORTER);
+  const target = await getImportTarget(importer, archiveId);
+  if (target.state !== "imported") return;
+  const file = await readSidecarFile(config.downloadsDir, target.path);
+  if (file === null) throw new SidecarError(`"${target.path}" has no sidecar beside it.`);
+  if (file.fingerprint === target.sidecar_sha256) {
+    if (target.sidecar_pending === 1) await noteSidecar(importer, archiveId, file.path, false);
+    return;
+  }
+  const sidecar = await openOrRefuse(importer, archiveId, file);
+  await inTransaction(importer, async (tx) => {
+    await reportSidecar(tx, archiveId, await applySidecar(tx, archiveId, sidecar));
+    await markSidecarApplied(tx, archiveId, file);
+  });
+}
+
+async function openOrRefuse(ctx: Context, archiveId: string, file: SidecarFile): Promise<Sidecar> {
+  try {
+    return openSidecar(file);
+  } catch (error) {
+    if (error instanceof SidecarError) {
+      await markSidecarRefused(ctx, archiveId, file, error.message);
+    }
+    throw error;
+  }
+}

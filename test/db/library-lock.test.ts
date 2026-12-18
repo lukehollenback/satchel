@@ -104,6 +104,7 @@ test("AC-A8 a command that changes the library does nothing while another proces
         ["retry", "x"],
         ["held", "import", "x"],
         ["held", "ignore", "x"],
+        ["apply-sidecar", "x"],
       ]) {
         const { code, output } = await cli(library.env, ...argv);
         assert.equal(code, 1, argv.join(" "));
