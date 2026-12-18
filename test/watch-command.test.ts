@@ -17,8 +17,13 @@ import { openTestLibrary } from "./support/library.ts";
 import { sidecarJson, writeSidecar } from "./support/sidecars.ts";
 
 const TEST_TIMEOUT = { timeout: 10_000 };
-/** Short, so a test never waits for the real times, which are seconds and minutes. */
-const FAST: WatchOptions = { settleMs: 0, debounceMs: 1, rescanMs: 60_000, retryMs: 10 };
+/**
+ * Short, so a test never waits for the real times, which are seconds and minutes. The debounce is
+ * also the time of the second scan after startup, which finds what arrived while the system
+ * dropped events, so it is longer than the first moments after a watch opens, and a test that
+ * writes in them is served by that scan.
+ */
+const FAST: WatchOptions = { settleMs: 0, debounceMs: 250, rescanMs: 60_000, retryMs: 10 };
 
 /** What the command printed, with a way to wait for a line instead of for a time. */
 class Output {
@@ -102,7 +107,10 @@ async function withWatch(
     { ctx: lib.ctx, config: lib.config, line: output.line },
     { ...FAST, signals, ...setup.options?.(lib) },
   );
+  let finished = false;
   t.after(async () => {
+    // What the command printed is the first thing to look at when a test did not pass.
+    if (!finished) console.error(`Output of "${t.name}":\n${output.lines.join("\n")}`);
     setup.release?.();
     signals.send();
     await done;
@@ -110,6 +118,7 @@ async function withWatch(
   });
   await output.waitFor(/^Watching/);
   await run({ lib, output, signals, done });
+  finished = true;
 }
 
 /**

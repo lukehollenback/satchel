@@ -20,7 +20,7 @@ const TEST_TIMEOUT = { timeout: 10_000 };
  * watcher answers with a second scan after this long. Tests that need a real event write only
  * after that scan, so the event cannot be one of the dropped ones.
  */
-const DEBOUNCE_MS = 30;
+const DEBOUNCE_MS = 100;
 
 /** A promise per call number, so a test waits for "the third run" and never for a time. */
 function countRuns(): {
