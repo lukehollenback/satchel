@@ -1,12 +1,10 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type SubmitEvent, useEffect, useRef, useState } from "react";
 
 import type { Created, CreateLicenseRequest } from "../../../src/api/contract.ts";
 import { sendJson } from "../api.ts";
-import { refreshAfterChange } from "../live.ts";
 import { go } from "../navigation.tsx";
 import { Problem } from "./problem.tsx";
-import { problemOf } from "./use-change.ts";
+import { problemOf, useChange } from "./use-change.ts";
 
 const MAX_NAME = 300;
 const MAX_ADDRESS = 2048;
@@ -25,17 +23,12 @@ export function AddLicense() {
 }
 
 function NewLicense({ onCancel }: { readonly onCancel: () => void }) {
-  const client = useQueryClient();
   const nameField = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
-  const add = useMutation({
-    mutationFn: (request: CreateLicenseRequest) => sendJson<Created>("POST", "/licenses", request),
-    onSuccess: ({ id }) => {
-      go({ page: "license", id, filter: {} });
-      // The page is another one now, and does not wait for this.
-      void refreshAfterChange(client).catch(() => {});
-    },
+  const add = useChange({
+    send: (request: CreateLicenseRequest) => sendJson<Created>("POST", "/licenses", request),
+    onSent: ({ id }) => go({ page: "license", id, filter: {} }),
   });
   useEffect(() => nameField.current?.focus(), []);
 
@@ -43,7 +36,7 @@ function NewLicense({ onCancel }: { readonly onCancel: () => void }) {
     event.preventDefault();
     add.mutate({ name, url: address.trim() || null });
   };
-  // A name that is taken is a conflict too, and nothing on this page is out of date then.
+  // A name that is taken is a conflict too, and there is nothing else to say about it here.
   const problem = add.error === null ? null : (problemOf(add.error) ?? add.error.message);
 
   return (
