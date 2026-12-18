@@ -574,3 +574,82 @@ test("retrying a job whose work is already queued or running is refused in plain
     await retryJob(ctx, failed);
     assert.equal((await jobRow(ctx, failed)).state, "queued");
   }));
+
+test("AC-L25 jobs that wait for the web take no place from the others", () =>
+  withLibrary(async (ctx) => {
+    const gate = deferred();
+    const imported = deferred();
+    let reading = 0;
+    let mostReading = 0;
+    const order: string[] = [];
+    for (let page = 0; page < 30; page += 1) {
+      await enqueueJob(ctx, "slow-page", page, `page:${page}`);
+    }
+    const runner = new JobRunner({
+      ctx,
+      concurrency: 1,
+      aside: { types: ["slow-page"], concurrency: 4 },
+      handlers: {
+        "slow-page": async () => {
+          reading += 1;
+          mostReading = Math.max(mostReading, reading);
+          await gate.promise;
+          reading -= 1;
+          order.push("page");
+        },
+        import: async (payload) => {
+          order.push(`import ${payload}`);
+          if (payload === 2) imported.resolve();
+        },
+      },
+      onFatal: failOnFatal,
+    });
+    await runner.start();
+    await enqueueJob(ctx, "import", 1, "import:1");
+    await enqueueJob(ctx, "import", 2, "import:2");
+    runner.wake();
+    await imported.promise;
+    assert.deepEqual(order, ["import 1", "import 2"], "no page had ended");
+    gate.resolve();
+    await runner.idle();
+    await runner.stop();
+    assert.equal(order.length, 32);
+    assert.equal(mostReading, 4);
+  }));
+
+test("a stop breaks off a handler that listens, and its job waits for the next start", () =>
+  withLibrary(async (ctx) => {
+    const started = deferred();
+    const importing = deferred();
+    const id = await enqueueJob(ctx, "page", null, "page");
+    const failing = await enqueueJob(ctx, "import", null, "import");
+    const runner = new JobRunner({
+      ctx,
+      concurrency: 2,
+      handlers: {
+        page: (_payload, { signal }) =>
+          new Promise((_resolve, reject) => {
+            signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+            started.resolve();
+          }),
+        import: async (_payload, { signal }) => {
+          await new Promise((resolve) => {
+            signal?.addEventListener("abort", resolve);
+            importing.resolve();
+          });
+          throw new Error("The import failed on its own.");
+        },
+      },
+      onFatal: failOnFatal,
+    });
+    await runner.start();
+    await Promise.all([started.promise, importing.promise]);
+    await runner.stop();
+    const { state, attempts, error } = await jobRow(ctx, id);
+    assert.deepEqual([state, attempts, error], ["queued", 0, null]);
+    assert.equal((await jobRow(ctx, failing)).error, "The import failed on its own.");
+
+    const runs: unknown[] = [];
+    await runToIdle(ctx, { page: async (_payload, start) => runs.push(start.attempts) });
+    assert.deepEqual(runs, [1], "a stop does not count as a start that was cut off");
+  }));

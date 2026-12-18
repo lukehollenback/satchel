@@ -60,12 +60,19 @@ export async function restartJobCount(ctx: Context, dedupeKey: string): Promise<
     .execute();
 }
 
+/** Which jobs to look at, by their type. */
+export type JobTypes =
+  { readonly only: readonly string[] } | { readonly except: readonly string[] };
+
 /**
- * Moves the oldest queued job to running and counts the attempt. Null when nothing is queued. A job
+ * Moves the oldest queued job of these types to running and counts the attempt. Null when nothing is queued. A job
  * whose stored payload cannot be decoded is failed in the same transaction and skipped, so one
  * corrupt row cannot block the queue.
  */
-export async function claimNextJob(ctx: Context): Promise<JobRow | null> {
+export async function claimNextJob(
+  ctx: Context,
+  types: JobTypes = { except: [] },
+): Promise<JobRow | null> {
   return inTransaction(ctx, async (tx) => {
     for (;;) {
       // Ids are monotonic ULIDs, so id order is enqueue order even within one millisecond.
@@ -73,6 +80,9 @@ export async function claimNextJob(ctx: Context): Promise<JobRow | null> {
         .selectFrom("jobs")
         .select(["id", "type", "payload", "attempts"])
         .where("state", "=", "queued")
+        .where((eb) =>
+          "only" in types ? eb("type", "in", types.only) : eb("type", "not in", types.except),
+        )
         .orderBy("id")
         .limit(1)
         .executeTakeFirst();
@@ -118,6 +128,15 @@ export async function failJob(ctx: Context, id: string, error: string): Promise<
   await ctx.db
     .updateTable("jobs")
     .set({ state: "failed", error, ...touchStamp(ctx) })
+    .where("id", "=", id)
+    .execute();
+}
+
+/** Queues a running job again as if it had not been started, because a stop broke it off. */
+export async function releaseJob(ctx: Context, id: string): Promise<void> {
+  await ctx.db
+    .updateTable("jobs")
+    .set((eb) => ({ state: "queued", attempts: eb("attempts", "-", 1), ...touchStamp(ctx) }))
     .where("id", "=", id)
     .execute();
 }
