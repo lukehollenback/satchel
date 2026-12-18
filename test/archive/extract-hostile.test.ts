@@ -544,8 +544,15 @@ describe("AC-I3 a hostile 7z is refused or bounded", () => {
       ["x--y", "x\n\ny"],
     ]);
     const { direct, nested } = await extractBoth(bytes, limits(MEGABYTE, 10));
-    await assertFails(direct, "corrupt");
-    assert.equal((await nested()).warnings.length, 1);
+    if (process.platform === "win32") {
+      // The newer 7-Zip of the Windows tests prints the name without its line breaks, so the size
+      // is read, and counts like any other.
+      await assertFails(direct, "too_large");
+      await assertFails(nested(), "too_large");
+    } else {
+      await assertFails(direct, "corrupt");
+      assert.equal((await nested()).warnings.length, 1);
+    }
   });
 });
 
