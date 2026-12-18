@@ -157,6 +157,30 @@ test("AC-A17 every changing route refuses a request from another site", async (t
   assert.equal(preflight.headers.get("access-control-allow-origin"), null);
 });
 
+test("AC-A17 every reading route refuses another site, and no page does", async (t) => {
+  const api = await openTestApi(t);
+  const routes = api.app.routes.filter(
+    ({ method, path }) => method === "GET" && path.startsWith("/api/"),
+  );
+  assert.ok(routes.length >= 12, `${routes.length} routes`);
+  const ask = (path: string, site?: string, method = "GET") =>
+    raw(api, path.replace(/:\w+(\{[^}]*\})?/g, "01ARZ3NDEKTSV4RRFFQ69G5FAV"), {
+      method,
+      headers: { host: API_HOST, ...(site === undefined ? {} : { "sec-fetch-site": site }) },
+    });
+  for (const { path } of routes) {
+    await assertRefused(await ask(path, "cross-site"), 403, "wrong_origin");
+    assert.equal((await ask(path, "cross-site", "HEAD")).status, 403, path);
+    // Nobody said so, or it is the person, or another port of this computer.
+    for (const site of [undefined, "same-origin", "same-site", "none"]) {
+      assert.notEqual((await ask(path, site)).status, 403, `${path} ${site}`);
+    }
+  }
+  await assertRefused(await ask("/api/v1/nothing", "cross-site"), 403, "wrong_origin");
+  await assertRefused(await ask("/%61pi/v1/licenses", "cross-site"), 403, "wrong_origin");
+  assert.equal((await ask("/licenses", "cross-site")).status, 200, "A link leads to a page.");
+});
+
 test("AC-A17 every changing route refuses a body that a form can send", async (t) => {
   const api = await openTestApi(t);
   // A route that does not exist has no check of its own, so there the guard alone has to refuse.

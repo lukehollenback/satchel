@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 
 import { activitySchema, archivesSchema, settingsSchema } from "../../src/api/contract.ts";
+import { PageFailedError } from "../../src/licenses/read-page.ts";
+import { dismissInboxItem, listInbox } from "../../src/query/inbox.ts";
+import { requestLicenseCopy, savePersonCopy } from "../../src/query/license-admin.ts";
 import { recordPreviewFailure } from "../../src/query/previews.ts";
 import { assertRefused, openTestApi, type TestApi } from "../support/api.ts";
 import { writeZip } from "../support/archives.ts";
 import { runJobs, scan, scanAndImport } from "../support/importing.ts";
+import { fakeReader } from "../support/license-copies.ts";
+import { licenseIdOf, propose } from "../support/licenses.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
 const inFolder = (api: TestApi) => ({
@@ -157,6 +162,95 @@ test("the version of the library changes when a page has something new to show",
   const { id } = await api.ctx.db.selectFrom("assets").select("id").executeTakeFirstOrThrow();
   await recordPreviewFailure(api.ctx, { key: "key", reason: "Broken.", assetId: id });
   assert.equal(await version(), imported, "A page shows the icon of the kind, as before.");
+});
+
+/**
+ * An API with one imported archive, and a check of what changes the version. What `act` does is
+ * seen by another connection, as a page sees it.
+ */
+async function openVersioned(t: TestContext) {
+  const api = await openTestApi(t);
+  await writeZip(join(api.config.downloadsDir, "a.zip"), { "a.dat": "a", "b.dat": "b" });
+  await scanAndImport(api);
+  const version = async () => (await api.read("/activity", activitySchema)).libraryVersion;
+  const check = (isChange: boolean) => async (act: () => Promise<unknown>, what: string) => {
+    const before = await version();
+    await act();
+    assert.equal((await version()) !== before, isChange, what);
+  };
+  const only = async () =>
+    (await api.ctx.db.selectFrom("archives").selectAll().execute())[0] ?? assert.fail("None.");
+  return { api, changes: check(true), keeps: check(false), only };
+}
+
+test("AC-A24 files that go and come back are another version, a scan without news is none", async (t) => {
+  const { api, changes, keeps } = await openVersioned(t);
+  await keeps(() => scan(api), "Nothing is new.");
+  const { root_path } = await api.ctx.db
+    .selectFrom("packs")
+    .select("root_path")
+    .executeTakeFirstOrThrow();
+  const folder = join(api.config.libraryRoot, root_path);
+  await rename(join(folder, "a.dat"), join(api.config.dataDir, "a.dat"));
+  await changes(() => scan(api), "A file is gone.");
+  await keeps(() => scan(api), "It is still gone.");
+  await rename(join(api.config.dataDir, "a.dat"), join(folder, "a.dat"));
+  await changes(() => scan(api), "It is back.");
+  await rename(join(api.config.downloadsDir, "a.zip"), join(api.config.downloadsDir, "c.zip"));
+  await changes(() => scan(api), "The archive has another name.");
+  await keeps(() => scan(api), "It keeps that one.");
+});
+
+test("AC-A24 each turn of a sidecar is another version", async (t) => {
+  const { api, changes, keeps, only } = await openVersioned(t);
+  const lib = inFolder(api);
+  await writeSidecar(lib, "a.zip", "not JSON");
+  await changes(() => scanAndImport(api), "It is refused.");
+  assert.ok((await only()).sidecar_error);
+  await keeps(() => scanAndImport(api), "It is refused still.");
+  await writeSidecar(lib, "a.zip", sidecarJson({ name: "First" }));
+  await changes(() => scanAndImport(api), "It is applied.");
+  await writeSidecar(lib, "a.zip", sidecarJson({ name: "Second" }));
+  await changes(() => scan(api), "It waits.");
+  assert.equal((await only()).sidecar_pending, 1);
+  await keeps(() => scan(api), "It waits still.");
+  await writeSidecar(lib, "a.zip", sidecarJson({ name: "First" }));
+  await changes(() => scan(api), "It is the applied one again.");
+  assert.equal((await only()).sidecar_pending, 0);
+});
+
+test("AC-A24 a retry, a released archive and a dismissal are another version", async (t) => {
+  const { api, idOf } = await openWithArchives(t);
+  const version = async () => (await api.read("/activity", activitySchema)).libraryVersion;
+  const [held, failed] = [await idOf("two/pack.zip"), await idOf("broken.zip")];
+  const { key, fingerprint } =
+    (await listInbox(api.ctx)).find((item) => item.type === "failed-import") ?? assert.fail();
+  let before = await version();
+  for (const [what, act] of [
+    ["dismissal", () => dismissInboxItem(api.ctx, key, fingerprint)],
+    ["retry", () => api.post(`/archives/${failed}/retry`)],
+    ["ignored", () => api.post(`/archives/${held}/ignore`)],
+    ["released", () => api.post(`/archives/${held}/import`)],
+  ] as const) {
+    await act();
+    const after = await version();
+    assert.notEqual(after, before, what);
+    before = after;
+  }
+});
+
+test("AC-A24 a license copy, a try for one and its failure are another version", async (t) => {
+  const { api, changes } = await openVersioned(t);
+  const licenseId = await licenseIdOf(api.ctx, "mit");
+  const pack = await api.ctx.db.selectFrom("packs").select("id").executeTakeFirstOrThrow();
+  await propose(api.ctx, pack.id, licenseId);
+  const ask = () => requestLicenseCopy(api.ctx, licenseId, api.config);
+  const refusing = fakeReader(() => new PageFailedError("It is away."));
+  await changes(ask, "A person asks.");
+  await changes(() => runJobs(api, refusing.readPage), "The page was not read.");
+  await changes(ask, "A person asks again.");
+  await changes(() => runJobs(api, fakeReader().readPage), "The page was read.");
+  await changes(() => savePersonCopy(api.ctx, { licenseId, text: "Terms." }), "A text by hand.");
 });
 
 test("AC-A3 the settings list each optional tool and whether it is there", async (t) => {

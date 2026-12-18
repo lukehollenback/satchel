@@ -2,6 +2,7 @@ import type { Context } from "./context.ts";
 import type { Discovery } from "./import/discover.ts";
 import type { ImportReport } from "./import/import-archive.ts";
 import { type ArchiveRow, getArchiveReport } from "./query/archives.ts";
+import type { MissingCopy } from "./query/license-copy-jobs.ts";
 import { listPackNames } from "./query/packs.ts";
 import type { SidecarReport } from "./sidecar/apply.ts";
 
@@ -23,6 +24,15 @@ export function cutShort(
 ): readonly string[] {
   if (total <= limit) return items;
   return [...items.slice(0, limit), `${total - limit} more${hint}`];
+}
+
+/** The license, where its text should be, and why Satchel does not have it. */
+export function describeMissingCopy({
+  name,
+  url,
+  reason,
+}: Pick<MissingCopy, "name" | "url" | "reason">): string {
+  return [name, url ?? "no web address is known", reason].filter(Boolean).join(" → ");
 }
 
 /** What the import of an archive found, or null when it was not imported. */
@@ -52,7 +62,7 @@ export function describeContents(contents: Contents): string {
   return `Contents → ${files} files, ${assets} assets, ${animations} animations, ${ignored} ignored, ${warnings} warnings.`;
 }
 
-/** Names each archive with the pack that it may be an update of. */
+/** Names each archive with the pack that it may be an update of, and how much of it is the same. */
 export async function describeHeld(
   ctx: Context,
   rows: readonly ArchiveRow[],
@@ -61,7 +71,10 @@ export async function describeHeld(
   const names = await listPackNames(ctx, ids);
   return rows.map((row) => {
     const name = names.get(row.possible_update_of ?? "");
-    return `${row.id} ${row.path}${name === undefined ? "" : ` → may update "${name}"`}`;
+    const { held_same_files: same, held_files: files } = row;
+    // An archive that an older version held has no numbers.
+    const overlap = files === null ? "" : `, ${same} of ${files} files are the same`;
+    return `${row.id} ${row.path}${name === undefined ? "" : ` → may update "${name}"${overlap}`}`;
   });
 }
 

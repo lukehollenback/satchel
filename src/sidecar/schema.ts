@@ -3,24 +3,26 @@ import { z } from "zod";
 import { shorten } from "../archive/source.ts";
 import { ASSET_KINDS } from "../rules/kinds.ts";
 import { LICENSE_TERMS, type LicenseTermKey } from "../rules/license-terms.ts";
+import { cleanText } from "../rules/plain-text.ts";
+import { webAddressSchema as url } from "../rules/web-address.ts";
 
 // Anyone can write a sidecar (spec §6.4), so every string and list has a limit. They leave room
 // for packs far larger than any seen, and keep a hostile file from filling the memory.
 const MAX_ASSETS = 100_000;
 const MAX_FILES_PER_ASSET = 100_000;
-/** File paths and tags of all assets together. */
+/** File paths and tags of all assets together, and the texts of all licenses. */
 const MAX_LISTED = 500_000;
 const MAX_TAGS = 100;
 /** Different ones in one sidecar. Each can become a record with ten terms. */
 const MAX_LICENSES = 100;
 const MAX_LABEL = 300;
 const MAX_PROSE = 10_000;
-const MAX_URL = 2048;
+const MAX_COPIES = 50;
+const MAX_COPY = 2 * 1024 * 1024;
+const MAX_RECEIPT = 2048;
 /** Longer than any extracted path, because another tool may have kept wrapper folders. */
 const MAX_PATH = 2048;
 const MAX_PROBLEMS_SHOWN = 5;
-
-const INVALID_URL = "Expected an http or https address.";
 
 /** A sidecar that cannot be used. The message names each field and what is wrong with it. */
 export class SidecarError extends Error {
@@ -32,7 +34,6 @@ export class SidecarError extends Error {
 
 const BREAKS = /[\t\n\v\f\r\x85\u2028\u2029]+/g;
 const CONTROLS = /\p{Cc}/gu;
-const CONTROLS_IN_PROSE = /(?![\t\n\r])\p{Cc}/gu;
 
 /**
  * Text for people on one line, so breaks become spaces and other control characters go. Half of a
@@ -47,13 +48,8 @@ const line = (max: number) =>
 const prose = z
   .string()
   .max(MAX_PROSE)
-  .overwrite((value) => value.toWellFormed().replace(CONTROLS_IN_PROSE, "").trim());
+  .overwrite((value) => cleanText(value).trim());
 const label = line(MAX_LABEL).min(1);
-const url = z
-  .string()
-  .max(MAX_URL)
-  .regex(/^https?:\/\/[^\s\p{Cc}]+$/u, { error: INVALID_URL, abort: true })
-  .refine((value) => URL.canParse(value), INVALID_URL);
 const path = z.string().min(1).max(MAX_PATH);
 const tags = z.array(label).max(MAX_TAGS);
 const status = z.enum(["imported", "analyzed", "reviewed", "ignored"]);
@@ -79,6 +75,19 @@ const termsSchema = z.strictObject(
   >,
 );
 
+/** A saved text of a license (spec §7.1), as an export writes it. */
+const copySchema = z.strictObject({
+  text: z.string().max(MAX_COPY).overwrite(cleanText),
+  source: z.enum(["pack_file", "web_page", "person", "sidecar"]).nullish(),
+  url: url.nullish(),
+  taken_at: z
+    .union(
+      [z.iso.date(), z.iso.datetime({ offset: true })],
+      "Expected a date such as 2026-01-31, or one with a time and its offset.",
+    )
+    .nullish(),
+});
+
 const licenseSchema = z.strictObject({
   slug: z
     .string()
@@ -89,6 +98,7 @@ const licenseSchema = z.strictObject({
   url: url.nullish(),
   state: z.enum(["unknown", "proposed", "confirmed"]).nullish(),
   terms: termsSchema.nullish(),
+  copies: z.array(copySchema).max(MAX_COPIES).nullish(),
 });
 
 const entitlementSchema = z.strictObject({
@@ -97,7 +107,7 @@ const entitlementSchema = z.strictObject({
   order_ref: line(MAX_LABEL).nullish(),
   purchased_at: line(MAX_LABEL).nullish(),
   seats: z.int().min(1).nullish(),
-  receipt: line(MAX_URL).nullish(),
+  receipt: line(MAX_RECEIPT).nullish(),
   notes: prose.nullish(),
 });
 
@@ -181,9 +191,10 @@ export function parseSidecar(text: string): Sidecar {
     throw new SidecarError(`The sidecar is not valid JSON. ${reason}.`, { cause });
   }
   // The schema limits each list, but reports every bad item, and many lists can add up.
-  if (countListed(content) > MAX_LISTED) {
+  for (const [field, count] of Object.entries(countListed(content))) {
+    if (count <= MAX_LISTED) continue;
     throw new SidecarError(
-      `The sidecar is not valid. assets → Too many file paths and tags, over ${MAX_LISTED}.`,
+      `The sidecar is not valid. ${field} → Too many file paths, tags and license texts, over ${MAX_LISTED}.`,
     );
   }
   const result = sidecarSchema.safeParse(content);
@@ -191,14 +202,20 @@ export function parseSidecar(text: string): Sidecar {
   throw new SidecarError(`The sidecar is not valid. ${describeIssues(result.error.issues)}`);
 }
 
-function countListed(content: unknown): number {
-  const assets = (content as { assets?: unknown } | null)?.assets;
-  if (!Array.isArray(assets)) return 0;
-  let count = 0;
-  for (const asset of assets) {
-    for (const list of [asset?.files, asset?.tags]) if (Array.isArray(list)) count += list.length;
-  }
-  return count;
+/** How many items the long lists of the pack and of all assets have, before any is checked. */
+function countListed(content: unknown): Readonly<Record<string, number>> {
+  type Part = { files?: unknown; tags?: unknown; license?: { copies?: unknown } | null } | null;
+  const { assets, pack } = (content ?? {}) as { assets?: unknown; pack?: Part };
+  const count = (parts: readonly (Part | undefined)[]): number => {
+    let total = 0;
+    for (const part of parts) {
+      for (const list of [part?.files, part?.tags, part?.license?.copies]) {
+        if (Array.isArray(list)) total += list.length;
+      }
+    }
+    return total;
+  };
+  return { pack: count([pack]), assets: Array.isArray(assets) ? count(assets) : 0 };
 }
 
 function describeIssues(issues: readonly z.core.$ZodIssue[]): string {

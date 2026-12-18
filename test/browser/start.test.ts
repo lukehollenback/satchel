@@ -161,6 +161,45 @@ test("AC-U18 an expired session keeps what was typed", TEST_TIMEOUT, async (t) =
   assert.deepEqual(changes, ["/api/v1/login", "/api/v1/login"]);
 });
 
+test("AC-U23 logging out leaves nothing of the library on the page", TEST_TIMEOUT, async (t) => {
+  const site = await openLibrary(t, { env: { UI_PASSWORD: PASSWORD } });
+  const page = await site.open("/?query=wall", { expected: [REFUSED] });
+  const logOut = page.getByRole("button", { name: "Log Out" });
+  const login = page.getByRole("dialog", { name: "Log In" });
+  await login.waitFor();
+  assert.equal(await page.getByText("Log Out").count(), 0, "Nobody is logged in.");
+  await logIn(page, PASSWORD);
+  await waitForPacks(page, ["Castle"]);
+  await logOut.click();
+  await login.waitFor();
+  assert.equal(pathOf(page), "/");
+  assert.doesNotMatch(await page.content(), /Castle|wall/);
+  await page.reload();
+  await login.waitFor();
+
+  const open = await openSite(t);
+  const free = await open.open("/");
+  await free.waitForResponse("**/api/v1/activity", { timeout: POLL_MS * 2 });
+  assert.equal(await free.getByRole("button", { name: "Log Out" }).count(), 0);
+});
+
+test("AC-U7 the header shows how much needs a person", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const page = await site.open("/");
+  const inbox = page.getByRole("navigation").getByRole("link", { name: "Inbox" });
+  await waitForPacks(page, []);
+  assert.equal(await inbox.textContent(), "Inbox");
+  // It has no license, and only a person can choose one.
+  await site.add("castle.zip", { "Wall.png": await makePng(8, 8) });
+  await page.clock.fastForward(POLL_MS);
+  await page.getByRole("link", { name: "Inbox 1", exact: true }).waitFor();
+  await waitForPacks(page, []);
+  await site.ctx.db.updateTable("packs").set({ status: "ignored" }).execute();
+  await page.clock.fastForward(POLL_MS);
+  await inbox.getByText("1", { exact: true }).waitFor({ state: "detached" });
+  assert.equal(await inbox.textContent(), "Inbox");
+});
+
 test("AC-U19 a library that changed is offered and not forced", TEST_TIMEOUT, async (t) => {
   const site = await openLibrary(t);
   const page = await site.open("/");

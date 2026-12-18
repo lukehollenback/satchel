@@ -232,7 +232,6 @@ test("a file is found by its path in the pack, and never outside of it", async (
     "..%2F..%2F..%2Fdata%2Fsecret.txt",
     "models%2F..%2F..%2F..%2F..%2Fdata%2Fsecret.txt",
     "%2Fetc%2Fhosts",
-    "models%5CWall%20100%25.gltf",
     "models",
     "models/",
     "MODELS/Wall%20100%25.gltf",
@@ -242,6 +241,34 @@ test("a file is found by its path in the pack, and never outside of it", async (
   }
   await assertRefused(await get("models/Wall%20100%25.gltf", UNKNOWN_ID), 404, "not_found");
   await assertRefused(await get("a".repeat(4097)), 400, "bad_request", /path/);
+});
+
+test("a file is found by the name that a model has for it, as the import found it", async (t) => {
+  const decomposed = "a\u0308.png";
+  const { api, packId, idOf } = await openWith(t, {
+    "models/wall.gltf": JSON.stringify({
+      asset: { version: "2.0" },
+      images: [{ uri: encodeURIComponent(decomposed) }, { uri: "wall%3A1%3F.png" }],
+    }),
+    [`models/${decomposed}`]: "accent",
+    "models/wall:1?.png": "colon",
+    "readme.txt": "a",
+  });
+  await idOf("models/\u00e4.png");
+  await idOf("models/wall_1_.png");
+  for (const [path, content] of [
+    [`models/${decomposed}`, "accent"],
+    ["models/\u00e4.png", "accent"],
+    ["models/wall:1?.png", "colon"],
+    ["models/wall_1_.png", "colon"],
+    ["models\\wall:1?.png", "colon"],
+  ] as const) {
+    const found = await api.send(`/packs/${packId}/files/${encodeURIComponent(path)}`);
+    assert.deepEqual([found.status, await found.text()], [200, content], path);
+  }
+  // The answer names what was asked for.
+  const missing = await api.send(`/packs/${packId}/files/models/door%3F.png`);
+  await assertRefused(missing, 404, "not_found", /door\?\.png/);
 });
 
 test("a browser gets a preview once, and the reason when there is none", async (t) => {

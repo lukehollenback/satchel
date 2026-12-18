@@ -94,7 +94,7 @@ Satchel listens only to the computer that it runs on, until you change that. To 
 
 - **Set `UI_PASSWORD` then.** Without it, everybody who can reach the port can look at the library and change it. After 5 wrong passwords in a minute, Satchel makes that computer wait.
 - **By name** → Satchel answers at an IP address and at `localhost`. If you open it by another name, such as `http://nas.local:8480`, set `PUBLIC_BASE_URL` to exactly that address. Otherwise it answers that it does not know the name. This keeps a site on the internet from reaching your library through your own browser.
-- **Not on the internet** → Satchel speaks plain HTTP, so a password can be read on the way. Keep the port inside your network, or put a proxy with `https` in front and set `PUBLIC_BASE_URL` to its address.
+- **Not on the internet** → Satchel speaks plain HTTP, so a password can be read on the way. Keep the port inside your network, or put a proxy with `https` in front and set `PUBLIC_BASE_URL` to its address. The proxy has to pass on the `Host` of the request as it is, or Satchel answers that it does not know the name. Behind a proxy all people come from one address for Satchel, so 5 wrong passwords of one of them make everybody wait for up to a minute.
 
 If the port is taken, Satchel says so and stops without importing anything. Choose another one with `BIND`.
 
@@ -114,7 +114,7 @@ If the port is taken, Satchel says so and stops without importing anything. Choo
 
 In the examples, `satchel <command>` stands for `node src/cli.ts <command>` with Node, and for `docker compose run --rm satchel <command>` with Docker.
 
-Only one program at a time may change a library. While `serve` or `watch` runs, every command except `status` stops with a message that another process is using the library. To use one of them, stop Satchel first, run the command, and start it again. `status` works at any time.
+Only one program at a time may change a library. While `serve` or `watch` runs, every command except `status` stops with a message that another process is using the library. To use one of them, stop Satchel first, run the command, and start it again. `status` works at any time. Only after an update of Satchel it may ask you to run `serve`, `import` or `watch` once first, because that brings the library up to date.
 
 With Docker, that looks like this:
 
@@ -151,7 +151,7 @@ An import can have warnings, for example about an image that is damaged or an ar
 
 ### Held
 
-Satchel thinks the archive may be a newer version of a pack you already have: it has the same name, or a name that differs by a version or a date, or most of its files have the same names and sizes. It waits for you, because it cannot know whether you want both. `status` lists held archives with their ids, and each with the pack that it may update.
+Satchel thinks the archive may be a newer version of a pack you already have: it has the same name, or a name that differs by a version or a date, or most of its files have the same names and sizes. It waits for you, because it cannot know whether you want both. `status` lists held archives with their ids, and each with the pack that it may update and how many of its files are the same there.
 
 - Want both? `satchel held import <id>`. The archive becomes a pack of its own.
 - Want only the one you have? `satchel held ignore <id>`. The archive stays in `downloads/`, and Satchel stops asking. If you change your mind, `status` still lists it, and `held import <id>` imports it.
@@ -180,13 +180,21 @@ A loose file in `downloads/` is not an archive and not part of a folder pack, so
 
 `serve` and `watch` print each of these once. `status` shows those in `downloads/` at any time.
 
+### License text needed
+
+Satchel keeps a copy of the text of each license that your packs have, because a web page can change or vanish. It takes the text from the pack's own license file, or reads the page at the license's address once. `watch` prints `License text saved → Forest License`, or `License text needed` with the reason when the site refuses or the page cannot be read. `import` prints what it imported first. Then it waits up to 2 minutes for the pages, and ends with a list of the licenses that still need a person. The next start reads the pages that were left. The packs are imported all the same. Satchel does not ask a site that refused again on its own, and tries a page that failed again at a start more than a day later.
+
+Satchel reads a page only over `https`, from a site with a valid certificate, which keeps the links in packs away from your router and most other devices at home. An `http` address is tried as `https`. A page that exists only over `http`, or under a name that only your own network knows, needs a person. You will be able to paste the text on the license page, which does not exist yet.
+
+Reading a page tells its site that someone at your internet address asked for it. Set `LICENSE_FETCH=false` if you do not want that. Once you turn it on again, the pages that are still missing are read at the next start of `import` or `watch`.
+
 ### Scan failed
 
 Satchel could not look at `downloads/`, for example because the disk is not mounted yet or the folder is missing. Nothing was changed. It tries again on its own, at least every minute, and carries on as soon as the folder is back. Check that the folder exists and is mounted, and that `LIBRARY_ROOT` is right.
 
 ## Settings
 
-Satchel is set up with environment variables. The full list, with defaults → [the spec, section 2.2](specs/satchel.md). Today these do something: `LIBRARY_ROOT` (required), `DATA_DIR`, `JOB_CONCURRENCY`, `EXTRACT_MAX_BYTES`, `EXTRACT_MAX_FILES`, `SEVENZIP_PATH`, `BIND`, `PUBLIC_BASE_URL`, `SIGNING_SECRET` and `UI_PASSWORD`. The others in that table are for parts that do not exist yet.
+Satchel is set up with environment variables. The full list, with defaults → [the spec, section 2.2](specs/satchel.md). Today these do something: `LIBRARY_ROOT` (required), `DATA_DIR`, `JOB_CONCURRENCY`, `EXTRACT_MAX_BYTES`, `EXTRACT_MAX_FILES`, `SEVENZIP_PATH`, `LICENSE_FETCH`, `BIND`, `PUBLIC_BASE_URL`, `SIGNING_SECRET` and `UI_PASSWORD`. The others in that table are for parts that do not exist yet.
 
 Two rules matter more than the rest:
 

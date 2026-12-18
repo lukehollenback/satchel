@@ -18,7 +18,11 @@ export const TEST_PERSON: Actor = { source: "human", name: "tester" };
 /** An in-memory database, a temp library root, and a way to dispose of both. */
 export async function openTestLibrary(): Promise<TestLibrary> {
   const root = await mkdtemp(join(tmpdir(), "satchel-test-"));
-  const config = loadConfig({ LIBRARY_ROOT: join(root, "library"), DATA_DIR: join(root, "data") });
+  const config = loadConfig({
+    LIBRARY_ROOT: join(root, "library"),
+    DATA_DIR: join(root, "data"),
+    LICENSE_FETCH: "false",
+  });
   const db = await openDatabase(":memory:");
   return {
     ctx: createContext(db, TEST_PERSON),

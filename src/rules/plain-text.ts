@@ -1,4 +1,6 @@
 const CONTROLS = /(?![\t\n\r])\p{Cc}/gu;
+/** The last one is a Braille pattern without dots, which is drawn as a space. */
+const INVISIBLE = /(?![\t\n\r])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 
 /**
  * Text as it may be stored and shown on several lines: without control characters, except line
@@ -8,9 +10,14 @@ export function cleanText(text: string): string {
   return text.toWellFormed().replace(CONTROLS, "");
 }
 
-/** Whether there is nothing to read. A byte order mark counts as white space. */
+/** Drops what nobody can see: controls, formats such as spaces without width, and fillers. */
+export function dropInvisible(text: string): string {
+  return text.replace(INVISIBLE, "");
+}
+
+/** Whether there is nothing to read. */
 export function isBlank(text: string): boolean {
-  return text.trim() === "";
+  return dropInvisible(text).trim() === "";
 }
 
 /**

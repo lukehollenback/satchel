@@ -2,7 +2,8 @@ import { CaptureRefusedError } from "../previews/preview-store.ts";
 import { FileChangedError } from "../previews/read-file.ts";
 import { ArchiveStateError } from "../query/archives.ts";
 import { InvalidCursorError } from "../query/cursors.ts";
-import { NotFoundError } from "../query/errors.ts";
+import { InvalidInputError, NotFoundError } from "../query/errors.ts";
+import { InboxConflictError } from "../query/inbox.ts";
 import { LicenseConflictError } from "../query/license-admin.ts";
 import type { ErrorCode } from "./contract.ts";
 
@@ -34,8 +35,10 @@ type ErrorClass = abstract new (...args: never[]) => Error;
 /** What the library says no with, and how the web says it. */
 const KNOWN: readonly (readonly [ErrorClass, FailureStatus, ErrorCode])[] = [
   [NotFoundError, 404, "not_found"],
+  [InvalidInputError, 400, "bad_request"],
   [InvalidCursorError, 400, "bad_request"],
   [LicenseConflictError, 409, "conflict"],
+  [InboxConflictError, 409, "conflict"],
   [ArchiveStateError, 409, "conflict"],
   [FileChangedError, 410, "file_gone"],
   [CaptureRefusedError, 422, "capture_refused"],

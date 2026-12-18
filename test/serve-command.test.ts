@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { request } from "node:http";
+import { type IncomingMessage, request } from "node:http";
 import { type AddressInfo, connect, createServer } from "node:net";
 import { join } from "node:path";
+import { json } from "node:stream/consumers";
 import { test } from "node:test";
 
 import { sql } from "kysely";
 
-import { archivesSchema, shelvesSchema } from "../src/api/contract.ts";
+import { archivesSchema, errorSchema, shelvesSchema } from "../src/api/contract.ts";
 import { runCli } from "../src/cli.ts";
 import { createContext, openDatabase } from "../src/db/database.ts";
 import { describeAddress } from "../src/serve-command.ts";
@@ -68,6 +69,16 @@ test("AC-A16 AC-A23 the guard sees the real host and address", TEST_TIMEOUT, asy
   const [answer] = await once(rebound, "response");
   answer.resume();
   assert.equal(answer.statusCode, 421);
+  for (const host of ["two words", "localhost:port", "[::1", "user@localhost"]) {
+    const malformed = request(`${address}/api/v1/shelves`, { headers: { host } });
+    malformed.end();
+    const [response] = (await once(malformed, "response")) as [IncomingMessage];
+    const { error } = errorSchema.parse(await json(response));
+    assert.deepEqual([response.statusCode, error.code], [400, "bad_request"], host);
+    assert.equal(response.headers["x-content-type-options"], "nosniff");
+    assert.equal(response.headers["cross-origin-resource-policy"], "same-origin");
+    assert.match(String(response.headers["content-security-policy"]), /default-src 'self'/);
+  }
 
   const logIn = (password: string) =>
     fetch(`${address}/api/v1/login`, {
@@ -149,7 +160,7 @@ test("AC-A22 the program says that it builds the index first", TEST_TIMEOUT, asy
   assert.equal(again.matching(/^Building/).length, 0);
 });
 
-test("AC-A24 serve without built pages names npm run build", TEST_TIMEOUT, async (t) => {
+test("AC-A26 serve without built pages names npm run build", TEST_TIMEOUT, async (t) => {
   let done: Promise<number> | null = null;
   const { root, env } = await openFolders(t, async () => {
     // Ends a server that should not have started.

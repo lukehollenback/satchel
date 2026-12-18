@@ -74,7 +74,7 @@ export async function startServing(
   const [ctx, reading] = [createContext(db, TEST_PERSON), createContext(readingDb, TEST_PERSON)];
   const [output, signals] = [new Output(), new FakeSignals()];
   const done = serveCommand(
-    { ctx, reading, pages, config, line: output.line },
+    { ctx, reading, pages, config, line: output.line, readPage: null },
     { ...FAST, ...options, signals },
   );
   closing.push(async () => {

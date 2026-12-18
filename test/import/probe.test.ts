@@ -110,6 +110,11 @@ test("AC-I17 addresses are read from text and shortcut files of any common encod
   }
   assert.deepEqual((await probe("big.txt", url.padEnd(1024 * 1024 + 1))).file.urls, []);
   assert.deepEqual((await probe("data.bin", url)).file.urls, []);
+  // Without an extension only a license file is read, and only when it is text.
+  assert.deepEqual((await probe("Docs/LICENSE", `See ${url}`)).file.urls, [url]);
+  assert.deepEqual((await probe("LICENSE", `${url} \0\x01`)).file.urls, []);
+  assert.deepEqual((await probe("LICENSE", url.padEnd(1024 * 1024 + 1))).file.urls, []);
+  assert.deepEqual((await probe("notes", url)).file.urls, []);
 });
 
 test("a model full of hostile texture references is read quickly", async () => {

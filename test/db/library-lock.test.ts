@@ -32,7 +32,11 @@ async function withLibrary(run: (library: Library) => Promise<void>): Promise<vo
     await mkdir(join(root, "downloads"));
     await mkdir(dataDir);
     await mkdir(join(root, "tmp"));
-    await run({ root, dataDir, env: { LIBRARY_ROOT: root, DATA_DIR: dataDir } });
+    await run({
+      root,
+      dataDir,
+      env: { LIBRARY_ROOT: root, DATA_DIR: dataDir, LICENSE_FETCH: "false" },
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

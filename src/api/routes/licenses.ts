@@ -7,6 +7,8 @@ import {
   editLicenseTerms,
   getLicense,
   listLicenses,
+  requestLicenseCopy,
+  savePersonCopy,
 } from "../../query/license-admin.ts";
 import { listPackDocuments, NO_DOCUMENTS } from "../../query/pack-documents.ts";
 import type { RouteOptions } from "../app.ts";
@@ -19,11 +21,17 @@ import {
   editTermsRequestSchema,
   type LicenseDetailsView,
   type Licenses,
+  noBodySchema,
   noQuerySchema,
+  type SavedCopy,
+  saveCopyRequestSchema,
 } from "../contract.ts";
 import { readBody, readId, readQuery } from "../requests.ts";
 
-export function addLicenseRoutes(api: Hono, { reading, writing }: RouteOptions): void {
+export function addLicenseRoutes(
+  api: Hono,
+  { config, reading, writing, onQueued }: RouteOptions,
+): void {
   api.get("/licenses", async (c) => {
     readQuery(c, noQuerySchema);
     return c.json({ items: await listLicenses(reading) } satisfies Licenses);
@@ -53,6 +61,7 @@ export function addLicenseRoutes(api: Hono, { reading, writing }: RouteOptions):
     const licenseId = readId(c);
     const { revision, terms } = await readBody(c, editTermsRequestSchema);
     const id = await editLicenseTerms(writing, { licenseId, revision, terms });
+    onQueued();
     return c.json({ id } satisfies Created);
   });
 
@@ -63,9 +72,25 @@ export function addLicenseRoutes(api: Hono, { reading, writing }: RouteOptions):
     return c.json(result satisfies Confirmed);
   });
 
+  api.post("/licenses/:id/copies", async (c) => {
+    const licenseId = readId(c);
+    const { text, url } = await readBody(c, saveCopyRequestSchema);
+    const copy = await savePersonCopy(writing, { licenseId, text, url });
+    return c.json(copy satisfies SavedCopy, copy.isNew ? 201 : 200);
+  });
+
+  api.post("/licenses/:id/check", async (c) => {
+    const licenseId = readId(c);
+    await readBody(c, noBodySchema);
+    await requestLicenseCopy(writing, licenseId, config);
+    onQueued();
+    return c.body(null, 202);
+  });
+
   api.post("/packs/license", async (c) => {
     const { packIds, licenseId } = await readBody(c, assignLicenseRequestSchema);
     await assignLicense(writing, packIds, licenseId);
+    onQueued();
     return c.body(null, 204);
   });
 }

@@ -1,12 +1,21 @@
-import { describeHeld, type PrintLine, readReport, statusHint } from "./command-output.ts";
+import {
+  describeHeld,
+  describeMissingCopy,
+  type PrintLine,
+  readReport,
+  statusHint,
+} from "./command-output.ts";
 import type { Config } from "./config.ts";
 import type { Context } from "./context.ts";
 import { createImportHandlers } from "./import/import-archive.ts";
 import { countWarnings } from "./import/pack-findings.ts";
 import { scanDownloads } from "./import/scan.ts";
 import { type JobHandler, JobRunner } from "./jobs/job-runner.ts";
+import { createLicenseCopyHandler, PAGES_ASIDE } from "./licenses/copy-job.ts";
+import type { PageReader } from "./licenses/read-page.ts";
 import { toPrintable } from "./printable.ts";
 import { getImportTarget, IMPORT_JOB } from "./query/archives.ts";
+import { enqueueLicenseCopies, LICENSE_COPY_JOB } from "./query/license-copy-jobs.ts";
 import { APPLY_SIDECAR_JOB } from "./query/sidecars.ts";
 import { DownloadsWatcher, type WatchFolder } from "./watcher.ts";
 
@@ -16,6 +25,8 @@ export interface WatchSession {
   readonly ctx: Context;
   readonly config: Config;
   readonly line: PrintLine;
+  /** Reads the pages of licenses. Null when none may be read. */
+  readonly readPage: PageReader | null;
 }
 
 /** What `process` offers, so tests can send a signal without stopping the test process. */
@@ -65,7 +76,7 @@ const SIGNALS: readonly Signal[] = ["SIGINT", "SIGTERM"];
  * because a process that does nothing must not look like one that works.
  */
 export async function watchCommand(session: WatchSession, options: WatchOptions): Promise<number> {
-  const { ctx, config } = session;
+  const { ctx, config, readPage } = session;
   const signals = options.signals ?? processSignals();
   const say = (text: string): void => session.line(toPrintable(text));
 
@@ -74,7 +85,11 @@ export async function watchCommand(session: WatchSession, options: WatchOptions)
   const runner = new JobRunner({
     ctx,
     concurrency: config.jobConcurrency,
-    handlers: reportingHandlers(ctx, options.handlers ?? createImportHandlers(ctx, config), say),
+    handlers: {
+      ...reportingHandlers(ctx, options.handlers ?? createImportHandlers(ctx, config), say),
+      [LICENSE_COPY_JOB]: reportingPages(ctx, readPage, say),
+    },
+    aside: PAGES_ASIDE,
     onFatal: (error) => {
       fatal = error;
       say(`The job runner stopped: ${error.message}`);
@@ -145,6 +160,8 @@ export async function watchCommand(session: WatchSession, options: WatchOptions)
         stopRequested.resolve();
       },
     });
+    // Pages that were not read before, for example because Satchel was not allowed to.
+    if (readPage !== null) await enqueueLicenseCopies(ctx);
     await runner.start();
     say(`Watching "${config.downloadsDir}". Stop with Ctrl-C.`);
     const started = watcher.start();
@@ -200,6 +217,29 @@ async function settled(work: Promise<void>, fatal: () => Error | null): Promise<
   } catch (error) {
     if (error !== fatal()) throw error;
   }
+}
+
+/** Saves the pages of licenses, and prints one line for each that was saved or needs a person. */
+function reportingPages(
+  ctx: Context,
+  readPage: PageReader | null,
+  say: (text: string) => void,
+): JobHandler {
+  const copyLicense = createLicenseCopyHandler(ctx, readPage);
+  return async (payload, start) => {
+    try {
+      const outcome = await copyLicense(payload, start);
+      if (outcome === null) return;
+      if (outcome.reason === null) say(`License text saved → ${outcome.name}`);
+      else say(`License text needed → ${describeMissingCopy(outcome)}`);
+    } catch (error) {
+      // A stop is no failure. The page is read after the next start.
+      if (!start.signal?.aborted) {
+        say(`License text not saved → ${error instanceof Error ? error.message : String(error)}`);
+      }
+      throw error;
+    }
+  };
 }
 
 /** Wraps each handler so that one line is printed for every archive that finishes or fails. */

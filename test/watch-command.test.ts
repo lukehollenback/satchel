@@ -53,7 +53,7 @@ async function withWatch(
   const output = new Output();
   const signals = new FakeSignals();
   const done = watchCommand(
-    { ctx: lib.ctx, config: lib.config, line: output.line },
+    { ctx: lib.ctx, config: lib.config, line: output.line, readPage: null },
     { ...FAST, signals, ...setup.options?.(lib) },
   );
   let finished = false;
@@ -117,7 +117,9 @@ test("the watch command", { concurrency: true }, async (t) => {
       await arrive(lib, "one/pack.zip", { "a.png": "a" });
       await output.waitFor(/^Imported → one\/pack\.zip/);
       await arrive(lib, "two/pack.zip", { "b.png": "b" });
-      await output.waitFor(/^Held as a possible update → \S+ two\/pack\.zip → may update "Pack"$/);
+      await output.waitFor(
+        /^Held as a possible update → \S+ two\/pack\.zip → may update "Pack", 0 of 1 files are the same$/,
+      );
     }),
   );
 
@@ -234,7 +236,7 @@ test("the watch command", { concurrency: true }, async (t) => {
       const output = new Output();
       const signals = new FakeSignals();
       const done = watchCommand(
-        { ctx: lib.ctx, config: lib.config, line: output.line },
+        { ctx: lib.ctx, config: lib.config, line: output.line, readPage: null },
         { ...FAST, signals },
       );
       t.after(async () => {
@@ -404,7 +406,7 @@ test(
   TEST_TIMEOUT,
   async (t) => {
     const root = await mkdtemp(join(tmpdir(), "satchel-watch-"));
-    const env = { LIBRARY_ROOT: root, DATA_DIR: join(root, "data") };
+    const env = { LIBRARY_ROOT: root, DATA_DIR: join(root, "data"), LICENSE_FETCH: "false" };
     const run = async (...argv: string[]) => {
       const output = new Output();
       const code = await runCli(argv, env, (text) => output.line(text.trimEnd()));

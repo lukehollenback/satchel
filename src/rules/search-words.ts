@@ -49,3 +49,11 @@ export function naturalSortKey(text: string): string {
       return `${String.fromCharCode("0".charCodeAt(0) + number.length)}${number}`;
     });
 }
+
+/** The items in the natural order of their names. */
+export function sortNaturally<T>(items: readonly T[], nameOf: (item: T) => string): readonly T[] {
+  return items
+    .map((item) => ({ item, key: naturalSortKey(nameOf(item)) }))
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    .map(({ item }) => item);
+}

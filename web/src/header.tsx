@@ -1,15 +1,21 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 
+import type { SessionView } from "../../src/api/contract.ts";
 import type { Address, Page } from "./address.ts";
+import { sendJson } from "./api.ts";
+import { useActivity, useConnection } from "./live.ts";
 import { go, Link } from "./navigation.tsx";
+import { useRead } from "./queries.ts";
 import { chooseTheme, useTheme } from "./theme.ts";
+import { formatNumber } from "./words.ts";
 
 const SEARCH_DELAY_MS = 120;
 const MAX_SEARCH = 300;
 
 interface Entry {
   readonly page: "library" | "inbox" | "licenses" | "settings";
-  readonly label: ReactNode;
+  readonly label: string;
   /** The pages that belong to it. */
   readonly pages: readonly Page[];
 }
@@ -35,14 +41,48 @@ export function Header({ address }: { readonly address: Address }) {
             aria-current={pages.includes(address.page) ? "page" : undefined}
           >
             {label}
+            {page === "inbox" && <InboxCount />}
           </Link>
         ))}
       </nav>
       <Search address={address} />
-      <button type="button" className="theme" onClick={() => chooseTheme(otherTheme)}>
-        {otherTheme === "dark" ? "Dark Theme" : "Light Theme"}
-      </button>
+      <div className="own">
+        <LogOut />
+        <button type="button" onClick={() => chooseTheme(otherTheme)}>
+          {otherTheme === "dark" ? "Dark Theme" : "Light Theme"}
+        </button>
+      </div>
     </header>
+  );
+}
+
+/** How many things need a person. It comes with the activity, so it follows by itself (AC-U7). */
+function InboxCount() {
+  const count = useActivity().activity?.inbox ?? 0;
+  if (count === 0) return null;
+  // The space is for those who hear it.
+  return (
+    <>
+      {" "}
+      <b className="count">{formatNumber(count)}</b>
+    </>
+  );
+}
+
+/** Only there when a password is set, because without one nobody is logged in (AC-U23). */
+function LogOut() {
+  const session = useRead<SessionView>("/session", undefined, { isLive: true });
+  const { login } = useConnection();
+  const logOut = useMutation({
+    mutationFn: () => sendJson("POST", "/logout", {}),
+    // Starts anew, so that nothing of the library stays in this page.
+    onSuccess: () => location.assign("/"),
+  });
+  if (session.data?.hasPassword !== true || login !== "none") return null;
+  return (
+    <button type="button" disabled={logOut.isPending} onClick={() => logOut.mutate()}>
+      Log Out
+    </button>
   );
 }
 

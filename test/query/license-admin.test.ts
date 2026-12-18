@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { inTransaction } from "../../src/db/database.ts";
 import { insertEvidence } from "../../src/query/assets.ts";
-import { NotFoundError } from "../../src/query/errors.ts";
+import { InvalidInputError, NotFoundError } from "../../src/query/errors.ts";
 import {
   assignLicense,
   confirmLicense,
@@ -904,10 +904,11 @@ test("the catalog counts a pack as confirmed only when all of it is, and says wh
     const { uses: revised, copies, ...summary } = await getLicense(ctx, mit);
     assert.equal(new Set(revised.map((use) => use.revision)).size, 3);
     const uses = revised.map(({ revision, ...use }) => use);
-    assert.deepEqual(
-      summary,
-      licenses.find((license) => license.id === mit),
-    );
+    assert.deepEqual(summary, {
+      ...licenses.find((license) => license.id === mit),
+      lastVisit: null,
+      isVisitPending: false,
+    });
     assert.equal(copies.length, 1);
     const use = { evidence: "none", isPackLicense: true };
     assert.deepEqual(uses, [
@@ -979,6 +980,9 @@ test("AC-L9 packs without evidence are told apart", () =>
       "Store Only": { "readme.txt": "More at https://example.com/store." },
       "Address In Readme": { "readme.txt": `Licensed under ${own}.` },
       "Address In License": { "License.txt": "http://www.OpenSource.org/license/mit/" },
+      "No Extension": { LICENSE: `${own}\n` },
+      "No Extension And A Word": { LICENSE: `${own} NC` },
+      "No Extension And No Text": { LICENSE: `${own}\n\u0000\u0001` },
       "Words After The Address": {
         "License.txt": `${own}#BUT-NO-COMMERCIAL-USE-AND-NO-AI-TRAINING`,
       },
@@ -986,13 +990,25 @@ test("AC-L9 packs without evidence are told apart", () =>
         "License.txt": "https://no-commercial-use@opensource.org/license/mit",
       },
       "Words As Password": { "License.txt": "https://:no-ai@opensource.org/license/mit" },
-      "Words In Readme": { "readme.txt": `${own}#no-ai` },
-      "Empty File": { "License.txt": "" },
-      "Empty File And Terms": {
-        "License.txt": "",
-        "readme.txt": "No commercial use. No AI.",
+      "Words In The Path": { "License.txt": "https://opensource.org/NO-AI/../license/mit" },
+      "Encoded Words In The Path": {
+        "License.txt": "https://opensource.org/NO-AI/%2e%2E/license/mit",
       },
+      "Half Encoded Words In The Path": {
+        "License.txt": "https://opensource.org/license/NO-AI/.%2e/mit",
+      },
+      "Words Before A Backslash": {
+        "License.txt": "https://opensource.org/NO-AI\\..\\license/mit",
+      },
+      "Words In Readme": { "readme.txt": `${own}#no-ai https://opensource.org/NO/../license/mit` },
+      "Empty File": { "License.txt": "" },
+      "Blank File": { "License.txt": "\uFEFF \r\n\t" },
+      "Empty File And Terms": { "License.txt": "", "readme.txt": "No commercial use. No AI." },
       "Empty File And Address": { "License.txt": "", "readme.txt": own },
+      "Two Addresses": { "License.txt": `${own}\n${own}/` },
+      "The Address Twice": { "License.txt": `${own} ${own}` },
+      "One Short Word": { "License.txt": `${own} NC` },
+      "A Character That Is No Text": { "License.txt": `${own}\u0000` },
       "With A Mark And Line Ends": { "License.txt": `\uFEFF${own}\r\n` },
       "With Blank Lines": { "License.txt": `${own}\r\n\r\n\r\n` },
       "With No AI": { "License.txt": `${own} no AI` },
@@ -1016,15 +1032,27 @@ test("AC-L9 packs without evidence are told apart", () =>
       "Store Only": "none",
       "Address In Readme": "mentioned",
       "Address In License": "same",
+      "No Extension": "same",
+      "No Extension And A Word": "different",
+      "No Extension And No Text": "different",
       "Words After The Address": "different",
       "Words As User Name": "different",
       "Words As Password": "different",
+      "Words In The Path": "different",
+      "Encoded Words In The Path": "different",
+      "Half Encoded Words In The Path": "different",
+      "Words Before A Backslash": "different",
       "Words In Readme": "mentioned",
       "Empty File": "different",
+      "Blank File": "different",
       "Empty File And Terms": "different",
       "Empty File And Address": "different",
+      "Two Addresses": "different",
+      "The Address Twice": "different",
+      "One Short Word": "different",
+      "A Character That Is No Text": "different",
       "With A Mark And Line Ends": "same",
-      "With Blank Lines": "different",
+      "With Blank Lines": "same",
       "With No AI": "different",
       "With A Few Words": "different",
       "Another Address": "different",
@@ -1037,7 +1065,74 @@ test("AC-L9 packs without evidence are told apart", () =>
     });
   }));
 
-test("AC-L9 the part after # in a license file has to be that of the license", () =>
+test("AC-L23 a license file from before the mark counts as a text", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    const own = "https://opensource.org/license/mit";
+    const packs = { Pack: { "License.txt": own, "readme.txt": `More: ${own}` } };
+    assert.deepEqual(await evidenceFor(lib, "MIT License", packs), { Pack: "same" });
+    const marks = await ctx.db
+      .selectFrom("license_evidence")
+      .select(["kind", "is_address_only"])
+      .orderBy("kind")
+      .execute();
+    assert.deepEqual(marks, [
+      { kind: "license_file", is_address_only: 1 },
+      { kind: "url", is_address_only: 0 },
+    ]);
+    // The column did not exist, so a row that was there gets its default.
+    const { packId, fileId } = await ctx.db
+      .selectFrom("license_evidence")
+      .select(["pack_id as packId", "file_id as fileId"])
+      .where("kind", "=", "license_file")
+      .executeTakeFirstOrThrow();
+    await ctx.db.deleteFrom("license_evidence").where("kind", "=", "license_file").execute();
+    await insertEvidence(ctx, packId, [{ kind: "license_file", fileId, url: null }]);
+    const { uses } = await getLicense(ctx, await licenseIdOf(ctx, "mit"));
+    assert.deepEqual(
+      uses.map((use) => use.evidence),
+      ["different"],
+    );
+  }));
+
+test("AC-L9 an address that cannot be compared belongs to no license", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    const { licenseId } = await ensureLicense(ctx, { name: "House Terms" });
+    // Nothing accepts such an address now, but a library can hold one from before.
+    await ctx.db
+      .updateTable("licenses")
+      .set({ url: "mailto:" })
+      .where("id", "=", licenseId)
+      .execute();
+    const evidence = await evidenceFor(lib, "House Terms", {
+      Broken: { "readme.txt": "http://[" },
+      "Broken In License": { "License.txt": "http://[" },
+    });
+    assert.deepEqual(evidence, { Broken: "none", "Broken In License": "different" });
+  }));
+
+test("a new license takes only an address that a sidecar could give", () =>
+  withContext(async (ctx) => {
+    for (const url of [
+      "mailto:",
+      "ftp://example.com/license",
+      "javascript:alert(1)",
+      "http://[",
+      "https://example.com/a b",
+      `https://example.com/${"a".repeat(2048)}`,
+    ]) {
+      await assert.rejects(
+        createLicense(ctx, { name: "House Terms", url }),
+        InvalidInputError,
+        url,
+      );
+    }
+    const id = await createLicense(ctx, { name: "House Terms", url: "https://example.com/terms" });
+    assert.equal((await getLicense(ctx, id)).url, "https://example.com/terms");
+  }));
+
+test("AC-L23 the part after # in a license file has to be that of the license", () =>
   withImportLibrary(async (lib) => {
     const page = "https://example.com/terms";
     await ensureLicense(lib.ctx, { name: "House Terms", url: `${page}#assets` });
@@ -1135,6 +1230,10 @@ test("AC-L9 a license file belongs to the license with a copy of the same conten
     const { ctx } = lib;
     const terms = "Use it in any game. Do not sell it alone.";
     const link = "https://example.com/license-page";
+    const takenAt = "2026-05-01T00:00:00.000Z";
+    // With a copy of its own, the license takes none from the packs, whichever comes first.
+    const { licenseId: example } = await ensureLicense(ctx, { name: "Example License" });
+    await insertCopy(ctx, example, { text: "Pasted.", takenAt });
     const evidence = await evidenceFor(
       lib,
       "Example License",
@@ -1154,7 +1253,6 @@ test("AC-L9 a license file belongs to the license with a copy of the same conten
         const file = (await fileRows(ctx)).find(
           (row) => row.pack_id === pack?.id && row.rel_path === "License.txt",
         );
-        const takenAt = "2026-05-01T00:00:00.000Z";
         // The text of a copy can differ from its file, so the content of the file counts.
         const ofFile = { source: "pack_file", fileId: file?.id ?? "" } as const;
         await insertCopy(ctx, licenseId, { text: "As plain text.", takenAt, ...ofFile });
@@ -1164,7 +1262,6 @@ test("AC-L9 a license file belongs to the license with a copy of the same conten
           source: "web_page",
           url: link,
         });
-        await insertCopy(ctx, licenseId, { text: "Pasted.", takenAt });
         const mit = await licenseIdOf(ctx, "mit");
         await insertCopy(ctx, mit, { text: `The text of MIT. See ${link}`, takenAt });
       },

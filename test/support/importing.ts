@@ -6,6 +6,9 @@ import type { Context } from "../../src/context.ts";
 import { createImportHandlers } from "../../src/import/import-archive.ts";
 import { type ScanResult, scanDownloads } from "../../src/import/scan.ts";
 import { JobRunner } from "../../src/jobs/job-runner.ts";
+import { createLicenseCopyHandler, PAGES_ASIDE } from "../../src/licenses/copy-job.ts";
+import type { PageReader } from "../../src/licenses/read-page.ts";
+import { LICENSE_COPY_JOB } from "../../src/query/license-copy-jobs.ts";
 import { openTestLibrary } from "./library.ts";
 import { withSlashes } from "./workspace.ts";
 
@@ -66,11 +69,18 @@ export function scan({ ctx, config }: Importing, settleMs = 0): Promise<ScanResu
   return scanDownloads(ctx, config, { settleMs });
 }
 
-/** Runs every queued job. A failed import fails only its own job. */
-export async function runJobs({ ctx, config }: Importing): Promise<void> {
+/** Runs every queued job. A failed import fails only its own job. No page is read without a reader. */
+export async function runJobs(
+  { ctx, config }: Importing,
+  readPage: PageReader | null = null,
+): Promise<void> {
   const runner = new JobRunner({
     ctx,
-    handlers: createImportHandlers(ctx, config, NO_PAUSE),
+    handlers: {
+      ...createImportHandlers(ctx, config, NO_PAUSE),
+      [LICENSE_COPY_JOB]: createLicenseCopyHandler(ctx, readPage),
+    },
+    aside: PAGES_ASIDE,
     concurrency: config.jobConcurrency,
     onFatal: (error) => {
       throw error;
@@ -94,9 +104,12 @@ export async function leaveKilled({ ctx }: Importing, type: string, starts: numb
     .execute();
 }
 
-export async function scanAndImport(lib: Importing): Promise<ScanResult> {
+export async function scanAndImport(
+  lib: Importing,
+  readPage: PageReader | null = null,
+): Promise<ScanResult> {
   const result = await scan(lib);
-  await runJobs(lib);
+  await runJobs(lib, readPage);
   return result;
 }
 

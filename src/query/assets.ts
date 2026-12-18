@@ -1,6 +1,7 @@
 import { sql } from "kysely";
 
 import { auditStamp, type Context, touchStamp } from "../context.ts";
+import { inTransaction } from "../db/database.ts";
 import { inChunks } from "./chunks.ts";
 import { recordProvenance } from "./fields.ts";
 
@@ -125,6 +126,8 @@ export interface NewEvidence {
   /** Null for the address that a sidecar gives for the license of the pack. */
   readonly fileId: string | null;
   readonly url: string | null;
+  /** For a license file → whether it holds one web address and nothing else (spec §7). */
+  readonly isAddressOnly?: boolean;
 }
 
 /** Stores what may prove a pack's source or license. It never sets a license (spec §5.3). */
@@ -138,12 +141,13 @@ export async function insertEvidence(
     await ctx.db
       .insertInto("license_evidence")
       .values(
-        chunk.map(({ kind, fileId, url }) => ({
+        chunk.map(({ kind, fileId, url, isAddressOnly = false }) => ({
           id: ctx.newId(),
           pack_id: packId,
           kind,
           file_id: fileId,
           url,
+          is_address_only: isAddressOnly ? 1 : 0,
           ...stamp,
         })),
       )
@@ -182,8 +186,26 @@ export function listFilePresence(ctx: Context, packId: string): Promise<FilePres
     .execute();
 }
 
-/** Flags files that left the disk, or clears the flag on files that came back (AC-D2). */
-export async function setFilesMissing(
+/** Flags files of a pack that left the disk, and clears the flag on those that came back (AC-D2). */
+export async function recordFilePresence(
+  ctx: Context,
+  packId: string,
+  { gone, returned }: { readonly gone: readonly string[]; readonly returned: readonly string[] },
+): Promise<void> {
+  if (gone.length + returned.length === 0) return;
+  await inTransaction(ctx, async (tx) => {
+    await setFilesMissing(tx, gone, true);
+    await setFilesMissing(tx, returned, false);
+    await tx.events.record(tx, {
+      type: "pack.files_changed",
+      entity: "pack",
+      entityId: packId,
+      payload: { missing: gone.length, returned: returned.length },
+    });
+  });
+}
+
+async function setFilesMissing(
   ctx: Context,
   ids: readonly string[],
   isMissing: boolean,

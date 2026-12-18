@@ -19,6 +19,8 @@ export interface Config {
   /** Null when Satchel makes its own and keeps it in `dataDir`. */
   readonly signingSecret: string | null;
   readonly uiPassword: string | null;
+  /** Whether the web pages of licenses may be read (spec §7.1). */
+  readonly licenseFetch: boolean;
 }
 
 export interface BindAddress {
@@ -83,6 +85,7 @@ const envSchema = z.object({
   PUBLIC_BASE_URL: baseUrlSchema,
   SIGNING_SECRET: z.string().min(32, "Expected at least 32 characters.").optional(),
   UI_PASSWORD: z.string().optional(),
+  LICENSE_FETCH: z.enum(["true", "false"], "Expected true or false."),
 });
 
 /** Reads the environment into a typed config, failing fast and naming each bad variable. */
@@ -100,6 +103,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     PUBLIC_BASE_URL: env.PUBLIC_BASE_URL || "http://localhost:8480",
     SIGNING_SECRET: env.SIGNING_SECRET || undefined,
     UI_PASSWORD: env.UI_PASSWORD || undefined,
+    LICENSE_FETCH: env.LICENSE_FETCH ?? "true",
   });
   if (!parsed.success) {
     const problems = parsed.error.issues
@@ -123,5 +127,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     publicBaseUrl: values.PUBLIC_BASE_URL,
     signingSecret: values.SIGNING_SECRET ?? null,
     uiPassword: values.UI_PASSWORD ?? null,
+    licenseFetch: values.LICENSE_FETCH === "true",
   };
 }

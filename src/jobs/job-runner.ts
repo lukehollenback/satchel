@@ -4,6 +4,8 @@ import {
   failJob,
   finishJob,
   type JobRow,
+  type JobTypes,
+  releaseJob,
   requeueInterruptedJobs,
 } from "../query/jobs.ts";
 
@@ -11,6 +13,11 @@ import {
 export interface JobStart {
   /** How often the job was started, with this time. More than once means that it was cut off. */
   readonly attempts: number;
+  /**
+   * Aborted when the runner stops. A handler that can end early rejects with its reason, and the
+   * job then waits for the next start as if it had not been started. Most work just finishes.
+   */
+  readonly signal?: AbortSignal;
 }
 
 /** What a handler resolves to is for code that wraps it. The runner ignores it. */
@@ -20,19 +27,33 @@ export interface JobRunnerOptions {
   readonly ctx: Context;
   readonly handlers: Readonly<Record<string, JobHandler>>;
   readonly concurrency: number;
+  /**
+   * Types of jobs that mostly wait for something far away, such as a web site. They have places of
+   * their own, so however many there are, the others start as if there were none (AC-L25).
+   */
+  readonly aside?: { readonly types: readonly string[]; readonly concurrency: number };
   /** Called once, with the first fatal error, so a dead runner is never silent. */
   readonly onFatal: (error: Error) => void;
 }
 
+/** Some places for running jobs, and which jobs may take them. */
+interface Lane {
+  readonly types: JobTypes;
+  readonly concurrency: number;
+  readonly running: Set<Promise<void>>;
+}
+
 interface IdleWaiter {
+  readonly exceptAside: boolean;
   readonly resolve: () => void;
   readonly reject: (error: unknown) => void;
 }
 
 /**
- * Runs queued jobs in-process, at most `concurrency` at a time. It never polls: when the queue is
- * empty or the workers are full it sleeps until `wake()`, which callers invoke after enqueueing
- * and which the runner invokes itself whenever a handler finishes.
+ * Runs queued jobs in-process, at most `concurrency` at a time, and beside them those that were set
+ * `aside`. Of the jobs that can take a free place, the oldest one starts first. It never polls: when
+ * the queue is empty or the workers are full it sleeps until `wake()`, which callers invoke after
+ * enqueueing and which the runner invokes itself whenever a handler finishes.
  *
  * A handler that throws only fails its own job. A database error in the runner's own bookkeeping
  * is fatal: the runner reports the first one to `onFatal`, claims nothing more, and rejects
@@ -41,9 +62,9 @@ interface IdleWaiter {
 export class JobRunner {
   readonly #ctx: Context;
   readonly #handlers: Readonly<Record<string, JobHandler>>;
-  readonly #concurrency: number;
+  readonly #lanes: readonly Lane[];
   readonly #onFatal: (error: Error) => void;
-  readonly #running = new Set<Promise<void>>();
+  readonly #stopSignal = new AbortController();
   #idleWaiters: IdleWaiter[] = [];
   #loop: Promise<void> | null = null;
   #stopping: Promise<void> | null = null;
@@ -58,7 +79,15 @@ export class JobRunner {
   constructor(options: JobRunnerOptions) {
     this.#ctx = options.ctx;
     this.#handlers = options.handlers;
-    this.#concurrency = options.concurrency;
+    const { concurrency, aside } = options;
+    const running = (): Set<Promise<void>> => new Set();
+    // The first lane is the one of the ordinary jobs.
+    this.#lanes = [
+      { types: { except: aside?.types ?? [] }, concurrency, running: running() },
+      ...(aside
+        ? [{ types: { only: aside.types }, concurrency: aside.concurrency, running: running() }]
+        : []),
+    ];
     this.#onFatal = options.onFatal;
   }
 
@@ -88,10 +117,11 @@ export class JobRunner {
   }
 
   /**
-   * Resolves when the queue is empty and no handler is running, and after a stop. Rejects with the
-   * fatal error if the runner hit one.
+   * Resolves when the queue is empty and no handler is running, and after a stop. With
+   * `exceptAside` the jobs that were set aside do not count. Rejects with the fatal error if the
+   * runner hit one.
    */
-  async idle(): Promise<void> {
+  async idle({ exceptAside = false } = {}): Promise<void> {
     if (!this.#started) {
       throw new Error("The job runner has not been started.");
     }
@@ -102,7 +132,7 @@ export class JobRunner {
       return;
     }
     const settled = new Promise<void>((resolve, reject) =>
-      this.#idleWaiters.push({ resolve, reject }),
+      this.#idleWaiters.push({ exceptAside, resolve, reject }),
     );
     // Forces a fresh look at the queue, so work enqueued without a wake() still counts.
     this.wake();
@@ -121,11 +151,12 @@ export class JobRunner {
 
   async #stop(): Promise<void> {
     this.#stopped = true;
+    this.#stopSignal.abort(new Error("The job runner is stopping."));
     this.#settleIdleWaiters();
     this.wake();
     await this.#loop;
     // Launched work never rejects, so this waits for every handler without stopping early.
-    await Promise.all(this.#running);
+    await Promise.all(this.#lanes.flatMap((lane) => [...lane.running]));
     if (this.#fatal) {
       throw this.#fatal;
     }
@@ -135,21 +166,14 @@ export class JobRunner {
     try {
       while (!this.#stopped) {
         this.#woken = false;
-        let drained = false;
-        while (!this.#stopped && this.#running.size < this.#concurrency) {
-          const job = await claimNextJob(this.#ctx);
-          if (!job) {
-            drained = true;
-            break;
-          }
-          this.#launch(job);
-        }
+        for (const lane of this.#lanes) await this.#fill(lane);
         if (this.#woken) {
           continue;
         }
-        if (drained && this.#running.size === 0) {
-          this.#settleIdleWaiters();
-        }
+        // A lane that runs nothing after it was filled has nothing queued either.
+        const busy = this.#lanes.map((lane) => lane.running.size > 0);
+        if (!busy.includes(true)) this.#settleIdleWaiters();
+        else if (!busy[0]) this.#settleIdleWaiters((waiter) => waiter.exceptAside);
         await new Promise<void>((resolve) => {
           this.#sleeper = resolve;
         });
@@ -159,14 +183,22 @@ export class JobRunner {
     }
   }
 
-  #launch(job: JobRow): void {
+  async #fill(lane: Lane): Promise<void> {
+    while (!this.#stopped && lane.running.size < lane.concurrency) {
+      const job = await claimNextJob(this.#ctx, lane.types);
+      if (!job) return;
+      this.#launch(job, lane.running);
+    }
+  }
+
+  #launch(job: JobRow, running: Set<Promise<void>>): void {
     const work = this.#execute(job)
       .catch((error: unknown) => this.#recordFatal(error))
       .finally(() => {
-        this.#running.delete(work);
+        running.delete(work);
         this.wake();
       });
-    this.#running.add(work);
+    running.add(work);
   }
 
   async #execute(job: JobRow): Promise<void> {
@@ -175,9 +207,14 @@ export class JobRunner {
       await failJob(this.#ctx, job.id, `No handler is registered for job type "${job.type}".`);
       return;
     }
+    const { signal } = this.#stopSignal;
     try {
-      await handler(job.payload, { attempts: job.attempts });
+      await handler(job.payload, { attempts: job.attempts, signal });
     } catch (error) {
+      if (signal.aborted && error === signal.reason) {
+        await releaseJob(this.#ctx, job.id);
+        return;
+      }
       await failJob(this.#ctx, job.id, error instanceof Error ? error.message : String(error));
       return;
     }
@@ -193,14 +230,15 @@ export class JobRunner {
     const fatal = error instanceof Error ? error : new Error(String(error));
     this.#fatal ??= fatal;
     this.#stopped = true;
+    this.#stopSignal.abort(fatal);
     this.#settleIdleWaiters();
     this.wake();
     if (isFirst) this.#onFatal(fatal);
   }
 
-  #settleIdleWaiters(): void {
-    const waiters = this.#idleWaiters;
-    this.#idleWaiters = [];
+  #settleIdleWaiters(isSettled: (waiter: IdleWaiter) => boolean = () => true): void {
+    const waiters = this.#idleWaiters.filter(isSettled);
+    this.#idleWaiters = this.#idleWaiters.filter((waiter) => !waiters.includes(waiter));
     for (const waiter of waiters) {
       if (this.#fatal) {
         waiter.reject(this.#fatal);

@@ -64,14 +64,21 @@ export async function openDatabase(
 
 /**
  * Opens the database without changing it, so it needs no lock and disturbs no other process. Gives
- * null when there is no database yet, or when its first migration has not finished.
+ * null when there is no database yet, or when its first migration has not finished. One that an
+ * older version left is refused, because it can lack columns that are read (AC-A10).
  */
 export async function openDatabaseForReading(file: string): Promise<Kysely<DatabaseSchema> | null> {
   if (statSync(file, { throwIfNoEntry: false }) === undefined) return null;
   const db = openFile(file, { readonly: true });
   try {
-    if ((await listDoneMigrations(db)).length > 0) {
+    const done = await listDoneMigrations(db);
+    if (done.length > 0) {
       await assertNotNewer(db);
+      if (Object.keys(MIGRATIONS).some((name) => !done.includes(name))) {
+        throw new Error(
+          "This library was last used by an older version of Satchel. Run satchel import or satchel watch once to update it. Nothing was changed.",
+        );
+      }
       return db;
     }
   } catch (error) {
@@ -143,4 +150,19 @@ export async function inTransaction<T>(
     return work(ctx);
   }
   return ctx.db.transaction().execute((transaction) => work({ ...ctx, db: transaction }));
+}
+
+/**
+ * Runs `read` so that all of its statements see one moment of the database, whatever other
+ * processes commit meanwhile. It takes no write lock, so it waits for nobody and nobody for it.
+ * `read` must not write. A context that is already in a transaction is joined.
+ */
+export async function inSnapshot<T>(ctx: Context, read: (ctx: Context) => Promise<T>): Promise<T> {
+  if (ctx.db.isTransaction) {
+    return read(ctx);
+  }
+  return ctx.db
+    .transaction()
+    .setAccessMode("read only")
+    .execute((transaction) => read({ ...ctx, db: transaction }));
 }

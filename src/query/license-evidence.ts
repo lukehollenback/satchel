@@ -1,5 +1,5 @@
 import type { Context } from "../context.ts";
-import { addressKey } from "../rules/evidence.ts";
+import { addressKey, hasHiddenWords } from "../rules/evidence.ts";
 import { inChunks } from "./chunks.ts";
 
 /**
@@ -7,9 +7,6 @@ import { inChunks } from "./chunks.ts";
  * a confirmation. `mentioned` means that just an address outside a license file leads to it.
  */
 export type LicenseEvidence = "same" | "mentioned" | "different" | "none";
-
-/** Room for a byte order mark and one line end in a license file that holds only an address. */
-const MAX_BYTES_AROUND_ADDRESS = 5;
 
 /**
  * Compares the license files and addresses in each pack with what Satchel knows about this license
@@ -36,7 +33,7 @@ interface EvidenceRow {
   readonly url: string | null;
   readonly fileId: string | null;
   readonly sha256: string | null;
-  readonly size: number | null;
+  readonly isAddressOnly: number;
 }
 
 function listEvidence(ctx: Context, packIds: readonly string[]): Promise<EvidenceRow[]> {
@@ -48,10 +45,24 @@ function listEvidence(ctx: Context, packIds: readonly string[]): Promise<Evidenc
       "license_evidence.kind",
       "license_evidence.url",
       "license_evidence.file_id as fileId",
+      "license_evidence.is_address_only as isAddressOnly",
       "files.sha256",
-      "files.size",
     ])
     .where("license_evidence.pack_id", "in", packIds)
+    .execute();
+}
+
+/** The license files of a pack as they were imported. */
+export function listLicenseFiles(
+  { db }: Context,
+  packId: string,
+): Promise<{ readonly path: string; readonly size: number; readonly sha256: string }[]> {
+  return db
+    .selectFrom("license_evidence")
+    .innerJoin("files", "files.id", "license_evidence.file_id")
+    .select(["files.rel_path as path", "files.size", "files.sha256"])
+    .where("license_evidence.pack_id", "=", packId)
+    .where("license_evidence.kind", "=", "license_file")
     .execute();
 }
 
@@ -61,35 +72,27 @@ function judgePack(
   licenseId: string,
   known: KnownLicenses,
 ): LicenseEvidence {
-  /** The most bytes that a file can have and still hold nothing but the license's address. */
-  const pointerSizes = new Map<string | null, number>();
+  /** The files that name the license's address, without words of their own inside it. */
+  const namedIn = new Set<string | null>();
   let evidence: LicenseEvidence = "none";
   for (const { url, fileId } of rows) {
-    const owners = url === null ? undefined : known.byAddress.get(addressKey(url) ?? "");
+    const key = url === null ? null : addressKey(url);
+    const owners = key === null ? undefined : known.byAddress.get(key);
     // Most addresses lead to a store or an author, and say nothing about a license.
     if (url === null || !owners) continue;
     if (!owners.has(licenseId)) return "different";
     evidence = "mentioned";
-    if (hasWords(url, known.fragments.get(licenseId))) continue;
-    const size = Buffer.byteLength(url) + MAX_BYTES_AROUND_ADDRESS;
-    pointerSizes.set(fileId, Math.max(size, pointerSizes.get(fileId) ?? 0));
+    if (!hasHiddenWords(url, known.fragments.get(licenseId))) namedIn.add(fileId);
   }
-  for (const { kind, fileId, sha256, size } of rows) {
+  for (const { kind, fileId, sha256, isAddressOnly } of rows) {
     if (kind !== "license_file") continue;
     const owners = known.byContent.get(sha256 ?? "");
     // Any other text in the file can have terms of its own, even a short one (AC-L23).
-    const pointerSize = pointerSizes.get(fileId);
-    const isPointer = size !== null && pointerSize !== undefined && size <= pointerSize;
+    const isPointer = isAddressOnly === 1 && namedIn.has(fileId);
     if (!(owners ? owners.has(licenseId) : isPointer)) return "different";
     evidence = "same";
   }
   return evidence;
-}
-
-/** Whether an address has parts that lead nowhere else and can say something, such as `#no-ai`. */
-function hasWords(url: string, ownFragment: string | undefined): boolean {
-  const { username, password, hash } = new URL(url);
-  return username !== "" || password !== "" || (hash !== "" && hash !== ownFragment);
 }
 
 /** Which licenses have an address or a text. Several can, such as a license and its local copy. */

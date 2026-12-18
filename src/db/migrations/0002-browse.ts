@@ -5,7 +5,7 @@ import type { Migration } from "kysely/migration";
 import { quoted, table } from "./0001-initial.ts";
 
 const COPY_SOURCES = quoted(["pack_file", "web_page", "person", "sidecar"]);
-const ATTEMPT_STATES = quoted(["failed", "refused"]);
+const ATTEMPT_STATES = quoted(["saved", "unchanged", "refused", "failed"]);
 
 const STATEMENTS: readonly string[] = [
   table(
@@ -14,13 +14,14 @@ const STATEMENTS: readonly string[] = [
     source TEXT NOT NULL CHECK (source IN (${COPY_SOURCES})),
     url TEXT, file_id TEXT REFERENCES files(id), sha256 TEXT NOT NULL, media_type TEXT NOT NULL,
     text TEXT, taken_at TEXT NOT NULL, taken_by TEXT NOT NULL`,
-    "UNIQUE (license_id, sha256)",
   ),
+  // The same text can come twice, when a page goes back to it.
+  "CREATE INDEX license_copies_license_id ON license_copies (license_id, taken_at)",
 
   table(
     "license_copy_attempts",
     `license_id TEXT NOT NULL UNIQUE REFERENCES licenses(id), url TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN (${ATTEMPT_STATES})), reason TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN (${ATTEMPT_STATES})), reason TEXT,
     tried_at TEXT NOT NULL`,
   ),
 
@@ -31,6 +32,24 @@ const STATEMENTS: readonly string[] = [
   "ALTER TABLE packs ADD COLUMN confirmed_copy_id TEXT REFERENCES license_copies(id)",
   "ALTER TABLE assets ADD COLUMN confirmed_copy_id TEXT REFERENCES license_copies(id)",
   "ALTER TABLE assets ADD COLUMN grouped_by TEXT CHECK (grouped_by IN ('human'))",
+
+  // Only a held archive has the numbers, and only a listed sidecar its content (spec §5.1, §6.3).
+  "ALTER TABLE archives ADD COLUMN held_files INTEGER",
+  "ALTER TABLE archives ADD COLUMN held_same_files INTEGER",
+  "ALTER TABLE archives ADD COLUMN sidecar_listed TEXT",
+  // They tell one occurrence in the Inbox from the next one with the same content (spec §11.1).
+  "ALTER TABLE archives ADD COLUMN sidecar_noted_at TEXT",
+  "ALTER TABLE archives ADD COLUMN failed_at TEXT",
+
+  // What to do once more after a running job, because it was asked for meanwhile.
+  "ALTER TABLE jobs ADD COLUMN next_payload TEXT",
+
+  // Evidence from before was not looked at for this, so it is not marked.
+  `ALTER TABLE license_evidence ADD COLUMN is_address_only INTEGER NOT NULL DEFAULT 0
+    CHECK (is_address_only IN (0, 1))`,
+
+  // The packs of one license are looked up for its page and for each change to it.
+  "CREATE INDEX assets_license_id ON assets (license_id, pack_id)",
 
   // The unique index starts with the asset, so finding the assets of a tag would read every row.
   "CREATE INDEX asset_tags_tag_id ON asset_tags (tag_id, asset_id)",

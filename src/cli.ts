@@ -2,6 +2,7 @@
 import { realpathSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
 import { readBuiltPages } from "./api/pages.ts";
@@ -10,6 +11,7 @@ import {
   cutShort,
   describeContents,
   describeHeld,
+  describeMissingCopy,
   listUnder,
   type PrintLine,
   printSidecarReports,
@@ -37,8 +39,16 @@ import {
 import { countWarnings } from "./import/pack-findings.ts";
 import { scanDownloads } from "./import/scan.ts";
 import { type JobHandler, JobRunner } from "./jobs/job-runner.ts";
+import { createLicenseCopyHandler, PAGES_ASIDE } from "./licenses/copy-job.ts";
+import { createPageReader, type PageReader } from "./licenses/read-page.ts";
 import { toPrintable } from "./printable.ts";
 import { IMPORT_JOB, listArchives, retryFailedArchive } from "./query/archives.ts";
+import {
+  countWaitingCopies,
+  enqueueLicenseCopies,
+  LICENSE_COPY_JOB,
+  listMissingCopies,
+} from "./query/license-copy-jobs.ts";
 import { TEMP_FOLDER } from "./query/packs.ts";
 import { APPLY_SIDECAR_JOB, requestSidecar } from "./query/sidecars.ts";
 import { serveCommand } from "./serve-command.ts";
@@ -47,6 +57,8 @@ import { archiveStatusCommand, type StatusSession, statusCommand } from "./statu
 import { watchCommand } from "./watch-command.ts";
 
 const SETTLE_MS = 2000;
+/** The results are printed already, and the next start reads the pages that are left. */
+const PAGES_TIMEOUT_MS = 2 * 60 * 1000;
 const DATABASE_FILE = "satchel.sqlite";
 /** Where `npm run build` puts the pages. */
 const PAGES_DIR = join(import.meta.dirname, "../dist/web");
@@ -73,11 +85,18 @@ interface Session {
   readonly ctx: Context;
   readonly config: Config;
   readonly line: PrintLine;
+  /** Null when no page of a license may be read. */
+  readonly readPage: PageReader | null;
+  readonly pagesTimeoutMs: number;
 }
 
 export interface CliOptions {
   /** Where the built pages are, for tests. */
   readonly pagesDir?: string;
+  /** Replaces the reader of web pages, for tests. */
+  readonly readPage?: PageReader;
+  /** How long a command waits for all license pages together, for tests. */
+  readonly pagesTimeoutMs?: number;
 }
 
 /** Runs a command and resolves to its exit code. */
@@ -107,7 +126,7 @@ export async function runCli(
 
 /** A command that changes the library, so it needs the library to itself (spec §2). */
 function changing(run: (session: Session) => Promise<number>): Command {
-  return async (config, line) => {
+  return async (config, line, options) => {
     await mkdir(config.dataDir, { recursive: true });
     // The lock comes before the database, so a command that is refused changes nothing at all.
     const lock = acquireLibraryLock(config.dataDir);
@@ -118,7 +137,10 @@ function changing(run: (session: Session) => Promise<number>): Command {
           line("Building the search index for this version. A large library takes a while."),
       });
       try {
-        return await run({ ctx: createContext(db, OWNER), config, line });
+        const readPage = config.licenseFetch ? (options.readPage ?? createPageReader()) : null;
+        const { pagesTimeoutMs = PAGES_TIMEOUT_MS } = options;
+        const ctx = createContext(db, OWNER);
+        return await run({ ctx, config, line, readPage, pagesTimeoutMs });
       } finally {
         await db.destroy();
       }
@@ -185,7 +207,7 @@ function parseCommand(argv: readonly string[]): Command | null {
 }
 
 const openAndServe: Command = async (config, line, options) => {
-  // Without them nothing is opened or created (AC-A24).
+  // Without them nothing is opened or created (AC-A26).
   const pages = await readBuiltPages(options.pagesDir ?? PAGES_DIR);
   const serve = changing(async (session) => {
     // Requests that read get a connection of their own, so that no import holds them up (AC-A18).
@@ -250,19 +272,38 @@ async function applySidecarCommand(session: Session, ids: readonly string[]): Pr
   return runJobs(session);
 }
 
-/** Runs the queue until it is empty and reports on the archives this run handled. */
+/**
+ * Runs the queue until it is empty and reports on the archives this run handled. Then it waits some
+ * time for the pages of licenses. One that refuses, fails or is late is no error (AC-L25).
+ */
 async function runJobs(session: Session): Promise<number> {
-  const { ctx, config, line } = session;
+  const { ctx, config, line, readPage } = session;
   const handled: HandledArchives = {
     [IMPORT_JOB]: new Map(),
     [APPLY_SIDECAR_JOB]: new Map(),
     unchanged: new Set(),
   };
+  const copyErrors = new Set<string>();
+  const copyLicense = createLicenseCopyHandler(ctx, readPage);
+  if (readPage !== null) await enqueueLicenseCopies(ctx);
   let isFatal = false;
   const runner = new JobRunner({
     ctx,
     concurrency: config.jobConcurrency,
-    handlers: recordingHandlers(createImportHandlers(ctx, config), handled),
+    handlers: {
+      ...recordingHandlers(createImportHandlers(ctx, config), handled),
+      [LICENSE_COPY_JOB]: async (payload, start) => {
+        try {
+          await copyLicense(payload, start);
+        } catch (error) {
+          // A page that is left for the next start is no error.
+          if (start.signal?.aborted && error === start.signal.reason) throw error;
+          copyErrors.add(error instanceof Error ? error.message : String(error));
+          throw error;
+        }
+      },
+    },
+    aside: PAGES_ASIDE,
     onFatal: (error) => {
       isFatal = true;
       line(`The job runner stopped: ${error.message}`);
@@ -270,17 +311,58 @@ async function runJobs(session: Session): Promise<number> {
   });
   try {
     await runner.start();
-    await runner.idle();
+    await runner.idle({ exceptAside: true });
+    await reportJobs(session, handled);
+    await waitForPages(session, runner);
   } catch (error) {
     // The fatal error was reported above. Anything else is a bug and must not pass as one.
     if (!isFatal) throw error;
+  } finally {
+    // Handlers still running must settle before the database closes under them.
+    await Promise.allSettled([runner.stop()]);
   }
-  // Handlers still running must settle before the database closes under them.
-  await Promise.allSettled([runner.stop()]);
   if (isFatal) return 1;
-  await reportJobs(session, handled);
+  if (readPage !== null) await reportLatePages(session);
+  listUnder(line, "License texts that could not be saved", [...copyErrors]);
+  await reportMissingCopies(session);
   const errors = [...handled[IMPORT_JOB].values(), ...handled[APPLY_SIDECAR_JOB].values()];
-  return errors.every((error) => error === null) ? 0 : 1;
+  return copyErrors.size === 0 && errors.every((error) => error === null) ? 0 : 1;
+}
+
+/** Waits for all license pages together, but not for longer than a person would. */
+async function waitForPages(session: Session, runner: JobRunner): Promise<void> {
+  const { ctx, line, readPage, pagesTimeoutMs } = session;
+  const count = await countWaitingCopies(ctx);
+  if (readPage !== null && count > 0) {
+    line(`Still reading ${count} license ${count === 1 ? "page" : "pages"}.`);
+  }
+  const timer = new AbortController();
+  try {
+    await Promise.race([
+      runner.idle(),
+      setTimeout(pagesTimeoutMs, undefined, { signal: timer.signal }),
+    ]);
+  } finally {
+    timer.abort();
+  }
+}
+
+async function reportLatePages({ ctx, line }: Session): Promise<void> {
+  const count = await countWaitingCopies(ctx);
+  if (count === 1) line("1 license page was not read in time. The next start reads it.");
+  if (count > 1) line(`${count} license pages were not read in time. The next start reads them.`);
+}
+
+/** Names the licenses whose text only a person can add. */
+async function reportMissingCopies({ ctx, line }: Session): Promise<void> {
+  const missing = await listMissingCopies(ctx, { exceptWaiting: true });
+  listUnder(
+    line,
+    missing.length === 1
+      ? "1 license needs a person, because Satchel has no copy of its text"
+      : `${missing.length} licenses need a person, because Satchel has no copy of their text`,
+    cutShort(missing.map(describeMissingCopy), MAX_ITEMS_SHOWN),
+  );
 }
 
 /** For each type of job, the archives one run worked on, each once, with the last error or null. */

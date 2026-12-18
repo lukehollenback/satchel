@@ -23,7 +23,13 @@ async function openPage(t: TestContext): Promise<Open> {
   let version = 1;
   t.mock.method(globalThis, "fetch", async () => {
     t.mock.timers.tick(10);
-    return Response.json({ libraryVersion: String(version), running: [], waiting: 0, imports: [] });
+    return Response.json({
+      libraryVersion: String(version),
+      inbox: 0,
+      running: [],
+      waiting: 0,
+      imports: [],
+    });
   });
   const client = createQueryClient();
   const asked = { list: 0, number: 0 };

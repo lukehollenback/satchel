@@ -17,6 +17,7 @@ function model(path: string, references: readonly string[], isCut = false): Prob
       frameCount: null,
       references,
       urls: [],
+      isAddressOnly: false,
     },
     warning: null,
     isCut: { urls: false, references: isCut },

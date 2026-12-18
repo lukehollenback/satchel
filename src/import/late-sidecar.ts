@@ -1,9 +1,14 @@
+import { join } from "node:path";
+
 import type { Config } from "../config.ts";
 import { type Context, IMPORTER, withActor } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import type { JobStart } from "../jobs/job-runner.ts";
+import { readPackLicenseFiles } from "../licenses/pack-license-file.ts";
 import { type ArchiveRow, getImportTarget, importHeldArchive } from "../query/archives.ts";
 import { MAX_JOB_STARTS } from "../query/jobs.ts";
+import { NO_LICENSE_FILES } from "../query/license-copies.ts";
+import { listLicenseFiles } from "../query/license-evidence.ts";
 import {
   enqueueSidecar,
   markSidecarApplied,
@@ -21,7 +26,7 @@ import { isStillRecorded } from "./snapshot.ts";
  *
  * - `release` imports a held archive if its sidecar can be used, and so speaks for it (spec §5.1).
  * - `apply` queues the first sidecar of an imported pack.
- * - `list` shows a person that an applied sidecar changed.
+ * - `list` shows a person that an applied sidecar changed, and again when it changes once more.
  * - `clear` drops what was listed, because the sidecar is gone or is the applied one again.
  */
 export type SidecarAction = "release" | "apply" | "list" | "clear";
@@ -47,7 +52,7 @@ export function chooseSidecarAction(
   }
   if (fingerprint === row.sidecar_refused) return null;
   if (row.sidecar_sha256 === null) return "apply";
-  return row.sidecar_pending === 1 ? null : "list";
+  return fingerprint === row.sidecar_listed ? null : "list";
 }
 
 /** What applying a sidecar came to. An unchanged one was applied before. */
@@ -57,12 +62,20 @@ export type SidecarOutcome = "applied" | "unchanged";
 export async function takeSidecarAction(
   ctx: Context,
   config: Config,
-  archive: { readonly id: string; readonly path: string; readonly sidecarPath: string | null },
+  archive: {
+    readonly id: string;
+    readonly path: string;
+    readonly sidecarPath: string | null;
+    readonly fingerprint: string | null;
+  },
   action: SidecarAction,
 ): Promise<boolean> {
   if (action === "release") return releaseForSidecar(ctx, config, archive.id, archive.path);
   if (action === "apply") await enqueueSidecar(ctx, archive.id);
-  else await noteSidecar(ctx, archive.id, archive.sidecarPath, action === "list");
+  else {
+    const listed = action === "list" ? archive.fingerprint : null;
+    await noteSidecar(ctx, archive.id, archive.sidecarPath, listed);
+  }
   return false;
 }
 
@@ -106,7 +119,7 @@ export async function applyLateSidecar(
   const file = await readSidecarFile(config.downloadsDir, target.path);
   if (file === null) throw new SidecarError(`"${target.path}" has no sidecar beside it.`);
   if (file.fingerprint === target.sidecar_sha256) {
-    if (target.sidecar_pending === 1) await noteSidecar(importer, archiveId, file.path, false);
+    if (target.sidecar_pending === 1) await noteSidecar(importer, archiveId, file.path, null);
     return "unchanged";
   }
   if (!(await isStillRecorded(config.downloadsDir, target))) {
@@ -119,8 +132,14 @@ export async function applyLateSidecar(
     throw new SidecarError(INTERRUPTED);
   }
   const sidecar = await openOrRefuse(importer, archiveId, file);
+  const licenseFiles = sidecar.pack.license
+    ? await readPackLicenseFiles(
+        join(config.libraryRoot, target.rootPath),
+        await listLicenseFiles(importer, target.packId),
+      )
+    : NO_LICENSE_FILES;
   await inTransaction(importer, async (tx) => {
-    await reportSidecar(tx, archiveId, await applySidecar(tx, archiveId, sidecar));
+    await reportSidecar(tx, archiveId, await applySidecar(tx, archiveId, sidecar, licenseFiles));
     await markSidecarApplied(tx, archiveId, file);
   });
   return "applied";

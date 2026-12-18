@@ -1,4 +1,5 @@
 import type { Context } from "../context.ts";
+import { toSafeRelPath } from "../paths.ts";
 import { NotFoundError } from "./errors.ts";
 
 /** Where a file of a pack is, and what the import took it for. */
@@ -16,7 +17,10 @@ export async function getFile(ctx: Context, id: string): Promise<StoredFile> {
   return toStoredFile(row);
 }
 
-/** Finds a file by its path in a pack, which is how a glTF model names its textures. */
+/**
+ * Finds a file by its path in a pack, which is how a glTF model names its textures. The import made
+ * the names of the files safe, so the path only matches after the same change.
+ */
 export async function findFileByPath(
   ctx: Context,
   packId: string,
@@ -24,7 +28,7 @@ export async function findFileByPath(
 ): Promise<StoredFile> {
   const row = await selectFiles(ctx)
     .where("files.pack_id", "=", packId)
-    .where("files.rel_path", "=", path)
+    .where("files.rel_path", "=", toSafeRelPath(path))
     .executeTakeFirst();
   if (!row) throw new NotFoundError("file", path);
   return toStoredFile(row);

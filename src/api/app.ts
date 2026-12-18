@@ -10,6 +10,7 @@ import { createGuard } from "./guard.ts";
 import { addPageRoutes, PAGE_HEADERS, type Pages } from "./pages.ts";
 import { addArchiveRoutes } from "./routes/archives.ts";
 import { addFileRoutes } from "./routes/files.ts";
+import { addInboxRoutes } from "./routes/inbox.ts";
 import { addLibraryRoutes } from "./routes/library.ts";
 import { addLicenseRoutes } from "./routes/licenses.ts";
 import { addSessionRoutes } from "./routes/session.ts";
@@ -18,6 +19,11 @@ import { Sessions } from "./sessions.ts";
 
 const API = "/api/v1";
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
+/** No other site may show an answer, and no browser may take it for another type than it says. */
+const ANSWER_HEADERS = {
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "X-Content-Type-Options": "nosniff",
+};
 
 export interface ApiOptions {
   readonly config: Config;
@@ -51,16 +57,14 @@ export function createApp(options: ApiOptions): Hono {
 
   app.use(async (c, next) => {
     await next();
-    // No other site may show an answer, and no browser may take it for another type than it says.
-    c.res.headers.set("Cross-Origin-Resource-Policy", "same-origin");
-    c.res.headers.set("X-Content-Type-Options", "nosniff");
+    for (const [name, value] of Object.entries(ANSWER_HEADERS)) c.res.headers.set(name, value);
     for (const [name, value] of Object.entries(PAGE_HEADERS)) {
       // A file out of a pack has a policy of its own, which forbids more.
       if (!c.res.headers.has(name)) c.res.headers.set(name, value);
     }
     if (!c.res.headers.has("Cache-Control")) c.res.headers.set("Cache-Control", "no-store");
   });
-  app.use(createGuard(config.publicBaseUrl));
+  app.use(createGuard(config.publicBaseUrl, API));
   app.use(`${API}/*`, async (c, next) => {
     if (c.req.path !== `${API}/login`) await sessions.assertLoggedIn(c);
     await next();
@@ -79,6 +83,7 @@ export function createApp(options: ApiOptions): Hono {
   addLibraryRoutes(api, options);
   addFileRoutes(api, options);
   addLicenseRoutes(api, options);
+  addInboxRoutes(api, options);
   addArchiveRoutes(api, options);
   addSettingsRoutes(api, options);
   addPageRoutes(app, options.pages);
@@ -98,4 +103,13 @@ export function createApp(options: ApiOptions): Hono {
     return c.json({ error: { code: "internal", message } } satisfies ApiError, 500);
   });
   return app;
+}
+
+/** Answers what is not enough of a request for the app, as one with a `Host` that is no host. */
+export function answerMalformed(): Response {
+  const message = "The address or the host of the request is not valid.";
+  return Response.json({ error: { code: "bad_request", message } } satisfies ApiError, {
+    status: 400,
+    headers: { ...ANSWER_HEADERS, ...PAGE_HEADERS, "Cache-Control": "no-store" },
+  });
 }

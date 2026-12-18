@@ -40,7 +40,19 @@
   max-width: 620px;
 }
 
-.header .theme {
+.header .count {
+  margin-left: 2px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: var(--warn-fill);
+  color: var(--warn-ink);
+  font-size: 13px;
+}
+
+/* What belongs to this browser and not to the library. */
+.header .own {
+  display: flex;
+  gap: 18px;
   margin-left: auto;
   white-space: nowrap;
 }

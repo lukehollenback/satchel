@@ -40,16 +40,21 @@ export type ZipEntries = Record<
   string | Buffer | ({ data: string | Buffer } & ZipEntryOptions)
 >;
 
-/** Writes a zip with yazl. Names that end in a slash become directory entries. */
+/**
+ * Writes a zip with yazl. Names that end in a slash become directory entries. The same entries
+ * always give the same file, because Satchel knows an archive by its checksum.
+ */
 export async function writeZip(path: string, entries: ZipEntries): Promise<void> {
   const zip = new yazl.ZipFile();
+  // A zip holds the local time, so this names one, and leaves out the second field in UTC.
+  const time = { mtime: new Date(2020, 0, 1, 12), forceDosTimestamp: true };
   for (const [name, value] of Object.entries(entries)) {
     const spec = typeof value === "string" || Buffer.isBuffer(value) ? { data: value } : value;
     const data = typeof spec.data === "string" ? Buffer.from(spec.data) : spec.data;
-    const options: { mode?: number; compress?: boolean } = {};
+    const options: Partial<yazl.Options> = { ...time };
     if ("mode" in spec && spec.mode !== undefined) options.mode = spec.mode;
     if ("store" in spec && spec.store) options.compress = false;
-    if (name.endsWith("/")) zip.addEmptyDirectory(name);
+    if (name.endsWith("/")) zip.addEmptyDirectory(name, time);
     else zip.addBuffer(data, name, options);
   }
   zip.end();
@@ -232,7 +237,10 @@ export interface SevenZipOptions {
   readonly links?: readonly (readonly [string, string])[];
 }
 
-/** Writes a 7z archive from the given files with the bundled tool. */
+/**
+ * Writes a 7z archive from the given files with the bundled tool. It holds no times, so the same
+ * files give the same archive, unless it has a password.
+ */
 export async function writeSevenZip(
   path: string,
   entries: Record<string, string | Buffer>,
@@ -245,7 +253,7 @@ export async function writeSevenZip(
       await writeFile(join(source, name), data);
     }
     for (const [name, target] of options.links ?? []) await symlink(target, join(source, name));
-    const args = ["a", "-bd", "-y", "-snl", path, "."];
+    const args = ["a", "-bd", "-y", "-snl", "-mtm=off", path, "."];
     if (options.store) args.push("-mx0");
     if (options.password !== undefined) {
       args.push(`-p${options.password}`, `-mhe=${options.plainNames ? "off" : "on"}`);
