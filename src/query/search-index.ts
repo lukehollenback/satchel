@@ -70,11 +70,16 @@ export async function rebuildSearch(ctx: Context): Promise<void> {
  * Builds the index if this version of Satchel has not done so for this library. The note that it
  * did is written in the same transaction, so an interrupted start leaves the work to the next one
  * (AC-A9). It runs after all migrations and not inside one, because it needs the newest tables.
+ * `onBuild` is told first when there is something to build, because that can take a while.
  */
-export async function ensureSearchIndex(ctx: Context): Promise<void> {
+export async function ensureSearchIndex(
+  ctx: Context,
+  onBuild: () => void = () => {},
+): Promise<void> {
   await inTransaction(ctx, async (tx) => {
     const { rows } = await sql<{ user_version: number }>`PRAGMA user_version`.execute(tx.db);
     if (rows[0]?.user_version === SEARCH_INDEX_VERSION) return;
+    if (await tx.db.selectFrom("assets").select("id").limit(1).executeTakeFirst()) onBuild();
     await rebuildSearch(tx);
     await sql`PRAGMA user_version = ${sql.lit(SEARCH_INDEX_VERSION)}`.execute(tx.db);
   });

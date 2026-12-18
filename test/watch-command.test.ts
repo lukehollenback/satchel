@@ -8,7 +8,7 @@ import { type TestContext, test } from "node:test";
 import { runCli } from "../src/cli.ts";
 import { createImportHandlers } from "../src/import/import-archive.ts";
 import { countArchivesByState, IMPORT_JOB } from "../src/query/archives.ts";
-import { type ProcessSignals, type WatchOptions, watchCommand } from "../src/watch-command.ts";
+import { type WatchOptions, watchCommand } from "../src/watch-command.ts";
 import type { WatchFolder } from "../src/watcher.ts";
 import { allowReading, CAN_DENY_READING, denyReading } from "./support/access.ts";
 import { writeZip, type ZipEntries } from "./support/archives.ts";
@@ -16,6 +16,7 @@ import { deferred } from "./support/deferred.ts";
 import { type ImportLibrary, openImportLibrary, packRows } from "./support/importing.ts";
 import { openTestLibrary } from "./support/library.ts";
 import { sidecarJson, writeSidecar } from "./support/sidecars.ts";
+import { FakeSignals, Output } from "./support/watching.ts";
 
 const TEST_TIMEOUT = { timeout: 10_000 };
 /**
@@ -25,59 +26,6 @@ const TEST_TIMEOUT = { timeout: 10_000 };
  * writes in them is served by that scan.
  */
 const FAST: WatchOptions = { settleMs: 0, debounceMs: 250, rescanMs: 60_000, retryMs: 10 };
-
-/** What the command printed, with a way to wait for a line instead of for a time. */
-class Output {
-  readonly lines: string[] = [];
-  #waiters: { readonly pattern: RegExp; readonly count: number; readonly resolve: () => void }[] =
-    [];
-
-  readonly line = (text: string): void => {
-    this.lines.push(text);
-    this.#waiters = this.#waiters.filter(({ pattern, count, resolve }) => {
-      if (this.matching(pattern).length < count) return true;
-      resolve();
-      return false;
-    });
-  };
-
-  /** Resolves when a line matches, also when it was printed already. */
-  waitFor(pattern: RegExp): Promise<void> {
-    return this.waitForCount(pattern, 1);
-  }
-
-  /** Resolves when this many lines match, counting those printed already. */
-  waitForCount(pattern: RegExp, count: number): Promise<void> {
-    if (this.matching(pattern).length >= count) return Promise.resolve();
-    const waiting = deferred();
-    this.#waiters.push({ pattern, count, resolve: waiting.resolve });
-    return waiting.promise;
-  }
-
-  matching(pattern: RegExp): string[] {
-    return this.lines.filter((text) => pattern.test(text));
-  }
-}
-
-class FakeSignals implements ProcessSignals {
-  readonly exits: number[] = [];
-  #listeners = new Set<() => void>();
-  on(_signal: string, listener: () => void): void {
-    this.#listeners.add(listener);
-  }
-  off(_signal: string, listener: () => void): void {
-    this.#listeners.delete(listener);
-  }
-  exit(code: number): void {
-    this.exits.push(code);
-  }
-  /** Sends a signal, and tells whether anything was listening. */
-  send(): boolean {
-    const listeners = [...this.#listeners];
-    for (const listener of listeners) listener();
-    return listeners.length > 0;
-  }
-}
 
 interface Watching {
   readonly lib: ImportLibrary;

@@ -38,6 +38,22 @@ export interface WatchOptions {
   /** Replaces the handlers of the jobs, for tests. */
   readonly handlers?: Readonly<Record<string, JobHandler>>;
   readonly signals?: ProcessSignals;
+  readonly companion?: Companion;
+}
+
+/** Something that runs for as long as the watcher does, as the HTTP server of `serve`. */
+export interface Companion {
+  /** Comes before any work. When it rejects, nothing is imported, and the message is printed. */
+  start(watching: CompanionHooks): Promise<void>;
+  /** Resolves when it uses the library no more. Called once, also after a start that failed. */
+  stop(): Promise<void>;
+}
+
+export interface CompanionHooks {
+  /** Tells the runner that there is a new job. */
+  readonly wake: () => void;
+  /** Ends the command with an error, because half of it must not look like all of it. */
+  readonly fail: (error: Error) => void;
 }
 
 type Signal = "SIGINT" | "SIGTERM";
@@ -121,6 +137,14 @@ export async function watchCommand(session: WatchSession, options: WatchOptions)
   for (const signal of SIGNALS) signals.on(signal, onSignal);
 
   try {
+    await options.companion?.start({
+      wake: () => runner.wake(),
+      fail: (error) => {
+        fatal ??= error;
+        say(error.message);
+        stopRequested.resolve();
+      },
+    });
     await runner.start();
     say(`Watching "${config.downloadsDir}". Stop with Ctrl-C.`);
     const started = watcher.start();
@@ -132,12 +156,16 @@ export async function watchCommand(session: WatchSession, options: WatchOptions)
     // A runner that could not start has told `onFatal`. Anything else is told here.
     if (fatal === null) {
       fatal = error instanceof Error ? error : new Error(String(error));
-      say(`The watcher stopped: ${fatal.message}`);
+      say(`Satchel stopped: ${fatal.message}`);
     }
   } finally {
     // The runner claims nothing more at once, and the watcher scans nothing more. Imports that
     // are running finish, because an import that is cut off is only recovered at the next start.
-    await Promise.all([watcher.stop(), settled(runner.stop(), () => fatal)]);
+    await Promise.all([
+      watcher.stop(),
+      settled(runner.stop(), () => fatal),
+      options.companion?.stop(),
+    ]);
     for (const signal of SIGNALS) signals.off(signal, onSignal);
   }
   say("Stopped.");

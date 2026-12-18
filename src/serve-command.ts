@@ -1,0 +1,153 @@
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
+
+import { createAdaptorServer, type HttpBindings } from "@hono/node-server";
+
+import { createApp } from "./api/app.ts";
+import { ensureSigningSecret } from "./api/signing-secret.ts";
+import type { Config } from "./config.ts";
+import type { Context } from "./context.ts";
+import { createPreviewStore } from "./previews/preview-store.ts";
+import { toPrintable } from "./printable.ts";
+import {
+  type Companion,
+  type CompanionHooks,
+  type WatchOptions,
+  type WatchSession,
+  watchCommand,
+} from "./watch-command.ts";
+
+const PREVIEW_FOLDER = "previews";
+/** How long requests that are running may take to finish after a stop. */
+const GRACE_MS = 5000;
+
+export interface ServeSession extends WatchSession {
+  /** The same library with a connection that only reads. */
+  readonly reading: Context;
+}
+
+export interface ServeOptions extends Omit<WatchOptions, "companion"> {
+  readonly graceMs?: number;
+}
+
+/**
+ * Answers the browser and imports what arrives, until it is stopped (spec §2.4). It needs the
+ * library lock. Resolves to the exit code, as `watchCommand` does.
+ */
+export async function serveCommand(session: ServeSession, options: ServeOptions): Promise<number> {
+  const { config } = session;
+  const signingSecret = config.signingSecret ?? (await ensureSigningSecret(config.dataDir));
+  const companion = createServerCompanion(session, signingSecret, options.graceMs ?? GRACE_MS);
+  return watchCommand(session, { ...options, companion });
+}
+
+function createServerCompanion(
+  { ctx, reading, config, line }: ServeSession,
+  signingSecret: string,
+  graceMs: number,
+): Companion {
+  const say = (text: string): void => line(toPrintable(text));
+  let hooks: CompanionHooks | null = null;
+  const app = createApp({
+    config,
+    reading,
+    writing: ctx,
+    signingSecret,
+    previews: createPreviewStore(ctx, {
+      libraryRoot: config.libraryRoot,
+      cacheDir: join(config.dataDir, PREVIEW_FOLDER),
+      concurrency: config.jobConcurrency,
+      reading,
+    }),
+    onQueued: () => hooks?.wake(),
+    reportError: (request, error) => {
+      say(`Request failed → ${request}`);
+      for (const text of describeError(error)) say(`  ${text}`);
+    },
+  });
+  /** A request can go on after its connection is closed, and then it still uses the database. */
+  const answering = new Set<Promise<Response>>();
+  const server = createAdaptorServer({
+    fetch: (request, env) => {
+      const answer = Promise.resolve(app.fetch(request, env as HttpBindings));
+      answering.add(answer);
+      const forget = (): void => void answering.delete(answer);
+      answer.then(forget, forget);
+      return answer;
+    },
+  });
+
+  return {
+    async start(watching) {
+      hooks = watching;
+      server.listen(config.bind);
+      try {
+        // Rejects with the error when that comes first.
+        await once(server, "listening");
+      } catch (error) {
+        throw describeListenError(error as NodeJS.ErrnoException, config.bind);
+      }
+      server.on("error", (error) => {
+        watching.fail(new Error(`The server stopped: ${error.message}`, { cause: error }));
+      });
+      for (const text of describeAddress(server.address() as AddressInfo, config)) say(text);
+    },
+
+    async stop() {
+      if (server.listening) {
+        const closed = once(server, "close");
+        // Ends the connections that wait for another request, too.
+        server.close();
+        const timer = new AbortController();
+        const late = setTimeout(graceMs, undefined, { signal: timer.signal }).then(
+          () => void ("closeAllConnections" in server && server.closeAllConnections()),
+          () => {},
+        );
+        await closed;
+        timer.abort();
+        await late;
+      }
+      await Promise.allSettled(answering);
+    },
+  };
+}
+
+/** Says where the server is, and who can use it. */
+export function describeAddress(
+  { address, port }: Pick<AddressInfo, "address" | "port">,
+  { uiPassword }: Pick<Config, "uiPassword">,
+): readonly string[] {
+  const isEverywhere = address === "0.0.0.0" || address === "::";
+  const host = isEverywhere ? "localhost" : address.includes(":") ? `[${address}]` : address;
+  const lines = [`Satchel is at http://${host}:${port}`];
+  if (uiPassword === null && address !== "::1" && !address.startsWith("127.")) {
+    lines.push(
+      "Everybody who can reach this computer over the network can use and change this library. Set UI_PASSWORD to ask for a password.",
+    );
+  }
+  return lines;
+}
+
+const LISTEN_ERRORS: Readonly<Record<string, string>> = {
+  EADDRINUSE: "another program uses it already",
+  EADDRNOTAVAIL: "this computer does not have this address",
+  EACCES: "the system does not allow it",
+  ENOTFOUND: "nobody knows this name",
+};
+
+function describeListenError(cause: NodeJS.ErrnoException, { host, port }: Config["bind"]): Error {
+  const reason = LISTEN_ERRORS[cause.code ?? ""] ?? cause.message;
+  const address = `${host.includes(":") ? `[${host}]` : host}:${port}`;
+  return new Error(`Cannot listen at ${address}, because ${reason}. Set BIND to another address.`, {
+    cause,
+  });
+}
+
+/** An error with where it happened, and all that caused it. */
+function describeError(error: unknown): readonly string[] {
+  if (!(error instanceof Error)) return [String(error)];
+  const own = (error.stack ?? String(error)).split("\n");
+  return error.cause === undefined ? own : [...own, "Caused by:", ...describeError(error.cause)];
+}

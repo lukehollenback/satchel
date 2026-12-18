@@ -40,6 +40,7 @@ import { toPrintable } from "./printable.ts";
 import { IMPORT_JOB, listArchives, retryFailedArchive } from "./query/archives.ts";
 import { TEMP_FOLDER } from "./query/packs.ts";
 import { APPLY_SIDECAR_JOB, requestSidecar } from "./query/sidecars.ts";
+import { serveCommand } from "./serve-command.ts";
 import type { SidecarReport } from "./sidecar/apply.ts";
 import { archiveStatusCommand, type StatusSession, statusCommand } from "./status-command.ts";
 import { watchCommand } from "./watch-command.ts";
@@ -52,6 +53,7 @@ const OWNER: Actor = { source: "human", name: "owner" };
 
 const USAGE = `Usage: satchel <command>
 
+  serve                     Answer the browser, and keep importing what arrives, until stopped.
   import                    Scan the downloads folder once and import what is new.
   watch                     Keep importing what arrives in the downloads folder, until stopped.
   status                    Show counts, and everything that waits for you.
@@ -102,7 +104,10 @@ function changing(run: (session: Session) => Promise<number>): Command {
     const lock = acquireLibraryLock(config.dataDir);
     try {
       await removeSevenZipLeftovers([config.downloadsDir, join(config.libraryRoot, TEMP_FOLDER)]);
-      const db = await openDatabase(join(config.dataDir, DATABASE_FILE));
+      const db = await openDatabase(join(config.dataDir, DATABASE_FILE), {
+        onIndexBuild: () =>
+          line("Building the search index for this version. A large library takes a while."),
+      });
       try {
         return await run({ ctx: createContext(db, OWNER), config, line });
       } finally {
@@ -147,6 +152,7 @@ function parseCommand(argv: readonly string[]): Command | null {
     const isRetry = name === "retry" && rest.length === 0;
     return isRetry ? changing(retryAllCommand) : null;
   }
+  if (name === "serve" && rest.length === 0) return changing(openAndServe);
   if (name === "import" && rest.length === 0) return changing(importCommand);
   if (name === "watch" && rest.length === 0) {
     return changing((session) => watchCommand(session, { settleMs: SETTLE_MS }));
@@ -167,6 +173,18 @@ function parseCommand(argv: readonly string[]): Command | null {
     return changing((session) => heldCommand(session, decision, ids));
   }
   return null;
+}
+
+/** Requests that read get a connection of their own, so that no import holds them up (AC-A18). */
+async function openAndServe(session: Session): Promise<number> {
+  const db = await openDatabaseForReading(join(session.config.dataDir, DATABASE_FILE));
+  if (db === null) throw new Error("The database is gone.");
+  try {
+    const reading = createContext(db, OWNER);
+    return await serveCommand({ ...session, reading }, { settleMs: SETTLE_MS });
+  } finally {
+    await db.destroy();
+  }
 }
 
 async function importCommand(session: Session): Promise<number> {

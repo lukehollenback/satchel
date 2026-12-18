@@ -23,12 +23,20 @@ const SEED_ACTOR: Actor = { source: "importer", name: "seed" };
 // .ts sources directly.
 const MIGRATIONS = { "0001-initial": initialMigration, "0002-browse": browseMigration };
 
+export interface OpenOptions {
+  /** Called before the search index of a library is built, which can take a while. */
+  readonly onIndexBuild?: () => void;
+}
+
 /**
  * Opens (creating if needed), migrates and seeds the database. ":memory:" is allowed. Migrations
  * and their records are committed together, so a process that dies on the way leaves a file that
  * the next start can finish (AC-A9). The command line holds the library lock meanwhile (spec §2).
  */
-export async function openDatabase(file: string): Promise<Kysely<DatabaseSchema>> {
+export async function openDatabase(
+  file: string,
+  { onIndexBuild }: OpenOptions = {},
+): Promise<Kysely<DatabaseSchema>> {
   const db = openFile(file, {}, (sqlite) => {
     sqlite.pragma("foreign_keys = ON");
     if (file !== ":memory:") sqlite.pragma("journal_mode = WAL");
@@ -46,7 +54,7 @@ export async function openDatabase(file: string): Promise<Kysely<DatabaseSchema>
       throw new Error("Could not migrate the database.", { cause: error });
     }
     await inTransaction(createContext(db, SEED_ACTOR), seedDatabase);
-    await ensureSearchIndex(createContext(db, SEED_ACTOR));
+    await ensureSearchIndex(createContext(db, SEED_ACTOR), onIndexBuild);
   } catch (error) {
     await db.destroy();
     throw error;
