@@ -147,7 +147,10 @@ test("AC-L13 a later copy leaves the earlier ones, the terms and the confirmatio
     // The same page again is no new copy.
     await requestLicenseCopy(ctx, licenseId, ALLOWED);
     await runJobs(lib, readPage);
-    assert.deepEqual(await getLicense(ctx, licenseId), before);
+    const { lastVisit, ...same } = await getLicense(ctx, licenseId);
+    const { lastVisit: firstVisit, ...shown } = before;
+    assert.deepEqual(same, shown);
+    assert.deepEqual([firstVisit?.outcome, lastVisit?.outcome], ["saved", "unchanged"]);
 
     text = "Second.";
     await requestLicenseCopy(ctx, licenseId, ALLOWED);
@@ -165,7 +168,7 @@ test("AC-L13 a later copy leaves the earlier ones, the terms and the confirmatio
     );
   }));
 
-test("a check that is refused keeps the copies and says why, and one that works forgets that", () =>
+test("a check that is refused keeps the copies and says why, until one works", () =>
   withImportLibrary(async (lib) => {
     const { ctx } = lib;
     const { licenseId } = await addUsedLicense(ctx);
@@ -180,7 +183,10 @@ test("a check that is refused keeps the copies and says why, and one that works 
     await requestLicenseCopy(ctx, licenseId, ALLOWED);
     await runJobs(lib, fakeReader().readPage);
     assert.equal((await copyRows(ctx)).length, 2);
-    assert.deepEqual(await attemptRows(ctx), []);
+    assert.deepEqual(
+      (await attemptRows(ctx)).map(({ state, reason }) => [state, reason]),
+      [["saved", null]],
+    );
   }));
 
 test("only a license that has an address, a pack and no text is read on its own", () =>
@@ -499,9 +505,10 @@ test("a stored reason is short and one line, and a stored address is one that ma
     await enqueueLicenseCopies(ctx);
     await runJobs(lib, fakeReader(() => new PageRefusedError(reason)).readPage);
     const [attempt] = await attemptRows(ctx);
-    assert.match(attempt?.reason ?? "", /^Line one\. Line\[31m two\. /);
-    assert.ok((attempt?.reason.length ?? 999) <= 200);
-    assert.ok(attempt?.reason.isWellFormed());
+    const stored = attempt?.reason ?? assert.fail("There is no reason.");
+    assert.match(stored, /^Line one\. Line\[31m two\. /);
+    assert.ok(stored.length <= 200);
+    assert.ok(stored.isWellFormed());
 
     for (const [url, stored] of [
       ["https://example.com/moved", "https://example.com/moved"],

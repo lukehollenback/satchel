@@ -20,7 +20,13 @@ import {
   listLicenseCopies,
   listNewestCopyIds,
 } from "./license-copies.ts";
-import { enqueueLicenseCopies, enqueueRequestedCopy, isLicenseUsed } from "./license-copy-jobs.ts";
+import {
+  enqueueLicenseCopies,
+  enqueueRequestedCopy,
+  getVisitState,
+  isLicenseUsed,
+  type VisitState,
+} from "./license-copy-jobs.ts";
 import { moveToLocalCopy } from "./license-local-copy.ts";
 import { describeUses, type LicenseUse, listUses, type StoredUse } from "./license-uses.ts";
 import { findLicenseByName, insertLicense, setPackLicense } from "./licenses.ts";
@@ -67,7 +73,7 @@ export interface LicenseSummary {
   readonly terms: readonly LicenseTermView[];
 }
 
-export interface LicenseDetails extends LicenseSummary {
+export interface LicenseDetails extends LicenseSummary, VisitState {
   readonly uses: readonly LicenseUse[];
   readonly copies: readonly LicenseCopyView[];
 }
@@ -96,6 +102,7 @@ export async function getLicense(ctx: Context, id: string): Promise<LicenseDetai
     ...summary,
     uses: sortNaturally(await describeUses(ctx, id, uses), (use) => use.name),
     copies,
+    ...(await getVisitState(ctx, id)),
   };
 }
 

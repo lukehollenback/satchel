@@ -5,7 +5,7 @@ import type { Migration } from "kysely/migration";
 import { quoted, table } from "./0001-initial.ts";
 
 const COPY_SOURCES = quoted(["pack_file", "web_page", "person", "sidecar"]);
-const ATTEMPT_STATES = quoted(["failed", "refused"]);
+const ATTEMPT_STATES = quoted(["saved", "unchanged", "refused", "failed"]);
 
 const STATEMENTS: readonly string[] = [
   table(
@@ -21,7 +21,7 @@ const STATEMENTS: readonly string[] = [
   table(
     "license_copy_attempts",
     `license_id TEXT NOT NULL UNIQUE REFERENCES licenses(id), url TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN (${ATTEMPT_STATES})), reason TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN (${ATTEMPT_STATES})), reason TEXT,
     tried_at TEXT NOT NULL`,
   ),
 

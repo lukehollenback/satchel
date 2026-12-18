@@ -3,7 +3,7 @@ import { type Selectable, sql } from "kysely";
 import { type Context, touchStamp } from "../context.ts";
 import type { LicensesTable } from "../db/schema.ts";
 import { duplicateCopies } from "./license-copies.ts";
-import { duplicateFailedVisit } from "./license-copy-jobs.ts";
+import { duplicateLastVisit } from "./license-copy-jobs.ts";
 import { findLicenseByName, insertLicense, type TermStatements } from "./licenses.ts";
 
 /**
@@ -19,7 +19,7 @@ export async function moveToLocalCopy(
   const name = await findFreeCopyName(ctx, license.name);
   const localId = await insertLicense(ctx, { ...license, name, slug: null }, terms);
   const copyIds = await duplicateCopies(ctx, license.id, localId);
-  await duplicateFailedVisit(ctx, license.id, localId);
+  await duplicateLastVisit(ctx, license.id, localId);
 
   const stamp = touchStamp(ctx);
   const moved = JSON.stringify(Object.fromEntries(copyIds));

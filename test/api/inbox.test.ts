@@ -7,10 +7,13 @@ import {
   activitySchema,
   type Inbox,
   inboxSchema,
+  type LicenseDetailsView,
   licenseDetailsSchema,
   savedCopySchema,
 } from "../../src/api/contract.ts";
-import { PageFailedError } from "../../src/licenses/read-page.ts";
+import { createLicenseCopyHandler } from "../../src/licenses/copy-job.ts";
+import { PageFailedError, PageRefusedError } from "../../src/licenses/read-page.ts";
+import { claimNextJob, failJob, finishJob } from "../../src/query/jobs.ts";
 import { createLicense } from "../../src/query/license-admin.ts";
 import { setPackStatus } from "../../src/query/packs.ts";
 import { assertRefused, openTestApi, type TestApi } from "../support/api.ts";
@@ -161,4 +164,68 @@ test("AC-L10 a license that is given to a pack has its page read at once", async
   const edited = await api.post(`/licenses/${licenseId}/terms`, terms, "PATCH");
   assert.equal(edited.status, 200, await edited.text());
   assert.equal(api.wakes(), 2);
+});
+
+test("AC-L30 a license tells how the last visit to its page ended, and whether one is to come", async (t) => {
+  let time = Date.parse("2026-01-01T00:00:00Z");
+  const api = await openTestApi(t, { now: () => new Date(time) });
+  const id = await licenseIdOf(api.ctx, "mit");
+  await propose(api.ctx, await addPack(api.ctx, "Forest"), id);
+  const look = async () => {
+    const { lastVisit, isVisitPending } = await api.read(`/licenses/${id}`, licenseDetailsSchema);
+    return { lastVisit, isVisitPending };
+  };
+  const version = async () => (await api.read("/activity", activitySchema)).libraryVersion;
+  assert.deepEqual(await look(), { lastVisit: null, isVisitPending: false });
+
+  let last: LicenseDetailsView["lastVisit"] = null;
+  for (const [page, outcome, reason] of [
+    [new PageFailedError("It is away."), "failed", "It is away."],
+    [new PageRefusedError("It says no."), "refused", "It says no."],
+    ["First terms.", "saved", null],
+    ["First terms.", "unchanged", null],
+    ["Second terms.", "saved", null],
+    [new PageFailedError("It is away."), "failed", "It is away."],
+  ] as const) {
+    time += 60_000;
+    assert.equal((await api.post(`/licenses/${id}/check`)).status, 202);
+    assert.deepEqual(await look(), { lastVisit: last, isVisitPending: true }, "It waits.");
+    const before = await version();
+    const { readPage } = fakeReader(() => page);
+    await runJobs(api, async (url, signal) => {
+      assert.deepEqual(await look(), { lastVisit: last, isVisitPending: true }, "It runs.");
+      return readPage(url, signal);
+    });
+    last = { at: new Date(time).toISOString(), outcome, reason };
+    assert.deepEqual(await look(), { lastVisit: last, isVisitPending: false });
+    assert.notEqual(await version(), before, outcome);
+  }
+});
+
+test("AC-L30 a page that saw the result also hears that the visit ended", async (t) => {
+  const api = await openTestApi(t);
+  const { ctx } = api;
+  const id = await licenseIdOf(ctx, "mit");
+  await propose(ctx, await addPack(ctx, "Forest"), id);
+  const look = async () => ({
+    version: (await api.read("/activity", activitySchema)).libraryVersion,
+    isPending: (await api.read(`/licenses/${id}`, licenseDetailsSchema)).isVisitPending,
+  });
+  for (const end of [
+    (job: string) => finishJob(ctx, job),
+    (job: string) => failJob(ctx, job, "It broke."),
+  ]) {
+    await api.post(`/licenses/${id}/check`);
+    const job = (await claimNextJob(ctx)) ?? assert.fail("Nothing waits.");
+    const running = await look();
+    // The result is stored before the job is marked as done.
+    await createLicenseCopyHandler(ctx, fakeReader().readPage)(job.payload, { attempts: 1 });
+    const seen = await look();
+    assert.equal(seen.isPending, true);
+    assert.notEqual(seen.version, running.version, "The result is news too.");
+    await end(job.id);
+    const after = await look();
+    assert.equal(after.isPending, false);
+    assert.notEqual(after.version, seen.version);
+  }
 });

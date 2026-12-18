@@ -904,10 +904,11 @@ test("the catalog counts a pack as confirmed only when all of it is, and says wh
     const { uses: revised, copies, ...summary } = await getLicense(ctx, mit);
     assert.equal(new Set(revised.map((use) => use.revision)).size, 3);
     const uses = revised.map(({ revision, ...use }) => use);
-    assert.deepEqual(
-      summary,
-      licenses.find((license) => license.id === mit),
-    );
+    assert.deepEqual(summary, {
+      ...licenses.find((license) => license.id === mit),
+      lastVisit: null,
+      isVisitPending: false,
+    });
     assert.equal(copies.length, 1);
     const use = { evidence: "none", isPackLicense: true };
     assert.deepEqual(uses, [

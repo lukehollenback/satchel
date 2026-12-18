@@ -8,9 +8,8 @@ import { addLicenseCopy } from "../query/license-copies.ts";
 import {
   type FailedVisit,
   findPageToCopy,
-  forgetFailedVisit,
   LICENSE_COPY_JOB,
-  recordFailedVisit,
+  recordVisit,
 } from "../query/license-copy-jobs.ts";
 import { cleanText, dropInvisible } from "../rules/plain-text.ts";
 import { isWebAddress } from "../rules/web-address.ts";
@@ -56,17 +55,18 @@ export function createLicenseCopyHandler(
     const { name, url } = page;
     const found: PageCopy | FailedVisit =
       attempts > MAX_JOB_STARTS
-        ? { url, state: "failed", reason: INTERRUPTED }
+        ? { url, outcome: "failed", reason: INTERRUPTED }
         : await visit(readPage, url, signal);
     return inTransaction(importer, async (tx) => {
       // The page took a while, and meanwhile a person may have added the text.
       if ((await findPageToCopy(tx, request))?.url !== url) return null;
       if ("reason" in found) {
-        await recordFailedVisit(tx, licenseId, found);
+        await recordVisit(tx, licenseId, found);
         return { name, url, reason: found.reason };
       }
-      await addLicenseCopy(tx, { licenseId, source: "web_page", ...found });
-      await forgetFailedVisit(tx, licenseId);
+      const { isNew } = await addLicenseCopy(tx, { licenseId, source: "web_page", ...found });
+      const outcome = isNew ? "saved" : "unchanged";
+      await recordVisit(tx, licenseId, { url: found.url, outcome, reason: null });
       return { name, url, reason: null };
     });
   };
@@ -87,7 +87,7 @@ async function visit(
     const page = await readPage(url, signal);
     const text = toPlainText(page.body, page.mediaType);
     if (text === null || dropInvisible(text).trim().length < MIN_TEXT_LENGTH) {
-      return { url, state: "refused", reason: "The page holds almost no text." };
+      return { url, outcome: "refused", reason: "The page holds almost no text." };
     }
     // A redirect can lead to an address that nobody could store in any other way.
     const foundAt = isWebAddress(page.url) ? page.url : url;
@@ -96,10 +96,10 @@ async function visit(
     // Satchel is stopping, which says nothing about the page.
     if (signal.aborted) throw signal.reason;
     if (error instanceof PageRefusedError) {
-      return { url, state: "refused", reason: shorten(error.reason) };
+      return { url, outcome: "refused", reason: shorten(error.reason) };
     }
     const reason = error instanceof PageFailedError ? error.reason : "The page could not be read.";
-    return { url, state: "failed", reason: shorten(reason) };
+    return { url, outcome: "failed", reason: shorten(reason) };
   }
 }
 
