@@ -1,4 +1,4 @@
-import type { Context } from "../context.ts";
+import { auditStamp, type Context } from "../context.ts";
 
 export type LicenseCopySource = "pack_file" | "web_page" | "person" | "sidecar";
 
@@ -56,4 +56,20 @@ export async function listLicenseCopies(
     .orderBy("id", "desc")
     .execute();
   return rows.map((row) => ({ ...row, source: row.source as LicenseCopySource }));
+}
+
+/** Gives a license rows of its own for all saved copies of another one. */
+export async function duplicateCopies(ctx: Context, fromId: string, toId: string): Promise<void> {
+  const copies = await ctx.db
+    .selectFrom("license_copies")
+    .selectAll()
+    .where("license_id", "=", fromId)
+    .orderBy("id")
+    .execute();
+  for (const copy of copies) {
+    await ctx.db
+      .insertInto("license_copies")
+      .values({ ...copy, id: ctx.newId(), license_id: toId, ...auditStamp(ctx) })
+      .execute();
+  }
 }

@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { extractUrls, isLicenseFile } from "../../src/rules/evidence.ts";
 
-test("recognizes license files by base name and extension", () => {
+test("AC-I30 recognizes license files by base name and extension", () => {
   for (const path of [
     "LICENSE",
     "a/License.txt",
@@ -13,11 +13,24 @@ test("recognizes license files by base name and extension", () => {
     "COPYING",
     "license-info.rtf",
     "x/terms.htm",
+    "Pack_License.txt",
+    "ForestPackLicense.txt",
+    "font licences.pdf",
+    "My Licenses.odt",
+    "asset-licence.doc",
+    "License.docx",
+    "Studio EULA 2.txt",
+    "01_COPYING",
   ]) {
     assert.ok(isLicenseFile(path), path);
   }
   for (const path of [
     "license.png",
+    "license-plate.png",
+    "Pack_License.png",
+    "licensed.psd",
+    "photocopying.txt",
+    "payment terms.txt",
     "readme.txt",
     "mylicense.txt",
     "license.v2",

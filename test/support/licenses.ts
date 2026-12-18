@@ -5,11 +5,13 @@ import { insertPackContents } from "../../src/query/assets.ts";
 import { recordProvenance } from "../../src/query/fields.ts";
 import {
   confirmLicense,
+  editLicenseTerms,
   getLicense,
   type LicenseConfirmation,
+  type LicenseTermChanges,
 } from "../../src/query/license-admin.ts";
 import { type LicenseState, setAssetLicense, setPackLicense } from "../../src/query/licenses.ts";
-import { createStagedPack } from "../../src/query/packs.ts";
+import { createStagedPack, refreshPackStatus } from "../../src/query/packs.ts";
 import { refreshPackSearch } from "../../src/query/search-index.ts";
 
 export async function licenseIdOf({ db }: Context, slug: string): Promise<string> {
@@ -50,6 +52,7 @@ export async function addPack(
       references: [],
     })),
   );
+  await refreshPackStatus(importer, packId);
   await refreshPackSearch(importer, packId);
   return packId;
 }
@@ -96,7 +99,7 @@ export async function shownNow(
   const packs = packIds.map((packId) => {
     const use = uses.find((candidate) => candidate.packId === packId);
     if (!use) throw new Error(`The pack "${packId}" is not shown with the license.`);
-    return { packId, isPackLicense: use.isPackLicense };
+    return { packId, revision: use.revision };
   });
   return { licenseId, revision, packs };
 }
@@ -108,6 +111,16 @@ export async function confirmShown(
   packIds: readonly string[],
 ): Promise<{ readonly confirmed: number }> {
   return confirmLicense(ctx, await shownNow(ctx, licenseId, packIds));
+}
+
+/** Saves terms of a license right after the page was opened. */
+export async function editShown(
+  ctx: Context,
+  licenseId: string,
+  terms: LicenseTermChanges,
+): Promise<string> {
+  const { revision } = await getLicense(ctx, licenseId);
+  return editLicenseTerms(ctx, { licenseId, revision, terms });
 }
 
 export interface TestCopy {

@@ -1,10 +1,8 @@
-import { createHash } from "node:crypto";
+import { type Selectable, sql } from "kysely";
 
-import { sql } from "kysely";
-
-import { assertHuman, auditStamp, type Context, touchStamp } from "../context.ts";
+import { assertHuman, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
-import type { DatabaseSchema } from "../db/schema.ts";
+import type { DatabaseSchema, LicensesTable } from "../db/schema.ts";
 import {
   LICENSE_TERMS,
   type LicenseTermKey,
@@ -12,16 +10,13 @@ import {
 } from "../rules/license-terms.ts";
 import { naturalSortKey } from "../rules/search-words.ts";
 import { inChunks } from "./chunks.ts";
+import { NotFoundError } from "./errors.ts";
 import { recordProvenance } from "./fields.ts";
 import { type LicenseCopyView, listLicenseCopies, listNewestCopyIds } from "./license-copies.ts";
-import { compareEvidence, type LicenseEvidence } from "./license-evidence.ts";
-import {
-  findLicenseByName,
-  insertLicense,
-  type LicenseState,
-  setPackLicense,
-  type TermStatements,
-} from "./licenses.ts";
+import { moveToLocalCopy } from "./license-local-copy.ts";
+import { describeUses, type LicenseUse, listUses, type StoredUse } from "./license-uses.ts";
+import { findLicenseByName, insertLicense, setPackLicense } from "./licenses.ts";
+import { revisionOf } from "./revision.ts";
 import { refreshLicenseStates } from "./search-index.ts";
 
 const MAX_PACKS_NAMED = 3;
@@ -53,25 +48,13 @@ export interface LicenseSummary {
   readonly packs: { readonly confirmed: number; readonly proposed: number };
   readonly hasCopy: boolean;
   /**
-   * Changes with everything that a page shows about the license itself, and with nothing else: its
-   * name, address, terms and newest copy. A confirmation names the one that the person saw.
+   * Changes with what a page shows about the license itself: its name, address, terms and newest
+   * copy, and whether a curated one has any packs, because an edit takes those along. Edits and
+   * confirmations name the one that the person saw.
    */
   readonly revision: string;
   /** All ten, in the order of the spec. */
   readonly terms: readonly LicenseTermView[];
-}
-
-/** A pack that has a license, as its own or on some of its assets (spec §7). */
-export interface LicenseUse {
-  readonly packId: string;
-  readonly name: string;
-  /** `confirmed` only when the license is confirmed everywhere in the pack. */
-  readonly state: Exclude<LicenseState, "unknown">;
-  /** False when only single assets have it, and the pack has another license or none. */
-  readonly isPackLicense: boolean;
-  readonly evidence: LicenseEvidence;
-  /** Assets that have the license themselves. */
-  readonly assetOverrides: number;
 }
 
 export interface LicenseDetails extends LicenseSummary {
@@ -95,19 +78,39 @@ export async function listLicenses(ctx: Context): Promise<readonly LicenseSummar
 
 /** One license with the packs that have it, by name, and its saved copies, the newest first. */
 export async function getLicense(ctx: Context, id: string): Promise<LicenseDetails> {
-  const license = await getLicenseRow(ctx, id);
-  const uses = await listUses(ctx, id);
   const copies = await listLicenseCopies(ctx, id);
-  const packIds = uses.map((use) => use.packId);
-  const evidence = await compareEvidence(ctx, id, packIds);
+  // The revision has to be about the copies that are returned, so they are not read again.
+  const { summary, uses } = await readLicense(ctx, id, copies[0]?.id ?? null);
   return {
-    ...toSummary(license, await listTerms(ctx, id), uses, copies[0]?.id ?? null),
-    uses: sortByName(uses).map(({ licenseId, ...use }) => ({
-      ...use,
-      evidence: evidence.get(use.packId) ?? "none",
-    })),
+    ...summary,
+    uses: sortByName(await describeUses(ctx, id, uses)),
     copies,
   };
+}
+
+interface LicenseReading {
+  readonly license: Selectable<LicensesTable>;
+  readonly summary: LicenseSummary;
+  readonly uses: readonly StoredUse[];
+}
+
+async function readLicense(
+  ctx: Context,
+  id: string,
+  newestCopyId: string | null,
+): Promise<LicenseReading> {
+  const license = await getLicenseRow(ctx, id);
+  const uses = await listUses(ctx, id);
+  const summary = toSummary(license, await listTerms(ctx, id), uses, newestCopyId);
+  return { license, summary, uses };
+}
+
+/** Refuses a change when the person saw another revision. `outcome` says what did not happen. */
+function assertRevision({ name, revision }: LicenseSummary, shown: string, outcome: string): void {
+  if (revision === shown) return;
+  throw new LicenseConflictError(
+    `The license "${name}" changed since the page was opened, so ${outcome}. Look at it again.`,
+  );
 }
 
 /** What a person says about terms. A note that is left out stays, and an empty one removes it. */
@@ -119,6 +122,13 @@ export type LicenseTermChanges = Readonly<
     >
   >
 >;
+
+/** Changes to the terms of a license, as a person saw it. */
+export interface LicenseEdit {
+  readonly licenseId: string;
+  readonly revision: string;
+  readonly terms: LicenseTermChanges;
+}
 
 export interface LicenseInput {
   readonly name: string;
@@ -153,17 +163,19 @@ export async function createLicense(
 /**
  * Changes terms of a license, and returns the id of the license that now has them. That is a new
  * local copy when the license is curated, and everything that had the curated one moves to it
- * (AC-L6). Confirmations stay, because only a person can come here (spec §7).
+ * (AC-L6). Confirmations stay, because only a person can come here (spec §7). An edit from a page
+ * that is out of date is refused, so that it cannot undo a newer one (AC-L21).
  */
 export async function editLicenseTerms(
   ctx: Context,
-  id: string,
-  terms: LicenseTermChanges,
+  { licenseId: id, revision, terms }: LicenseEdit,
 ): Promise<string> {
   assertHuman(ctx, "edit the terms of a license");
   return inTransaction(ctx, async (tx) => {
-    const license = await getLicenseRow(tx, id);
-    const changes = toTermViews(await listTerms(tx, id)).flatMap((term) => {
+    const copyId = (await listNewestCopyIds(tx, id)).get(id) ?? null;
+    const { license, summary } = await readLicense(tx, id, copyId);
+    assertRevision(summary, revision, "nothing was saved");
+    const changes = summary.terms.flatMap((term) => {
       const { key, value, note, sourceText } = term;
       const given = terms[key];
       if (!given) return [];
@@ -178,7 +190,13 @@ export async function editLicenseTerms(
     });
     if (changes.length === 0) return id;
 
-    const holderId = license.is_curated ? await moveToLocalCopy(tx, license) : id;
+    const holderId = summary.isCurated
+      ? await moveToLocalCopy(
+          tx,
+          license,
+          Object.fromEntries(summary.terms.map(({ key, ...term }) => [key, term])),
+        )
+      : id;
     for (const { key, to } of changes) {
       await tx.db
         .updateTable("license_terms")
@@ -218,7 +236,9 @@ export async function assignLicense(
   await inTransaction(ctx, async (tx) => {
     await getLicenseRow(tx, licenseId);
     const changed: string[] = [];
-    for (const pack of await listPackLicenses(tx, [...new Set(packIds)])) {
+    const packs = await listPackLicenses(tx, [...new Set(packIds)]);
+    assertImported(packs);
+    for (const pack of packs) {
       const { id, licenseId: previousLicenseId, state: previousState } = pack;
       if (previousLicenseId === licenseId && previousState === "proposed" && pack.isByHuman) {
         continue;
@@ -241,7 +261,7 @@ export async function assignLicense(
 export interface LicenseConfirmation {
   readonly licenseId: string;
   readonly revision: string;
-  readonly packs: readonly Pick<LicenseUse, "packId" | "isPackLicense">[];
+  readonly packs: readonly Pick<LicenseUse, "packId" | "revision">[];
 }
 
 /**
@@ -255,16 +275,21 @@ export async function confirmLicense(
 ): Promise<{ readonly confirmed: number }> {
   assertHuman(ctx, "confirm a license");
   return inTransaction(ctx, async (tx) => {
-    const license = await getLicenseRow(tx, licenseId);
     const copyId = (await listNewestCopyIds(tx, licenseId)).get(licenseId) ?? null;
-    if (revisionOf(license, toTermViews(await listTerms(tx, licenseId)), copyId) !== revision) {
-      throw new LicenseConflictError(
-        `The license "${license.name}" changed since the page was opened, so nothing was confirmed. Look at it again.`,
-      );
-    }
-    const uses = new Map((await listUses(tx, licenseId)).map((use) => [use.packId, use]));
-    await assertAsShown(tx, license.name, shown, uses);
+    const { summary, uses: allUses } = await readLicense(tx, licenseId, copyId);
     const ids = [...new Set(shown.map((pack) => pack.packId))];
+    const chosen = await listPackLicenses(tx, ids);
+    assertImported(chosen);
+    const wanted = new Set(ids);
+    const described = await describeUses(
+      tx,
+      licenseId,
+      allUses.filter((use) => wanted.has(use.packId)),
+    );
+    const uses = new Map(described.map((use) => [use.packId, use]));
+    // The packs come first, because their names tell the person more.
+    assertAsShown(summary.name, chosen, shown, uses);
+    assertRevision(summary, revision, "nothing was confirmed");
     const packs = await confirmRows(tx, "pack", licenseId, ids, copyId);
     const assets = await confirmRows(tx, "asset", licenseId, ids, copyId);
     const changed = new Set([...packs, ...assets]);
@@ -289,22 +314,36 @@ export async function confirmLicense(
 }
 
 /** Refuses packs that have the license in another way than the person saw, or not at all. */
-async function assertAsShown(
-  ctx: Context,
+function assertAsShown(
   licenseName: string,
+  chosen: readonly PackLicense[],
   shown: LicenseConfirmation["packs"],
-  uses: ReadonlyMap<string, UseRow>,
-): Promise<void> {
-  const changed = shown.filter(
-    ({ packId, isPackLicense }) => uses.get(packId)?.isPackLicense !== isPackLicense,
+  uses: ReadonlyMap<string, LicenseUse>,
+): void {
+  const changed = new Set(
+    shown
+      .filter(({ packId, revision }) => uses.get(packId)?.revision !== revision)
+      .map((pack) => pack.packId),
   );
-  if (changed.length === 0) return;
-  const packIds = [...new Set(changed.map((pack) => pack.packId))];
-  const names = (await listPackLicenses(ctx, packIds)).map((pack) => `"${pack.name}"`);
-  const more = names.length > MAX_PACKS_NAMED ? ` and ${names.length - MAX_PACKS_NAMED} more` : "";
+  if (changed.size === 0) return;
   throw new LicenseConflictError(
-    `These packs no longer have the license "${licenseName}" as the page showed it: ${names.slice(0, MAX_PACKS_NAMED).join(", ")}${more}. So nothing was confirmed.`,
+    `These packs no longer have the license "${licenseName}" as the page showed it: ${namePacks(chosen.filter((pack) => changed.has(pack.id)))}. So nothing was confirmed.`,
   );
+}
+
+/** Nobody can have seen the files of a pack that is still waiting for its import (AC-L22). */
+function assertImported(packs: readonly PackLicense[]): void {
+  const staged = packs.filter((pack) => pack.status === "staged");
+  if (staged.length === 0) return;
+  throw new LicenseConflictError(
+    `These packs are not imported yet: ${namePacks(staged)}. So nothing was changed.`,
+  );
+}
+
+function namePacks(packs: readonly PackLicense[]): string {
+  const names = packs.slice(0, MAX_PACKS_NAMED).map((pack) => `"${pack.name}"`);
+  const more = packs.length - names.length;
+  return `${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 }
 
 /**
@@ -350,15 +389,13 @@ async function confirmRows(
   return changed.map((row) => row.packId);
 }
 
-type LicenseRecord = Awaited<ReturnType<typeof getLicenseRow>>;
-
-async function getLicenseRow(ctx: Context, id: string) {
+async function getLicenseRow(ctx: Context, id: string): Promise<Selectable<LicensesTable>> {
   const row = await ctx.db
     .selectFrom("licenses")
     .selectAll()
     .where("id", "=", id)
     .executeTakeFirst();
-  if (!row) throw new Error(`The license "${id}" does not exist.`);
+  if (!row) throw new NotFoundError("license", id);
   return row;
 }
 
@@ -367,6 +404,7 @@ interface PackLicense {
   readonly name: string;
   readonly licenseId: string | null;
   readonly state: string;
+  readonly status: string;
   readonly isByHuman: boolean;
 }
 
@@ -390,6 +428,7 @@ async function listPackLicenses(
         "packs.name",
         "packs.license_id as licenseId",
         "packs.license_state as state",
+        "packs.status",
         "provenance.source",
       ])
       .where("packs.id", "in", chunk)
@@ -400,45 +439,9 @@ async function listPackLicenses(
   }
   return ids.map((id) => {
     const pack = found.get(id);
-    if (!pack) throw new Error(`The pack "${id}" does not exist.`);
+    if (!pack) throw new NotFoundError("pack", id);
     return pack;
   });
-}
-
-interface UseRow extends Omit<LicenseUse, "evidence"> {
-  readonly licenseId: string;
-}
-
-/** Which packs have which license, or have this one. */
-async function listUses(ctx: Context, licenseId?: string): Promise<readonly UseRow[]> {
-  const isWanted = licenseId === undefined ? sql`IS NOT NULL` : sql`= ${licenseId}`;
-  const { rows } = await sql<{
-    licenseId: string;
-    packId: string;
-    name: string;
-    isPackLicense: number;
-    isConfirmed: number;
-    assetOverrides: number;
-  }>`
-    SELECT uses.license_id AS "licenseId", packs.id AS "packId", packs.name,
-      max(is_pack_license) AS "isPackLicense", min(is_confirmed) AS "isConfirmed",
-      sum(overrides) AS "assetOverrides"
-    FROM (
-      SELECT license_id, id AS pack_id, 1 AS is_pack_license,
-        license_state IS 'confirmed' AS is_confirmed, 0 AS overrides
-      FROM packs WHERE license_id ${isWanted}
-      UNION ALL
-      SELECT license_id, pack_id, 0, min(license_state IS 'confirmed'), count(*)
-      FROM assets WHERE license_id ${isWanted} GROUP BY license_id, pack_id
-    ) AS uses
-    JOIN packs ON packs.id = uses.pack_id
-    GROUP BY uses.license_id, packs.id
-  `.execute(ctx.db);
-  return rows.map(({ isPackLicense, isConfirmed, ...use }) => ({
-    ...use,
-    isPackLicense: isPackLicense === 1,
-    state: isConfirmed === 1 ? "confirmed" : "proposed",
-  }));
 }
 
 type TermRow = Pick<
@@ -465,13 +468,20 @@ function toTermViews(rows: readonly TermRow[]): readonly LicenseTermView[] {
 }
 
 function toSummary(
-  { id, slug, name, url, is_curated }: LicenseRecord,
+  { id, slug, name, url, is_curated }: Selectable<LicensesTable>,
   terms: readonly TermRow[],
-  uses: readonly UseRow[],
+  uses: readonly StoredUse[],
   newestCopyId: string | null,
 ): LicenseSummary {
   const confirmed = uses.filter((use) => use.state === "confirmed").length;
   const views = toTermViews(terms);
+  const statements = views.map(({ key, value, note, sourceText }) => [
+    key,
+    value,
+    note,
+    sourceText,
+  ]);
+  const hasPacks = is_curated === 1 ? uses.length > 0 : null;
   return {
     id,
     slug,
@@ -480,25 +490,9 @@ function toSummary(
     isCurated: is_curated === 1,
     packs: { confirmed, proposed: uses.length - confirmed },
     hasCopy: newestCopyId !== null,
-    revision: revisionOf({ name, url }, views, newestCopyId),
+    revision: revisionOf([name, url, statements, newestCopyId, hasPacks]),
     terms: views,
   };
-}
-
-function revisionOf(
-  { name, url }: Pick<LicenseRecord, "name" | "url">,
-  terms: readonly LicenseTermView[],
-  newestCopyId: string | null,
-): string {
-  const statements = terms.map(({ key, value, note, sourceText }) => [
-    key,
-    value,
-    note,
-    sourceText,
-  ]);
-  return createHash("sha256")
-    .update(JSON.stringify([name, url, statements, newestCopyId]))
-    .digest("hex");
 }
 
 function sortByName<T extends { readonly name: string }>(items: readonly T[]): readonly T[] {
@@ -506,58 +500,4 @@ function sortByName<T extends { readonly name: string }>(items: readonly T[]): r
     .map((item) => ({ item, key: naturalSortKey(item.name) }))
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
     .map(({ item }) => item);
-}
-
-/** Makes a local license with all that the curated one has, and moves its packs there. */
-async function moveToLocalCopy(ctx: Context, license: LicenseRecord): Promise<string> {
-  const terms: TermStatements = Object.fromEntries(
-    toTermViews(await listTerms(ctx, license.id)).map(({ key, ...term }) => [key, term]),
-  );
-  const name = await findFreeCopyName(ctx, license.name);
-  const localId = await insertLicense(ctx, { ...license, name, slug: null }, terms);
-  await duplicateCopies(ctx, license.id, localId);
-
-  const stamp = touchStamp(ctx);
-  for (const table of ["packs", "assets"] as const) {
-    // A confirmation goes on to point at the text that the person saw.
-    await sql`
-      UPDATE ${sql.table(table)}
-      SET license_id = ${localId}, updated_at = ${stamp.updated_at},
-        updated_by = ${stamp.updated_by},
-        confirmed_copy_id = (
-          SELECT moved.id FROM license_copies AS seen
-          JOIN license_copies AS moved ON moved.sha256 = seen.sha256
-          WHERE seen.id = confirmed_copy_id AND moved.license_id = ${localId}
-        )
-      WHERE license_id = ${license.id}
-    `.execute(ctx.db);
-  }
-  await ctx.db
-    .updateTable("entitlements")
-    .set({ license_id: localId, ...stamp })
-    .where("license_id", "=", license.id)
-    .execute();
-  return localId;
-}
-
-async function findFreeCopyName(ctx: Context, name: string): Promise<string> {
-  for (let number = 1; ; number += 1) {
-    const candidate = `${name} (local copy${number === 1 ? "" : ` ${number}`})`;
-    if (!(await findLicenseByName(ctx, candidate))) return candidate;
-  }
-}
-
-async function duplicateCopies(ctx: Context, fromId: string, toId: string): Promise<void> {
-  const copies = await ctx.db
-    .selectFrom("license_copies")
-    .selectAll()
-    .where("license_id", "=", fromId)
-    .orderBy("id")
-    .execute();
-  for (const copy of copies) {
-    await ctx.db
-      .insertInto("license_copies")
-      .values({ ...copy, id: ctx.newId(), license_id: toId, ...auditStamp(ctx) })
-      .execute();
-  }
 }

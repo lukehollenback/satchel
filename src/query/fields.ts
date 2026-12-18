@@ -5,6 +5,7 @@ import { inTransaction } from "../db/database.ts";
 import type { AssetsTable, DatabaseSchema, PacksTable } from "../db/schema.ts";
 import { slugify } from "../paths.ts";
 import { inChunks } from "./chunks.ts";
+import { NotFoundError } from "./errors.ts";
 
 export type FieldEntity = "pack" | "asset";
 
@@ -261,6 +262,6 @@ async function updateEntity(
           .where("id", "=", id)
           .executeTakeFirst();
   if (result.numUpdatedRows === 0n) {
-    throw new Error(`The ${entity} "${id}" does not exist.`);
+    throw new NotFoundError(entity, id);
   }
 }

@@ -5,8 +5,8 @@ import { inChunks } from "./chunks.ts";
 /** What the evidence of a pack says about one license (spec §7). */
 export type LicenseEvidence = "same" | "different" | "none";
 
-/** A longer license file has terms of its own, and may name another license only in passing. */
-const MAX_POINTER_BYTES = 1000;
+/** Room for a byte order mark and line ends in a license file that holds only an address. */
+const MAX_BYTES_AROUND_ADDRESS = 8;
 
 /**
  * Compares the license files and addresses in each pack with what Satchel knows about this license
@@ -59,19 +59,23 @@ function judgePieces(
   licenseId: string,
   known: KnownLicenses,
 ): readonly boolean[] {
-  const pointers = new Set<string | null>();
+  /** The most bytes that a file can have and still hold nothing but the license's address. */
+  const pointerSizes = new Map<string | null, number>();
   const pieces: boolean[] = [];
   for (const { url, fileId } of rows) {
     const owners = url === null ? undefined : known.byAddress.get(addressKey(url) ?? "");
     // Most addresses lead to a store or an author, and say nothing about a license.
-    if (!owners) continue;
+    if (url === null || !owners) continue;
     pieces.push(owners.has(licenseId));
-    if (owners.has(licenseId)) pointers.add(fileId);
+    if (!owners.has(licenseId)) continue;
+    const size = Buffer.byteLength(url) + MAX_BYTES_AROUND_ADDRESS;
+    pointerSizes.set(fileId, Math.max(size, pointerSizes.get(fileId) ?? 0));
   }
   for (const { kind, fileId, sha256, size } of rows) {
     if (kind !== "license_file") continue;
     const owners = known.byContent.get(sha256 ?? "");
-    const isPointer = pointers.has(fileId) && (size ?? Infinity) <= MAX_POINTER_BYTES;
+    // Any other text in the file can have terms of its own, even a short one (AC-L23).
+    const isPointer = size !== null && size <= (pointerSizes.get(fileId) ?? 0);
     pieces.push(owners ? owners.has(licenseId) : isPointer);
   }
   return pieces;
