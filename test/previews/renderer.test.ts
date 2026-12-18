@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ChildProcess } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -58,6 +59,43 @@ test("AC-Q11 a file that crashes the drawing fails, and the next one is drawn", 
       failed: "Drawing it crashed the program that draws previews.",
     });
   webpOf(await renderer.render(request("draw"), never));
+});
+
+test("AC-Q11 a picture inside an SVG cannot use up the memory", async () => {
+  // 256 MB without compression, in a file of some hundred kilobytes.
+  const picture = (await makePng(8000, 8000)).toString("base64");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">
+    <image width="20" height="20" href="data:image/png;base64,${picture}"/></svg>`;
+  const renderer = createRenderer({ memoryLimitBytes: 250_000_000 });
+  assert.deepEqual(await renderer.render(request(svg), never), {
+    failed: "Drawing it needed more than 250 MB of memory.",
+  });
+  webpOf(await renderer.render(request(await makePng(10, 10)), never));
+});
+
+test("a process that says it is done for is not used again", async () => {
+  const renderer = createRenderer({ program: STUCK });
+  const pid = async (order: string) =>
+    webpOf(await renderer.render(request(order), never)).toString();
+  const first = await pid("draw");
+  assert.equal(await pid("last"), first);
+  assert.notEqual(await pid("draw"), first);
+});
+
+test("AC-Q11 a process that reports several errors does not end Satchel", async (t) => {
+  const { kill } = ChildProcess.prototype;
+  // Node reports each signal that cannot be sent as an error of the process.
+  t.mock.method(ChildProcess.prototype, "kill", function (this: ChildProcess, signal: "SIGKILL") {
+    this.emit("error", new Error("kill EPERM"));
+    this.emit("error", new Error("kill EPERM"));
+    return kill.call(this, signal);
+  });
+  const renderer = createRenderer({ program: STUCK });
+  webpOf(await renderer.render(request("draw"), never));
+  const abort = new AbortController();
+  const drawing = renderer.render(request("hang"), abort.signal);
+  abort.abort(new Error("nobody waits"));
+  await assert.rejects(drawing, /nobody waits/);
 });
 
 test("AC-Q12 a process that ends for another reason says nothing about the file", async () => {

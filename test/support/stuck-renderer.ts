@@ -7,6 +7,7 @@ process.on("message", ({ request }: RenderMessage) => {
   else if (order === "leave") process.exit(3);
   // Blocks the whole process, as a drawing in sharp blocks its thread.
   else if (order === "hang") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
-  else process.send?.({ type: "done", webp: Buffer.from(`${process.pid}`) });
+  else
+    process.send?.({ type: "done", webp: Buffer.from(`${process.pid}`), isLast: order === "last" });
 });
 process.on("disconnect", () => process.exit());

@@ -15,7 +15,17 @@ export interface RenderRequest {
   readonly files: readonly Buffer[];
 }
 
+// sharp keeps what it has read for the next time, but each file is drawn only once here, and one
+// unpacked image can take 400 MB.
+sharp.cache(false);
+
 const MAX_PIXELS = 100_000_000;
+/**
+ * A sheet that plays is in memory at least twice while it is read, and then with its frames. One of
+ * this size stays below the limit of memory, and needs most of it as a WebP. Frames that overlap can
+ * take more than the sheet has, and then the limit ends the drawing.
+ */
+const MAX_PLAYED_PIXELS = 8192 * 4096;
 const READ: SharpOptions = { limitInputPixels: MAX_PIXELS, failOn: "error" };
 const FORMATS = new Set(["png", "jpeg", "webp", "gif", "svg", "tiff", "heif"]);
 const FRAME_DELAY_MS = 100;
@@ -37,7 +47,7 @@ type Style = Pick<RenderRequest, "isPixelArt" | "size">;
  * sharp cannot be stopped and hostile files can crash it. `folder` is an empty one to work in.
  */
 export async function renderPreview(request: RenderRequest, folder: string): Promise<Buffer> {
-  const [first, second] = request.files;
+  const [first, ...others] = request.files;
   if (first === undefined) throw new Error("There is no file to draw.");
   if (request.recipe === "font") return drawFont(first, request.size, folder);
   if (request.recipe === "frames") {
@@ -47,10 +57,10 @@ export async function renderPreview(request: RenderRequest, folder: string): Pro
       request,
     );
   }
-  const frames = request.recipe === "sheet" && second ? parseFrameData(second) : null;
-  if (frames && frames.length > 1) {
-    const cut = await cutSheet(await openStill(first), frames, request);
-    if (cut) return drawFrames(cut, request);
+  if (request.recipe === "sheet") {
+    const sheet = await openStill(first);
+    const frames = chooseFrames(sheet, others);
+    if (frames.length > 1) return drawFrames(await cutSheet(sheet, frames, request), request);
   }
   return drawImage(first, request);
 }
@@ -80,13 +90,15 @@ async function readHeader(file: Buffer) {
   return {
     size,
     isVector,
+    /** Whether it is stored on its side or mirrored. */
+    isTurned: (header.orientation ?? 1) !== 1,
     pages: isAnimated ? Math.min(pages, MAX_FRAMES, Math.floor(MAX_PIXELS / pixels)) : 1,
     delays: header.delay ?? [],
   };
 }
 
 async function openStill(file: Buffer): Promise<Still> {
-  const { size, isVector } = await readHeader(file);
+  const { size, isVector, isTurned } = await readHeader(file);
   return {
     ...size,
     draw: async (target, isPixelArt) => {
@@ -95,7 +107,8 @@ async function openStill(file: Buffer): Promise<Still> {
       const image = sharp(file, {
         ...READ,
         density: Math.min(Math.max(density, 1), MAX_DENSITY),
-        autoOrient: true,
+        // Being ready to turn an image costs a copy of it, also when there is nothing to turn.
+        autoOrient: isTurned,
       });
       if (isPixelArt && !isVector) return scalePixels(await toPixels(image), size, target);
       return toPixels(image.resize({ ...target, fit: "fill" }));
@@ -233,50 +246,49 @@ function copyPixels(from: PixelArea, to: PixelArea, { width, height }: Size): vo
   }
 }
 
-/** Null when a frame lies outside the sheet, so the data belongs to another image. */
+/** The frames in the first data that can be read and that lie inside the sheet, or none. */
+function chooseFrames(sheet: Size, data: readonly Buffer[]): readonly SheetFrame[] {
+  const isInside = (frame: SheetFrame): boolean =>
+    frame.x + frame.width <= sheet.width && frame.y + frame.height <= sheet.height;
+  if (sheet.width * sheet.height > MAX_PLAYED_PIXELS) return [];
+  for (const file of data) {
+    const frames = parseFrameData(file);
+    if (frames?.every(isInside)) return frames;
+  }
+  return [];
+}
+
 async function cutSheet(
   sheet: Still,
   frames: readonly SheetFrame[],
   { isPixelArt }: Style,
-): Promise<readonly Frame[] | null> {
-  const isInside = (frame: SheetFrame): boolean =>
-    frame.x + frame.width <= sheet.width && frame.y + frame.height <= sheet.height;
-  if (!frames.every(isInside)) return null;
+): Promise<readonly Frame[]> {
   // The sheet is read once and not for each of its frames.
-  const pixels = await sheet.draw(sheet, isPixelArt);
+  const pixels = { pixels: await sheet.draw(sheet, isPixelArt), width: sheet.width };
+  const largest = Math.max(...frames.map((frame) => frame.fullWidth * frame.fullHeight));
+  // The frames are drawn one after the other, so one piece of memory is enough for all of them.
+  const canvas = Buffer.alloc(largest * 4);
   return frames.map((frame) => ({
     width: frame.fullWidth,
     height: frame.fullHeight,
     delayMs: frame.delayMs ?? FRAME_DELAY_MS,
     draw: async (size) => {
       const full = { width: frame.fullWidth, height: frame.fullHeight };
-      const upright = await cutFrame(pixels, sheet.width, frame);
-      const whole = Buffer.alloc(full.width * full.height * 4);
-      copyPixels(
-        { pixels: upright.pixels, width: upright.width, left: 0, top: 0 },
-        { pixels: whole, width: full.width, left: frame.left, top: frame.top },
-        upright,
-      );
+      const whole = canvas.subarray(0, full.width * full.height * 4).fill(0);
+      const place = { pixels: whole, width: full.width, left: frame.left, top: frame.top };
+      const stored = { ...pixels, left: frame.x, top: frame.y };
+      if (frame.turn === 0) copyPixels(stored, place, frame);
+      else {
+        const cut = Buffer.alloc(frame.width * frame.height * 4);
+        copyPixels(stored, { pixels: cut, width: frame.width, left: 0, top: 0 }, frame);
+        const upright = { width: frame.height, height: frame.width };
+        const turned = await toPixels(fromPixels(cut, frame).rotate(frame.turn));
+        copyPixels({ pixels: turned, width: upright.width, left: 0, top: 0 }, place, upright);
+      }
       if (isPixelArt) return scalePixels(whole, full, size);
       return toPixels(fromPixels(whole, full).resize({ ...size, fit: "fill" }));
     },
   }));
-}
-
-async function cutFrame(
-  sheet: Buffer,
-  sheetWidth: number,
-  { x, y, width, height, turn }: SheetFrame,
-): Promise<Size & { readonly pixels: Buffer }> {
-  const pixels = Buffer.alloc(width * height * 4);
-  copyPixels(
-    { pixels: sheet, width: sheetWidth, left: x, top: y },
-    { pixels, width, left: 0, top: 0 },
-    { width, height },
-  );
-  if (turn === 0) return { pixels, width, height };
-  const turned = await toPixels(fromPixels(pixels, { width, height }).rotate(turn));
-  return { pixels: turned, width: height, height: width };
 }
 
 /** How much of the picture the line may take, so that a border stays free. */

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { RenderRequest } from "./render.ts";
+import { type Ending, isCrash } from "./render-outcome.ts";
 import type { RenderMessage, RenderReply } from "./render-process.ts";
 
 export type RenderResult = { readonly webp: Buffer } | { readonly failed: string };
@@ -16,6 +17,8 @@ export interface Renderer {
 
 export interface RendererOptions {
   readonly timeLimitMs?: number;
+  /** How much memory the process of a drawing may have, with what it needs to run at all. */
+  readonly memoryLimitBytes?: number;
   /** How long a process without work is kept for the next request. */
   readonly idleMs?: number;
   /** The program that draws. Tests give others that hang or crash. */
@@ -23,6 +26,7 @@ export interface RendererOptions {
 }
 
 const TIME_LIMIT_MS = 30_000;
+const MEMORY_LIMIT_BYTES = 1_000_000_000;
 const IDLE_MS = 30_000;
 const PROGRAM = fileURLToPath(new URL("./render-process.ts", import.meta.url));
 const FONTS_CONF = fileURLToPath(new URL("./fonts.conf", import.meta.url));
@@ -34,30 +38,18 @@ const FONTS_CONF = fileURLToPath(new URL("./fonts.conf", import.meta.url));
  */
 const FONT_ENVIRONMENT = { PANGOCAIRO_BACKEND: "fontconfig", FONTCONFIG_FILE: FONTS_CONF };
 
-/** The signals of a program that did something impossible, and not of one that was told to end. */
-const CRASH_SIGNALS = new Set<string>([
-  "SIGSEGV",
-  "SIGBUS",
-  "SIGABRT",
-  "SIGILL",
-  "SIGFPE",
-  "SIGTRAP",
-]);
-/** Windows has no signals, and gives a crash an exit code from here on. */
-const FIRST_CRASH_CODE = 0xc0000000;
-
-interface Ending {
-  readonly code: number | null;
-  readonly signal: NodeJS.Signals | null;
-}
-
 interface Worker {
   readonly child: ChildProcess;
   readonly ended: Promise<Ending>;
 }
 
 export function createRenderer(options: RendererOptions = {}): Renderer {
-  const { timeLimitMs = TIME_LIMIT_MS, idleMs = IDLE_MS, program = PROGRAM } = options;
+  const {
+    timeLimitMs = TIME_LIMIT_MS,
+    memoryLimitBytes = MEMORY_LIMIT_BYTES,
+    idleMs = IDLE_MS,
+    program = PROGRAM,
+  } = options;
   const idle: { readonly worker: Worker; readonly timer: NodeJS.Timeout }[] = [];
 
   function start(environment: NodeJS.ProcessEnv): Worker {
@@ -70,9 +62,14 @@ export function createRenderer(options: RendererOptions = {}): Renderer {
       stdio: ["ignore", "ignore", "ignore", "ipc"],
     });
     const ended = new Promise<Ending>((settle, reject) => {
-      child.once("exit", (code, signal) => settle({ code, signal }));
-      child.once("error", (error) => {
-        // It also comes when a message cannot be sent, and then the exit follows.
+      child.once("exit", (code, signal) => {
+        // Its last answer can still be on the way, and comes before the end of the connection.
+        if (child.connected) child.once("disconnect", () => settle({ code, signal }));
+        else settle({ code, signal });
+      });
+      // It can come more than once, and without a listener it would end Satchel.
+      child.on("error", (error) => {
+        // It also comes when a message or a signal cannot be sent, and then the exit follows.
         if (child.pid === undefined) reject(error);
       });
     });
@@ -110,7 +107,8 @@ export function createRenderer(options: RendererOptions = {}): Renderer {
 
   async function draw(
     worker: Worker,
-    message: RenderMessage,
+    request: RenderRequest,
+    folder: string,
     signal: AbortSignal,
   ): Promise<RenderReply> {
     const { child, ended } = worker;
@@ -131,21 +129,20 @@ export function createRenderer(options: RendererOptions = {}): Renderer {
     try {
       if (signal.aborted) stop();
       // When it cannot be sent, the process has ended, which is told below.
-      else child.send(message, () => {});
+      else child.send({ request, folder, memoryLimitBytes } satisfies RenderMessage, () => {});
       const first = await Promise.race([replied, ended]);
       if ("type" in first) return first;
       signal.throwIfAborted();
       if (isLate) {
-        return {
-          type: "failed",
-          reason: `Drawing it took longer than ${timeLimitMs / 1000} seconds.`,
-        };
+        const reason = `Drawing it took longer than ${timeLimitMs / 1000} seconds.`;
+        return { type: "failed", reason, isLast: true };
       }
-      const { code, signal: endedBy } = first;
-      if (CRASH_SIGNALS.has(endedBy ?? "") || (code !== null && code >= FIRST_CRASH_CODE)) {
-        return { type: "failed", reason: "Drawing it crashed the program that draws previews." };
+      if (isCrash(first, process.platform)) {
+        const reason = "Drawing it crashed the program that draws previews.";
+        return { type: "failed", reason, isLast: true };
       }
-      return { type: "error", message: `The process ended early (${endedBy ?? code}).` };
+      const message = `The process ended early (${first.signal ?? first.code}).`;
+      return { type: "error", message, isLast: true };
     } finally {
       clearTimeout(timer);
       signal.removeEventListener("abort", stop);
@@ -166,7 +163,7 @@ export function createRenderer(options: RendererOptions = {}): Renderer {
       // A font stays loaded, so a process draws only one, and the next cannot get the wrong one.
       const worker = start(FONT_ENVIRONMENT);
       try {
-        return await finish(await draw(worker, { request, folder }, signal), signal);
+        return await finish(await draw(worker, request, folder, signal), signal);
       } finally {
         worker.child.kill("SIGKILL");
         // Windows does not remove a file that is open.
@@ -182,9 +179,9 @@ export function createRenderer(options: RendererOptions = {}): Renderer {
       signal.throwIfAborted();
       if (request.recipe === "font") return renderFont(request, signal);
       const worker = takeIdle();
-      const reply = await draw(worker, { request, folder: "" }, signal);
-      const hasEnded = worker.child.killed || !worker.child.connected;
-      if (hasEnded) await worker.ended;
+      const reply = await draw(worker, request, "", signal);
+      if (reply.isLast) worker.child.kill("SIGKILL");
+      if (worker.child.killed || !worker.child.connected) await worker.ended;
       else keepIdle(worker);
       return finish(reply, signal);
     },

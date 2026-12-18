@@ -249,6 +249,25 @@ test("a sheet with frame data plays, and one without is a still", async () => {
     const still = await draw("sheet", [await halves(), other], { isPixelArt: true });
     assert.deepEqual([...sizeOf(still), ...still.delays], [256, 128]);
   }
+
+  // A skeleton and the frames of another image are no frame data of this one.
+  const skeleton = json({ skeleton: { hash: "x" }, bones: [{ name: "root" }] });
+  const elsewhere = json({ frames: [box(0), box(9)] });
+  const files = [await halves(), skeleton, elsewhere, data, json({ frames: [box(0), box(0)] })];
+  const played = await draw("sheet", files, { isPixelArt: true });
+  assert.deepEqual(played.delays, [300, 100]);
+});
+
+test("AC-Q11 a sheet that is too large to be unpacked with its frames is a still", async () => {
+  const box = (x: number) => ({ frame: { x, y: 0, w: 8, h: 8 } });
+  const data = json({ frames: [box(0), box(8)] });
+  // A JPEG is made smaller while it is read, so as a still it needs little memory.
+  const sheet = await sharp(await makePng(5800, 5800, "red"))
+    .flatten()
+    .jpeg({ optimiseCoding: false })
+    .toBuffer();
+  const shown = await draw("sheet", [sheet, data]);
+  assert.deepEqual([...sizeOf(shown), ...shown.delays], [256, 256]);
 });
 
 test("a frame that was cut and turned to save room is shown as it was drawn", async () => {
