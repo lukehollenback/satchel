@@ -6,7 +6,7 @@
 
 **Architecture:** A React app in `web/` is built by Vite into static files, which `satchel serve` sends from `/`. It talks only to `/api/v1` and takes every request and answer type from `src/api/contract.ts`. Everything that can be wrong without a browser (layout, addresses, wording) is plain TypeScript without React, so `node --test` covers it. Pages are tested in a real browser against a real server with a small library.
 
-**Tech Stack:** react and react-dom 19.3.1, vite 8.4.4, @vitejs/plugin-react 6.3.1, @tanstack/react-query 5.108.9, @google/model-viewer 4.4.0 with three 0.183 (exact patch chosen in Task 3). Tests → playwright-core 1.66.1.
+**Tech Stack:** react and react-dom 19.3.1, vite 8.4.4, @vitejs/plugin-react 6.3.1, @tanstack/react-query 5.108.9, @google/model-viewer 4.4.0 with three 0.183 (exact patch chosen in Task 3). Types → @types/react 19.3.4, @types/react-dom 19.3.0. Tests → playwright-core 1.66.1.
 
 **Spec:** [docs/specs/satchel.md](../specs/satchel.md), §7, §7.1, §8, §11 and §11.1. The server is [plan 2a](2026-12-18-milestone-2a-server.md), which has to be merged into the milestone branch first.
 
