@@ -13,6 +13,14 @@ export function tempEnvironment(folder: string): Record<string, string> {
   return Object.fromEntries(TEMP_VARIABLES.map((name) => [name, folder]));
 }
 
+/**
+ * Removes a folder that held a program which has run. Windows calls a process ended a moment before
+ * it lets go of the program's file, so the removal is tried again for up to some seconds.
+ */
+export function removeProgramFolder(folder: string): Promise<void> {
+  return rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+}
+
 export interface Sandbox {
   /** Where a test puts its input zip. */
   readonly archive: string;
@@ -53,7 +61,7 @@ export async function createWorkspace(): Promise<Workspace> {
         if (value === undefined) delete process.env[name];
         else process.env[name] = value;
       }
-      await rm(root, { recursive: true, force: true });
+      await removeProgramFolder(root);
     },
   };
 }

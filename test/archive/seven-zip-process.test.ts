@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { writeFakeSevenZip } from "../support/archives.ts";
 import { windowsProgram } from "../support/windows-programs.ts";
+import { removeProgramFolder } from "../support/workspace.ts";
 
 const HOLDER = join(import.meta.dirname, "..", "support", "seven-zip-holder.ts");
 const TEST_TIMEOUT = { timeout: 20_000 };
@@ -93,7 +94,7 @@ async function withHolder(mode: string, run: (holder: Holder) => Promise<void>):
     if (program.pid !== undefined && isAlive(program.pid)) program.kill("SIGKILL");
     if (toolId > 0 && isAlive(toolId)) process.kill(toolId, "SIGKILL");
     await ended;
-    await rm(folder, { recursive: true, force: true });
+    await removeProgramFolder(folder);
   }
 }
 

@@ -20,6 +20,7 @@ import { path7za } from "7zip-bin";
 import yazl from "yazl";
 
 import { windowsProgram } from "./windows-programs.ts";
+import { removeProgramFolder } from "./workspace.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -162,7 +163,7 @@ export async function prepareSevenZip(): Promise<SevenZipTool> {
   const path = join(folder, `7za${extname(path7za)}`);
   await copyFile(path7za, path);
   await chmod(path, 0o755);
-  return { path, dispose: () => rm(folder, { recursive: true, force: true }) };
+  return { path, dispose: () => removeProgramFolder(folder) };
 }
 
 export interface FakeSevenZipBehavior {
