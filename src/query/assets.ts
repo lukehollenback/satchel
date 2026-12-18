@@ -122,7 +122,8 @@ function known<T>(map: ReadonlyMap<string, T>, path: string): T {
 
 export interface NewEvidence {
   readonly kind: "license_file" | "url";
-  readonly fileId: string;
+  /** Null for the address that a sidecar gives for the license of the pack. */
+  readonly fileId: string | null;
   readonly url: string | null;
 }
 
@@ -148,6 +149,16 @@ export async function insertEvidence(
       )
       .execute();
   }
+}
+
+/** Keeps the address that a sidecar gives for the pack's license, instead of an earlier one. */
+export async function setSidecarEvidence(ctx: Context, packId: string, url: string): Promise<void> {
+  await ctx.db
+    .deleteFrom("license_evidence")
+    .where("pack_id", "=", packId)
+    .where("file_id", "is", null)
+    .execute();
+  await insertEvidence(ctx, packId, [{ kind: "url", fileId: null, url }]);
 }
 
 export interface FilePresence {

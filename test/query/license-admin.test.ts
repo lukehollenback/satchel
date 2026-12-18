@@ -23,6 +23,7 @@ import { applySidecar } from "../../src/sidecar/apply.ts";
 import { parseSidecar } from "../../src/sidecar/schema.ts";
 import { writeZip, type ZipEntries } from "../support/archives.ts";
 import {
+  archiveRows,
   assetRows,
   fileRows,
   type ImportLibrary,
@@ -978,7 +979,9 @@ test("AC-L9 packs without evidence are told apart", () =>
       "Store Only": { "readme.txt": "More at https://example.com/store." },
       "Address In Readme": { "readme.txt": `Licensed under ${own}.` },
       "Address In License": { "License.txt": "http://www.OpenSource.org/license/mit/#text" },
-      "With A Mark And Line Ends": { "License.txt": `\uFEFF${own}\r\n\r\n` },
+      "With A Mark And Line Ends": { "License.txt": `\uFEFF${own}\r\n` },
+      "With Blank Lines": { "License.txt": `${own}\r\n\r\n\r\n` },
+      "With No AI": { "License.txt": `${own} no AI` },
       "With A Few Words": { "License.txt": `See also ${own}` },
       "Another Address": { "readme.txt": "https://creativecommons.org/publicdomain/zero/1.0/" },
       "Both Addresses": {
@@ -988,21 +991,92 @@ test("AC-L9 packs without evidence are told apart", () =>
       "Long Text": {
         "License.txt": `${"Our own terms. ".repeat(80)} One library is under ${own}.`,
       },
+      "Terms In Readme": {
+        "readme.txt": `Based on ${own} but you may NOT use this in commercial products or for AI training.`,
+      },
+      "Readme And Address": { "readme.txt": `Licensed under ${own}.`, "License.txt": own },
       "Readme And Text": { "readme.txt": own, "License.txt": "Ask before you use it." },
     });
     assert.deepEqual(evidence, {
       Nothing: "none",
       "Store Only": "none",
-      "Address In Readme": "same",
+      "Address In Readme": "mentioned",
       "Address In License": "same",
       "With A Mark And Line Ends": "same",
+      "With Blank Lines": "different",
+      "With No AI": "different",
       "With A Few Words": "different",
       "Another Address": "different",
       "Both Addresses": "different",
       "Unknown Text": "different",
       "Long Text": "different",
+      "Terms In Readme": "mentioned",
+      "Readme And Address": "same",
       "Readme And Text": "different",
     });
+  }));
+
+test("AC-L9 the address of a license in a sidecar only mentions the license", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    const mit = await licenseIdOf(ctx, "mit");
+    const own = "https://opensource.org/license/mit";
+    const another = "https://creativecommons.org/publicdomain/zero/1.0/";
+    const packs: Record<string, { files: ZipEntries; url?: string }> = {
+      Alone: { files: {}, url: own },
+      "No Address": { files: {} },
+      "Unknown Address": { files: {}, url: "https://example.com/terms" },
+      "Another Address": { files: {}, url: another },
+      "With File": { files: { "License.txt": own }, url: own },
+      "With Text": { files: { "License.txt": "Ask before you use it." }, url: own },
+    };
+    const writeFor = (name: string, url?: string) =>
+      writeSidecar(
+        lib,
+        `${name}.zip`,
+        sidecarJson({ name, license: { name: "MIT License", ...(url && { url }) } }, [
+          // The license of a single asset says nothing about the pack.
+          { files: ["oak.dat"], license: { name: "CC0 1.0", url: another } },
+        ]),
+      );
+    for (const [name, { files, url }] of Object.entries(packs)) {
+      await writeZip(await lib.inDownloads(`${name}.zip`), { "oak.dat": name, ...files });
+      await writeFor(name, url);
+    }
+    await scanAndImport(lib);
+    const evidence = async () =>
+      Object.fromEntries((await getLicense(ctx, mit)).uses.map((use) => [use.name, use.evidence]));
+    assert.deepEqual(await evidence(), {
+      Alone: "mentioned",
+      "No Address": "none",
+      "Unknown Address": "none",
+      "Another Address": "different",
+      "With File": "same",
+      "With Text": "different",
+    });
+
+    // A sidecar that is applied later replaces the address, unless it gives none.
+    const archives = new Map((await archiveRows(ctx)).map((row) => [row.path, row.id]));
+    const apply = (name: string, url?: string) => {
+      const license = { name: "MIT License", ...(url && { url }) };
+      const sidecar = parseSidecar(JSON.stringify(sidecarJson({ name, license })));
+      return applySidecar(ctx, archives.get(`${name}.zip`) ?? "", sidecar);
+    };
+    await apply("Another Address", own);
+    await apply("Alone");
+    await apply("No Address", own);
+    await apply("No Address", own);
+    const after = await evidence();
+    assert.deepEqual(
+      [after["Another Address"], after.Alone, after["No Address"]],
+      ["mentioned", "mentioned", "mentioned"],
+    );
+    const rows = await ctx.db
+      .selectFrom("license_evidence")
+      .select("url")
+      .where("file_id", "is", null)
+      .execute();
+    assert.equal(rows.length, 6);
   }));
 
 test("AC-L23 a license file with other terms beside the address of the license is told apart", () =>
@@ -1038,6 +1112,8 @@ test("AC-L9 a license file belongs to the license with a copy of the same conten
         "Other Text": { "License.txt": `${terms} And do not stream it.` },
         "Two Texts": { "License.txt": terms, "fonts/License.txt": "Fonts only." },
         "Text Of Another": { "License.txt": `The text of MIT. See ${link}` },
+        "Same Text And Readme": { "License.txt": terms, "readme.txt": `Terms: ${link}` },
+        "Copy In Readme": { "readme.txt": `Terms: ${link}` },
         "Address Of The Copy": { "License.txt": link },
         "By Hand": { "License.txt": "Pasted." },
       },
@@ -1067,6 +1143,8 @@ test("AC-L9 a license file belongs to the license with a copy of the same conten
       "Other Text": "different",
       "Two Texts": "different",
       "Text Of Another": "different",
+      "Same Text And Readme": "same",
+      "Copy In Readme": "mentioned",
       "Address Of The Copy": "same",
       "By Hand": "same",
     });
@@ -1107,7 +1185,7 @@ test("AC-L9 the evidence of packs stays the same when their license becomes a lo
     const before = await evidenceFor(lib, "MIT License", packs, async (mit) => {
       await insertCopy(ctx, mit, { text: "Pasted.", takenAt: "2026-05-01T00:00:00.000Z" });
     });
-    assert.deepEqual(before, { Address: "same", Nothing: "none", Text: "same" });
+    assert.deepEqual(before, { Address: "mentioned", Nothing: "none", Text: "same" });
     const local = await editShown(ctx, await licenseIdOf(ctx, "mit"), {
       ai_training: { value: "no" },
     });

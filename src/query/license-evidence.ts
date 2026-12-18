@@ -2,15 +2,18 @@ import type { Context } from "../context.ts";
 import { addressKey } from "../rules/evidence.ts";
 import { inChunks } from "./chunks.ts";
 
-/** What the evidence of a pack says about one license (spec §7). */
-export type LicenseEvidence = "same" | "different" | "none";
+/**
+ * What the evidence of a pack says about one license (spec §7). Only `same` may be preselected for
+ * a confirmation. `mentioned` means that just an address outside a license file leads to it.
+ */
+export type LicenseEvidence = "same" | "mentioned" | "different" | "none";
 
-/** Room for a byte order mark and line ends in a license file that holds only an address. */
-const MAX_BYTES_AROUND_ADDRESS = 8;
+/** Room for a byte order mark and one line end in a license file that holds only an address. */
+const MAX_BYTES_AROUND_ADDRESS = 5;
 
 /**
  * Compares the license files and addresses in each pack with what Satchel knows about this license
- * and the others. A pack that is not in the answer has no evidence.
+ * and the others. A pack that is not in the answer has none.
  */
 export async function compareEvidence(
   ctx: Context,
@@ -21,8 +24,7 @@ export async function compareEvidence(
   const result = new Map<string, LicenseEvidence>();
   for (const chunk of inChunks(packIds)) {
     for (const [packId, rows] of Map.groupBy(await listEvidence(ctx, chunk), (row) => row.packId)) {
-      const pieces = judgePieces(rows, licenseId, known);
-      if (pieces.length > 0) result.set(packId, pieces.every(Boolean) ? "same" : "different");
+      result.set(packId, judgePack(rows, licenseId, known));
     }
   }
   return result;
@@ -53,21 +55,21 @@ function listEvidence(ctx: Context, packIds: readonly string[]): Promise<Evidenc
     .execute();
 }
 
-/** One answer for each piece of evidence in a pack: whether it belongs to the license. */
-function judgePieces(
+/** One piece for another license, or a license file that fits none, outweighs all the others. */
+function judgePack(
   rows: readonly EvidenceRow[],
   licenseId: string,
   known: KnownLicenses,
-): readonly boolean[] {
+): LicenseEvidence {
   /** The most bytes that a file can have and still hold nothing but the license's address. */
   const pointerSizes = new Map<string | null, number>();
-  const pieces: boolean[] = [];
+  let evidence: LicenseEvidence = "none";
   for (const { url, fileId } of rows) {
     const owners = url === null ? undefined : known.byAddress.get(addressKey(url) ?? "");
     // Most addresses lead to a store or an author, and say nothing about a license.
     if (url === null || !owners) continue;
-    pieces.push(owners.has(licenseId));
-    if (!owners.has(licenseId)) continue;
+    if (!owners.has(licenseId)) return "different";
+    evidence = "mentioned";
     const size = Buffer.byteLength(url) + MAX_BYTES_AROUND_ADDRESS;
     pointerSizes.set(fileId, Math.max(size, pointerSizes.get(fileId) ?? 0));
   }
@@ -76,9 +78,10 @@ function judgePieces(
     const owners = known.byContent.get(sha256 ?? "");
     // Any other text in the file can have terms of its own, even a short one (AC-L23).
     const isPointer = size !== null && size <= (pointerSizes.get(fileId) ?? 0);
-    pieces.push(owners ? owners.has(licenseId) : isPointer);
+    if (!(owners ? owners.has(licenseId) : isPointer)) return "different";
+    evidence = "same";
   }
-  return pieces;
+  return evidence;
 }
 
 /** Which licenses have an address or a text. Several can, such as a license and its local copy. */

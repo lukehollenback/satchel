@@ -2,6 +2,7 @@ import { type Context, withActor } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import { packNameOf } from "../plan-assets.ts";
 import { getImportTarget, type ImportTarget } from "../query/archives.ts";
+import { setSidecarEvidence } from "../query/assets.ts";
 import { assignCollection } from "../query/collections.ts";
 import { listProtectedFields, recordProvenance, writeFields } from "../query/fields.ts";
 import {
@@ -222,6 +223,7 @@ async function describePack(
   let { licenseId } = current;
   if (pack.license) {
     const wantedId = await licenses.idOf(ctx, pack.license);
+    if (pack.license.url) await setSidecarEvidence(ctx, packId, pack.license.url);
     if (current.licenseState !== "confirmed" && !current.isLicenseDecided) {
       licenseId = wantedId;
       await setPackLicense(ctx, packId, wantedId, stateOf(pack.license));
