@@ -31,7 +31,7 @@ Nothing. They stay in `downloads/` with their own names, and Satchel never moves
 
 ## Running it
 
-You can run Satchel with Node or with Docker. Either way, `watch` is the command to leave running. It imports what is in `downloads/` when it starts, and then everything that arrives. It prints one line for each archive that is imported, held or failed, and for each sidecar that is applied later. It also tells you once about each loose file, each sidecar without its archive and each folder that it cannot read, and it says when a scan failed or a folder cannot be watched.
+You can run Satchel with Node or with Docker. Either way, `serve` is the command to leave running. It answers requests over HTTP at `http://localhost:8480`, where the web page will be. There is no page yet, only the API under `/api/v1`. `watch` does the same without the server. Both import what is in `downloads/` when they start, and then everything that arrives. They print one line for each archive that is imported, held or failed, and for each sidecar that is applied later. They also tell you once about each loose file, each sidecar without its archive and each folder that they cannot read, and they say when a scan failed or a folder cannot be watched.
 
 ### With Node
 
@@ -48,14 +48,14 @@ mkdir -p ~/satchel/library/downloads ~/satchel/data
 ```
 
 ```bash
-LIBRARY_ROOT=~/satchel/library DATA_DIR=~/satchel/data node src/cli.ts watch
+LIBRARY_ROOT=~/satchel/library DATA_DIR=~/satchel/data node src/cli.ts serve
 ```
 
 Nothing installs a `satchel` command. Where this page says `satchel <command>`, run `node src/cli.ts <command>` with the same two settings.
 
 Stop it with Ctrl-C. It finishes the imports that are running, and then ends. Press Ctrl-C a second time to stop at once. That is safe, because an import that was cut off is finished the next time you start. On Windows, closing the window or ending the process in the Task Manager also stops it at once.
 
-To import once and stop, use `import` in place of `watch`.
+To import once and stop, use `import` in place of `serve`.
 
 ### With Docker
 
@@ -84,11 +84,22 @@ The container is limited to 2 GB of memory, because 7-Zip can use a lot when it 
 
 While an archive is imported, Satchel works in the hidden folder `.satchel-tmp` of the library. It needs room there for the unpacked pack, and for an archive inside the archive as well. If an import is cut off, what it left there is removed when the archive is next imported.
 
+### Who can open it
+
+Satchel listens only to the computer that it runs on, until you change that. To open it from other computers in your home network, set `BIND=0.0.0.0:8480`, or with Docker `SATCHEL_LISTEN=0.0.0.0:8480`.
+
+- **Set `UI_PASSWORD` then.** Without it, everybody who can reach the port can look at the library and change it. After 5 wrong passwords in a minute, Satchel makes that computer wait.
+- **By name** → Satchel answers at an IP address and at `localhost`. If you open it by another name, such as `http://nas.local:8480`, set `PUBLIC_BASE_URL` to exactly that address. Otherwise it answers that it does not know the name. This keeps a site on the internet from reaching your library through your own browser.
+- **Not on the internet** → Satchel speaks plain HTTP, so a password can be read on the way. Keep the port inside your network, or put a proxy with `https` in front and set `PUBLIC_BASE_URL` to its address.
+
+If the port is taken, Satchel says so and stops without importing anything. Choose another one with `BIND`.
+
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `watch` | Keeps importing what arrives, until you stop it. |
+| `serve` | Answers over HTTP and keeps importing what arrives, until you stop it. |
+| `watch` | Keeps importing what arrives, without the server. |
 | `import` | Imports what is new once, then ends. |
 | `status` | Shows counts, the archives that are held, ignored or failed, the sidecars that wait for you or for their archive, and the loose files and unreadable folders in `downloads/`. |
 | `status <id>` | Shows one archive: its path, state and pack, why it failed, and all warnings of its import. |
@@ -99,7 +110,7 @@ While an archive is imported, Satchel works in the hidden folder `.satchel-tmp` 
 
 In the examples, `satchel <command>` stands for `node src/cli.ts <command>` with Node, and for `docker compose run --rm satchel <command>` with Docker.
 
-Only one program at a time may change a library. While `watch` runs, every command except `status` stops with a message that another process is using the library. To use one of them, stop the watcher first, run the command, and start the watcher again. `status` works at any time, also while `watch` runs.
+Only one program at a time may change a library. While `serve` or `watch` runs, every command except `status` stops with a message that another process is using the library. To use one of them, stop Satchel first, run the command, and start it again. `status` works at any time.
 
 With Docker, that looks like this:
 
@@ -130,7 +141,7 @@ How to write one → [the spec, section 6](specs/satchel.md), and the [JSON Sche
 
 ### Imported
 
-The archive was unpacked and its files were cataloged. `watch` prints `Imported → forest-tiles.zip (24 files, 6 assets)`. Nothing for you to do.
+The archive was unpacked and its files were cataloged. `serve` and `watch` print `Imported → forest-tiles.zip (24 files, 6 assets)`. Nothing for you to do.
 
 An import can have warnings, for example about an image that is damaged or an archive inside the archive that could not be unpacked. The pack is there all the same. `watch` prints how many there are, `import` prints the first 20 of each archive, and `satchel status <id>` prints all of them.
 
@@ -163,15 +174,15 @@ The word appears in two places, and in both of them nothing is lost.
 
 A loose file in `downloads/` is not an archive and not part of a folder pack, so it is not imported. Put it into a folder of its own if it should be a pack. A sidecar whose archive has not arrived yet is listed under "Sidecars that wait for their archive". That is nothing to worry about: it is used as soon as its archive is there. If the archive is there already, check that the sidecar has its exact name with `.satchel.json` added. Something that could not be read is skipped, most often because Satchel has no permission for it, and is tried again at every scan. A pack folder in the library that could not be read keeps its files in the catalog, and Satchel only cannot tell whether some are gone.
 
-`watch` prints each of these once. `status` shows those in `downloads/` at any time.
+`serve` and `watch` print each of these once. `status` shows those in `downloads/` at any time.
 
 ### Scan failed
 
-`watch` could not look at `downloads/`, for example because the disk is not mounted yet or the folder is missing. Nothing was changed. It tries again on its own, at least every minute, and carries on as soon as the folder is back. Check that the folder exists and is mounted, and that `LIBRARY_ROOT` is right.
+Satchel could not look at `downloads/`, for example because the disk is not mounted yet or the folder is missing. Nothing was changed. It tries again on its own, at least every minute, and carries on as soon as the folder is back. Check that the folder exists and is mounted, and that `LIBRARY_ROOT` is right.
 
 ## Settings
 
-Satchel is set up with environment variables. The full list, with defaults → [the spec, section 2.2](specs/satchel.md). Today these do something: `LIBRARY_ROOT` (required), `DATA_DIR`, `JOB_CONCURRENCY`, `EXTRACT_MAX_BYTES`, `EXTRACT_MAX_FILES` and `SEVENZIP_PATH`. The others in that table are for parts that do not exist yet.
+Satchel is set up with environment variables. The full list, with defaults → [the spec, section 2.2](specs/satchel.md). Today these do something: `LIBRARY_ROOT` (required), `DATA_DIR`, `JOB_CONCURRENCY`, `EXTRACT_MAX_BYTES`, `EXTRACT_MAX_FILES`, `SEVENZIP_PATH`, `BIND`, `PUBLIC_BASE_URL`, `SIGNING_SECRET` and `UI_PASSWORD`. The others in that table are for parts that do not exist yet.
 
 Two rules matter more than the rest:
 

@@ -75,18 +75,37 @@ jobs:
           grep --fixed-strings --line-regexp 'Archives → imported 2' status.log
           [ "$(stat --format %u "$work/data/satchel.sqlite")" = 12345 ]
 
-          # The image's own command is `watch`. It must import what arrives, and a SIGTERM must end
-          # it with 0. It runs as process 1 here, without an init, which is the harder case.
+          # The image's own command is `serve`. It must import what arrives and answer over HTTP, and a
+          # SIGTERM must end it with 0. It runs as process 1 here, without an init, which is the harder
+          # case. The font is made by the code of the tests, because the image has none.
           printf 'more' > "$work/source/tiles/more.txt"
-          container --entrypoint /usr/local/bin/7zz satchel:ci a -tzip /library/downloads/more.zip /source/tiles/more.txt
-          docker run --detach --name satchel-watch --user 12345:12345 --read-only \
+          container --volume "$PWD/test/support:/fonts:ro" --entrypoint node satchel:ci --eval \
+            'import("/fonts/fonts.ts").then(({ makeFont }) => process.stdout.write(makeFont("block", [" ", "~"])))' \
+            > "$work/source/tiles/Block.ttf"
+          container --entrypoint /usr/local/bin/7zz satchel:ci a -tzip /library/downloads/more.zip /source/tiles/more.txt /source/tiles/Block.ttf
+          docker run --detach --name satchel-serve --user 12345:12345 --read-only \
             --tmpfs /tmp:size=64m,mode=1777 --cap-drop ALL --security-opt no-new-privileges \
-            --memory 2g --volume "$work/library:/library" --volume "$work/data:/data" satchel:ci
+            --memory 2g --publish 127.0.0.1:8480:8480 \
+            --volume "$work/library:/library" --volume "$work/data:/data" satchel:ci
           for _ in $(seq 1 60); do
-            docker logs satchel-watch 2>&1 | grep --quiet --fixed-strings 'Imported → more.zip' && break
+            docker logs satchel-serve 2>&1 | grep --quiet --fixed-strings 'Imported → more.zip' && break
             sleep 1
           done
-          docker stop --time 60 satchel-watch
-          docker logs satchel-watch
-          docker logs satchel-watch 2>&1 | grep --fixed-strings 'Imported → more.zip'
-          [ "$(docker inspect --format '{{.State.ExitCode}}' satchel-watch)" = 0 ]
+          docker logs satchel-serve
+          docker logs satchel-serve 2>&1 | grep --fixed-strings 'Imported → more.zip'
+
+          api=http://127.0.0.1:8480/api/v1
+          # The other two packs hold only notes, which no shelf shows.
+          curl --fail --silent --show-error "$api/shelves" | tee shelves.json
+          jq --exit-status '[.items[].name] == ["More"]' shelves.json
+          curl --fail --silent --show-error "$api/archives" | jq --exit-status '[.items[].state] == ["imported", "imported", "imported"]'
+          # The libraries that draw fonts are those of the image, so one preview is made in it.
+          font="$(curl --fail --silent --show-error "$api/shelves?kind=font" | jq --raw-output '.items[0].assets[0].id')"
+          curl --fail --silent --show-error --output font.webp "$api/assets/$font/preview"
+          [ "$(head --bytes 4 font.webp)" = RIFF ]
+          # The guard is there in the image too.
+          [ "$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Host: evil.example.test' "$api/shelves")" = 421 ]
+          [ "$(curl --silent --output /dev/null --write-out '%{http_code}' --request POST --header 'Origin: https://evil.example.test' --json '{}' "$api/licenses")" = 403 ]
+
+          docker stop --time 60 satchel-serve
+          [ "$(docker inspect --format '{{.State.ExitCode}}' satchel-serve)" = 0 ]

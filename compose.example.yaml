@@ -1,15 +1,24 @@
-# Runs Satchel on a NAS or a home server. Copy this file to compose.yaml, set the two variables
+# Runs Satchel on a NAS or a home server. Copy this file to compose.yaml, set the variables
 # below in a `.env` file beside it or in the shell, and run `docker compose up -d`.
 #
 #   PUID, PGID   The numeric user and group id that own the folders below. Find yours with `id`.
 #   LIBRARY_PATH The folder that holds `downloads/`. Defaults to ./library.
 #   DATA_PATH    The database and caches. Must be on a local disk, never a network share.
+#   UI_PASSWORD  Asks everybody for this password. Without it, everybody who can reach the port can
+#                use and change the library.
+#   PUBLIC_BASE_URL
+#                The address that you open in the browser, when it has a name, for example
+#                http://nas.local:8480. An IP address and localhost work without it.
+#   SATCHEL_LISTEN
+#                Where the port is published. Defaults to this computer only. Set it to
+#                0.0.0.0:8480 to open Satchel from other computers, and set UI_PASSWORD then.
 #
 # Create both folders yourself before the first start, owned by PUID:PGID, and `downloads/`
 # inside the library folder. Otherwise Docker creates them as root, and Satchel cannot write to
 # them.
 #
-# No ports are published, because there is no server yet. The auth proxy joins in milestone 4.
+# Satchel speaks plain HTTP. Do not open its port to the internet. The auth proxy joins in
+# milestone 4.
 services:
   satchel:
     build: .
@@ -25,6 +34,11 @@ services:
     # An import that is cut off is recovered at the next start, so this only has to be long
     # enough for most imports to finish. After it, Docker ends the process.
     stop_grace_period: 10m
+    environment:
+      UI_PASSWORD: ${UI_PASSWORD:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8480}
+    ports:
+      - "${SATCHEL_LISTEN:-127.0.0.1:8480}:8480"
     volumes:
       - ${LIBRARY_PATH:-./library}:/library
       - ${DATA_PATH:-./data}:/data

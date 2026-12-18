@@ -48,7 +48,8 @@ FROM ${NODE_IMAGE}
 ENV NODE_ENV=production \
     LIBRARY_ROOT=/library \
     DATA_DIR=/data \
-    SEVENZIP_PATH=/usr/local/bin/7zz
+    SEVENZIP_PATH=/usr/local/bin/7zz \
+    BIND=0.0.0.0:8480
 WORKDIR /app
 # Readable by any user id, whatever the permissions of the checkout were.
 COPY --chmod=0755 --from=sevenzip /opt/7zip/7zz /usr/local/bin/7zz
@@ -61,5 +62,7 @@ COPY --chmod=a+rX src ./src
 # and /tmp can be small, because archives are unpacked in the library.
 RUN mkdir /library /data && chmod 0777 /library /data
 USER node
+# Inside the container it listens everywhere. Who can reach it is decided by the published ports.
+EXPOSE 8480
 ENTRYPOINT ["node", "src/cli.ts"]
-CMD ["watch"]
+CMD ["serve"]
