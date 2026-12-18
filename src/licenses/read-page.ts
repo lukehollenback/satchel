@@ -2,7 +2,7 @@ import { Resolver } from "node:dns/promises";
 import { once } from "node:events";
 import { type ClientRequest, type IncomingMessage, request as sendRequest } from "node:http";
 import { connect, isIP, type Socket } from "node:net";
-import { pipeline } from "node:stream/promises";
+import { addAbortSignal, type Readable, type Transform } from "node:stream";
 import { connect as connectSecurely } from "node:tls";
 import { createBrotliDecompress, createGunzip } from "node:zlib";
 
@@ -109,7 +109,8 @@ export function createPageReader(options: PageReaderOptions = {}): PageReader {
     );
     const either = AbortSignal.any([signal, deadline.signal]);
     try {
-      return await followRedirects(settings, address, either);
+      // Ends in time whatever happens below. The same signal closes the connection there.
+      return await untilAborted(followRedirects(settings, address, either), either);
     } catch (error) {
       if (signal.aborted) throw signal.reason;
       if (error instanceof PageRefusedError || error instanceof OnlyHttpError) throw error;
@@ -314,7 +315,7 @@ async function lookUp(
 ): Promise<readonly string[]> {
   let addresses: readonly string[];
   try {
-    addresses = await untilAborted(lookup(host, signal), signal);
+    addresses = await lookup(host, signal);
   } catch (cause) {
     throw new PageFailedError(NOT_FOUND, { cause });
   }
@@ -322,7 +323,7 @@ async function lookUp(
   throw new PageFailedError(NOT_FOUND);
 }
 
-/** Stops waiting for a lookup that does not stop by itself. */
+/** Stops waiting for work that may not stop by itself. */
 async function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   const { promise: aborted, reject } = Promise.withResolvers<never>();
   const onAbort = (): void => reject(signal.reason);
@@ -360,26 +361,47 @@ async function lookupAll(hostname: string, signal: AbortSignal): Promise<readonl
   }
 }
 
+/**
+ * Gives the body, unpacked. Whatever ends the reading early also closes the answer. Nothing else
+ * would, because one that has arrived in full but is not read to its end never ends by itself.
+ * That is why this is no `pipeline`, which waits for that end.
+ */
 async function readBody(
   { maxBytes }: Settings,
   response: IncomingMessage,
   signal: AbortSignal,
 ): Promise<Buffer> {
+  const unpacker = createUnpacker(response.headers["content-encoding"]);
+  const body: Readable = unpacker === null ? response : response.pipe(unpacker);
+  // A pipe passes on no errors, and an answer that breaks off would leave the unpacker waiting.
+  response.on("error", (error) => body.destroy(error));
+  addAbortSignal(signal, body);
   const chunks: Buffer[] = [];
   let size = 0;
-  // Counted after unpacking, because a small answer can hold a page of any size.
-  const collect = async (source: AsyncIterable<Buffer>): Promise<void> => {
-    for await (const chunk of source) {
+  try {
+    for await (const chunk of body as AsyncIterable<Buffer>) {
+      // Counted after unpacking, because a small answer can hold a page of any size.
       size += chunk.length;
       if (size > maxBytes) throw new PageRefusedError("The page is too large for a license.");
       chunks.push(chunk);
     }
-  };
-  const encoding = (response.headers["content-encoding"] ?? "identity").trim().toLowerCase();
-  if (encoding === "identity") await pipeline(response, collect, { signal });
-  else if (encoding === "gzip") await pipeline(response, createGunzip(), collect, { signal });
-  else if (encoding === "br") {
-    await pipeline(response, createBrotliDecompress(), collect, { signal });
-  } else throw new PageRefusedError("The page is compressed in a way that Satchel cannot read.");
+  } catch (error) {
+    response.destroy(error instanceof Error ? error : undefined);
+    throw error;
+  }
   return Buffer.concat(chunks);
+}
+
+/** Null when the body is not compressed. */
+function createUnpacker(encoding = "identity"): Transform | null {
+  switch (encoding.trim().toLowerCase()) {
+    case "identity":
+      return null;
+    case "gzip":
+      return createGunzip();
+    case "br":
+      return createBrotliDecompress();
+    default:
+      throw new PageRefusedError("The page is compressed in a way that Satchel cannot read.");
+  }
 }

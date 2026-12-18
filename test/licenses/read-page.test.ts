@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { IncomingMessage } from "node:http";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
@@ -17,7 +19,7 @@ import { licensePage, sendPage, type WebServer, withWebServer } from "../support
 
 const never = new AbortController().signal;
 /** A test that hangs fails under its own name, and does not hold up all the others. */
-const LIMITED = { timeout: 60_000 };
+const LIMITED = { timeout: 30_000 };
 
 function read(url: string, options: PageReaderOptions, signal = never) {
   return createPageReader(options)(url, signal);
@@ -450,6 +452,157 @@ test("a compressed page that grows is cut off, and a usual one is unpacked", LIM
     },
   );
 });
+
+/** Text that shrinks to about half of its size, and is the same in each run. */
+function makeNoise(size: number): Buffer {
+  let text = "";
+  for (let block = 0; text.length < size; block += 1) {
+    text += createHash("sha256").update(String(block)).digest("hex");
+  }
+  return Buffer.from(text.slice(0, size));
+}
+
+/** Packed bodies from under 60 KB to over 300 KB, by the path that they are served at. */
+function packBodies(): ReadonlyMap<string, { readonly encoding: string; readonly body: Buffer }> {
+  const params = { [constants.BROTLI_PARAM_QUALITY]: 4 };
+  const bodies = new Map<string, { encoding: string; body: Buffer }>();
+  for (let size = 100_000; size <= 620_000; size += 20_000) {
+    const page = makeNoise(size);
+    bodies.set(`/gzip/${size}`, { encoding: "gzip", body: gzipSync(page) });
+    bodies.set(`/br/${size}`, { encoding: "br", body: brotliCompressSync(page, { params }) });
+  }
+  return bodies;
+}
+
+// A body that has arrived in full but is not read to its end never says that it is over. That
+// happened only at some sizes, so these tests go through many. The limit is small, so that a page
+// that hangs is not taken for one that was refused in time.
+test("a page that is given up ends at once, however much of it has arrived", LIMITED, async (t) => {
+  const bodies = packBodies();
+  const { mock } = t.mock.method(IncomingMessage.prototype, "destroy");
+  await withWebServer(
+    ({ url = "" }, response) => {
+      const { encoding, body } = bodies.get(url) ?? assert.fail(url);
+      response.writeHead(200, { "Content-Type": "text/html", "Content-Encoding": encoding });
+      response.end(body);
+    },
+    async (server) => {
+      const options = { ...server.options, maxBytes: 90_000, timeoutMs: 2000 };
+      for (const path of bodies.keys()) {
+        await assertRefused(read(server.at(path), options), /too large/, path);
+        // Only the answer that a client gets has `req`.
+        const closed = mock.calls.filter((call) => "req" in (call.this as IncomingMessage)).at(-1);
+        assert.ok(closed?.arguments[0] instanceof PageRefusedError, `${path} was closed`);
+        mock.resetCalls();
+      }
+    },
+  );
+});
+
+test("a damaged page ends at once, with the damage at its start or its end", LIMITED, async () => {
+  const bodies = packBodies();
+  await withWebServer(
+    ({ url = "" }, response) => {
+      const [path = "", place] = url.split("?");
+      const { encoding, body } = bodies.get(path) ?? assert.fail(url);
+      const damaged = Buffer.from(body);
+      const start = Math.floor((damaged.length - 1000) * Number(place));
+      damaged.fill(0xff, start, start + 1000);
+      response.writeHead(200, { "Content-Type": "text/html", "Content-Encoding": encoding });
+      response.end(damaged);
+    },
+    async (server) => {
+      const options = { ...server.options, timeoutMs: 2000 };
+      for (const path of bodies.keys()) {
+        // In between, brotli does not notice all damage, because it has no checksum.
+        for (const place of [0, 1]) {
+          const url = server.at(`${path}?${place}`);
+          await assertFailed(read(url, options), /could not be read/);
+        }
+      }
+    },
+  );
+});
+
+test("a compressed page that breaks off fails at once, and not at its limit", LIMITED, () =>
+  withWebServer(
+    ({ url = "", socket }, response) => {
+      const page = makeNoise(200_000);
+      const isGzip = url === "/gzip";
+      const body = isGzip ? gzipSync(page) : brotliCompressSync(page);
+      const headers = { "Content-Type": "text/html", "Content-Encoding": isGzip ? "gzip" : "br" };
+      response.writeHead(200, headers);
+      response.write(body.subarray(0, body.length / 2), () => socket.destroy());
+    },
+    async (server) => {
+      for (const path of ["/gzip", "/br"]) {
+        await assertFailed(read(server.at(path), server.options), /could not be read/);
+      }
+    },
+  ),
+);
+
+test("a stop in the middle of a page ends the reading and its connection", LIMITED, async () => {
+  const bodies = packBodies();
+  for (const isWhole of [false, true]) {
+    let stop = new AbortController();
+    let closed = deferred();
+    await withWebServer(
+      ({ url = "", socket }, response) => {
+        const { encoding, body } = bodies.get(url) ?? assert.fail(url);
+        const { resolve } = closed;
+        socket.on("close", resolve);
+        response.writeHead(200, { "Content-Type": "text/html", "Content-Encoding": encoding });
+        const onSent = (): void => stop.abort(new Error("Stopping."));
+        if (isWhole) response.end(body, onSent);
+        else response.write(body.subarray(0, body.length / 2), onSent);
+      },
+      async (server) => {
+        for (const path of bodies.keys()) {
+          stop = new AbortController();
+          closed = deferred();
+          const work = read(server.at(path), server.options, stop.signal);
+          // A whole page can be read before the stop comes.
+          const end = await work.then(
+            () => "read",
+            (error) => error,
+          );
+          assert.ok(end === stop.signal.reason || (isWhole && end === "read"), `${path}: ${end}`);
+          await closed.promise;
+        }
+      },
+    );
+  }
+});
+
+test(
+  "reading ends at its limit and at a stop, even if the answer never says that it ended",
+  LIMITED,
+  (t) => {
+    const { destroy } = IncomingMessage.prototype;
+    // Stands in for any answer that is given up and gives no sign of it. Only a client's has `req`.
+    t.mock.method(
+      IncomingMessage.prototype,
+      "destroy",
+      function (this: IncomingMessage, error?: Error) {
+        return "req" in this ? this : destroy.call(this, error);
+      },
+    );
+    return withWebServer(
+      (_request, response) => {
+        response.writeHead(200, { "Content-Type": "text/html" }).write("<p>The first words.");
+      },
+      async (server) => {
+        const limited = { ...server.options, timeoutMs: 200 };
+        await assertFailed(read(server.at("/"), limited), /took longer than 0\.2 seconds/);
+        const stop = new AbortController();
+        const work = read(server.at("/"), server.options, stop.signal);
+        setTimeout(() => stop.abort(new Error("Stopping.")), 100);
+        await assert.rejects(work, (error) => error === stop.signal.reason);
+      },
+    );
+  },
+);
 
 test("a damaged or broken off page is a failure and not half a text", LIMITED, () =>
   withWebServer(
