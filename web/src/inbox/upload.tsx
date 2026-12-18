@@ -219,6 +219,7 @@ function describeUpload(view: RunningView, { keepFocus, close, cancel }: Actions
   };
   const isRefused = problem?.kind === "refused";
   const label = isInLine ? null : labelOfGoOn(state);
+  const listed = state.rows.filter((row) => row.state === "failed").length;
   return {
     title: <Title view={view} />,
     body: (
@@ -239,9 +240,9 @@ function describeUpload(view: RunningView, { keepFocus, close, cancel }: Actions
         {!isRefused && phase !== "new" && phase !== "opening" && (
           <Rows state={state} canSend={!isInLine} sendAgain={goOn} />
         )}
-        {files.total > state.rows.length && files.failed > 0 && (
+        {files.failed > listed && (
           <p className="quiet">
-            {formatCount(files.failed, "file")} could not be sent. Only the first ones are listed.
+            {formatCount(files.failed, "file")} failed. Only the first {listed} are listed.
           </p>
         )}
       </>
@@ -275,7 +276,13 @@ function Title({ view: { state, isInLine } }: { readonly view: RunningView }) {
   const { phase, problem } = state;
   const names = <Names names={state.names} />;
   if (isInLine || phase === "new") return <>{names} waits for another upload</>;
-  if (problem?.kind === "refused") return <>Nothing of {names} was uploaded</>;
+  if (problem?.kind === "refused") {
+    return (
+      <>
+        {names} {state.names.length === 1 ? "was" : "were"} not uploaded
+      </>
+    );
+  }
   if (phase === "opening") return <>Checking the names of {names}</>;
   if (phase === "adding") return <>Adding {names}</>;
   if (phase === "sending") return <>Uploading {names}</>;

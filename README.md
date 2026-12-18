@@ -23,7 +23,6 @@ Satchel imports game asset archives from a folder and keeps a catalog of them in
 - Most of the web UI: pictures of the assets, the Inbox, confirming licenses and settings.
 - An MCP endpoint.
 - Export of a library, and restoring one.
-- Upload through a browser. Archives arrive by copying them in.
 
 ## Running it
 
