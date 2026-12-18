@@ -5,6 +5,8 @@ import { join, relative } from "node:path";
 
 import { ArchiveError, type ArchiveErrorReason } from "../../src/archive/extract.ts";
 
+const TEMP_VARIABLES = ["TMPDIR", "TEMP", "TMP"] as const;
+
 export interface Sandbox {
   /** Where a test puts its input zip. */
   readonly archive: string;
@@ -29,8 +31,9 @@ export async function createWorkspace(): Promise<Workspace> {
   const root = await mkdtemp(join(tmpdir(), "satchel-test-"));
   const temp = join(root, "tmp");
   await mkdir(temp);
-  const previous = process.env.TMPDIR;
-  process.env.TMPDIR = temp;
+  // `os.tmpdir()` reads TMPDIR on macOS and Linux, and TEMP or TMP on Windows.
+  const previous = TEMP_VARIABLES.map((name) => [name, process.env[name]] as const);
+  for (const name of TEMP_VARIABLES) process.env[name] = temp;
   let count = 0;
   return {
     temp,
@@ -41,8 +44,10 @@ export async function createWorkspace(): Promise<Workspace> {
       return { archive: join(dir, "in.zip"), out: join(dir, "out", "pack"), dir };
     },
     dispose: async () => {
-      if (previous === undefined) delete process.env.TMPDIR;
-      else process.env.TMPDIR = previous;
+      for (const [name, value] of previous) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
       await rm(root, { recursive: true, force: true });
     },
   };

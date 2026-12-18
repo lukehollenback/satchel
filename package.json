@@ -18,7 +18,7 @@
     "format": "biome check --write .",
     "typecheck": "tsc --noEmit",
     "sidecar-schema": "node scripts/write-sidecar-schema.ts",
-    "test": "node --test 'test/**/*.test.ts'"
+    "test": "node scripts/run-tests.ts"
   },
   "dependencies": {
     "better-sqlite3": "13.2.0",

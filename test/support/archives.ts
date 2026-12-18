@@ -11,7 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { crc32, deflateRawSync } from "node:zlib";
@@ -156,7 +156,8 @@ export interface SevenZipTool {
 /** Copies the bundled 7-Zip binary to a temp folder and makes the copy executable. */
 export async function prepareSevenZip(): Promise<SevenZipTool> {
   const folder = await mkdtemp(join(tmpdir(), "satchel-7za-"));
-  const path = join(folder, "7za");
+  // Windows only runs a program whose name ends in `.exe`.
+  const path = join(folder, `7za${extname(path7za)}`);
   await copyFile(path7za, path);
   await chmod(path, 0o755);
   return { path, dispose: () => rm(folder, { recursive: true, force: true }) };
