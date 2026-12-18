@@ -11,6 +11,7 @@ import {
   extractArchive,
   listArchive,
 } from "../../src/archive/extract.ts";
+import { mapConcurrent } from "../../src/import/map-concurrent.ts";
 import {
   prepareSevenZip,
   type RawZipEntry,
@@ -421,7 +422,8 @@ test("AC-I3 a folder with very many files is walked without overflowing the stac
   const source = join(dir, "source");
   await mkdir(join(source, "sub"), { recursive: true });
   const names = Array.from({ length: 20_000 }, (_, index) => join(source, "sub", `${index}.t`));
-  await Promise.all(names.map((name) => writeFile(name, "")));
+  // One process may only have so many files open, and some systems allow very few.
+  await mapConcurrent(names, 64, (name) => writeFile(name, ""));
   // A small stack stands in for the 130,000 files that overflow a normal one.
   const script = `
     const { workerData, parentPort } = require("node:worker_threads");
