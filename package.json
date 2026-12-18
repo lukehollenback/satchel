@@ -13,12 +13,16 @@
   },
   "scripts": {
     "satchel": "node src/cli.ts",
+    "build": "vite build web",
     "check": "npm run lint && npm run typecheck && npm test",
+    "check:web": "npm run typecheck:web && npm run build && npm run test:web",
     "lint": "biome check .",
     "format": "biome check --write .",
     "typecheck": "tsc --noEmit",
+    "typecheck:web": "tsc --noEmit --project web",
     "sidecar-schema": "node scripts/write-sidecar-schema.ts",
-    "test": "node scripts/run-tests.ts"
+    "test": "node scripts/run-tests.ts",
+    "test:web": "node scripts/run-browser-tests.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.13",
@@ -36,12 +40,20 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
+    "@tanstack/react-query": "5.108.9",
     "@types/better-sqlite3": "9.6.0",
     "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
     "@types/yauzl": "3.4.0",
     "@types/yazl": "3.3.1",
+    "@vitejs/plugin-react": "6.3.1",
     "7zip-bin": "5.2.0",
+    "playwright-core": "1.66.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "7.1.2",
+    "vite": "8.4.4",
     "yazl": "3.3.1"
   }
 }

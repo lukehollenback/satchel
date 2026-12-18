@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
+import { readBuiltPages } from "./api/pages.ts";
 import { removeSevenZipLeftovers } from "./archive/seven-zip-folder.ts";
 import {
   cutShort,
@@ -59,6 +60,8 @@ const SETTLE_MS = 2000;
 /** The results are printed already, and the next start reads the pages that are left. */
 const PAGES_TIMEOUT_MS = 2 * 60 * 1000;
 const DATABASE_FILE = "satchel.sqlite";
+/** Where `npm run build` puts the pages. */
+const PAGES_DIR = join(import.meta.dirname, "../dist/web");
 /** For each archive. Its import can have many warnings, and its sidecar many unknown paths. */
 const MAX_ITEMS_SHOWN = 20;
 const OWNER: Actor = { source: "human", name: "owner" };
@@ -88,6 +91,8 @@ interface Session {
 }
 
 export interface CliOptions {
+  /** Where the built pages are, for tests. */
+  readonly pagesDir?: string;
   /** Replaces the reader of web pages, for tests. */
   readonly readPage?: PageReader;
   /** How long a command waits for all license pages together, for tests. */
@@ -178,7 +183,7 @@ function parseCommand(argv: readonly string[]): Command | null {
     const isRetry = name === "retry" && rest.length === 0;
     return isRetry ? changing(retryAllCommand) : null;
   }
-  if (name === "serve" && rest.length === 0) return changing(openAndServe);
+  if (name === "serve" && rest.length === 0) return openAndServe;
   if (name === "import" && rest.length === 0) return changing(importCommand);
   if (name === "watch" && rest.length === 0) {
     return changing((session) => watchCommand(session, { settleMs: SETTLE_MS }));
@@ -201,17 +206,22 @@ function parseCommand(argv: readonly string[]): Command | null {
   return null;
 }
 
-/** Requests that read get a connection of their own, so that no import holds them up (AC-A18). */
-async function openAndServe(session: Session): Promise<number> {
-  const db = await openDatabaseForReading(join(session.config.dataDir, DATABASE_FILE));
-  if (db === null) throw new Error("The database is gone.");
-  try {
-    const reading = createContext(db, OWNER);
-    return await serveCommand({ ...session, reading }, { settleMs: SETTLE_MS });
-  } finally {
-    await db.destroy();
-  }
-}
+const openAndServe: Command = async (config, line, options) => {
+  // Without them nothing is opened or created (AC-A26).
+  const pages = await readBuiltPages(options.pagesDir ?? PAGES_DIR);
+  const serve = changing(async (session) => {
+    // Requests that read get a connection of their own, so that no import holds them up (AC-A18).
+    const db = await openDatabaseForReading(join(config.dataDir, DATABASE_FILE));
+    if (db === null) throw new Error("The database is gone.");
+    try {
+      const reading = createContext(db, OWNER);
+      return await serveCommand({ ...session, reading, pages }, { settleMs: SETTLE_MS });
+    } finally {
+      await db.destroy();
+    }
+  });
+  return serve(config, line, options);
+};
 
 async function importCommand(session: Session): Promise<number> {
   const { ctx, config, line } = session;

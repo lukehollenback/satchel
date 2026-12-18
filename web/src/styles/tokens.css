@@ -1,0 +1,29 @@
+/* Colors and type of the approved look. The theme of the system decides, until a person does. */
+:root {
+  color-scheme: light dark;
+
+  --ground: light-dark(#e6e9ef, #232938);
+  --raised: light-dark(#f5f6f9, #2c3345);
+  --slot: light-dark(#cfd5df, #374057);
+  --line: light-dark(#b9c1ce, #465069);
+  --ink: light-dark(#1b2233, #eef1f7);
+  --quiet: light-dark(#55607a, #a9b3c9);
+  --act: light-dark(#2c4fc4, #93aaff);
+  --act-ink: light-dark(#ffffff, #182040);
+  --warn: light-dark(#8f5e00, #f0bf55);
+  --warn-fill: #e0a526;
+  --warn-ink: #241a00;
+  --ok: light-dark(#24734f, #7fd0a8);
+  --no: light-dark(#b02e2e, #ff9d93);
+
+  --radius: 6px;
+  --sans: "Avenir Next", "Segoe UI", system-ui, sans-serif;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}

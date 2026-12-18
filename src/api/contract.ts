@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { ID_PATTERN } from "../rules/ids.ts";
 import { ASSET_KINDS } from "../rules/kinds.ts";
 import { LICENSE_TERMS } from "../rules/license-terms.ts";
 import { cleanText } from "../rules/plain-text.ts";
@@ -31,10 +32,7 @@ const VISIT_OUTCOMES = ["saved", "unchanged", "refused", "failed"] as const;
 const EVIDENCE = ["same", "mentioned", "different", "none"] as const;
 const TERM_VALUES = ["yes", "no", "unknown"] as const;
 
-/** Every id in the library is a ULID. */
-export const idSchema = z
-  .string()
-  .regex(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/, "Expected an id of 26 letters and digits.");
+export const idSchema = z.string().regex(ID_PATTERN, "Expected an id of 26 letters and digits.");
 
 const revisionSchema = z.string().min(1).max(100);
 

@@ -31,14 +31,18 @@ Nothing. They stay in `downloads/` with their own names, and Satchel never moves
 
 ## Running it
 
-You can run Satchel with Node or with Docker. Either way, `serve` is the command to leave running. It answers requests over HTTP at `http://localhost:8480`, where the web page will be. There is no page yet, only the API under `/api/v1`. `watch` does the same without the server. Both import what is in `downloads/` when they start, and then everything that arrives. They print one line for each archive that is imported, held or failed, and for each sidecar that is applied later. They also tell you once about each loose file, each sidecar without its archive and each folder that they cannot read, and they say when a scan failed or a folder cannot be watched.
+You can run Satchel with Node or with Docker. Either way, `serve` is the command to leave running. It answers requests over HTTP at `http://localhost:8480`, where you open it in a browser. The pages are at their beginning and only list packs and licenses. `watch` does the same without the server. Both import what is in `downloads/` when they start, and then everything that arrives. They print one line for each archive that is imported, held or failed, and for each sidecar that is applied later. They also tell you once about each loose file, each sidecar without its archive and each folder that they cannot read, and they say when a scan failed or a folder cannot be watched.
 
 ### With Node
 
-You need Node.js 24 and a copy of this repository. In its folder, install once:
+You need Node.js 24 and a copy of this repository. In its folder, install once, and build the web pages. Do both again after each update, or `serve` uses the old pages:
 
 ```bash
 npm ci
+```
+
+```bash
+npm run build
 ```
 
 Create the folders. Put your archives into `downloads/`, and keep `data/` on a local disk.

@@ -3,6 +3,8 @@
 // does. Run nothing else meanwhile.
 //
 //   node scripts/bench-serve.ts [files]
+//
+// The program needs the built pages, so run `npm run build` once before.
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";

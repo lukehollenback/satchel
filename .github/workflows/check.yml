@@ -35,6 +35,8 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm run check
+      # In the Chrome that each of these machines has.
+      - run: npm run check:web
 
   image:
     name: Import through the container
@@ -103,6 +105,10 @@ jobs:
           font="$(curl --fail --silent --show-error "$api/shelves?kind=font" | jq --raw-output '.items[0].assets[0].id')"
           curl --fail --silent --show-error --output font.webp "$api/assets/$font/preview"
           [ "$(head --bytes 4 font.webp)" = RIFF ]
+          # The pages are in the image, with the files that they load.
+          curl --fail --silent --show-error http://127.0.0.1:8480/ | tee index.html
+          script="$(grep --only-matching --extended-regexp '/assets/[^"]+\.js' index.html)"
+          curl --fail --silent --show-error --output /dev/null "http://127.0.0.1:8480$script"
           # The guard is there in the image too.
           [ "$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Host: evil.example.test' "$api/shelves")" = 421 ]
           [ "$(curl --silent --output /dev/null --write-out '%{http_code}' --request POST --header 'Origin: https://evil.example.test' --json '{}' "$api/licenses")" = 403 ]
