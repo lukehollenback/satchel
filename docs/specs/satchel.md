@@ -266,6 +266,19 @@ Grouping turns files into assets by general rules that read only names, folders,
 
 A numbered run without an animation word is not grouped, because numbered icons and tiles look identical to frames by name. `inspect_pack` lists such runs as candidates, so an agent can propose the grouping. A person can split or merge groups in the UI.
 
+**Split and merge.** Only a person can split an asset or merge assets. Both happen in one transaction with the search index and the status of the pack, record one event, and mark every asset that they touch as grouped by a person. No later rule, scan or sidecar changes the files of such an asset (§6.3). A request names the revision of each asset as the page showed it. The revision covers the asset's files with their order and main file, its values and who wrote or accepted them, its own tags, its status, and the license that applies with its state. When one of them is another by now, nothing changes and the answer is 409.
+
+- **Split** → takes some files of an asset, but neither none nor all of them, and makes a new asset of them with the name that the person gives. The old asset keeps its id and everything that was written about it. The new one starts with the same description, style, tags, status and license, each with the record of who gave and who accepted it, because all of that was said about its files too. To take an asset apart into single files, a person splits it several times.
+- **Merge** → puts the files of other assets of the same pack into one that the person chose. That one keeps its id and its name. The others are gone, and their ids answer 404 with the hint that the asset may be a part of another one.
+- **Order** → frames stay frames and are numbered from 0 without a gap. When assets are merged, all files together become one animation in the order of their numbers if they are one series → three or more images of one folder, extension and pixel size, whose names differ only in a trailing number, when no number is missing or when one of the assets was an animation before. An animation word is not needed, because the person has said what belongs together. Otherwise the frames of the chosen asset come first and those of the others follow in the order of the request, and a file that was no frame does not become one. A single file that is left is no frame.
+- **Main file** → an animation is shown by its first frame, unless a sidecar chose another one that it still has. Any other asset keeps its main file as long as it has it. Otherwise it is the main file of the first group that the rules see in its files, of which those without a kind come last.
+- **Kind and first name** → the kind is derived again from the files. While the rules give the files the same kind as before, the one that somebody wrote stays. When they give another, it replaces the old one, also that of an agent, except on the old or chosen asset when a person wrote or accepted it there. A name that nobody but the import gave is derived again when a split takes the main file away.
+- **Values in a merge** → a description or style that a person wrote or accepted moves to the chosen asset when no person decided about it there. One that anybody wrote also moves there when the chosen asset has none. The first asset in the request wins. It keeps the record of who wrote it. What a person wrote or accepted and the merged asset does not have afterwards, such as the name of an asset that is gone, is told in the answer, at most 50 values and how many more there are, and the event keeps all of it.
+- **Tags in a merge** → the asset has the tags of all. When several have the same one, it is the person's if a person gave it to any of them.
+- **Status in a merge** → the lowest, as for the groups of a sidecar (§6.3). When that takes back a person's review, the answer and the event say that the asset must be reviewed again. An `ignored` that a person gave and that is gone is among the values that are told.
+- **License in a merge** → the rules of §6.3 hold. Assets under different licenses are not merged, and no license at all is different from any. The refusal names the licenses. The state is the lowest among them, so a confirmation only stays when every file had one. When one is taken back, the answer and the event say that the license must be confirmed again. When they were confirmed with different saved copies, the oldest one is recorded, and none if one of them was confirmed without a copy, because nobody confirmed all files with the newer text. A split keeps the license, its state and the copy for both parts, as it keeps the status, so it never takes back a review or a confirmation.
+- **Previews** → are found by the content of the files (§8), so neither a split nor a merge can leave an old picture. A picture that a browser took shows a model with exactly these files, so a model whose files changed asks for a new one. The old one is used again when the same files are together again.
+
 ### 5.5 First name and kind
 
 The importer gives every asset a starting name and kind, so a library is usable before any agent or person looks at it.
@@ -287,6 +300,13 @@ Both have `importer` provenance, so agents and sidecars can replace them.
 - **AC-I8** Importing a pack by upload and by copying it in gives identical packs, assets, files and groups.
 - **AC-I9** A failed import shows its reason in the Inbox and does not block other imports.
 - **AC-I10** A person can split a grouped asset into its files and merge assets into one. Both survive a rescan.
+- **AC-I32** A split of no file, of all files or of a file that the asset does not have is refused. So is a merge of an asset with itself or with one of another pack. Nothing changes then.
+- **AC-I33** A split and a merge that name another revision than the asset has get 409 and change nothing, for each of the assets in a merge. Only a person can do either.
+- **AC-I34** After a split both assets have the tags, description, style, status and license that the whole had, with the same records of who gave and accepted them.
+- **AC-I35** After a merge no tag is lost, and one of a person stays a person's. A value that a person wrote or accepted is on the asset, or is named in the answer and kept in the event. Both also say when a review or the confirmation of the license was taken back.
+- **AC-I36** Merging `Crystal1.png` to `Crystal12.png` gives an `animation` in the order of the numbers. A frame that was split off goes back to its place when it is merged again.
+- **AC-I37** The id of an asset that was merged into another one gets 404 in plain words, on every route.
+- **AC-I38** Splitting and merging an asset of 5,000 files, and merging 5,000 assets of one file, each take less than 5 seconds.
 - **AC-I11** `downloads/bundle/` holding only archives gives one pack per archive. The same folder with a sidecar, or with loose images in it, gives one pack.
 - **AC-I12** `pack-vol1.zip` and `pack-vol2.zip` are not flagged as updates of each other.
 - **AC-I13** An archive with one wrapper folder beside `__MACOSX/` is unwrapped the same as one without `__MACOSX/`.
@@ -396,6 +416,7 @@ A sidecar whose `archive.sha256` is set and differs from the archive is still ap
 2. Files under the same license may be grouped. The group takes the lowest state among them, and its asset stores the license when any of them had one of its own. A license that a person chose or confirmed stays protected at the lower state, whatever its provenance says, and the report asks for a new confirmation. A license that stays confirmed keeps the record of the copy it was confirmed with.
 3. No license at all, own or the pack's, is different from any license.
 4. No regrouping raises the license state of any file, or moves a file to another license.
+5. The license of an entry is a statement about its files, not about a group. When the entry is kept out because a person split or merged the asset of one of its files, its license still reaches them (AC-S16). Each asset whose files all belong to the entry gets it, as it would have without the split, unless a person chose or confirmed the one that applies. An asset that also has other files keeps what it has. When several entries give an asset a license, the first group in the sidecar wins, and an entry that only describes a file comes last. The warning says which files did not get the license of the entry that was kept out, which license that is, and why.
 
 **Where a late sidecar gives another result.** Without changes in between, it gives the same library as a sidecar from the start, except for ids and folders (AC-S2). It differs only where a person, an agent or an earlier sidecar did something first:
 
@@ -404,6 +425,7 @@ A sidecar whose `archive.sha256` is set and differs from the archive is still ap
 - Files that meanwhile are under different licenses are not grouped.
 - A status that is already higher stays, and work on an asset keeps it from being ignored.
 - Groups from an earlier sidecar stay until the new one names one of their files.
+- Assets that a person split or merged keep their files, their order and their main file. An entry that groups any of these files in another way is kept out, also when its files are under different licenses. It claims none of its files and is listed as ignored with a warning, and only its license is applied, by rule 5 above. An entry for exactly the files of such an asset describes it, and so does an entry with one file. The automatic rules leave these files out.
 
 ### 6.4 Trust
 
@@ -435,11 +457,12 @@ A license named in a sidecar is matched to an existing record by slug, then by e
 - **AC-S8** A sidecar with one entry for `Walk_00.png` leaves the 24-frame animation whole and describes it.
 - **AC-S9** Exporting sidecars changes nothing in the library, including after a rescan and a restart.
 - **AC-S10** No asset ever holds files that were under different licenses before a sidecar was applied. An entry that asks for it is not applied, and the report names the licenses.
-- **AC-S11** Over generated packs and sidecars, no file gets a higher license state by regrouping, and no file leaves a confirmed license.
+- **AC-S11** Over generated packs and sidecars, no file gets a higher license state by regrouping, and no file leaves a confirmed license. The same holds with splits and merges by a person in between.
 - **AC-S12** A late sidecar is not applied when another archive has taken the place of its own since the scan, and the next scan decides again. Applying an unchanged sidecar says that nothing changed.
 - **AC-S13** No text from a sidecar holds a control character, except line breaks and tabs in descriptions, notes, quotes and the texts of licenses.
 - **AC-S14** An import that meets a sidecar that is still being written waits and applies it once it is complete, in the same start of its job. One that does not change is refused after one wait, and one that never stops changing, or that another program never lets go, after 30 seconds of waiting. The pack is then imported without it, and a later scan applies it once it can be used.
 - **AC-S15** While another program holds the sidecar of one archive, a scan imports the others. A new archive waits, and is imported with its sidecar once that is free. About an imported pack nothing is written and no job is queued, and the next scan finds everything as before.
+- **AC-S16** A late sidecar neither changes the files of an asset that a person split or merged, nor takes files from it or adds any. The report names each entry that asked for it, and what else the sidecar says is applied. The license of such an entry still applies to each asset whose files all belong to it, and the report says where it does not and why. So no file has a more permissive license than the sidecar gives it without a word, unless a person decided so.
 
 ## 7. Licensing
 
@@ -566,6 +589,7 @@ A web page can change or vanish, and an archive often holds only a link to its l
 - **AC-L28** With `LICENSE_FETCH=false` no page is read, no visit waits for one, a request for one is refused, and the licenses without a text still count as needing a person.
 - **AC-L29** A page that failed is tried again at a start more than a day later. One that refused is only read again when a person asks.
 - **AC-L30** The license page shows the last visit to the page with its time and result, whichever of the four it was, and whether a visit waits or runs. Each result, and the end of each visit, gives another `libraryVersion`.
+- **AC-L31** A merged asset has the lowest license state of its parts. It is confirmed only when all of them were, with the oldest copy that one of them was confirmed with, or with none when one was confirmed without a copy. Assets under different licenses are not merged, and the refusal names the licenses.
 
 ## 8. Search & Previews
 
@@ -614,7 +638,7 @@ Full-text search covers asset name, description, tags, pack and collection names
 - **AC-Q5** Ignored assets never appear unless the status filter asks for them.
 - **AC-Q6** A preview is generated once and served from the cache. A failed preview falls back to the kind icon and records the reason.
 - **AC-Q7** An `animation` asset plays in the library on hover and on its asset page.
-- **AC-Q8** After an import, a sidecar, a regrouping, and a change of tags, licenses or names, the index equals one that is built anew. An import indexes its pack once. A library from before the index gets one at the next start, also when that start is interrupted and tried again.
+- **AC-Q8** After an import, a sidecar, a regrouping, a split, a merge, and a change of tags, licenses or names, the index equals one that is built anew. An import indexes its pack once. A library from before the index gets one at the next start, also when that start is interrupted and tried again.
 - **AC-Q9** Quotes, stars, brackets and operators in a query are plain text and never cause an error.
 - **AC-Q10** A shelf shows the first assets of the list that its pack shows for the same search.
 
@@ -624,6 +648,7 @@ Full-text search covers asset name, description, tags, pack and collection names
 - **AC-Q14** A font's preview is drawn with that font. One that cannot be drawn fails, and no other font is shown.
 - **AC-Q15** A preview that the browser captured is taken for models only, as a PNG of at most 2 MiB, and is drawn again before it is stored.
 - **AC-Q16** Requests for one preview share one drawing. It ends early only when nobody waits for it any more.
+- **AC-Q17** After a split or a merge, each asset has the preview of the files that it has now. A picture from a browser is not shown for a model whose files changed, and a new one is asked for.
 
 ## 9. MCP Server
 
@@ -731,6 +756,7 @@ The API is JSON under `/api/v1`, uses the query layer and zod schemas that MCP u
 - **Changes** → the activity has a `libraryVersion`, which is another one after every change that is recorded as an event. So every change that a page can show records one (AC-A24). A preview that failed is recorded too, but changes nothing that a page shows, so it does not count. An open page asks for it every few seconds and offers the new state, so it costs one look at the newest events.
 - **Inbox** → the API gives the items of §11.1 in their order, and the activity has the number of those that need a person. A dismissal names the key and the fingerprint of the item that was shown, and gets 409 when the item is something else by now, was settled or cannot be dismissed.
 - **License text** → a person gives a text of at most 1 MiB, with the address that it came from if there is one. The answer says whether it is a new copy. Asking for the page again only queues the visit. The license has `isVisitPending` until it ended, and then `lastVisit` with the result (AC-L30). It gets 400 with the reason when no page can be read for the license (AC-L27, AC-L28).
+- **Split and merge** → an asset has a `revision`. `POST /assets/:id/split` takes it with the ids of the files and the name, and answers with the id of the new asset. `POST /assets/:id/merge` takes it with the id and revision of each other asset, at most 10,000, and answers with the values of a person that were not kept, and with `needsReview` and `needsConfirmation` when a review or a confirmation was taken back (§5.4).
 - **Evidence** → a license and a pack name the license files and readmes of each pack with the ids of the files, at most 50 for one pack and how many more there are. Licenses come first, so a person can read them before confirming.
 - **Copies** → shelves, packs and assets say whether the license that applies has a saved copy, or that there is no license.
 - **Captures** → an asset says when a picture of it is wanted from the browser, which is when it is a glTF model and no browser has sent one yet (§8).

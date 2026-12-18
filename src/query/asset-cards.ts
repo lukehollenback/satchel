@@ -18,7 +18,11 @@ export interface AssetCard {
   readonly width: number | null;
   readonly height: number | null;
   readonly isPixelArt: boolean;
-  /** The sha256 of the file that a preview is made from, or null when no file can give one. */
+  /**
+   * Another one when the picture is another one, or null when no file can give one. It is the
+   * sha256 of the file that the preview is made from. After a split or a merge it also has the time
+   * of the last change, because the same first frame can then stand for other frames (AC-Q17).
+   */
   readonly previewKey: string | null;
   /** That of the license that applies, the asset's own or its pack's. */
   readonly licenseState: LicenseState;
@@ -67,6 +71,8 @@ async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly
       "assets.style",
       "asset_search.license_state as licenseState",
       "asset_search.has_preview",
+      "assets.grouped_by",
+      "assets.updated_at",
       "files.rel_path as path",
       "files.sha256",
       "files.width",
@@ -100,12 +106,19 @@ async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly
       width,
       height,
       isPixelArt: isPixelArt({ width, height, style: row.style, tags: own, path }),
-      previewKey: preview?.sha256 ?? null,
+      previewKey: preview && toPreviewKey(preview.sha256, row),
       licenseState: row.licenseState as LicenseState,
       hasLicenseCopy: toCopyMark(row.copyMark),
       isAgentNamed: row.source === "agent" && row.accepted_at === null,
     };
   });
+}
+
+function toPreviewKey(
+  sha256: string,
+  asset: { readonly grouped_by: string | null; readonly updated_at: string },
+): string {
+  return asset.grouped_by === null ? sha256 : `${sha256} ${asset.updated_at}`;
 }
 
 /** The names of the tags of each asset and of its pack. */
