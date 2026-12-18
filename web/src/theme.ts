@@ -11,8 +11,18 @@ let chosen = readChoice();
 showChoice();
 
 function readChoice(): Theme | null {
-  const stored = localStorage.getItem(KEY);
+  const stored = withStorage((storage) => storage.getItem(KEY));
   return stored === "light" || stored === "dark" ? stored : null;
+}
+
+/** A browser that blocks the data of sites refuses even to name the storage (AC-U47). */
+function withStorage<T>(use: (storage: Storage) => T): T | null {
+  try {
+    return use(localStorage);
+  } catch {
+    // The theme is then the one of the system at each load, and everything else works.
+    return null;
+  }
 }
 
 /** The styles do the rest, also for a system that changes its theme in the evening. */
@@ -31,7 +41,7 @@ function subscribe(listener: () => void): () => void {
 
 export function chooseTheme(theme: Theme): void {
   chosen = theme;
-  localStorage.setItem(KEY, theme);
+  withStorage((storage) => storage.setItem(KEY, theme));
   showChoice();
   for (const listener of listeners) listener();
 }
