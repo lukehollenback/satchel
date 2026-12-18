@@ -1,0 +1,41 @@
+{
+  "name": "satchel",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A self-hosted game asset library that people browse and agents use over MCP, with license and AI-training terms built in.",
+  "license": "Elastic-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0 <25"
+  },
+  "bin": {
+    "satchel": "./src/cli.ts"
+  },
+  "scripts": {
+    "satchel": "node src/cli.ts",
+    "check": "npm run lint && npm run typecheck && npm test",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test 'test/**/*.test.ts'"
+  },
+  "dependencies": {
+    "better-sqlite3": "13.2.0",
+    "chokidar": "6.0.1",
+    "kysely": "0.29.10",
+    "music-metadata": "13.6.1",
+    "sharp": "0.35.6",
+    "ulid": "3.0.2",
+    "yauzl": "3.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "24.19.5",
+    "@types/yauzl": "3.4.0",
+    "@types/yazl": "3.3.1",
+    "typescript": "7.1.2",
+    "yazl": "3.3.1"
+  }
+}

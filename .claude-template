@@ -1,0 +1,13 @@
+# Managed by claude-template. Do not edit checksums manually.
+template_repo=/Users/luke/Developer/claude-template
+profiles=typescript
+
+# Checksums of managed files (used for conflict detection on sync).
+checksum:docs/AI.md=sha256:1981e63acd5cdf9569dd2e3a805b46a5c3b5720e334623aa2b4df9e1fb5b3eb4
+checksum:docs/CODING_STANDARDS.md=sha256:eaa33f5dfb18aee034042f92872d16c5d76412c2eb3148d6b254e6ecf928309e
+checksum:docs/RULES.md=sha256:82e9288ea016fd85e5c1a7a591166e4301433979d6d3c70e7085babb06e92010
+checksum:docs/SPEC-STANDARDS.md=sha256:bc09f4d5aed9313976367380fb2ddaf4a510fb8844777242199699fd086e9e8d
+checksum:.claude/settings.json=sha256:c0cbbc55d65d87ccf3fc71268beb99a02bd5a92a1a4a46b897d96bbd975a5fbc
+checksum:scripts/claude-template=sha256:ce1354b9a6d51048f8281fc8d5784222ff2545a8e71afb6068b5399f3a2bb9a2
+checksum:scripts/inject-docs.sh=sha256:379dba0f70a177bfb0349e81c58ac918d1e3e9fe30cc79391be0efa0048e7216
+checksum:docs/CODING_STANDARDS--typescript.md=sha256:ed08bb4d62cadf4ddba145af382b41de62d92b78d9b71dda295418a29aa64caf

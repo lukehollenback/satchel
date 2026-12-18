@@ -1,0 +1,550 @@
+# Satchel
+
+Status → approved 2026-12-18. Covers v1.
+
+Satchel is a self-hosted game asset library. People browse it in a web UI, agents use it over MCP, and license and AI-training terms are part of the data model.
+
+## 1. Goals & Non-Goals
+
+**Problem.** Game developers collect large archives of paid and free assets. Existing tools are either desktop-only browsers or MCP servers with no UI, and none tracks whether an asset may be used commercially, must be credited, or may be redistributed or trained on.
+
+**Users.** v1 serves a solo developer with a NAS or home server, whose agents run while they are away. Studios and teams come later, as a paid tier.
+
+### 1.1 Goals
+
+1. One container serves a web UI for people and an MCP endpoint for agents, from one process and one query layer.
+2. SQLite is the single source of truth for metadata. Asset files stay on disk in a layout the app owns.
+3. Every library, of any origin, enters through one import path. Satchel does the mechanical work, agents propose, and a person signs off.
+4. Licenses are first-class records with structured terms, including AI training. Every search can be filtered by a named policy.
+5. Agents change metadata only through proposals with provenance. Only people confirm licenses.
+
+### 1.2 Non-goals
+
+| Not in v1 | Reason |
+| --- | --- |
+| Multi-user accounts, SSO, audit trail | Team tier. v1 only defines the interfaces (§12). |
+| Semantic or embedding search | Deferred to v2 → nothing in the schema blocks it. |
+| Desktop app | Later Tauri wrapper. v1 only holds the constraints that keep it cheap (§13). |
+| FBX and OBJ conversion, Aseprite previews | Need heavy optional tools. Files are still cataloged and fetchable. |
+| Asset version history | A possible update is flagged for the person, not versioned. |
+| Hosted offering, curated catalog service | Outside self-hosting. |
+| Vendor-specific or library-specific code | The product must treat every library alike (§5.1). A person with an existing index converts it to sidecars (§6) outside this repo. |
+| Store scrapers and store downloaders | They break when a store changes its pages, and downloading needs the person's store login. An agent with web access reads the store page instead and proposes what it finds (§10). |
+
+### 1.3 Anti-goals
+
+Any of these means v1 failed, even if every feature works.
+
+- An asset reads as usable when its license is unknown or unconfirmed.
+- A library imported one way looks or behaves differently from a library imported another way.
+- Animation frames or junk files drown search and review.
+
+## 2. Architecture
+
+One Node process runs the HTTP API, the web UI static files, the MCP endpoint and a background job runner. There are no worker containers, no Postgres and no Redis.
+
+- **Query layer** → the only code that reads or writes SQLite. The API, MCP tools and jobs all call it.
+- **HTTP server** → `/api/v1/*` for the UI, `/mcp` for Streamable HTTP MCP, `/files/:token` for signed downloads, `/` for the built UI.
+- **Job runner** → an in-process queue backed by the `jobs` table. CPU-heavy work (hashing, extraction, image processing) does not block the HTTP event loop. Jobs left running by a crash are requeued at startup.
+- **Watcher** → watches `downloads/` and runs a full rescan at startup and on demand.
+- **stdio entry point** → `bin/mcp-stdio` starts the same query layer and tools without HTTP. It may run beside the server on the same database, and only the server runs jobs and the watcher.
+
+### 2.1 Stack
+
+| Concern | Choice |
+| --- | --- |
+| Runtime | Node.js 24 LTS, TypeScript, ESM |
+| HTTP | Hono |
+| Database | better-sqlite3, WAL, FTS5; Kysely for typed queries and migrations |
+| Validation | zod, shared by API and MCP schemas |
+| MCP | Official TypeScript MCP SDK |
+| Web UI | React, Vite, TanStack Query; `<model-viewer>` for GLB and glTF |
+| Images | sharp |
+| Audio metadata | music-metadata; ffmpeg optional for waveforms |
+| Archives | zip built in; 7z and rar through an optional `7zz` binary |
+
+Every npm dependency is declared at an exact version and installed with `npm ci`. Container images and tools baked into the image use exact tags. Upgrades happen by pull request.
+
+### 2.2 Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `LIBRARY_ROOT` | required | Root of the asset library |
+| `DATA_DIR` | `./data` | SQLite file, preview cache, logs. Must be a local disk, never a network share |
+| `BIND` | `127.0.0.1:8480` | Listen address |
+| `PUBLIC_BASE_URL` | `http://localhost:8480` | Base of signed links |
+| `SIGNING_SECRET` | generated on first run into `DATA_DIR` | HMAC key for download tokens |
+| `DOWNLOAD_TTL` | `15m` | Lifetime of a signed link |
+| `JOB_CONCURRENCY` | `2` | Background workers |
+| `EXTRACT_MAX_BYTES` | `20GiB` | Limit on the extracted size of one archive |
+| `EXTRACT_MAX_FILES` | `200000` | Limit on the file count of one archive |
+| `FFMPEG_PATH`, `SEVENZIP_PATH`, `BLENDER_PATH` | unset | Optional tools |
+| `UI_PASSWORD` | unset | Optional password for the web UI and API |
+| `MCP_LOCAL_ONLY` | `false` | `/mcp` accepts only loopback connections |
+
+### 2.3 Deployment
+
+The reference compose file runs the app and [`sigbit/mcp-auth-proxy`](https://github.com/sigbit/mcp-auth-proxy) with host networking on a NAS. The proxy provides OAuth for remote MCP clients and reaches the app on `127.0.0.1`, so `MCP_LOCAL_ONLY=true` keeps `/mcp` closed to the LAN while the UI stays open to it.
+
+The proxy requires an OAuth token on every path, so a signed link sent through it fails. The public entrance (a tunnel or reverse proxy) therefore routes by path.
+
+| Public path | Goes to | Protected by |
+| --- | --- | --- |
+| `/files/*` | The app | The signed, short-lived token in the link |
+| Everything else | `mcp-auth-proxy` | OAuth |
+
+Nothing else may be routed straight to the app. A tunnel on the same host counts as loopback, so `MCP_LOCAL_ONLY` would not stop a misrouted `/mcp`. The deployment docs give a working example and a check for both routes.
+
+With bridge networking the proxy is not a loopback client, so `MCP_LOCAL_ONLY` must be off, and the docs say that `/mcp` is then open to anything that can reach the port.
+
+### 2.4 Acceptance criteria
+
+- **AC-A1** The server refuses to start without `LIBRARY_ROOT`, naming the variable.
+- **AC-A2** With `MCP_LOCAL_ONLY=true`, a non-loopback request to `/mcp` gets 403 and the same client can still load the UI. Forwarded-for headers do not change the result.
+- **AC-A3** Without the optional tools, startup succeeds, Settings lists each tool as missing, and no job fails because of it, except that 7z and rar archives fail with a message naming `SEVENZIP_PATH`.
+- **AC-A4** A job interrupted by a crash runs again after restart and leaves no duplicate rows.
+- **AC-A5** With `UI_PASSWORD` set, every `/api/v1` route except login returns 401 without a session. `/mcp` and `/files/:token` are not covered by it.
+- **AC-A6** The stdio entry point lists the same tools as `/mcp` and works with no HTTP server running.
+- **AC-A7** The example public routing serves a signed link without OAuth and answers 401 for `/mcp`, `/` and `/api/v1` without it.
+
+## 3. Data Model
+
+The pack is the unit of purchase and license. The asset is the unit people and agents search. The file is the unit on disk.
+
+| Table | Holds | Key columns |
+| --- | --- | --- |
+| `collections` | Top-level grouping | name, slug |
+| `packs` | One purchased or downloaded pack | collection_id, name, slug, description, vendor, source_url, version, root_path, status, license_id, license_state, entitlement_id |
+| `archives` | Every archive or folder seen in `downloads/` | path, sha256, size, first_seen_at, pack_id, possible_update_of |
+| `assets` | A logical item made of one or more files | pack_id, name, kind, description, style, status, primary_file_id, license_id (override), license_state (for the override), preview_path |
+| `files` | Every extracted file | pack_id, asset_id, rel_path, sha256, size, mime, width, height, duration_ms, frame_count, frame_index, form, missing |
+| `tags`, `pack_tags`, `asset_tags` | Tag vocabulary and assignments | category; source and confidence per assignment |
+| `provenance` | Who set each field and how | entity, field, source, actor, confidence, evidence, set_at, accepted_at |
+| `proposals` | Suggested changes awaiting review | entity, payload, actor, confidence, evidence, state |
+| `licenses`, `license_terms`, `term_definitions` | Licenses and their terms | §7 |
+| `entitlements`, `license_evidence` | A person's grant of a license, and the proof | §7 |
+| `policies` | Named rule sets | name, rules, allow_unconfirmed, is_default |
+| `projects`, `project_assets` | Game projects and the assets fetched into them | name, path, policy_id; fetched_at, actor |
+| `events` | Local event log | type, actor, entity, payload, ts |
+| `users` | One implicit owner in v1 | display_name, role |
+| `jobs` | Background queue | type, payload, state, attempts, error |
+| `assets_fts` | FTS5 index | name, description, tags, pack, collection, paths |
+
+**Asset kinds** → `sprite`, `spritesheet`, `tileset`, `texture`, `material`, `model`, `animation`, `hdri`, `audio_sfx`, `audio_music`, `font`, `ui`, `vfx`, `shader`, `other`.
+
+**Pack and asset statuses** → `staged`, `imported`, `analyzed`, `reviewed`, `ignored` (§5.2).
+
+**Provenance sources** → `human`, `agent`, `importer`.
+
+**Protected fields.** A field is protected when its latest value came from a person, or when a person accepted it. Values applied by auto-accept are not protected.
+
+**Pack status.** Once a pack has assets, its status is that of its least advanced asset that is not ignored. Setting a status on a pack sets it on those assets.
+
+### 3.1 Acceptance criteria
+
+- **AC-D1** Ids are ULIDs. Every table carries `created_at`, `created_by`, `updated_at`, `updated_by`.
+- **AC-D2** A file that disappears from disk is flagged `missing`, never deleted, and the flag clears when it returns.
+- **AC-D3** Files with equal hashes in different packs stay separate rows and are reported as duplicates.
+- **AC-D4** A write from an agent or the importer never overwrites a protected field.
+- **AC-D5** Paths are stored with `/` separators, and the library opens on Windows, macOS and Linux.
+
+## 4. Library Layout
+
+```
+<LIBRARY_ROOT>/
+  downloads/                          every archive ever imported, original filenames, never moved
+    <archive>.satchel.json            optional sidecar (§6)
+  <collection-slug>/<pack-slug>/...   extracted files, original internal structure kept
+```
+
+Satchel owns this layout. It never writes to, renames or deletes an archive. A pack with no collection goes under `unsorted/`. Changing a pack's collection or name later changes metadata only → its folder does not move. To have packs land in their collection's folder, copy sidecars in before or together with the archives.
+
+## 5. Import
+
+### 5.1 One path in
+
+Archives and folders arrive in `downloads/` by web upload or by copying them in. Both take the same path, and nothing in the product recognizes a particular vendor, store or index format.
+
+**What counts as a pack.** Each archive is one pack, at any depth in `downloads/`. A folder is one pack, unless everything in it is archives, sidecars, junk or more such folders. Then it only organizes, and each archive inside is its own pack. A folder that has its own sidecar is always one pack. Loose files at the top level are not imported, and the Inbox lists them.
+
+**What is new.** Satchel decides by content hash, never by filename. A folder's hash is computed over its sorted relative paths and file hashes. A file still being copied is not picked up until its size has been stable for a short settle period.
+
+**Possible updates.** An archive with a new hash is a possible update when an existing pack's archive has the same filename, or a filename that differs only by a version or date, or when most of their file paths are the same. A plain number such as `vol1` and `vol2` is not a version. A person chooses to import it as a separate pack or to ignore it, for one or many at a time. Replacing a pack's files in place is not in v1. An archive with its own sidecar is imported without waiting, and is still flagged.
+
+### 5.2 Status flow
+
+1. **`staged`** → an unknown hash appeared. A pack row exists.
+2. **`imported`** → files are extracted, cataloged and grouped, and previews are queued.
+3. **`analyzed`** → an agent called `mark_analyzed`, or a sidecar said so. `mark_analyzed` never lowers a status.
+4. **`reviewed`** → a person accepted or edited the metadata, or auto-accept applied it (§10). License confirmation is a separate action.
+5. **`ignored`** → junk such as `Thumbs.db`, `.DS_Store`, `__MACOSX` and store shortcut files. Indexed, but hidden from search.
+
+### 5.3 Extraction and cataloging
+
+Extraction rejects absolute paths, parent traversal and links, and enforces the limits in §2.2. Extraction goes to a temporary folder that is renamed into place when complete. If everything except junk such as `__MACOSX` sits inside one wrapper folder, that folder is dropped. An archive inside an archive is extracted into a folder named after it, up to two levels deep, under the same limits. Entry names are read as UTF-8 when flagged or valid, otherwise as CP437.
+
+Every file gets a hash, size and MIME type, plus dimensions, duration and frame count where they apply. Files whose names look like a license are recorded as `license_evidence`. They never set a license. Text and shortcut files are also read for web addresses, which are kept as evidence for the pack's source and license. Many packs ship a license file that holds only a link.
+
+### 5.4 Grouping
+
+Grouping turns files into assets by general rules that read only names, folders, dimensions and file contents.
+
+1. **Sidecar groups** (§6.1) win over every other rule.
+2. **Sheet with its data** → an image and a JSON, atlas or XML file of the same base name in one folder.
+3. **Model with its textures** → textures a model file references, or that share its base name.
+4. **Animation frames** → three or more images form one `animation` asset when all of these hold.
+   - They share a folder, extension, pixel size, and name apart from a trailing number.
+   - Their numbers are consecutive.
+   - An animation word (for example walk, idle, attack, explosion, frame, sequence) appears in the shared name or in either of the two nearest folders. The word list is one constant in the code.
+   - When the path names icons, only an explicit word (animation, sequence, frame) counts, because `VampireAttack_1.png` in an icon folder is one of several icons.
+5. **Same item in several forms** → files whose paths are equal once these are ignored: the extension, a folder naming a format (`PNG`, `PSD`), a folder naming a shadow version (`shadow`, `without_shadow`), and a folder or name suffix giving a size (`64x64`, `32px`, `2x`). The largest image is the primary file. Each file keeps a label for its form.
+6. Any other file is its own asset.
+
+A numbered run without an animation word is not grouped, because numbered icons and tiles look identical to frames by name. `inspect_pack` lists such runs as candidates, so an agent can propose the grouping. A person can split or merge groups in the UI.
+
+### 5.5 First name and kind
+
+The importer gives every asset a starting name and kind, so a library is usable before any agent or person looks at it.
+
+- **Name** → the file name split into words, without a leading number or file extension. When only a number is left, the nearest meaningful folder comes first, as in "Magic Books 12".
+- **Kind** → from the file type where that settles it (audio, fonts, models). For images, from general words in the path and then the pack name (tileset, background, icon, UI, sheet), then from the dimensions. `other` when nothing fits.
+
+Both have `importer` provenance, so agents and sidecars can replace them.
+
+### 5.6 Acceptance criteria
+
+- **AC-I1** An archive with an unknown hash is imported. The same archive renamed, moved or copied again creates no second pack.
+- **AC-I2** An archive whose name or file list closely matches an existing pack but whose hash differs is flagged as a possible update. It waits for a person unless it has its own sidecar.
+- **AC-I3** An archive with a traversal path, a link entry, or over a limit fails with a specific reason, leaves no extracted files, and can be retried.
+- **AC-I4** Extraction interrupted halfway leaves no partial pack folder.
+- **AC-I5** `Walk_00.png` to `Walk_23.png` of one size become one `animation` asset with 24 ordered files. `icon1.png` to `icon48.png` in `Icons/` stay 48 assets.
+- **AC-I6** A gap in the numbers, or a change of pixel size, splits a run.
+- **AC-I7** An archive still being copied is not imported until the copy finishes.
+- **AC-I8** Importing a pack by upload and by copying it in gives identical packs, assets, files and groups.
+- **AC-I9** A failed import shows its reason in the Inbox and does not block other imports.
+- **AC-I10** A person can split a grouped asset into its files and merge assets into one. Both survive a rescan.
+- **AC-I11** `downloads/bundle/` holding only archives gives one pack per archive. The same folder with a sidecar, or with loose images in it, gives one pack.
+- **AC-I12** `pack-vol1.zip` and `pack-vol2.zip` are not flagged as updates of each other.
+- **AC-I13** An archive with one wrapper folder beside `__MACOSX/` is unwrapped the same as one without `__MACOSX/`.
+- **AC-I14** `SkillsIcons/VampireAttack_1.png` to `_4.png` stay four assets. `Icons_Animation/Crystal1.png` to `Crystal12.png` become one.
+- **AC-I15** `PNG/shadow/5.png`, `PNG/without_shadow/5.png` and `PSD/5.psd` become one asset with three labeled files.
+- **AC-I16** Every imported asset has a name that is not only a number, and a kind.
+- **AC-I17** A web address in a pack's text file appears as evidence, and changes neither the license nor its state.
+
+## 6. Sidecars
+
+A sidecar is a JSON file that carries a pack's metadata. Satchel exports sidecars and imports the same format, so it serves backups, moving a library, and bringing in metadata from any other tool. A pack imported with a sidecar needs no agent analysis.
+
+A sidecar sits beside its archive as `<archive filename>.satchel.json`, or is uploaded together with it. The JSON Schema is generated from the zod schema and published in `docs/sidecar.schema.json`.
+
+```json
+{
+  "format": "satchel-sidecar",
+  "version": 1,
+  "archive": { "name": "forest-tiles.zip", "sha256": null },
+  "provenance": { "source": "agent", "actor": "my-indexer" },
+  "pack": {
+    "name": "Forest Tiles",
+    "description": "Hand-painted forest tiles.",
+    "vendor": "Example Studio",
+    "collection": "Tilesets",
+    "source_url": "https://example.com/forest-tiles",
+    "version": null,
+    "status": "analyzed",
+    "tags": ["forest", "tileset"],
+    "license": {
+      "name": "Example License",
+      "url": "https://example.com/license",
+      "state": "proposed",
+      "terms": { "commercial_use": { "value": "yes", "source_quote": "..." } }
+    }
+  },
+  "assets": [
+    {
+      "name": "Oak Tree",
+      "kind": "sprite",
+      "description": "Large oak tree.",
+      "tags": ["tree"],
+      "files": ["PNG/oak.png"],
+      "provenance": { "source": "agent", "actor": "my-indexer", "confidence": 0.8 }
+    }
+  ]
+}
+```
+
+Only `format`, `version`, `archive.name` and `pack.name` are required. Files a sidecar does not mention go through normal grouping, and an asset it does not describe keeps what the importer derived. An exported sidecar also carries entitlements, per-field provenance and group membership, so a round trip loses nothing.
+
+### 6.1 Entries and groups
+
+- An entry with several files is a group → those files become that asset.
+- An entry with one file describes whichever asset that file ends up in. It does not break up an animation. When several such entries land on one asset, the one for its first file applies and the rest are reported.
+- An entry with `"standalone": true` makes its file an asset of its own. Export writes this where the automatic rules would otherwise group the file.
+
+### 6.2 Matching files
+
+A sidecar path is compared with the extracted files after Unicode and separator normalization. An exact match wins. Otherwise Satchel accepts a single file whose path ends with the sidecar path, or the reverse, which covers wrapper folders that another tool kept or dropped. Case is ignored only when that still leaves a single match. Anything ambiguous or absent is reported as unmatched and never guessed.
+
+A sidecar whose `archive.sha256` is set and differs from the archive is still applied, with a warning.
+
+### 6.3 When a sidecar is applied
+
+- It is applied automatically once per pack → at import, or when a sidecar first appears for a pack that never had one.
+- A sidecar that changes later is listed in the Inbox, and a person chooses to apply it. A file Satchel exported itself is recognized and ignored.
+- Applying never changes a protected field, lowers a status, or replaces a confirmed license. It does replace other values.
+- When applying regroups files, the asset that holds the new group's first file keeps its id. Project records of absorbed assets move to it, and their open proposals close.
+
+### 6.4 Trust
+
+Anyone can write a sidecar, so by default it cannot claim a person's authority.
+
+| Claim in the sidecar | Normal import | Trusted restore |
+| --- | --- | --- |
+| License state `confirmed` | Becomes `proposed` | Kept |
+| Status `reviewed` | Becomes `analyzed` | Kept |
+| Provenance `human` | Becomes `importer` | Kept |
+
+Trusted restore is an action a person takes in the UI for chosen packs. It has no MCP tool. It replaces current values, including newer edits by a person, so it first shows what would change.
+
+A license named in a sidecar is matched to an existing record by slug, then by exact name. Otherwise a new local license is created, and any term the sidecar does not give is `unknown`. Two sidecars naming the same license share one record. When a later sidecar gives different terms for an existing license, the existing terms are kept and the difference is reported.
+
+### 6.5 Acceptance criteria
+
+- **AC-S1** A pack imported with a sidecar takes its metadata and status from it, and `list_unindexed` does not offer it when that status is `analyzed`.
+- **AC-S2** A pack imported without a sidecar, then given one, ends up with the same metadata, groups and statuses as a pack that had it from the start, except for protected fields. Its folder and ids may differ.
+- **AC-S3** Export, then trusted restore into an empty library, reproduces packs, assets, groups, tags, licenses, terms, entitlements and provenance.
+- **AC-S4** Without trusted restore, no sidecar yields a `confirmed` license, a `reviewed` status or `human` provenance.
+- **AC-S5** Paths that match only after removing a wrapper folder are matched. Ambiguous paths are reported, not applied.
+- **AC-S6** The import result shows how many sidecar entries matched, and lists those that did not.
+- **AC-S7** An invalid sidecar fails with the field and reason, and the pack still imports without it.
+- **AC-S8** A sidecar with one entry for `Walk_00.png` leaves the 24-frame animation whole and describes it.
+- **AC-S9** Exporting sidecars changes nothing in the library, including after a rescan and a restart.
+
+## 7. Licensing
+
+A license is a reusable record with structured terms. An entitlement is a person's grant of it. A policy decides which assets an agent may see and fetch. Every term is `yes`, `no` or `unknown`, with an optional note and quoted source text.
+
+| Term key | Question it answers |
+| --- | --- |
+| `commercial_use` | Can it ship in a commercial product? |
+| `modification` | Can it be modified? |
+| `attribution_required` | Must the creator be credited? (`yes` is an obligation) |
+| `redistribute_source` | Can the raw files be redistributed, for example in a public repo? |
+| `resale_as_asset` | Can it be resold inside another asset pack or template? |
+| `ai_training` | Can it be used to train AI models? |
+| `ai_generation_input` | Can it be used as input or reference for AI generation? |
+| `engine_restricted` | Is use limited to particular engines? (the note names them) |
+| `seat_limited` | Is the license per seat? |
+| `project_limited` | Is it limited to a number of projects? |
+
+**Records.** `licenses` hold slug, name, version, publisher, SPDX id, URL, full text, credit text, `is_curated` and `catalog_version`. Editing a curated license creates a local copy. `entitlements` hold license, store, account, order reference, purchase date, seats, receipt and notes. `license_evidence` holds files or URLs supporting an assignment, and who added each.
+
+**Effective terms.** An asset uses its own license when set, otherwise its pack's. License state is `unknown`, `proposed` or `confirmed`, and travels with whichever license applies. Editing the terms of a license keeps existing confirmations, because only a person can edit them.
+
+**Policies.** A policy lists the acceptable values (`yes`, `no`) for each term it cares about, and ignores terms it does not mention. A rule cannot list `unknown`. A license that is not `confirmed` fails every policy unless the policy sets `allow_unconfirmed`. Policies are created and edited only by people.
+
+**License proposals.** A sidecar assigns its license to the pack with the state `proposed`. An agent's `propose_license` only moves the state from `unknown` to `proposed` → the license, and any draft terms, stay in the proposal until a person acts. Confirming a proposal creates the license record if it is a draft, assigns it and confirms it, in one step that shows the terms and evidence. Other open license proposals for that pack are then rejected. Rejecting the last open proposal returns the state to `unknown`, unless a license is assigned.
+
+**Bulk confirmation.** A person can select a license and confirm it for every pack that has it proposed, by sidecar or by an agent. The dialog shows the pack count, the terms and the evidence. It can narrow the list to packs whose license file is identical, and it lists packs with no license evidence separately and unselected.
+
+**Seeds.**
+
+- Licenses → CC0 1.0, CC BY 4.0, CC BY-SA 4.0, OFL 1.1 and MIT. AI terms are `unknown` except for CC0.
+- Policies → Commercial game (the default: `commercial_use` and `modification` are `yes`); Commercial, no attribution (adds `attribution_required` is `no`); Open-source repo (`commercial_use`, `modification` and `redistribute_source` are `yes`); AI training (`ai_training` is `yes`).
+
+The UI states that term values are a convenience, not legal advice.
+
+### 7.1 Acceptance criteria
+
+- **AC-L1** A term that is `unknown` blocks every policy that mentions it.
+- **AC-L2** An asset whose license is not `confirmed` fails every policy without `allow_unconfirmed`, even when all terms match.
+- **AC-L3** An asset license override is evaluated instead of the pack license, including its state.
+- **AC-L4** No MCP tool, agent proposal setting or ordinary import produces a `confirmed` license.
+- **AC-L5** Bulk confirmation confirms only the packs shown, and writes one event per pack.
+- **AC-L9** Packs with no license evidence are never preselected in bulk confirmation.
+- **AC-L6** Editing a seeded license leaves the seeded record unchanged and points its packs at the local copy.
+- **AC-L8** A draft license from an agent does not appear in the license catalog until a person confirms it.
+- **AC-L7** Each result reports pass or fail for the active policy and the terms that block it.
+
+## 8. Search & Previews
+
+Full-text search covers asset name, description, tags, pack and collection names, and file paths. `stone_wall_02.png` matches "stone wall". Filters are kind, tags (all or any), collection, pack, status, license state, policy, file format, has-preview, dimensions and duration. Ranking is BM25 with boosts for name and tag matches. Every search returns facet counts. Pagination uses cursors.
+
+| Kind | Preview | Needs |
+| --- | --- | --- |
+| Images, textures | WebP at 256 and 1024 px. Pixel art is scaled without smoothing | sharp |
+| Animation frames | Animated WebP from the ordered frames | sharp |
+| Sprite sheets | Animated WebP when frame data exists, otherwise a still | sharp |
+| Audio | Duration and in-browser playback; waveform when ffmpeg is present | music-metadata |
+| GLB, glTF | Interactive viewer; thumbnail captured in the browser on first view. Rendered on the server when `BLENDER_PATH` is set | none |
+| Fonts | A rendered sample line | sharp |
+| Other | Kind icon. An asset that also contains an image uses that image | none |
+
+### 8.1 Acceptance criteria
+
+- **AC-Q1** Filename tokens split on `_`, `-`, `.`, digits and camel case.
+- **AC-Q2** Filters combine with AND, except within a multi-value filter set to any.
+- **AC-Q3** Paging through results neither repeats nor skips an asset when nothing changes between pages.
+- **AC-Q4** With 400,000 synthetic assets, a first page with facets returns in under 500 ms on the development machine.
+- **AC-Q5** Ignored assets never appear unless the status filter asks for them.
+- **AC-Q6** A preview is generated once and served from the cache. A failed preview falls back to the kind icon and records the reason.
+- **AC-Q7** An `animation` asset plays in the library grid on hover and on its asset page.
+
+## 9. MCP Server
+
+Twelve tools. Results are compact by default. Asset bytes never pass through MCP, except preview images.
+
+| Tool | Inputs | Returns |
+| --- | --- | --- |
+| `search_assets` | query, kinds, tags, collection, pack, status, policy, include_blocked, limit, cursor | Compact results, facets, next cursor |
+| `get_asset` | asset_id | Files, effective terms, entitlement, tags, provenance, project usage |
+| `get_preview` | asset_id, size | The preview as image content |
+| `list_library` | what (collections, packs, tags, policies, licenses), filter | Names, ids, counts |
+| `fetch_asset` | asset_id, project, policy | A signed URL per file, or local file paths over stdio. Records the asset under the project |
+| `export_credits` | project, format | Attribution lines for assets that require credit |
+| `list_unindexed` | pack, kind, limit, cursor | Assets in `imported` status, oldest first |
+| `inspect_pack` | pack_id | File tree, groups, group candidates, license evidence, preview URLs |
+| `propose_metadata` | asset_id, pack_id or group_proposal_id; fields, tags, confidence, evidence | Proposal id, or applied under auto-accept |
+| `group_files` | file_ids, asset name, confidence, evidence | Proposal id, or applied under auto-accept |
+| `propose_license` | pack_id, license slug or draft with terms, evidence | Proposal id (§7) |
+| `mark_analyzed` | asset_ids or pack_id, notes | New status |
+
+- There is no tool to confirm a license, edit a policy, trust a sidecar or mark an asset `reviewed`.
+- `fetch_asset` evaluates the `policy` argument, else the project's policy, else the default policy, and refuses an asset that fails. In the free core an agent may name a different policy, and the event records which one was used. Enforcing the project's policy is a team feature (§12).
+- `fetch_asset` creates the project when the name is new, with the default policy.
+- Preview URLs in results are signed links under `/files/`, so they work wherever asset downloads work. Over stdio they are local paths.
+- Tool descriptions say when to use each tool and what not to do.
+- Errors carry a reason the agent can act on, such as `policy_blocked: attribution_required` or `license_unconfirmed`.
+- The resource `license://<slug>` returns a license's text and terms.
+
+### 9.1 Acceptance criteria
+
+- **AC-M1** `search_assets` hides blocked assets unless `include_blocked` is set, in which case each shows its blocking terms.
+- **AC-M2** `fetch_asset` on a failing asset returns the reason, no URL, and records nothing under the project.
+- **AC-M3** A signed URL works until it expires, serves only its file, and fails when altered.
+- **AC-M4** Every tool call that changes data writes one event with the client as actor.
+- **AC-M5** `propose_license` without evidence is rejected.
+- **AC-M6** `export_credits` lists every fetched asset whose `attribution_required` is `yes`, and flags those where it is `unknown`.
+- **AC-M7** `propose_license` on a pack whose license is `confirmed` creates a proposal and leaves the confirmed license in force.
+- **AC-M8** Over stdio, `fetch_asset` applies the same policy checks and returns absolute paths that exist.
+
+## 10. Agent Indexing & Review
+
+Proposals collect in the Review Queue, grouped by pack. A person accepts, edits or rejects each field, or accepts a whole pack. Accepting writes `human` provenance for edited fields and keeps the agent's provenance, marked as accepted, for the rest. Both are then protected (§3).
+
+An agent can describe a group before anyone accepts it, by passing the group's proposal id to `propose_metadata`. Accepting the metadata accepts the group first, and rejecting the group rejects the metadata that depends on it. So one review covers both.
+
+A pack that arrived with a sidecar has no proposals. The queue lists it as ready for review, and a person can mark one pack or many as reviewed, which marks their fields as accepted. This is optional → `analyzed` assets are already searchable and, once their license is confirmed, usable.
+
+`agent_auto_accept` is off by default. When on, metadata and grouping proposals at or above the confidence threshold (default 0.8) apply at once and mark the asset `reviewed`.
+
+The repo ships `skills/index-asset-pack/SKILL.md`, which teaches any agent this procedure.
+
+1. Call `list_unindexed` and take one pack at a time.
+2. Call `inspect_pack` before looking at single assets.
+3. When the pack's store page is known and you have web access, read it. Use it for the pack's title, description, vendor and source address, and quote it as license evidence. Never sign in, and never download from it.
+4. Fix grouping first, and use the returned proposal id to describe the new group.
+5. Propose the pack's own description, collection and tags, then look at each asset's preview. Propose a name, kind, one-sentence description, style and tags from the existing vocabulary. Add a tag only when nothing fits, and say why.
+6. Propose a license only from evidence. With none, propose nothing and say the license is unknown.
+7. Set confidence honestly. Below 0.6, say what would resolve the doubt.
+8. Call `mark_analyzed` with a short summary.
+
+Hard rules → never infer a license from art style, the vendor's usual terms or similar packs; never mark AI training as allowed without a quoted source; never rename or move files.
+
+Starter styles → pixel art, low poly, hand-painted, stylized PBR, realistic PBR, vector, voxel.
+
+### 10.1 Acceptance criteria
+
+- **AC-R1** A proposal changes nothing until accepted, except under auto-accept, and except that `propose_license` moves an `unknown` license state to `proposed`.
+- **AC-R2** Auto-accept never applies a license proposal, at any confidence.
+- **AC-R3** Accepting a whole pack applies its open metadata proposals and marks it `reviewed`, but leaves its license unconfirmed.
+- **AC-R4** A person can send an `analyzed` or `reviewed` pack back to `imported`, so agents are offered it again.
+- **AC-R5** Agent-sourced values carry a marker in the UI until reviewed.
+- **AC-R6** An agent can group files and describe the group in one pass, and a person can accept both in one review.
+- **AC-R7** Marking many sidecar packs as reviewed confirms no license.
+
+## 11. Web UI & HTTP API
+
+Navigation, buttons and headings use Title Case. Body text uses sentence case.
+
+| Page | What it does |
+| --- | --- |
+| Library | Preview grid, facet sidebar, policy switcher |
+| Asset | Large preview, files, effective terms, provenance markers, projects, split and merge |
+| Packs | Packs with status and license state; detail with assets, entitlement, evidence, archive |
+| Inbox | Upload of archives, folders and sidecars; job progress; failures with retry; possible updates; changed sidecars and unmatched entries; trusted restore |
+| Review Queue | Proposals grouped by pack, and packs ready for review without proposals |
+| Licenses | License catalog, term editor, source quotes, entitlements, bulk confirmation |
+| Policies | Policy editor with a live count of passing assets |
+| Projects | Projects, fetched assets, credits export |
+| Settings | Paths, detected tools, auto-accept, tag and style vocabulary, export |
+
+The API is JSON under `/api/v1`, uses the query layer and zod schemas that MCP uses, and adds the human-only actions: accept and reject proposals, confirm licenses, edit policies, trusted restore. `POST /export/sidecars` writes a sidecar beside each pack's archive in `downloads/`, replacing any sidecar already there.
+
+Without `UI_PASSWORD`, anyone who can reach the port can take human-only actions, including an agent with network access. Settings and the deployment docs say so.
+
+### 11.1 Acceptance criteria
+
+- **AC-U1** The grid stays responsive while scrolling a library of 400,000 synthetic assets, because only visible cells render.
+- **AC-U2** Every page can be used by keyboard alone, and images have text alternatives.
+- **AC-U3** Upload shows progress per file, and an interrupted upload leaves nothing in `downloads/`.
+- **AC-U4** Changing the policy switcher updates pass and fail markers and counts without a page reload.
+
+## 12. Free Core & Team Tier
+
+The whole repo is under the Elastic License 2.0. Anyone may read, use, modify and self-host Satchel, commercially too, but may not offer it as a hosted service or bypass its license key. Team code will live in `ee/`, under the same license, switched on by a key. Outside contributions require a contributor license agreement.
+
+The core defines four interfaces in v1, each with one free implementation.
+
+| Interface | Free implementation |
+| --- | --- |
+| `IdentityProvider` | Returns the owner. The team tier can read a header that `mcp-auth-proxy` fills from the signed-in user (`--header-mapping`) |
+| `EventSink` | Writes the `events` table |
+| `PolicyEvaluator` | Evaluates the chosen policy |
+| `LicenseCatalogSource` | Reads local rows |
+
+- **AC-T1** The build fails when a core module imports from `ee/`.
+
+## 13. Desktop Constraints
+
+A later Tauri app will run this server as a sidecar process. v1 therefore keeps to one process with SQLite only, binds to localhost by default, treats auth and external tools as optional, and works on Windows, macOS and Linux. Compiling to a single executable is not tested in v1.
+
+## 14. Milestones
+
+Each ends in something usable.
+
+1. **Foundation and import** → config, schema, query layer, job runner, `downloads/` watcher, safe extraction, cataloging, grouping, sidecar import, Docker image. *Done when* a folder of archives with sidecars imports from the command line with a clean report.
+2. **Browse** → search, HTTP API, Library, Asset, Packs and Inbox pages, upload, previews. *Done when* an imported library is browsable on the LAN.
+3. **Licenses** → term editor, entitlements, evidence, bulk confirmation, marking packs reviewed, policies, sidecar export and trusted restore. *Done when* policy filtering works and an export restores into an empty library.
+4. **MCP** → discovery and use tools, signed downloads, projects, credits, stdio, auth proxy in compose. *Done when* a remote agent finds an asset, checks its license and downloads it into a project.
+5. **Agent indexing** → indexing tools, proposals, Review Queue, the skill. *Done when* a new pack goes from upload to `reviewed` through an agent and one review session.
+
+## Appendix A. Approaches Considered
+
+How an existing library, with metadata from another tool, gets into Satchel.
+
+| Approach | Trade-off | Outcome |
+| --- | --- | --- |
+| Sidecar files that import and export share | Adds a format to maintain, but it also provides backup and restore | **Chosen** |
+| Import archives only, and let agents index them | Simplest, but loses existing links, grouping and descriptions | Rejected |
+| A script that drives the API and submits proposals | No new format, but fills the Review Queue with thousands of items | Rejected |
+| A built-in importer for one index format | Ties the product to one library | Rejected |
+
+## Appendix B. Resolved Decisions
+
+| Decision | Reason |
+| --- | --- |
+| TypeScript on Node.js | One language for server, MCP SDK and UI, and a good fit for Tauri later |
+| SQLite as the only index | Agents write metadata, so provenance and concurrency need a database |
+| MCP over Streamable HTTP in the app process, plus stdio | One database connection and query layer |
+| Auth for remote MCP in `mcp-auth-proxy` | OAuth without building it; the app stays auth-agnostic |
+| Signed URLs for files | Large binaries never pass through MCP |
+| Three-state terms | Most licenses say nothing about AI, and silence is not permission |
+| Animation frames become one asset | Single frames otherwise make up a large share of a library and drown search |
+| Animation words required for grouping | Without them, numbered icons and tiles would be merged |
+| Agents read store pages; Satchel has no scrapers | Works for any store, keeps vendor code out, and everything found still goes through review |
+| Sidecars cannot confirm licenses unless a person trusts them | A file anyone can write must not vouch for itself |
+| One license per pack, with per-asset override | Dual licensing is recorded by choosing the license in use and noting the other |
+| Possible updates import separately or not at all | Replacing files in place needs versioning, which v1 leaves out |
+| Downloads bypass the auth proxy | The proxy requires OAuth on every path, and the link already carries a short-lived token |
+| rar only through `7zz` | No maintained built-in extractor; zip always works |
+| Elastic License 2.0 | Free to self-host, blocks hosted resale |

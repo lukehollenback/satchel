@@ -1,0 +1,31 @@
+# OS artifacts.
+.DS_Store
+Thumbs.db
+
+# IDE configs.
+.idea/
+.vscode/
+*.swp
+
+# Claude Code local settings.
+.claude/settings.local.json
+
+# Dependencies and build output.
+node_modules/
+dist/
+coverage/
+
+# Secrets and local configuration.
+.env*
+!.env.example
+
+# Runtime data → the SQLite file, caches, logs and any local library.
+/data/
+/library/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Private background material → never part of the product or its history.
+/docs/specs/00-*
+/private/
