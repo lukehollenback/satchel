@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 
 import { ArchiveError, type ArchiveErrorReason } from "../../src/archive/extract.ts";
 
@@ -62,13 +62,18 @@ export async function exists(path: string): Promise<boolean> {
   }
 }
 
-/** Every file under a folder with its contents, by relative path. */
+/** A path of this system with `/` between its parts, as Satchel stores paths. */
+export function withSlashes(path: string): string {
+  return path.split(sep).join("/");
+}
+
+/** Every file under a folder with its contents, by relative path with `/`. */
 export async function tree(folder: string): Promise<Record<string, string>> {
   const result: Record<string, string> = {};
   for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue;
     const full = join(entry.parentPath, entry.name);
-    result[relative(folder, full).normalize("NFC")] = await readFile(full, "utf8");
+    result[withSlashes(relative(folder, full)).normalize("NFC")] = await readFile(full, "utf8");
   }
   return result;
 }

@@ -1,5 +1,5 @@
 import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 import type { Config } from "../../src/config.ts";
 import type { Context } from "../../src/context.ts";
@@ -7,6 +7,7 @@ import { createImportHandlers } from "../../src/import/import-archive.ts";
 import { type ScanResult, scanDownloads } from "../../src/import/scan.ts";
 import { JobRunner } from "../../src/jobs/job-runner.ts";
 import { openTestLibrary } from "./library.ts";
+import { withSlashes } from "./workspace.ts";
 
 export interface ImportLibrary {
   readonly ctx: Context;
@@ -118,11 +119,7 @@ export async function filesUnder(folder: string): Promise<string[]> {
     const entries = await readdir(folder, { recursive: true, withFileTypes: true });
     return entries
       .filter((entry) => !entry.isDirectory())
-      .map((entry) =>
-        join(entry.parentPath, entry.name)
-          .slice(folder.length + 1)
-          .replaceAll("\\", "/"),
-      )
+      .map((entry) => withSlashes(relative(folder, join(entry.parentPath, entry.name))))
       .sort();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
