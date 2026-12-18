@@ -29,12 +29,14 @@ function trimTrailing(url: string): string {
   return url.slice(0, end);
 }
 
-export function extractUrls(text: string): readonly string[] {
+/** Gives each different address as it is found, so a caller can stop before all are in memory. */
+export function* extractUrls(text: string): Generator<string> {
   const found = new Set<string>();
   for (const match of text.matchAll(URL_PATTERN)) {
     const url = trimTrailing(match[0]);
     // Nothing after the scheme means there is no address to keep.
-    if (/^https?:\/\/[^\s/?#]/i.test(url)) found.add(url);
+    if (!/^https?:\/\/[^\s/?#]/i.test(url) || found.has(url)) continue;
+    found.add(url);
+    yield url;
   }
-  return [...found];
 }

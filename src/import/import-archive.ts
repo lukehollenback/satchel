@@ -18,7 +18,7 @@ import { type Context, IMPORTER, withActor } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import type { JobHandler } from "../jobs/job-runner.ts";
 import { findOnDisk, pathExists, removeFolderInside, walkFiles } from "../library-files.ts";
-import { ARCHIVE_EXTENSIONS, slugify, toSafeRelPath } from "../paths.ts";
+import { ARCHIVE_EXTENSIONS, normalizeRelPath, slugify, toSafeRelPath } from "../paths.ts";
 import { planAssets, toNewAsset } from "../plan-assets.ts";
 import {
   addReportWarning,
@@ -60,6 +60,7 @@ import { openSidecar, readSidecarFile, type SidecarFile } from "../sidecar/sidec
 import { holdsOnlyMarkedFiles, markerName, removeMarker, writeMarker } from "./import-marker.ts";
 import { applyLateSidecar } from "./late-sidecar.ts";
 import { mapConcurrent } from "./map-concurrent.ts";
+import { limitWarnings, PackFindings } from "./pack-findings.ts";
 import { type ProbedFile, probeFile } from "./probe.ts";
 import { matchesRow, takeSnapshot } from "./snapshot.ts";
 
@@ -260,12 +261,12 @@ async function runImport(run: ImportRun): Promise<string> {
     const report: ImportReport = {
       files: files.length,
       ...(await countPackAssets(tx, target.packId)),
-      warnings: [
+      warnings: limitWarnings([
         ...(await listKeptFolders(tx, target.id)).map(keptFolderWarning),
         ...(found?.sidecar === null ? [found.problem] : []),
         ...extraction.warnings,
         ...warnings,
-      ],
+      ]),
       sidecar,
     };
     await markArchiveImported(tx, target.id, { report, possibleUpdateOf });
@@ -418,13 +419,11 @@ async function probeFiles(
   readonly warnings: readonly string[];
 }> {
   const limit = run.config.jobConcurrency * PROBES_PER_JOB_SLOT;
-  const results = await mapConcurrent(extracted, limit, ({ path }) =>
-    probeFile(run.tempFolder, path),
+  const findings = new PackFindings(extracted.map(({ path }) => normalizeRelPath(path)));
+  const files = await mapConcurrent(extracted, limit, async ({ path }) =>
+    findings.add(await probeFile(run.tempFolder, path)),
   );
-  return {
-    files: results.map((result) => result.file),
-    warnings: results.flatMap((result) => result.warning ?? []),
-  };
+  return { files, warnings: findings.warnings() };
 }
 
 /** Marks the extracted folder and renames it to the reserved path, or to the next free one. */

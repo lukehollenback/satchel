@@ -284,6 +284,16 @@ describe("AC-I3 created folders count as work", () => {
     Array.from({ length: count }, (_, index) => `${`d${index}/`.repeat(depth)}f`);
   const deep = deepFiles(10, 5);
 
+  test("AC-I3 already when an archive is only listed, as their names take memory", async () => {
+    const { archive } = await workspace.sandbox();
+    const list = async (count: number) => {
+      await writeFile(archive, rawZip(deepFiles(count, 5).map((name) => ({ name }))));
+      return listArchive(archive, limits(MEGABYTE, 10));
+    };
+    assert.equal((await list(3)).length, 3);
+    await assertFails(list(4), "too_many_files", /EXTRACT_MAX_FILES/);
+  });
+
   test("AC-I3 in a zip", async () => {
     const work = extractRaw(
       deep.map((name) => ({ name })),

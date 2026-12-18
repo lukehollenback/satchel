@@ -81,10 +81,15 @@ export async function listArchive(
   const budget = new Budget(options.limits);
   const archive = await openArchive(file, options, budget, createEntryCheck(budget, entries));
   await archive.close();
-  const names = new PackNames(async () => true);
+  // Counted as extracting them would be, because the names of deep folders fill the memory too.
+  const claim = async (): Promise<true> => {
+    budget.startWork();
+    return true;
+  };
+  const names = new PackNames(claim);
   const listed: ArchiveEntry[] = [];
   for (const { entry, path } of planFiles(entries, file.label)) {
-    const name = await names.claimFile(path, async () => true);
+    const name = await names.claimFile(path, claim);
     listed.push({ path: name.path, size: entry.size });
   }
   return listed;

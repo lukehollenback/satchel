@@ -117,8 +117,33 @@ test("a model full of hostile texture references is read quickly", async () => {
   const uris = [climbing, "x".repeat(1025), "ok.png"];
   const { file } = await probe("a.gltf", JSON.stringify({ images: uris.map((uri) => ({ uri })) }));
   assert.deepEqual(file.references, ["ok.png"]);
-  const many = { images: Array.from({ length: 10_001 }, (_, n) => ({ uri: `${n}.png` })) };
-  assert.equal((await probe("b.gltf", JSON.stringify(many))).file.references.length, 10_000);
+});
+
+test("AC-I24 at most 10,000 images of one model are read, and a cut is told", async () => {
+  const model = (count: number) =>
+    JSON.stringify({ images: Array.from({ length: count }, (_, n) => ({ uri: `${n}.png` })) });
+  for (const [count, isCut] of [
+    [10_000, false],
+    [10_001, true],
+  ] as const) {
+    const { file, isCut: told } = await probe("b.gltf", model(count));
+    assert.equal(file.references.length, 10_000);
+    assert.deepEqual(told, { urls: false, references: isCut });
+  }
+});
+
+test("AC-I24 at most 50 different addresses of one file are kept, and a cut is told", async () => {
+  const text = (count: number) =>
+    Array.from({ length: count * 2 }, (_, n) => `https://example.com/${n % count}`).join("\n");
+  for (const [count, isCut] of [
+    [50, false],
+    [51, true],
+  ] as const) {
+    const { file, warning, isCut: told } = await probe("a.txt", text(count));
+    assert.equal(file.urls.length, 50);
+    assert.equal(file.urls.at(-1), "https://example.com/49");
+    assert.deepEqual([told, warning], [{ urls: isCut, references: false }, null]);
+  }
 });
 
 test("audio that takes too long to read is stopped with a warning", { timeout: 5000 }, async () => {

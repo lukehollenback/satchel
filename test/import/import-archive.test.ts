@@ -1107,6 +1107,55 @@ test("AC-I17 addresses and license files become evidence and never set the licen
     assert.ok(evidence.every((row) => row.license_id === null));
   }));
 
+const ADDRESS_WARNING =
+  "Some web addresses were left out, because at most 50 are kept for one file and 500 for one pack.";
+
+test("AC-I24 a pack keeps at most 500 addresses, with one warning for any number of cuts", () =>
+  withImportLibrary(async (lib) => {
+    const addresses = (file: number, count: number) =>
+      Array.from({ length: count }, (_, n) => `https://example.com/${file}/${n}`).join("\n");
+    const texts = (files: number, count: number): ZipEntries =>
+      Object.fromEntries(
+        Array.from({ length: files }, (_, n) => [`${files}-${n}.txt`, addresses(n, count)]),
+      );
+    await addZip(lib, "full.zip", texts(10, 50));
+    await addZip(lib, "over.zip", texts(11, 50));
+    await addZip(lib, "hostile.zip", texts(12, 3000));
+    await scanAndImport(lib);
+    for (const [path, warnings] of [
+      ["full.zip", []],
+      ["over.zip", [ADDRESS_WARNING]],
+      ["hostile.zip", [ADDRESS_WARNING]],
+    ] as const) {
+      const { pack_id } = await archiveAt(lib.ctx, path);
+      const evidence = await lib.ctx.db
+        .selectFrom("license_evidence")
+        .select("url")
+        .where("pack_id", "=", pack_id ?? "")
+        .execute();
+      assert.equal(evidence.length, 500, path);
+      assert.equal(new Set(evidence.map((row) => row.url)).size, 500, path);
+      assert.deepEqual(await warningsOf(lib.ctx, path), warnings);
+    }
+  }));
+
+test("AC-I24 a report holds at most 1,000 warnings, and says how many more there were", () =>
+  withImportLibrary(async (lib) => {
+    const broken = (count: number, data: string): ZipEntries =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, n) => [`${String(n).padStart(4, "0")}.png`, data]),
+      );
+    await addZip(lib, "full.zip", broken(1000, "broken"));
+    await addZip(lib, "over.zip", broken(1003, "broken too"));
+    await scanAndImport(lib);
+    const full = await warningsOf(lib.ctx, "full.zip");
+    assert.equal(full.length, 1000);
+    assert.match(full[999] ?? "", /"0999\.png"/);
+    const over = await warningsOf(lib.ctx, "over.zip");
+    assert.equal(over.length, 1001);
+    assert.equal(over[1000], "3 more warnings were left out.");
+  }));
+
 test("AC-D3 equal files in different packs stay separate rows", () =>
   withImportLibrary(async (lib) => {
     const shared = await makePng(8, 8);

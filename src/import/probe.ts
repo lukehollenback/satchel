@@ -26,11 +26,14 @@ export interface ProbeResult {
   readonly file: ProbedFile;
   /** Set when the content could not be read. The file is cataloged all the same. */
   readonly warning: string | null;
+  /** Whether the file names more than may be kept of one file (spec §5.3). */
+  readonly isCut: { readonly urls: boolean; readonly references: boolean };
 }
 
+export const MAX_URLS_PER_FILE = 50;
+export const MAX_REFERENCES_PER_FILE = 10_000;
 const MAX_TEXT_BYTES = 1024 * 1024;
 const MAX_URL_LENGTH = 2048;
-const MAX_REFERENCES = 10_000;
 const MAX_REFERENCE_LENGTH = 1024;
 const AUDIO_TIMEOUT_MS = 10_000;
 
@@ -95,7 +98,7 @@ const TEXT_EXTENSIONS: ReadonlySet<string> = new Set("txt md url webloc html htm
 
 type Findings = Partial<
   Pick<ProbedFile, "width" | "height" | "durationMs" | "frameCount" | "references" | "urls">
->;
+> & { readonly isCut?: boolean };
 
 /** Hashes a file under `root` and reads what its type allows. Only a disk error rejects. */
 export async function probeFile(
@@ -116,6 +119,7 @@ export async function probeFile(
     const reason = error instanceof Error ? error.message : String(error);
     warning = `The file "${storedPath}" was cataloged but could not be read. ${asSentence(reason)}`;
   }
+  const { isCut = false, ...found } = findings;
   return {
     file: {
       path: storedPath,
@@ -128,9 +132,13 @@ export async function probeFile(
       frameCount: null,
       references: [],
       urls: [],
-      ...findings,
+      ...found,
     },
     warning,
+    isCut: {
+      urls: isCut && found.urls !== undefined,
+      references: isCut && found.references !== undefined,
+    },
   };
 }
 
@@ -149,10 +157,10 @@ async function readFindings(
   if (mediaClassOf(ext) === "audio") return readAudio(full, limits.audioTimeoutMs);
   if (ext === "gltf" || ext === "glb") {
     const json = ext === "glb" ? await readGlbJson(full) : await readGltfJson(full, size);
-    return { references: textureReferences(json, path) };
+    return textureReferences(json, path);
   }
   if (TEXT_EXTENSIONS.has(ext) && size <= MAX_TEXT_BYTES) {
-    return { urls: readUrls(await readFile(full)) };
+    return readUrls(await readFile(full));
   }
   return {};
 }
@@ -179,13 +187,20 @@ async function readAudio(full: string, timeoutMs: number): Promise<Findings> {
   return { durationMs: Math.round(duration * 1000) };
 }
 
-function readUrls(bytes: Buffer): readonly string[] {
+function readUrls(bytes: Buffer): Findings {
   const text = decodeText(bytes)
     // The document type of every `.webloc` and many web pages names an address of the format itself.
     .replace(/<!DOCTYPE[^<>]*>/gi, " ")
     // A binary `.webloc` has no separator after the address except control bytes.
     .replace(/\p{Cc}|\uFFFD/gu, " ");
-  return extractUrls(text).filter((url) => url.length <= MAX_URL_LENGTH);
+  const urls: string[] = [];
+  for (const url of extractUrls(text)) {
+    if (url.length > MAX_URL_LENGTH) continue;
+    if (urls.length === MAX_URLS_PER_FILE) return { urls, isCut: true };
+    // A copy, because a part of a string keeps the whole text in memory.
+    urls.push(Buffer.from(url).toString());
+  }
+  return { urls };
 }
 
 /** UTF-8, unless a byte order mark says UTF-16, which Windows editors still write. */
@@ -227,11 +242,12 @@ const gltfSchema = z.object({ images: z.array(z.unknown()).default([]) });
 const gltfImageSchema = z.object({ uri: z.string().optional() });
 
 /** Pack paths of the images a model names. They are compared with the pack's files, never opened. */
-function textureReferences(json: unknown, modelPath: string): readonly string[] {
+function textureReferences(json: unknown, modelPath: string): Findings {
   const invalid = "Its image list is not valid glTF.";
   const model = gltfSchema.safeParse(json);
   if (!model.success) throw new Error(invalid);
-  return model.data.images.slice(0, MAX_REFERENCES).flatMap((entry) => {
+  const { images } = model.data;
+  const references = images.slice(0, MAX_REFERENCES_PER_FILE).flatMap((entry) => {
     const image = gltfImageSchema.safeParse(entry);
     if (!image.success) throw new Error(invalid);
     const { uri } = image.data;
@@ -239,6 +255,7 @@ function textureReferences(json: unknown, modelPath: string): readonly string[] 
     if (uri === undefined || uri.length > MAX_REFERENCE_LENGTH) return [];
     return resolveReference(uri, posix.dirname(modelPath)) ?? [];
   });
+  return { references, isCut: images.length > MAX_REFERENCES_PER_FILE };
 }
 
 function resolveReference(uri: string, folder: string): string | null {
