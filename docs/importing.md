@@ -99,7 +99,7 @@ While an archive is imported, Satchel works in the hidden folder `.satchel-tmp` 
 
 In the examples, `satchel <command>` stands for `node src/cli.ts <command>` with Node, and for `docker compose run --rm satchel <command>` with Docker.
 
-Only one program at a time may change a library. While `watch` runs, every command except `status` stops with a message that another process is using the library. To use one of them, stop the watcher first, run the command, and start the watcher again. `status` works at any time, also while `watch` runs.
+Only one program at a time may change a library. While `watch` runs, every command except `status` stops with a message that another process is using the library. To use one of them, stop the watcher first, run the command, and start the watcher again. `status` works at any time, also while `watch` runs. Only after an update of Satchel it may ask you to run `import` or `watch` once first, because that brings the library up to date.
 
 With Docker, that looks like this:
 

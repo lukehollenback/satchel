@@ -131,7 +131,7 @@ The pack is the unit of purchase and license. The asset is the unit people and a
 | --- | --- | --- |
 | `collections` | Top-level grouping | name, slug |
 | `packs` | One purchased or downloaded pack | collection_id, name, slug, description, vendor, source_url, version, root_path, status, license_id, license_state, entitlement_id, confirmed_copy_id (§7.1) |
-| `archives` | Every archive or folder seen in `downloads/` | path, sha256, size, first_seen_at, state, error, report, sidecar_path, sidecar_sha256, sidecar_pending, sidecar_listed (the content that was listed), sidecar_error, pack_id, possible_update_of, held_files and held_same_files (§5.1) |
+| `archives` | Every archive or folder seen in `downloads/` | path, sha256, size, first_seen_at, state, error, report, sidecar_path, sidecar_sha256, sidecar_pending, sidecar_listed (the content that was listed), sidecar_noted_at (when a sidecar was last listed, refused or applied), sidecar_error, failed_at, pack_id, possible_update_of, held_files and held_same_files (§5.1) |
 | `archive_copies` | Files and folders in `downloads/` with the content of an archive at another path (§5.1) | path, kind, sha256, size, mtime_ms, file_count |
 | `assets` | A logical item made of one or more files | pack_id, name, kind, description, style, status, primary_file_id, license_id (override), license_state and confirmed_copy_id (for the override), preview_path, grouped_by (`human` when a person split or merged it) |
 | `files` | Every extracted file | pack_id, asset_id, rel_path, sha256, size, mime, width, height, duration_ms, frame_count, frame_index, form, missing |
@@ -188,7 +188,7 @@ Satchel owns this layout. It never writes to, renames or deletes an archive. A p
 
 Archives and folders arrive in `downloads/` by web upload or by copying them in. Both take the same path, and nothing in the product recognizes a particular vendor, store or index format.
 
-**What counts as a pack.** Each archive is one pack, at any depth in `downloads/`. A folder is one pack, unless everything in it is archives, sidecars, junk or more such folders. Then it only organizes, and each archive inside is its own pack. A folder that has its own sidecar is always one pack. Loose files at the top level are not imported, and the Inbox lists them. A sidecar with nothing of its archive's name beside it is no loose file. It is listed as a sidecar that waits for its archive.
+**What counts as a pack.** Each archive is one pack, at any depth in `downloads/`. A folder is one pack, unless everything in it is archives, sidecars, junk or more such folders. Then it only organizes, and each archive inside is its own pack. A folder that has its own sidecar is always one pack. Loose files at the top level are not imported, and `watch` and `status` tell them. A sidecar with nothing of its archive's name beside it is no loose file. It is listed as a sidecar that waits for its archive.
 
 **What a folder is, is decided once.** A folder that holds a recorded archive or folder pack at its recorded path, at any depth, stays an organizer whatever is added to it, also a sidecar. Its loose files are listed like those at the top level, and each of its other subfolders is decided on its own. A folder that is recorded as a folder pack stays one, also when only archives are left in it. So nothing that is imported can become a part of another pack. To have a folder decided again, a person renames it.
 
@@ -198,7 +198,7 @@ Archives and folders arrive in `downloads/` by web upload or by copying them in.
 
 **What cannot be read.** A folder or archive that the disk refuses to read is reported, and everything else goes on. A folder is left out as a whole when an unreadable subfolder hides whether it is one pack or several. An imported pack that cannot be read keeps its `missing` flags. When `LIBRARY_ROOT` itself is absent the scan fails, so an unmounted disk never flags a whole library as missing.
 
-**Possible updates.** An archive with a new hash is a possible update when an existing pack's archive has the same filename, or a filename that differs only by a version or date, or when more than half of their files have the same path and size. Paths alone are not enough, because numbered icon packs often share every path. A plain number such as `vol1` and `vol2` is not a version. A person chooses to import it as a separate pack or to ignore it, for one or many at a time. To help with that, a held archive remembers how many files it has and how many of them are in that pack with the same path and size, also when only the filename matched. An archive inside it counts as one file if it was held before it was extracted. The numbers go when the archive is no longer held. An archive that was held by a version without them has none, and then nothing is said about it. Replacing a pack's files in place is not in v1. An archive with its own sidecar is imported without waiting, and is still flagged. Only a sidecar that can be used speaks for its archive → with an invalid one the archive waits like any other, and the sidecar is listed with its error.
+**Possible updates.** An archive with a new hash is a possible update when an existing pack's archive has the same filename, or a filename that differs only by a version or date, or when more than half of their files have the same path and size. Paths alone are not enough, because numbered icon packs often share every path. A plain number such as `vol1` and `vol2` is not a version. A person chooses to import it as a separate pack or to ignore it, for one or many at a time. To help with that, a held archive remembers how many files it has and how many of them are in that pack with the same path and size, also when only the filename matched. An archive inside it counts as one file if it was held before it was extracted. The numbers go when the archive is no longer held. Before a folder is held, its content is hashed once more. A file that was renamed in it since the scan changes neither its size nor its time, and the folder would otherwise be known by a hash that is not its own. When the hash is another one, the import fails as changed, and the next scan records the folder as it is. An archive that was held by a version without them has none, and then nothing is said about it. Replacing a pack's files in place is not in v1. An archive with its own sidecar is imported without waiting, and is still flagged. Only a sidecar that can be used speaks for its archive → with an invalid one the archive waits like any other, and the sidecar is listed with its error.
 
 ### 5.2 Status flow
 
@@ -278,6 +278,7 @@ Both have `importer` provenance, so agents and sidecars can replace them.
 - **AC-I28** Before an import writes its rows, it flushes the contents of each extracted file, then each folder of the pack, and after the rename the folder that the pack was moved into. The reservation of the pack's folder is on the disk before the rename, and the rows are before the marker is removed. When a file cannot be flushed, the import fails with the reason, leaves no extracted files and can be retried. A system that cannot flush folders does not stop an import.
 - **AC-I29** The folder that a killed 7z or rar import left in the system's temporary folder is gone after the next start on that library. One that holds anything else, belongs to another library, or is empty and less than a day old stays as it is, and `status` removes nothing.
 - **AC-I30** `Pack_License.txt` and `License.docx` are recorded as evidence for the license, and `license-plate.png` is an asset.
+- **AC-I31** A folder in which a file was renamed after the scan is not held under its old hash, whether its name or its files match a pack. It fails as changed, the next scan decides again, and another folder with the first content still becomes a pack.
 
 ## 6. Sidecars
 
@@ -688,10 +689,11 @@ The Inbox is the one place for work that only a person can do. There is no other
 | Proposals from agents | Pack | Each is accepted or rejected |
 | Packs ready for review | All of them together | They are reviewed |
 
-- Items come from the state of the library and are not stored, so one can never be out of date. Only a dismissal is stored, and it ends when the thing it was about changes.
+- Items come from the state of the library and are not stored, so one can never be out of date. All of them are read from one moment of the library. Only a dismissal is stored, and it is for one occurrence. A failed import that fails again is a new one, also with the same content and reason, because it failed only after a person, a scan or another file asked for it. So is a sidecar that is listed, refused or applied again, also when its content was dismissed before. A scan that finds nothing new ends no dismissal. That of a license copy lasts until the address changes, or until the page is refused instead of failing or the reverse, because Satchel may try a page again by itself.
 - The items are in the order of the table. Packs ready for review are optional work (§10). They are the packs with the status `analyzed`, listed last, and they do not count. Proposals from agents come with milestone 5.
+- A pack in which everything is ignored asks for nothing. No license is to be confirmed, chosen or saved for it, and it is not in the number of packs.
 - **Confirm a license** → counts the packs in which the license is not confirmed everywhere (§7), and names the pack when there is only one.
-- **Choose a license** → a pack is listed when it has no license of its own and at least one of its assets, apart from ignored ones, has none either. Packs that are not imported yet and packs in which everything is ignored are left out. Packs without a vendor are one item together.
+- **Choose a license** → a pack is listed when it has no license of its own and at least one of its assets, apart from ignored ones, has none either. Packs that are not imported yet are left out. Packs without a vendor are one item together.
 - **Save a license copy** → only for a license that a pack has. While Satchel still waits to read the page, or is reading it, there is nothing for a person to do, so the item appears after that, with the reason that was stored. With `LICENSE_FETCH=false` nothing waits, so it appears at once and without a reason.
 - **Possible update** → names the pack, and says how many files of the archive are the same in it. Without the numbers (§5.1) the page leaves that sentence out.
 - **Failed import** → shows the reason, and names the folders that its imports left alone because a person may have used them (§5.3).
@@ -708,12 +710,14 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U5** A search shows only the packs with a match, each with its matching assets and their true number, the best match first.
 - **AC-U6** Packs that share an unconfirmed license make one Inbox item, and confirming it there removes the item and the markers of all its packs.
 - **AC-U7** The number in the navigation equals the items in the Inbox that need a person, and is absent when there are none.
-- **AC-U8** A dismissed failure comes back when the same archive fails again after it changed.
+- **AC-U8** A dismissed failure comes back when the same archive fails again, whether it changed, changed back or stayed the same. A scan that finds nothing new leaves it dismissed.
 - **AC-U9** Only a person can dismiss an item. A dismissal of something that changed or was settled since the page was opened is refused, and so is one of an item that has to be settled.
 - **AC-U10** A license whose page is still to be read is not in the Inbox. Once the page could not be saved, or when nothing will read it, the Inbox asks for the text.
-- **AC-U11** A pack that is not imported yet, or that was ignored, asks for no license.
+- **AC-U11** A pack that is not imported yet asks for no license. One that is ignored asks neither for a license nor for a confirmation or a copy, and is not counted.
 - **AC-U12** A held archive shows how many of its files are the same in the pack that it may update.
-- **AC-U13** A dismissed sidecar comes back when the sidecar changes again, and stays away while it does not.
+- **AC-U13** A dismissed sidecar comes back when the sidecar changes again, also when it changes back to what was dismissed, and stays away while it does not change.
+- **AC-U14** A change that is committed while the Inbox is read hides no work. The list is as the library was at one moment.
+- **AC-U15** A dismissed license copy stays dismissed when Satchel tries the page again and it ends in the same way.
 
 ## 12. Free Core & Team Tier
 
