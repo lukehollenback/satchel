@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 
 import { auditStamp, type Context } from "../../src/context.ts";
 import { inTransaction } from "../../src/db/database.ts";
+import { remember } from "../../src/query/remembered.ts";
 import { type AssetFilter, countFacets, searchShelves } from "../../src/query/search.ts";
 import { refreshPackSearch } from "../../src/query/search-index.ts";
 import { openDatabaseFolder } from "../support/library.ts";
@@ -116,3 +120,41 @@ test("a commit at any moment of a search leaves no older count behind", async (t
     }
   }
 });
+
+test("only the last few results are kept, and the one used longest ago goes first", () =>
+  withThreePacks(async (ctx) => {
+    const reads: number[] = [];
+    const use = (key: number) =>
+      remember(ctx, String(key), async () => {
+        reads.push(key);
+      });
+    for (const key of [1, 2, 3, 4, 5, 6, 7, 8]) await use(key);
+    await use(1);
+    assert.deepEqual(reads.splice(0), [1, 2, 3, 4, 5, 6, 7, 8]);
+    await use(9);
+    await use(1);
+    await use(2);
+    assert.deepEqual(reads, [9, 2]);
+  }));
+
+test("a change lets go of every result from before it", () =>
+  withThreePacks(async (ctx) => {
+    const readOnce = async () => new WeakRef(await remember(ctx, "old", async () => ({})));
+    const old = await readOnce();
+    await collectGarbage();
+    assert.ok(old.deref(), "It is kept while nothing changes.");
+
+    await addPack(ctx, "Four", [{ name: "Wall" }]);
+    await remember(ctx, "another", async () => null);
+    await collectGarbage();
+    assert.equal(old.deref(), undefined);
+  }));
+
+/** Frees everything that nobody refers to any more. */
+async function collectGarbage(): Promise<void> {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  // A weak reference keeps its target until the running task ends.
+  await setImmediate();
+  collect();
+}
