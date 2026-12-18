@@ -31,9 +31,10 @@ const TERM_KEYS = [
 ];
 const ULID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
+/** Leaves out virtual tables, such as a search index, and the ones that SQLite keeps for them. */
 async function userTables(db: Awaited<ReturnType<typeof openDatabase>>): Promise<string[]> {
   const result = await sql<{ name: string }>`
-    SELECT name FROM sqlite_master
+    SELECT name FROM pragma_table_list
     WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'kysely_%'
     ORDER BY name`.execute(db);
   return result.rows.map((row) => row.name);
@@ -50,7 +51,7 @@ async function withLibrary(
   }
 }
 
-test("creates every milestone 1 table", () =>
+test("creates every table of milestones 1 and 2", () =>
   withLibrary(async ({ ctx }) => {
     const tables = await userTables(ctx.db);
     for (const expected of [
@@ -72,6 +73,11 @@ test("creates every milestone 1 table", () =>
       "events",
       "users",
       "jobs",
+      "license_copies",
+      "license_copy_attempts",
+      "inbox_dismissals",
+      "preview_failures",
+      "asset_search",
     ]) {
       assert.ok(tables.includes(expected), `Missing table ${expected}.`);
     }
@@ -189,7 +195,7 @@ test("reopening a database file migrates and seeds only once", async () => {
       );
       assert.deepEqual(
         migrations.rows.map((row) => row.name),
-        ["0001-initial"],
+        ["0001-initial", "0002-browse"],
       );
       assert.equal((await second.selectFrom("licenses").select("id").execute()).length, 5);
       assert.equal((await second.selectFrom("users").select("id").execute()).length, 1);
@@ -370,7 +376,7 @@ test("opening a database for reading gives null when nothing is set up, and crea
 async function assertOpensWhole(file: string): Promise<void> {
   const db = await openDatabase(file);
   try {
-    assert.equal((await userTables(db)).length, 18);
+    assert.equal((await userTables(db)).length, 23);
     assert.equal((await db.selectFrom("licenses").select("id").execute()).length, 5);
     assert.deepEqual(await db.selectFrom("jobs").selectAll().execute(), []);
   } finally {

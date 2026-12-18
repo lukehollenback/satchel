@@ -28,6 +28,8 @@ export interface PacksTable extends Audited {
   license_id: string | null;
   license_state: Generated<string>;
   entitlement_id: string | null;
+  /** The newest copy of the license's text when a person confirmed it. */
+  confirmed_copy_id: string | null;
 }
 
 export interface ArchivesTable extends Audited {
@@ -82,6 +84,10 @@ export interface AssetsTable extends Audited {
   license_id: string | null;
   license_state: string | null;
   preview_path: string | null;
+  /** The same as on a pack, for a license of the asset's own. */
+  confirmed_copy_id: string | null;
+  /** `human` when a person split or merged it, or null. */
+  grouped_by: string | null;
 }
 
 export interface FilesTable extends Audited {
@@ -189,6 +195,73 @@ export interface LicenseEvidenceTable extends Audited {
   note: string | null;
 }
 
+/** A text of a license as it was at one time (spec §7.1). Rows are only ever added. */
+export interface LicenseCopiesTable extends Audited {
+  id: string;
+  license_id: string;
+  source: string;
+  url: string | null;
+  file_id: string | null;
+  sha256: string;
+  media_type: string;
+  /** Null when the copy is a file that gives no plain text. */
+  text: string | null;
+  taken_at: string;
+  taken_by: string;
+}
+
+/** The last time that a license's page could not be saved. */
+export interface LicenseCopyAttemptsTable extends Audited {
+  id: string;
+  license_id: string;
+  url: string;
+  state: string;
+  reason: string;
+  tried_at: string;
+}
+
+/** An item that a person dismissed from the Inbox. It holds while the fingerprint is the same. */
+export interface InboxDismissalsTable extends Audited {
+  id: string;
+  item_key: string;
+  fingerprint: string;
+}
+
+export interface PreviewFailuresTable extends Audited {
+  id: string;
+  content_key: string;
+  reason: string;
+}
+
+/**
+ * What searches filter and sort assets by, gathered from their packs, licenses and files. Only
+ * `search-index.ts` writes it.
+ */
+export interface AssetSearchTable extends Audited {
+  /** The rowid of the asset's text in `assets_fts`. */
+  row_no: number;
+  id: string;
+  asset_id: string;
+  pack_id: string;
+  kind: string;
+  status: string;
+  /** That of the license that applies to the asset, its own or its pack's. */
+  license_state: string;
+  /** Sorts names with their numbers in natural order. */
+  name_key: string;
+  has_preview: number;
+}
+
+/** A virtual table without stored text, so its columns can be searched but not read. */
+export interface AssetsFtsTable {
+  rowid: number;
+  name: string;
+  tags: string;
+  description: string;
+  pack: string;
+  paths: string;
+}
+
 export interface EventsTable extends Audited {
   id: string;
   type: string;
@@ -232,6 +305,12 @@ export interface DatabaseSchema {
   license_terms: LicenseTermsTable;
   entitlements: EntitlementsTable;
   license_evidence: LicenseEvidenceTable;
+  license_copies: LicenseCopiesTable;
+  license_copy_attempts: LicenseCopyAttemptsTable;
+  inbox_dismissals: InboxDismissalsTable;
+  preview_failures: PreviewFailuresTable;
+  asset_search: AssetSearchTable;
+  assets_fts: AssetsFtsTable;
   events: EventsTable;
   users: UsersTable;
   jobs: JobsTable;

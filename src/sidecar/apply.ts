@@ -20,6 +20,7 @@ import {
   setAssetStatus,
   setPrimaryFile,
 } from "../query/regroup.ts";
+import { refreshPackSearch } from "../query/search-index.ts";
 import { replaceTags, type TagAssignment } from "../query/tags.ts";
 import { entryLabel, type MatchedEntry, type MatchedSidecar, matchEntries } from "./match.ts";
 import {
@@ -104,6 +105,7 @@ export async function applySidecar(
       ...licenses.warnings(),
     );
     await refreshPackStatus(author.ctx, target.packId);
+    await refreshPackSearch(author.ctx, target.packId);
     const report: SidecarReport = {
       matchedEntries: entries.byAsset.size,
       unmatchedPaths: matched.unmatched,

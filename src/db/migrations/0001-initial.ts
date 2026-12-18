@@ -4,7 +4,7 @@ import type { Migration } from "kysely/migration";
 // Raw DDL keeps the constraints readable. Every table gets an ULID id and the four audit columns
 // (spec AC-D1), appended by `table()` so no table can forget them.
 
-const quoted = (values: readonly string[]): string => values.map((v) => `'${v}'`).join(", ");
+export const quoted = (values: readonly string[]): string => values.map((v) => `'${v}'`).join(", ");
 
 const STATUSES = quoted(["staged", "imported", "analyzed", "reviewed", "ignored"]);
 const LICENSE_STATES = quoted(["unknown", "proposed", "confirmed"]);
@@ -32,7 +32,7 @@ const ASSET_KINDS = quoted([
   "other",
 ]);
 
-function table(name: string, columns: string, constraints = ""): string {
+export function table(name: string, columns: string, constraints = ""): string {
   return `CREATE TABLE ${name} (
     id TEXT PRIMARY KEY,
     ${columns},

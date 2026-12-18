@@ -53,6 +53,7 @@ import {
   tryReserveRootPath,
   unreservedRootPath,
 } from "../query/packs.ts";
+import { refreshPackSearch } from "../query/search-index.ts";
 import { APPLY_SIDECAR_JOB, markSidecarApplied, markSidecarRefused } from "../query/sidecars.ts";
 import { isLicenseFile } from "../rules/evidence.ts";
 import { applySidecar, type SidecarReport } from "../sidecar/apply.ts";
@@ -288,6 +289,8 @@ async function runImport(run: ImportRun): Promise<string> {
     await insertEvidence(tx, target.packId, collectEvidence(files, fileIds));
     await refreshPackStatus(tx, target.packId);
     const sidecar = found?.sidecar ? await applySidecar(tx, target.id, found.sidecar) : null;
+    // A sidecar indexes the pack when it is applied, and a large pack must not be indexed twice.
+    if (sidecar === null) await refreshPackSearch(tx, target.packId);
     const report: ImportReport = {
       files: files.length,
       ...(await countPackAssets(tx, target.packId)),

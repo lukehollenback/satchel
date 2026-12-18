@@ -126,23 +126,27 @@ The pack is the unit of purchase and license. The asset is the unit people and a
 | Table | Holds | Key columns |
 | --- | --- | --- |
 | `collections` | Top-level grouping | name, slug |
-| `packs` | One purchased or downloaded pack | collection_id, name, slug, description, vendor, source_url, version, root_path, status, license_id, license_state, entitlement_id |
+| `packs` | One purchased or downloaded pack | collection_id, name, slug, description, vendor, source_url, version, root_path, status, license_id, license_state, entitlement_id, confirmed_copy_id (§7.1) |
 | `archives` | Every archive or folder seen in `downloads/` | path, sha256, size, first_seen_at, state, error, report, sidecar_path, sidecar_sha256, sidecar_pending, sidecar_error, pack_id, possible_update_of |
 | `archive_copies` | Files and folders in `downloads/` with the content of an archive at another path (§5.1) | path, kind, sha256, size, mtime_ms, file_count |
-| `assets` | A logical item made of one or more files | pack_id, name, kind, description, style, status, primary_file_id, license_id (override), license_state (for the override), preview_path |
+| `assets` | A logical item made of one or more files | pack_id, name, kind, description, style, status, primary_file_id, license_id (override), license_state and confirmed_copy_id (for the override), preview_path, grouped_by (`human` when a person split or merged it) |
 | `files` | Every extracted file | pack_id, asset_id, rel_path, sha256, size, mime, width, height, duration_ms, frame_count, frame_index, form, missing |
 | `tags`, `pack_tags`, `asset_tags` | Tag vocabulary and assignments | category; source and confidence per assignment |
 | `provenance` | Who set each field and how | entity, field, source, actor, confidence, evidence, set_at, accepted_at |
 | `proposals` | Suggested changes awaiting review | entity, payload, actor, confidence, evidence, state |
 | `licenses`, `license_terms`, `term_definitions` | Licenses and their terms | §7 |
 | `license_copies` | Saved copies of license texts (§7.1) | license_id, source, url, file_id, sha256, media_type, text, taken_at, taken_by |
+| `license_copy_attempts` | The last time that a license's page could not be saved | license_id, url, state, reason, tried_at |
+| `inbox_dismissals` | Inbox items that a person dismissed (§11.1) | item_key, fingerprint |
+| `preview_failures` | Why a preview could not be made (§8) | content_key, reason |
 | `entitlements`, `license_evidence` | A person's grant of a license, and the proof | §7 |
 | `policies` | Named rule sets | name, rules, allow_unconfirmed, is_default |
 | `projects`, `project_assets` | Game projects and the assets fetched into them | name, path, policy_id; fetched_at, actor |
 | `events` | Local event log | type, actor, entity, payload, ts |
 | `users` | One implicit owner in v1 | display_name, role |
 | `jobs` | Background queue | type, payload, state, attempts, error |
-| `assets_fts` | FTS5 index | name, description, tags, pack, collection, paths |
+| `asset_search` | What searches filter and sort by, one row for each asset (§8) | row_no, asset_id, pack_id, kind, status, license_state, name_key, has_preview |
+| `assets_fts` | FTS5 index without stored text, whose rowid is `row_no` (§8) | name, tags, description, pack (with its collection), paths |
 
 **Asset kinds** → `sprite`, `spritesheet`, `tileset`, `background`, `icon`, `texture`, `material`, `model`, `animation`, `hdri`, `audio_sfx`, `audio_music`, `font`, `ui`, `vfx`, `shader`, `other`.
 
@@ -156,7 +160,7 @@ The pack is the unit of purchase and license. The asset is the unit people and a
 
 ### 3.1 Acceptance criteria
 
-- **AC-D1** Ids are ULIDs. Every table carries `created_at`, `created_by`, `updated_at`, `updated_by`.
+- **AC-D1** Ids are ULIDs. Every table carries `created_at`, `created_by`, `updated_at`, `updated_by`. `assets_fts` is an index and not a table, so it has neither.
 - **AC-D2** A file that disappears from disk is flagged `missing`, never deleted, and the flag clears when it returns.
 - **AC-D3** Files with equal hashes in different packs stay separate rows and are reported as duplicates.
 - **AC-D4** A write from an agent or the importer never overwrites a protected field.
@@ -477,6 +481,16 @@ A web page can change or vanish, and an archive often holds only a link to its l
 
 Full-text search covers asset name, description, tags, pack and collection names, and file paths. `stone_wall_02.png` matches "stone wall". Filters are kind, tags (all or any), collection, pack, status, license state, policy, file format, has-preview, dimensions and duration. Ranking is BM25 with boosts for name and tag matches. Every search returns facet counts. Pagination uses cursors.
 
+- **Words** → names, paths and queries are split by one rule, at every character that is not a letter or a digit, between letters and digits, and at camel case. A part such as `Stone_wall02` is also found as one word, `stonewall02`. Case and accents do not matter.
+- **Query** → every word has to match, and the last one may be unfinished. It is plain text, so quotes, stars and words such as `OR` have no special meaning. A query without a letter or digit is no query.
+- **Tags** → an asset has its own tags and those of its pack. Tags that differ only in case or spacing are one.
+- **Order of shelves** → without a query by the pack's name, and with one by the best match in the pack. Numbers in names sort in natural order, so "Pack 2" comes before "Pack 12". A query with more than 100,000 matches keeps the order of names, because a word that so many assets have does not say which is better.
+- **Order in a pack** → the best match first, or by name without a query. The assets on a shelf are the first ones of that list.
+- **Facets** → each list of choices is counted without its own filter, so a person sees what another choice would give.
+- **Index** → it changes in the same transaction as the library, once for each pack that changed. When a newer Satchel indexes differently, it builds the index again at its start.
+- **Preview file** → the preview of an asset is made from its primary file if that is a PNG, JPEG, WebP, GIF, SVG, TIFF or AVIF image or a font, otherwise from its first such image by path, otherwise from its first font. An asset without one has no preview.
+- **Pixel art** → an image whose larger side is at most 128 px, and every asset whose style or tags say "pixel art".
+
 | Kind | Preview | Needs |
 | --- | --- | --- |
 | Images, textures | WebP at 256 and 1024 px. Pixel art is scaled without smoothing | sharp |
@@ -496,6 +510,9 @@ Full-text search covers asset name, description, tags, pack and collection names
 - **AC-Q5** Ignored assets never appear unless the status filter asks for them.
 - **AC-Q6** A preview is generated once and served from the cache. A failed preview falls back to the kind icon and records the reason.
 - **AC-Q7** An `animation` asset plays in the library on hover and on its asset page.
+- **AC-Q8** After an import, a sidecar, a regrouping, and a change of tags, licenses or names, the index equals one that is built anew. An import indexes its pack once. A library from before the index gets one at the next start, also when that start is interrupted and tried again.
+- **AC-Q9** Quotes, stars, brackets and operators in a query are plain text and never cause an error.
+- **AC-Q10** A shelf shows the first assets of the list that its pack shows for the same search.
 
 ## 9. MCP Server
 

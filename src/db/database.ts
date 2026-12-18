@@ -7,17 +7,21 @@ import { monotonicFactory } from "ulid";
 
 import type { Actor, Context } from "../context.ts";
 import { databaseEventSink } from "../query/events.ts";
+import { ensureSearchIndex } from "../query/search-index.ts";
 import { ImmediateSqliteDialect } from "./immediate-dialect.ts";
 import { initialMigration } from "./migrations/0001-initial.ts";
+import { browseMigration } from "./migrations/0002-browse.ts";
 import type { DatabaseSchema } from "./schema.ts";
 import { seedDatabase } from "./seeds.ts";
 
 const BUSY_TIMEOUT_MS = 5000;
+/** A search in a large library reads an index of 30 MB several times, so it has to fit in here. */
+const CACHE_KIB = 64 * 1024;
 const SEED_ACTOR: Actor = { source: "importer", name: "seed" };
 
 // Migrations are registered in code, not read from a folder, so they also load when Node runs the
 // .ts sources directly.
-const MIGRATIONS = { "0001-initial": initialMigration };
+const MIGRATIONS = { "0001-initial": initialMigration, "0002-browse": browseMigration };
 
 /**
  * Opens (creating if needed), migrates and seeds the database. ":memory:" is allowed. Migrations
@@ -40,6 +44,7 @@ export async function openDatabase(file: string): Promise<Kysely<DatabaseSchema>
       throw new Error("Could not migrate the database.", { cause: error });
     }
     await inTransaction(createContext(db, SEED_ACTOR), seedDatabase);
+    await ensureSearchIndex(createContext(db, SEED_ACTOR));
   } catch (error) {
     await db.destroy();
     throw error;
@@ -89,6 +94,8 @@ async function assertNotNewer(db: Kysely<DatabaseSchema>): Promise<void> {
 }
 
 function createKysely(database: Database.Database): Kysely<DatabaseSchema> {
+  // A negative size is in KiB, and a positive one in pages.
+  database.pragma(`cache_size = -${CACHE_KIB}`);
   return new Kysely<DatabaseSchema>({ dialect: new ImmediateSqliteDialect({ database }) });
 }
 
