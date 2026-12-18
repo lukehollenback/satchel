@@ -80,15 +80,20 @@ test("AC-L11 a name that leads to an address that is not public is never connect
     },
   ));
 
-test("AC-L11 an address in the link is checked however it is written, and never looked up", () =>
+test("AC-L11 an IP address is refused however it is written, also after a redirect", () =>
   withWebServer(
-    (_request, response) => sendPage(response, licensePage("Secret.")),
+    (request, response) => {
+      response.writeHead(302, { Location: decodeURIComponent(request.url?.slice(1) ?? "") }).end();
+    },
     async (server) => {
       const options = {
         ...server.options,
-        isAllowedAddress: isReallyAllowed,
-        lookup: async () => assert.fail("An address is not looked up."),
+        lookup: async (host: string) => {
+          assert.equal(host, "license.example", "an address is not looked up");
+          return ["127.0.0.1"];
+        },
       };
+      let redirects = 0;
       for (const host of [
         "127.0.0.1",
         "2130706433",
@@ -108,10 +113,23 @@ test("AC-L11 an address in the link is checked however it is written, and never 
         "[fe80::1]",
         "192.168.1.1",
         "169.254.169.254",
+        // A public one has no certificate for a name either, and can be the router at home.
+        "93.184.215.14",
+        "[2606:4700:4700::1111]",
       ]) {
-        await assertRefused(read(server.at("/", host), options), NOT_PUBLIC, host);
+        for (const scheme of ["http", "https"]) {
+          const url = `${scheme}://${host}/`;
+          await assertRefused(read(url, options), /IP address/, url);
+          assert.equal(server.connections(), redirects, url);
+          // A header holds only plain characters, so the others are written in their encoded form.
+          const location = url.replace(/[^ -~]/g, encodeURIComponent);
+          const redirect = server.at(`/${encodeURIComponent(location)}`);
+          await assertRefused(read(redirect, options), /IP address/, url);
+          redirects += 1;
+          assert.equal(server.connections(), redirects, url);
+        }
       }
-      assert.equal(server.connections(), 0);
+      assert.equal(server.requests.length, redirects);
     },
   ));
 
@@ -121,13 +139,10 @@ test("AC-L11 each redirect is checked again", () =>
       response.writeHead(302, { Location: decodeURIComponent(request.url?.slice(1) ?? "") }).end();
     },
     async (server) => {
-      const inBrackets = (address: string): string =>
-        address.includes(":") ? `[${address.replace(/%.*/, "")}]` : address;
       const targets = Object.values(FORBIDDEN_ADDRESSES).flatMap((address) => [
-        // Once as the address itself, and once as a name that leads to it.
-        { location: `http://${inBrackets(address)}:${server.port}/`, address },
-        { location: `http://next.example:${server.port}/`, address },
-        { location: `//next.example:${server.port}/`, address },
+        { location: "http://next.example/", address },
+        { location: "https://next.example/", address },
+        { location: "//next.example/", address },
       ]);
       for (const { location, address } of targets) {
         const before = server.requests.length;
@@ -150,46 +165,115 @@ test("AC-L11 the address that the connection has is checked before anything is s
   withWebServer(
     (_request, response) => sendPage(response, licensePage("Secret.")),
     async (server) => {
-      for (const host of ["license.example", "127.0.0.1"]) {
-        const checked: string[] = [];
-        // Stands in for a connection that ends up somewhere else than what was checked first.
-        const isAllowedAddress = (address: string): boolean => {
-          checked.push(address);
-          return checked.length === 1;
-        };
-        const work = read(server.at("/", host), { ...server.options, isAllowedAddress });
-        await assertRefused(work, NOT_PUBLIC, host);
-        assert.deepEqual(checked, ["127.0.0.1", "127.0.0.1"], host);
-      }
+      const checked: string[] = [];
+      // Stands in for a connection that ends up somewhere else than what was checked first.
+      const isAllowedAddress = (address: string): boolean => {
+        checked.push(address);
+        return checked.length === 1;
+      };
+      await assertRefused(
+        read(server.at("/"), { ...server.options, isAllowedAddress }),
+        NOT_PUBLIC,
+      );
+      assert.deepEqual(checked, ["127.0.0.1", "127.0.0.1"]);
       assert.equal(server.requests.length, 0);
     },
   ));
 
-test("AC-L11 only http and https on their own ports are followed, and no user name", () =>
+test("AC-L11 only web addresses on the port of https are followed, and no user name", () =>
   withWebServer(
     (_request, response) => {
       response.writeHead(301, { Location: "ftp://license.example/license" }).end();
     },
     async (server) => {
-      const usual = { ...server.options, allowedPorts: undefined };
       for (const [url, reason] of [
-        [server.at("/"), /port/],
-        ["https://license.example:22/", /port/],
+        [`https://license.example:${server.port}/`, /port/],
+        ["https://license.example:80/", /port/],
+        ["http://license.example:8080/", /port/],
         ["ftp://license.example/", /http/],
         ["file:///etc/passwd", /http/],
         ["javascript:alert(1)", /http/],
         ["no address", /not a web address/],
         ["http://name@license.example/", /user name/],
-        ["http://:secret@license.example/", /user name/],
+        ["https://:secret@license.example/", /user name/],
       ] as const) {
-        const { allowedPorts: _, ...options } = usual;
-        await assertRefused(read(url, options), reason, url);
+        await assertRefused(read(url, server.options), reason, url);
       }
       assert.equal(server.connections(), 0);
       await assertRefused(read(server.at("/"), server.options), /http/);
       assert.equal(server.requests.length, 1);
     },
   ));
+
+test("AC-L11 an http address is read as https, the first one and after a redirect", () =>
+  withWebServer(
+    (request, response) => {
+      if (request.url === "/page") return sendPage(response, licensePage("Found."));
+      response.writeHead(301, { Location: "http://next.example/page" }).end();
+    },
+    async (server) => {
+      for (const url of ["http://next.example/page", "http://next.example:80/page"]) {
+        const page = await read(url, server.options);
+        assert.equal(page.url, "https://next.example/page");
+      }
+      const page = await read("http://license.example/", server.options);
+      assert.equal(page.url, "https://next.example/page");
+      assert.equal(server.requests.length, 4);
+      assert.ok(server.requests.every(({ socket }) => "encrypted" in socket));
+    },
+  ));
+
+test("AC-L11 a server without a valid certificate for the name receives no request", () =>
+  withWebServer(
+    (request, response) => {
+      if (request.url === "/page") return sendPage(response, licensePage("Secret."));
+      response.writeHead(302, { Location: "http://other.example/page" }).end();
+    },
+    async (server) => {
+      const { ca: _, ...unknownAuthority } = server.options;
+      for (const [url, options] of [
+        ["https://other.example/page", server.options],
+        ["http://other.example/page", server.options],
+        ["https://license.example/page", unknownAuthority],
+        ["http://license.example/page", unknownAuthority],
+      ] as const) {
+        await assertRefused(read(url, options), /no valid certificate/, url);
+      }
+      assert.equal(server.connections(), 4);
+      assert.equal(server.requests.length, 0);
+
+      await assertRefused(read(server.at("/"), server.options), /no valid certificate/);
+      assert.deepEqual(
+        server.requests.map((request) => request.url),
+        ["/"],
+        "only the server that sent the redirect was asked",
+      );
+    },
+  ));
+
+test("AC-L11 a page that exists only over http is for a person, and the reason says so", async () => {
+  await withWebServer(
+    (_request, response) => sendPage(response, licensePage("Open to all.")),
+    async (server) => {
+      await assertFailed(read("http://license.example/", server.options), /only over http/);
+      assert.equal(server.connections(), 1);
+      assert.equal(server.requests.length, 0);
+      const refusing = { ...server.options, port: 9 };
+      await assertFailed(read("http://license.example/", refusing), /only over http/);
+    },
+    { isPlain: true },
+  );
+  // Some sites answer over https, but only to send everyone back.
+  await withWebServer(
+    (_request, response) => {
+      response.writeHead(301, { Location: "http://license.example/page" }).end();
+    },
+    async (server) => {
+      await assertRefused(read("http://license.example/page", server.options), /only over http/);
+      assert.equal(server.requests.length, 1);
+    },
+  );
+});
 
 test("a page is found through redirects, without cookies or a referrer, but not through many", () =>
   withWebServer(
@@ -235,6 +319,40 @@ test("AC-L12 a site that refuses is asked once, and the reason is plain", () =>
         await assertRefused(read(server.at(`/${status}`), server.options), reason, `${status}`);
       }
       assert.equal(server.requests.length, cases.length);
+    },
+  ));
+
+test("AC-L12 a server that wants to switch to something else is refused at once", () =>
+  withWebServer(
+    ({ url, socket }) => {
+      const upgrade = url === "/named" ? "Connection: Upgrade\r\nUpgrade: other\r\n" : "";
+      socket.write(`HTTP/1.1 101 Switching Protocols\r\n${upgrade}\r\n`);
+    },
+    async (server) => {
+      for (const path of ["/named", "/bare"]) {
+        await assertRefused(
+          read(server.at(path), server.options),
+          /without the page \(101\)/,
+          path,
+        );
+      }
+    },
+  ));
+
+test("no reason names a host that a redirect led to", () =>
+  withWebServer(
+    (_request, response) => {
+      response.writeHead(302, { Location: "https://call-this-number.example/" }).end();
+    },
+    async (server) => {
+      const lookup = async (host: string) => {
+        if (host === "license.example") return ["127.0.0.1"];
+        throw new Error(`queryA ENOTFOUND ${host}`);
+      };
+      await assert.rejects(
+        read(server.at("/"), { ...server.options, lookup }),
+        (error) => error instanceof PageFailedError && !/call|number/.test(error.reason),
+      );
     },
   ));
 
@@ -370,12 +488,12 @@ test("a site that cannot be reached is a failure in plain words", () =>
         throw Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" });
       };
       const { options } = server;
-      await assertFailed(read(server.at("/"), { ...options, lookup: unknown }), /no site/);
-      await assertFailed(read(server.at("/"), { ...options, lookup: async () => [] }), /no site/);
+      await assertFailed(read(server.at("/"), { ...options, lookup: unknown }), /was not found/);
+      await assertFailed(
+        read(server.at("/"), { ...options, lookup: async () => [] }),
+        /was not found/,
+      );
       await assertFailed(read(server.at("/"), options), /could not be read/);
-      // This server speaks no TLS, so the certificate cannot be checked.
-      const secure = server.at("/").replace("http:", "https:");
-      await assertFailed(read(secure, options), /could not be read/);
     },
   ));
 
@@ -389,10 +507,10 @@ test("AC-L11 no proxy from the environment is used", () =>
       const script = `
         import { createPageReader } from ${JSON.stringify(reader)};
         const read = createPageReader({
-          lookup: async () => ["127.0.0.1"], isAllowedAddress: () => true, allowedPorts: [9],
+          lookup: async () => ["127.0.0.1"], isAllowedAddress: () => true, port: 9,
         });
         const signal = new AbortController().signal;
-        await read("http://license.example:9/", signal).then(
+        await read("https://license.example/", signal).then(
           () => console.log("read"),
           (error) => console.log(error.name),
         );`;

@@ -1,6 +1,6 @@
-import { lookup as dnsLookup } from "node:dns/promises";
+import { Resolver } from "node:dns/promises";
 import { once } from "node:events";
-import { type IncomingMessage, request as sendRequest } from "node:http";
+import { type ClientRequest, type IncomingMessage, request as sendRequest } from "node:http";
 import { connect, isIP, type Socket } from "node:net";
 import { pipeline } from "node:stream/promises";
 import { connect as connectSecurely } from "node:tls";
@@ -13,14 +13,19 @@ import { isPublicAddress } from "./public-address.ts";
 const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 const TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 5;
-const WEB_PORTS: readonly number[] = [80, 443];
+const HTTPS_PORT = 443;
 const READABLE_TYPES: ReadonlySet<string> = new Set(["text/html", "text/plain", "text/markdown"]);
 const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
+/** What Node says about a certificate that is not valid for the name, or from nobody it knows. */
+const CERTIFICATE_PROBLEM =
+  /^(CERT_|ERR_TLS_CERT_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_(GET|VERIFY|DECRYPT|DECODE)_)/;
+const NOT_FOUND = "The site was not found. Its name may be wrong, or the network is down.";
+const ONLY_HTTP = "The page seems to exist only over http, which Satchel does not read.";
 /** The answers of a site that wants no programs, or that wants a person to sign in. */
 const REFUSALS: ReadonlySet<number> = new Set([401, 402, 403, 407, 429, 451]);
 
 export interface Page {
-  /** Where the page was found, after all redirects. */
+  /** Where the page was found, after all redirects. It always starts with `https`. */
   readonly url: string;
   /** The type as the site named it, which can include an encoding. */
   readonly mediaType: string;
@@ -31,12 +36,12 @@ export interface Page {
 /** Reads one web page. It rejects with one of the two errors below, or with the signal's reason. */
 export type PageReader = (url: string, signal: AbortSignal) => Promise<Page>;
 
-/** Gives every network address that a name leads to. */
-export type LookupAll = (hostname: string) => Promise<readonly string[]>;
+/** Gives every network address that a name leads to. After an abort nobody waits for the answer. */
+export type LookupAll = (hostname: string, signal: AbortSignal) => Promise<readonly string[]>;
 
 /** The page is not one that Satchel reads. Asking again gives the same answer. */
 export class PageRefusedError extends Error {
-  /** A sentence for a person. */
+  /** A sentence for a person. It names no host, because a stranger can choose one. */
   readonly reason: string;
 
   constructor(reason: string) {
@@ -48,7 +53,7 @@ export class PageRefusedError extends Error {
 
 /** Something went wrong on the way to the page. */
 export class PageFailedError extends Error {
-  /** A sentence for a person. */
+  /** A sentence for a person. It names no host, because a stranger can choose one. */
   readonly reason: string;
 
   constructor(reason: string, options?: ErrorOptions) {
@@ -63,7 +68,10 @@ export interface PageReaderOptions {
   readonly lookup?: LookupAll;
   /** Whether the reader may connect to a network address. */
   readonly isAllowedAddress?: (address: string) => boolean;
-  readonly allowedPorts?: readonly number[];
+  /** Where the server is, in place of the port of https. */
+  readonly port?: number;
+  /** The certificate authority to trust, in place of those that everyone trusts. */
+  readonly ca?: string;
   readonly maxBytes?: number;
   /** For everything together, from the first lookup to the last byte. */
   readonly timeoutMs?: number;
@@ -71,17 +79,21 @@ export interface PageReaderOptions {
 }
 
 /**
- * Makes a reader for web pages whose addresses come from strangers (spec §7.1, AC-L11). It must
- * never reach a device at home, whatever a link, a redirect or a name server says. So it looks the
- * name up itself, connects only to the addresses that it checked, and checks the one that the
- * connection has before it sends anything. It opens each connection itself, because an agent of
- * Node could take a proxy from the environment, which would then connect in its place.
+ * Makes a reader for web pages whose addresses come from strangers (spec §7.1, AC-L11). Whatever a
+ * link, a redirect or a name server says, it must get nothing from a device at home. What ensures
+ * that is the certificate: a request is only sent to a server that proves the name in the address,
+ * and no device at home can. The router and other networks at home can have public addresses, so
+ * the checks of addresses are only a second line. For them the reader looks the name up itself,
+ * connects only to addresses that it checked, and checks the one that the connection has. It opens
+ * each connection itself, because an agent of Node could take a proxy from the environment, which
+ * would then connect in its place.
  */
 export function createPageReader(options: PageReaderOptions = {}): PageReader {
   const settings: Settings = {
     lookup: options.lookup ?? lookupAll,
     isAllowedAddress: options.isAllowedAddress ?? ((address) => isPublicAddress(address)),
-    allowedPorts: options.allowedPorts ?? WEB_PORTS,
+    port: options.port ?? HTTPS_PORT,
+    ca: options.ca,
     maxBytes: options.maxBytes ?? MAX_PAGE_BYTES,
     timeoutMs: options.timeoutMs ?? TIMEOUT_MS,
     maxRedirects: options.maxRedirects ?? MAX_REDIRECTS,
@@ -99,9 +111,11 @@ export function createPageReader(options: PageReaderOptions = {}): PageReader {
     try {
       return await followRedirects(settings, address, either);
     } catch (error) {
+      if (signal.aborted) throw signal.reason;
+      if (error instanceof PageRefusedError || error instanceof OnlyHttpError) throw error;
       // What breaks when the time is up is only a consequence of that.
-      if (either.aborted) throw either.reason;
-      if (error instanceof PageRefusedError || error instanceof PageFailedError) throw error;
+      if (deadline.signal.aborted) throw deadline.signal.reason;
+      if (error instanceof PageFailedError) throw error;
       throw new PageFailedError("The page could not be read, because the connection failed.", {
         cause: error,
       });
@@ -111,50 +125,69 @@ export function createPageReader(options: PageReaderOptions = {}): PageReader {
   };
 }
 
-type Settings = Required<PageReaderOptions>;
+/** The address is one of `http`, and nothing answers for it over `https`. */
+class OnlyHttpError extends PageFailedError {
+  constructor(options: ErrorOptions) {
+    super(ONLY_HTTP, options);
+  }
+}
+
+type Settings = Required<Omit<PageReaderOptions, "ca">> & { readonly ca: string | undefined };
+
+/** An address to visit, always over `https`. */
+interface Step {
+  readonly url: URL;
+  /** Whether the link said `http`. */
+  readonly wasHttp: boolean;
+}
 
 async function followRedirects(
   settings: Settings,
   address: string,
   signal: AbortSignal,
 ): Promise<Page> {
-  let url = checkAddress(settings, address);
+  let step = checkAddress(address);
   for (let followed = 0; ; followed += 1) {
-    const answer = await visit(settings, url, signal);
+    const answer = await visit(settings, step, signal);
     if (!(answer instanceof URL)) return answer;
     if (followed === settings.maxRedirects) {
       throw new PageRefusedError(
         `The address leads on to other addresses more than ${settings.maxRedirects} times.`,
       );
     }
-    url = checkAddress(settings, answer.href);
+    const next = checkAddress(answer.href);
+    // Such a site sends everyone back from https, and would do so each time.
+    if (next.wasHttp && next.url.href === step.url.href) throw new PageRefusedError(ONLY_HTTP);
+    step = next;
   }
 }
 
 /** Parses an address, which also turns every way to write an IP address into the usual one. */
-function checkAddress({ allowedPorts }: Settings, address: string): URL {
+function checkAddress(address: string): Step {
   const url = URL.parse(address);
   if (!url) throw new PageRefusedError("The address is not a web address.");
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
+  const wasHttp = url.protocol === "http:";
+  if (!wasHttp && url.protocol !== "https:") {
     throw new PageRefusedError("The address does not start with http:// or https://.");
   }
   if (url.username !== "" || url.password !== "") {
     throw new PageRefusedError("The address has a user name or a password in it.");
   }
-  if (!allowedPorts.includes(portOf(url))) {
+  // This also drops the port when it is the usual one of either.
+  url.protocol = "https:";
+  if (url.port !== "") {
     throw new PageRefusedError(`The address has a port that web pages do not use (${url.port}).`);
   }
-  return url;
-}
-
-function portOf({ port, protocol }: URL): number {
-  if (port !== "") return Number(port);
-  return protocol === "https:" ? 443 : 80;
+  if (isIP(url.hostname.replace(/^\[(.*)\]$/, "$1")) !== 0) {
+    throw new PageRefusedError("The address has an IP address in place of a name.");
+  }
+  return { url, wasHttp };
 }
 
 /** Asks for one address, and gives the page or where it has moved to. */
-async function visit(settings: Settings, url: URL, signal: AbortSignal): Promise<Page | URL> {
-  const socket = await open(settings, url, signal);
+async function visit(settings: Settings, step: Step, signal: AbortSignal): Promise<Page | URL> {
+  const { url } = step;
+  const socket = await open(settings, step, signal);
   try {
     const request = sendRequest({
       // With a connection of its own, the request uses no agent.
@@ -173,7 +206,7 @@ async function visit(settings: Settings, url: URL, signal: AbortSignal): Promise
     // An error after the answer began also ends the answer, which is where it is noticed.
     request.on("error", () => {});
     request.end();
-    const [response] = (await once(request, "response", { signal })) as [IncomingMessage];
+    const response = await receive(request, signal);
     const { statusCode: status = 0, headers } = response;
     if (REDIRECTS.has(status) && headers.location !== undefined) {
       const next = URL.parse(headers.location, url.href);
@@ -191,6 +224,21 @@ async function visit(settings: Settings, url: URL, signal: AbortSignal): Promise
   }
 }
 
+/** Waits for the answer. One that wants to speak something else comes as an event of its own. */
+async function receive(request: ClientRequest, signal: AbortSignal): Promise<IncomingMessage> {
+  const answered = new AbortController();
+  const waiting = { signal: AbortSignal.any([signal, answered.signal]) };
+  try {
+    const [response] = await Promise.race([
+      once(request, "response", waiting),
+      once(request, "upgrade", waiting),
+    ]);
+    return response as IncomingMessage;
+  } finally {
+    answered.abort();
+  }
+}
+
 function describeStatus(status: number): string {
   if (REFUSALS.has(status)) return `The site does not let Satchel read it (${status}).`;
   if (status === 404 || status === 410) return `There is no page at this address (${status}).`;
@@ -198,18 +246,23 @@ function describeStatus(status: number): string {
   return `The site answered without the page (${status}).`;
 }
 
-/** Opens a connection that is certain to go to an allowed address. Nothing was sent on it yet. */
-async function open(settings: Settings, url: URL, signal: AbortSignal): Promise<Socket> {
-  const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
-  const addresses = isIP(host) === 0 ? await lookUp(settings, host, signal) : [host];
+/**
+ * Opens a connection to a server that has proved the name in the address, at an allowed network
+ * address. No request was sent on it yet.
+ */
+async function open(
+  settings: Settings,
+  { url: { hostname: host }, wasHttp }: Step,
+  signal: AbortSignal,
+): Promise<Socket> {
+  const addresses = await lookUp(settings, host, signal);
   // One address at home is enough to refuse, because a name server can mix them with public ones.
   if (!addresses.every(settings.isAllowedAddress)) throw notPublic();
   signal.throwIfAborted();
   const socket = connect({
     host,
-    port: portOf(url),
+    port: settings.port,
     autoSelectFamily: true,
-    // Node does not call this for an IP address, which is the checked one then.
     lookup: (_host, _options, done) =>
       done(
         null,
@@ -224,14 +277,14 @@ async function open(settings: Settings, url: URL, signal: AbortSignal): Promise<
   try {
     await once(socket, "connect", { signal });
     if (!settings.isAllowedAddress(socket.remoteAddress ?? "")) throw notPublic();
-    if (url.protocol === "http:") return socket;
-    const isName = isIP(host) === 0;
     const secure = connectSecurely({
       socket,
       host,
-      ...(isName && { servername: host }),
+      servername: host,
+      ...(settings.ca !== undefined && { ca: settings.ca }),
       // Said here, so that no setting of the environment turns it off.
       rejectUnauthorized: true,
+      minVersion: "TLSv1.2",
     });
     secure.on("error", () => {});
     current = secure;
@@ -240,7 +293,13 @@ async function open(settings: Settings, url: URL, signal: AbortSignal): Promise<
   } catch (error) {
     current.destroy();
     socket.destroy();
-    throw error;
+    if (error instanceof PageRefusedError) throw error;
+    if (CERTIFICATE_PROBLEM.test(String((error as NodeJS.ErrnoException).code))) {
+      throw new PageRefusedError(
+        "The site has no valid certificate for its name, so nobody knows who answers.",
+      );
+    }
+    throw wasHttp ? new OnlyHttpError({ cause: error }) : error;
   }
 }
 
@@ -255,17 +314,15 @@ async function lookUp(
 ): Promise<readonly string[]> {
   let addresses: readonly string[];
   try {
-    addresses = await untilAborted(lookup(host), signal);
+    addresses = await untilAborted(lookup(host, signal), signal);
   } catch (cause) {
-    throw new PageFailedError(`There is no site with the name "${host}", or it was not found.`, {
-      cause,
-    });
+    throw new PageFailedError(NOT_FOUND, { cause });
   }
   if (addresses.length > 0) return addresses;
-  throw new PageFailedError(`There is no site with the name "${host}", or it was not found.`);
+  throw new PageFailedError(NOT_FOUND);
 }
 
-/** The system's lookup cannot be stopped, so this only stops waiting for it. */
+/** Stops waiting for a lookup that does not stop by itself. */
 async function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   const { promise: aborted, reject } = Promise.withResolvers<never>();
   const onAbort = (): void => reject(signal.reason);
@@ -278,8 +335,29 @@ async function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T
   }
 }
 
-async function lookupAll(hostname: string): Promise<readonly string[]> {
-  return (await dnsLookup(hostname, { all: true })).map(({ address }) => address);
+/**
+ * Asks the name servers of the system. The lookup that programs usually use cannot be stopped, and
+ * Node does not exit before it ends, so a silent name server would hold up the end of a command.
+ */
+async function lookupAll(hostname: string, signal: AbortSignal): Promise<readonly string[]> {
+  const resolver = new Resolver();
+  const stop = (): void => resolver.cancel();
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    const answers = await Promise.allSettled([
+      resolver.resolve4(hostname),
+      resolver.resolve6(hostname),
+    ]);
+    const addresses = answers.flatMap((answer) =>
+      answer.status === "fulfilled" ? answer.value : [],
+    );
+    // Many sites have addresses of only one kind, so one answer is enough.
+    const [first] = answers;
+    if (addresses.length === 0 && first.status === "rejected") throw first.reason;
+    return addresses;
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
 }
 
 async function readBody(

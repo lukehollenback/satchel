@@ -8,7 +8,7 @@ import { z } from "zod";
 import { hashFile } from "../archive/hash.ts";
 import { normalizeRelPath, toSafeRelPath } from "../paths.ts";
 import { asSentence } from "../printable.ts";
-import { extractUrls, findOnlyAddress } from "../rules/evidence.ts";
+import { extractUrls, findOnlyAddress, isLicenseFile } from "../rules/evidence.ts";
 import type { GroupingFile } from "../rules/grouping.ts";
 import { mediaClassOf, splitPath } from "../rules/path-parts.ts";
 import { decodeText } from "../rules/plain-text.ts";
@@ -163,8 +163,12 @@ async function readFindings(
     const json = ext === "glb" ? await readGlbJson(full) : await readGltfJson(full, size);
     return textureReferences(json, path);
   }
-  if (TEXT_EXTENSIONS.has(ext) && size <= MAX_TEXT_BYTES) {
-    return readUrls(await readFile(full));
+  if (size > MAX_TEXT_BYTES) return {};
+  if (TEXT_EXTENSIONS.has(ext)) return readUrls(await readFile(full));
+  if (ext === "" && isLicenseFile(path)) {
+    const bytes = await readFile(full);
+    // No extension says that this is text, and no text holds such a character.
+    return decodeText(bytes).includes("\0") ? {} : readUrls(bytes);
   }
   return {};
 }

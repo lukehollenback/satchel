@@ -1,8 +1,14 @@
 import { once } from "node:events";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import {
+  createServer as createPlainServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+import { createServer } from "node:https";
 import type { AddressInfo } from "node:net";
 
 import type { PageReaderOptions } from "../../src/licenses/read-page.ts";
+import { TEST_AUTHORITY, TEST_CERTIFICATE, TEST_CERTIFICATE_KEY } from "./test-certificate.ts";
 
 export interface WebServer {
   readonly port: number;
@@ -12,23 +18,32 @@ export interface WebServer {
   readonly connections: () => number;
   /** The address of a path on a host name that only `options` can look up. */
   readonly at: (path: string, host?: string) => string;
-  /** Lets a reader reach this server, which is on loopback, under any name. */
-  readonly options: PageReaderOptions;
+  /** Lets a reader reach this server, which is on loopback, under any name, and trust it. */
+  readonly options: Required<
+    Pick<PageReaderOptions, "lookup" | "isAllowedAddress" | "port" | "ca">
+  >;
 }
 
 type Answer = (request: IncomingMessage, response: ServerResponse) => void;
 
-/** Runs `work` with a web server on loopback, and ends the server and its connections after it. */
+/**
+ * Runs `work` with a web server on loopback, and ends the server and its connections after it. Its
+ * certificate is for `license.example` and `next.example`. With `isPlain` it speaks only `http`.
+ */
 export async function withWebServer(
   answer: Answer,
   work: (server: WebServer) => Promise<void>,
+  { isPlain = false } = {},
 ): Promise<void> {
   const requests: IncomingMessage[] = [];
   let connections = 0;
-  const server = createServer((request, response) => {
+  const onRequest: Answer = (request, response) => {
     requests.push(request);
     answer(request, response);
-  });
+  };
+  const server = isPlain
+    ? createPlainServer(onRequest)
+    : createServer({ cert: TEST_CERTIFICATE, key: TEST_CERTIFICATE_KEY }, onRequest);
   server.on("connection", (socket) => {
     connections += 1;
     // A reader that gives up resets the connection, which is no fault of the test.
@@ -42,11 +57,12 @@ export async function withWebServer(
       port,
       requests,
       connections: () => connections,
-      at: (path, host = "license.example") => `http://${host}:${port}${path}`,
+      at: (path, host = "license.example") => `https://${host}${path}`,
       options: {
         lookup: async () => ["127.0.0.1"],
         isAllowedAddress: (address) => address === "127.0.0.1",
-        allowedPorts: [80, 443, port],
+        port,
+        ca: TEST_AUTHORITY,
       },
     });
   } finally {
