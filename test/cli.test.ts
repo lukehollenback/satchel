@@ -8,7 +8,7 @@ import { sql } from "kysely";
 
 import { runCli } from "../src/cli.ts";
 import { openDatabase } from "../src/db/database.ts";
-import { writeZip } from "./support/archives.ts";
+import { markZipEncrypted, writeZip } from "./support/archives.ts";
 
 interface CliLibrary {
   readonly root: string;
@@ -140,3 +140,32 @@ test("AC-A1 a missing LIBRARY_ROOT is named and exits 1", async () => {
   assert.equal(code, 1);
   assert.match(output, /LIBRARY_ROOT/);
 });
+
+test("text from an archive cannot control the terminal", () =>
+  withCli(async ({ root, run }) => {
+    const name = "evil\u001b]0;title\u0007\u202e";
+    await writeZip(join(root, "downloads", "bad.zip"), { [`${name}.dat`]: "x" });
+    await markZipEncrypted(join(root, "downloads", "bad.zip"));
+    await writeFile(join(root, "downloads", `${name}.txt`), "loose");
+    await writeFile(join(root, "downloads", `${name}.zip`), "not a zip");
+    for (const command of ["import", "status"]) {
+      const { output } = await run(command);
+      assert.match(output, /evil.*\.dat" is password protected/);
+      const allowed = output.replaceAll("\n", "");
+      assert.doesNotMatch(allowed, /[\p{Cc}\u202e]/u, command);
+    }
+  }));
+
+test("an archive whose job runs again after its commit is counted once", () =>
+  withCli(async ({ root, run }) => {
+    await writeZip(join(root, "downloads", "a.zip"), { "a.dat": "a" });
+    await run("import");
+    const db = await openDatabase(join(root, "data", "satchel.sqlite"));
+    for (const id of ["1", "2"]) {
+      await sql`INSERT INTO jobs (id, type, payload, created_at, created_by, updated_at, updated_by)
+        SELECT ${id}, type, payload, created_at, created_by, updated_at, updated_by
+        FROM jobs LIMIT 1`.execute(db);
+    }
+    await db.destroy();
+    assert.match((await run("import")).output, /1 imported/);
+  }));

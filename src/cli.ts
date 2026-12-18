@@ -14,6 +14,7 @@ import {
 } from "./import/import-archive.ts";
 import { scanDownloads } from "./import/scan.ts";
 import { type JobHandler, JobRunner } from "./jobs/job-runner.ts";
+import { toPrintable } from "./printable.ts";
 import {
   countArchivesByState,
   getArchiveReport,
@@ -57,18 +58,19 @@ export async function runCli(
     write(USAGE);
     return 2;
   }
+  // Much of what is printed came out of an archive, so every line passes through here.
+  const line = (text: string): void => write(`${toPrintable(text)}\n`);
   try {
     const config = loadConfig(env);
     await mkdir(config.dataDir, { recursive: true });
     const db = await openDatabase(join(config.dataDir, DATABASE_FILE));
     try {
-      const line = (text: string): void => write(`${text}\n`);
       return await command({ ctx: createContext(db, OWNER), config, line });
     } finally {
       await db.destroy();
     }
   } catch (error) {
-    write(`${error instanceof Error ? error.message : String(error)}\n`);
+    line(error instanceof Error ? error.message : String(error));
     return 1;
   }
 }
@@ -84,7 +86,9 @@ function parseCommand(argv: readonly string[]): Command | null {
   const [name, ...rest] = positionals;
   if (name === "import" && rest.length === 0) return importCommand;
   if (name === "status" && rest.length === 0) return statusCommand;
-  if (name === "retry" && rest.length > 0) return (session) => retryCommand(session, rest);
+  if (name === "retry" && rest.length > 0) {
+    return (session) => retryCommand(session, rest);
+  }
   const [decision, ...ids] = rest;
   if (name === "held" && (decision === "import" || decision === "ignore") && ids.length > 0) {
     return (session) => heldCommand(session, decision, ids);
@@ -125,12 +129,12 @@ async function retryCommand(session: Session, ids: readonly string[]): Promise<n
 /** Runs the queue until it is empty and reports on the archives this run handled. */
 async function runImports(session: Session): Promise<number> {
   const { ctx, config, line } = session;
-  const run: HandledArchives = { ids: [], failures: [] };
+  const handled: HandledArchives = new Map();
   let isFatal = false;
   const runner = new JobRunner({
     ctx,
     concurrency: config.jobConcurrency,
-    handlers: recordingHandlers(createImportHandlers(ctx, config), run),
+    handlers: recordingHandlers(createImportHandlers(ctx, config), handled),
     onFatal: (error) => {
       isFatal = true;
       line(`The job runner stopped: ${error.message}`);
@@ -146,20 +150,16 @@ async function runImports(session: Session): Promise<number> {
   // Handlers still running must settle before the database closes under them.
   await Promise.allSettled([runner.stop()]);
   if (isFatal) return 1;
-  await reportImports(session, run);
-  return run.failures.length === 0 ? 0 : 1;
+  return (await reportImports(session, handled)) === 0 ? 0 : 1;
 }
 
-/** The archives one run worked on, and the errors of those that failed. */
-interface HandledArchives {
-  readonly ids: string[];
-  readonly failures: { readonly id: string; readonly error: string }[];
-}
+/** The archives one run worked on, each once, with the last error or null. */
+type HandledArchives = Map<string, string | null>;
 
 /** Notes which archives were worked on, since the runner itself only knows jobs. */
 function recordingHandlers(
   handlers: Readonly<Record<string, JobHandler>>,
-  run: HandledArchives,
+  handled: HandledArchives,
 ): Record<string, JobHandler> {
   return Object.fromEntries(
     Object.entries(handlers).map(([type, handler]): [string, JobHandler] => [
@@ -168,9 +168,9 @@ function recordingHandlers(
         const { archiveId: id } = payload as { archiveId: string };
         try {
           await handler(payload);
-          run.ids.push(id);
+          handled.set(id, null);
         } catch (error) {
-          run.failures.push({ id, error: error instanceof Error ? error.message : String(error) });
+          handled.set(id, error instanceof Error ? error.message : String(error));
           throw error;
         }
       },
@@ -178,13 +178,15 @@ function recordingHandlers(
   );
 }
 
-/** Prints totals and failures. */
-async function reportImports(session: Session, run: HandledArchives): Promise<void> {
+/** Prints totals and failures, and returns how many archives failed. */
+async function reportImports(session: Session, handled: HandledArchives): Promise<number> {
   const { ctx, line } = session;
   const totals = { files: 0, assets: 0, animations: 0, ignored: 0, warnings: 0 };
   let imported = 0;
   let held = 0;
-  for (const id of run.ids) {
+  const failures = [...handled].filter(([, error]) => error !== null);
+  for (const [id, error] of handled) {
+    if (error !== null) continue;
     const report = await getArchiveReport(ctx, id);
     if (report === null) {
       held += 1;
@@ -199,7 +201,7 @@ async function reportImports(session: Session, run: HandledArchives): Promise<vo
     totals.warnings += warnings.length;
   }
   line(
-    `Archives → ${imported} imported, ${held} held as possible updates, ${run.failures.length} failed.`,
+    `Archives → ${imported} imported, ${held} held as possible updates, ${failures.length} failed.`,
   );
   line(
     `Contents → ${totals.files} files, ${totals.assets} assets, ${totals.animations} animations, ${totals.ignored} ignored, ${totals.warnings} warnings.`,
@@ -208,8 +210,9 @@ async function reportImports(session: Session, run: HandledArchives): Promise<vo
   listUnder(
     session,
     "Failed",
-    run.failures.map(({ id, error }) => `${id} ${paths.get(id) ?? "unknown archive"} → ${error}`),
+    failures.map(([id, error]) => `${id} ${paths.get(id) ?? "unknown archive"} → ${error}`),
   );
+  return failures.length;
 }
 
 async function statusCommand(session: Session): Promise<number> {
