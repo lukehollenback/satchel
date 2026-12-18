@@ -23,14 +23,43 @@ export function isLicenseFile(path: string): boolean {
 }
 
 /**
- * What two spellings of one web address have in common (spec §7), or null when it is none. It is
- * only for comparing.
+ * What two spellings of one web address have in common (spec §7), or null for anything that cannot
+ * be compared, such as `mailto:`. It is only for comparing.
  */
 export function addressKey(url: string): string | null {
   const parsed = URL.parse(url);
-  if (!parsed) return null;
+  if (!parsed?.host) return null;
   const host = parsed.host.replace(/^www\./, "");
   return `${host}${parsed.pathname.replace(/\/+$/, "")}${parsed.search}`;
+}
+
+/** A part of a path that leads back or nowhere, also when it is encoded. */
+const DOT_SEGMENT = /[/\\](?:\.|%2e){1,2}(?=[/\\]|$)/i;
+
+/**
+ * Whether an address has parts that change nothing about where it leads, and so can say something,
+ * such as `name@`, `/no-ai/..` or `#no-ai`. `ownFragment` is what the license's own address has
+ * after its `#`, with the `#`.
+ */
+export function hasHiddenWords(url: string, ownFragment = ""): boolean {
+  const parsed = URL.parse(url);
+  if (!parsed) return true;
+  const { username, password, hash } = parsed;
+  // The parsed path has lost such parts, so this looks at the address as it was written.
+  const path = url.replace(/^[a-z]+:\/\//i, "").replace(/[?#].*$/s, "");
+  return (
+    username !== "" ||
+    password !== "" ||
+    DOT_SEGMENT.test(path) ||
+    (hash !== "" && hash !== ownFragment)
+  );
+}
+
+/** The address that is all of this text, apart from white space and a byte order mark, or null. */
+export function findOnlyAddress(text: string): string | null {
+  const content = text.trim();
+  const [url] = extractUrls(content);
+  return url === content ? url : null;
 }
 
 /** Drops trailing punctuation and closing brackets that have no opener, in one pass. */

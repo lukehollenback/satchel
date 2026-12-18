@@ -6,6 +6,12 @@ import { setSidecarEvidence } from "../query/assets.ts";
 import { assignCollection } from "../query/collections.ts";
 import { listProtectedFields, recordProvenance, writeFields } from "../query/fields.ts";
 import {
+  fillFromPack,
+  NO_LICENSE_FILES,
+  type PackLicenseFindings,
+} from "../query/license-copies.ts";
+import { enqueueLicenseCopies } from "../query/license-copy-jobs.ts";
+import {
   ensureLicense,
   listLicenseNames,
   setAssetLicense,
@@ -69,12 +75,14 @@ function authorOf(ctx: Context, provenance: SidecarProvenance): Author {
  * Applies a sidecar to a pack whose files are cataloged (spec §6). An import calls it after it
  * wrote the plain rows, and a late sidecar comes through here too, so both give the same library
  * (AC-S2). It is one transaction, or a part of the caller's. Claims of a person's authority are
- * always lowered.
+ * always lowered. `licenseFiles` is what the pack's own license files offer to the license that the
+ * sidecar gives it.
  */
 export async function applySidecar(
   ctx: Context,
   archiveId: string,
   sidecar: Sidecar,
+  licenseFiles: PackLicenseFindings = NO_LICENSE_FILES,
 ): Promise<SidecarReport> {
   const capped = capUntrustedClaims(sidecar);
   return inTransaction(ctx, async (tx) => {
@@ -87,7 +95,12 @@ export async function applySidecar(
       ...(await describePack(author, packId, capped.pack, licenses)),
     ];
     // The pack's license is settled first, because most files are under it.
-    const contents = await PackContents.load(author.ctx, packId, await packLicenseOf(tx, packId));
+    const packLicense = await packLicenseOf(tx, packId);
+    if (capped.pack.license) {
+      const licenseId = await licenses.idOf(author.ctx, capped.pack.license);
+      if (packLicense.id === licenseId) await fillFromPack(tx, packId, licenseId, licenseFiles);
+    }
+    const contents = await PackContents.load(author.ctx, packId, packLicense);
     if (contents.files.length === 0) {
       throw new Error(`The archive "${archiveId}" is not imported yet.`);
     }
@@ -105,6 +118,7 @@ export async function applySidecar(
       ...(await describeAssets(author, capped, entries, contents.packLicense, licenses, packId)),
       ...licenses.warnings(),
     );
+    await enqueueLicenseCopies(tx, { packId });
     await refreshPackStatus(author.ctx, target.packId);
     await refreshPackSearch(author.ctx, target.packId);
     const report: SidecarReport = {

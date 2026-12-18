@@ -5,15 +5,10 @@ import { inSnapshot, inTransaction } from "../db/database.ts";
 import { sortNaturally } from "../rules/search-words.ts";
 import { parseKeptFolders } from "./archives.ts";
 import { type LicenseSummary, listLicenses } from "./license-admin.ts";
+import { LICENSE_COPY_KEY } from "./license-copy-jobs.ts";
 import { listUses, type StoredUse } from "./license-uses.ts";
 import { remember } from "./remembered.ts";
 import { revisionOf } from "./revision.ts";
-
-/**
- * The dedupe key of the job that saves a copy of a license's text is this and the license's id. No
- * item asks for a copy while such a job waits or runs.
- */
-export const LICENSE_COPY_KEY = "license-copy:";
 
 const MAX_PATHS_NAMED = 3;
 

@@ -167,6 +167,11 @@ test("every string and list has a limit, and a refusal stays short and cheap", (
     Array.from({ length: 1000 }, () => ({ files: Array(1000).fill(0) })),
   );
   refuse(everyEntryBad, /^The sidecar is not valid\. assets → .*paths/);
+  const copies = Array(600_000).fill(0);
+  refuse(
+    sidecarJson({ license: { name: "Example License", copies } }),
+    /^The sidecar is not valid\. pack → .*license texts/,
+  );
   refuse(
     sidecarJson({}, Array(50).fill({ files: ["a"], kind: "x" })),
     /There are 45 more problems/,

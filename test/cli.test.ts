@@ -39,7 +39,7 @@ interface CliLibrary {
 
 async function withCli(work: (cli: CliLibrary) => Promise<void>): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "satchel-cli-"));
-  const env = { LIBRARY_ROOT: root, DATA_DIR: join(root, "data") };
+  const env = { LIBRARY_ROOT: root, DATA_DIR: join(root, "data"), LICENSE_FETCH: "false" };
   try {
     for (const folder of ["new", "more"]) {
       await mkdir(join(root, "downloads", folder), { recursive: true });
@@ -66,7 +66,12 @@ async function runUnread(
 ): Promise<{ readonly code: number | null; readonly errors: string }> {
   const cli = join(import.meta.dirname, "..", "src", "cli.ts");
   const child = spawn(process.execPath, [cli, command], {
-    env: { ...process.env, LIBRARY_ROOT: root, DATA_DIR: join(root, "data") },
+    env: {
+      ...process.env,
+      LIBRARY_ROOT: root,
+      DATA_DIR: join(root, "data"),
+      LICENSE_FETCH: "false",
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stdout.destroy();

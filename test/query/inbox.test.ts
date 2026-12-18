@@ -9,15 +9,10 @@ import {
   importHeldArchive,
   retryFailedArchive,
 } from "../../src/query/archives.ts";
-import {
-  countInbox,
-  dismissInboxItem,
-  type InboxItem,
-  LICENSE_COPY_KEY,
-  listInbox,
-} from "../../src/query/inbox.ts";
+import { countInbox, dismissInboxItem, type InboxItem, listInbox } from "../../src/query/inbox.ts";
 import { claimNextJob, enqueueJob, failJob, finishJob } from "../../src/query/jobs.ts";
 import { assignLicense, createLicense } from "../../src/query/license-admin.ts";
+import { LICENSE_COPY_KEY } from "../../src/query/license-copy-jobs.ts";
 import { createStagedPack, setPackStatus } from "../../src/query/packs.ts";
 import { requestSidecar } from "../../src/query/sidecars.ts";
 import { writeZip, type ZipEntries } from "../support/archives.ts";

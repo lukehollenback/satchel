@@ -1,9 +1,14 @@
+import { join } from "node:path";
+
 import type { Config } from "../config.ts";
 import { type Context, IMPORTER, withActor } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import type { JobStart } from "../jobs/job-runner.ts";
+import { readPackLicenseFiles } from "../licenses/pack-license-file.ts";
 import { type ArchiveRow, getImportTarget, importHeldArchive } from "../query/archives.ts";
 import { MAX_JOB_STARTS } from "../query/jobs.ts";
+import { NO_LICENSE_FILES } from "../query/license-copies.ts";
+import { listLicenseFiles } from "../query/license-evidence.ts";
 import {
   enqueueSidecar,
   markSidecarApplied,
@@ -127,8 +132,14 @@ export async function applyLateSidecar(
     throw new SidecarError(INTERRUPTED);
   }
   const sidecar = await openOrRefuse(importer, archiveId, file);
+  const licenseFiles = sidecar.pack.license
+    ? await readPackLicenseFiles(
+        join(config.libraryRoot, target.rootPath),
+        await listLicenseFiles(importer, target.packId),
+      )
+    : NO_LICENSE_FILES;
   await inTransaction(importer, async (tx) => {
-    await reportSidecar(tx, archiveId, await applySidecar(tx, archiveId, sidecar));
+    await reportSidecar(tx, archiveId, await applySidecar(tx, archiveId, sidecar, licenseFiles));
     await markSidecarApplied(tx, archiveId, file);
   });
   return "applied";

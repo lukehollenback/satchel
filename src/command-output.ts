@@ -2,6 +2,7 @@ import type { Context } from "./context.ts";
 import type { Discovery } from "./import/discover.ts";
 import type { ImportReport } from "./import/import-archive.ts";
 import { type ArchiveRow, getArchiveReport } from "./query/archives.ts";
+import type { MissingCopy } from "./query/license-copy-jobs.ts";
 import { listPackNames } from "./query/packs.ts";
 import type { SidecarReport } from "./sidecar/apply.ts";
 
@@ -23,6 +24,15 @@ export function cutShort(
 ): readonly string[] {
   if (total <= limit) return items;
   return [...items.slice(0, limit), `${total - limit} more${hint}`];
+}
+
+/** The license, where its text should be, and why Satchel does not have it. */
+export function describeMissingCopy({
+  name,
+  url,
+  reason,
+}: Pick<MissingCopy, "name" | "url" | "reason">): string {
+  return [name, url ?? "no web address is known", reason].filter(Boolean).join(" → ");
 }
 
 /** What the import of an archive found, or null when it was not imported. */

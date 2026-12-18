@@ -202,6 +202,8 @@ export interface LicenseEvidenceTable extends Audited {
   file_id: string | null;
   url: string | null;
   note: string | null;
+  /** 1 for a license file that holds one web address and nothing else. */
+  is_address_only: Generated<number>;
 }
 
 /** A text of a license as it was at one time (spec §7.1). Rows are only ever added. */
@@ -292,6 +294,8 @@ export interface JobsTable extends Audited {
   id: string;
   type: string;
   payload: string | null;
+  /** The payload of one more run after the running one. Null in any other state than running. */
+  next_payload: Generated<string | null>;
   state: Generated<string>;
   attempts: Generated<number>;
   error: string | null;
