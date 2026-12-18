@@ -4,6 +4,19 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
+import {
+  cutShort,
+  describeContents,
+  describeHeld,
+  LOOSE_TITLE,
+  listUnder,
+  type PrintLine,
+  printSidecarReports,
+  printWaitingSidecars,
+  readReport,
+  statusHint,
+  UNREADABLE_TITLE,
+} from "./command-output.ts";
 import { type Config, loadConfig } from "./config.ts";
 import type { Actor, Context } from "./context.ts";
 import {
@@ -22,38 +35,31 @@ import {
 import { scanDownloads } from "./import/scan.ts";
 import { type JobHandler, JobRunner } from "./jobs/job-runner.ts";
 import { toPrintable } from "./printable.ts";
-import {
-  type ArchiveRow,
-  countArchivesByState,
-  getArchiveReport,
-  IMPORT_JOB,
-  listArchives,
-  retryFailedArchive,
-} from "./query/archives.ts";
-import { countDuplicateFiles } from "./query/assets.ts";
-import { countPacksByStatus } from "./query/packs.ts";
+import { IMPORT_JOB, listArchives, retryFailedArchive } from "./query/archives.ts";
 import { APPLY_SIDECAR_JOB, requestSidecar } from "./query/sidecars.ts";
 import type { SidecarReport } from "./sidecar/apply.ts";
+import { archiveStatusCommand, type StatusSession, statusCommand } from "./status-command.ts";
 import { watchCommand } from "./watch-command.ts";
 
 const SETTLE_MS = 2000;
 const DATABASE_FILE = "satchel.sqlite";
-/** A sidecar can name any number of files that do not exist. */
-const MAX_PATHS_SHOWN = 20;
+/** For each archive. Its import can have many warnings, and its sidecar many unknown paths. */
+const MAX_ITEMS_SHOWN = 20;
 const OWNER: Actor = { source: "human", name: "owner" };
 
 const USAGE = `Usage: satchel <command>
 
   import                    Scan the downloads folder once and import what is new.
   watch                     Keep importing what arrives in the downloads folder, until stopped.
-  status                    Show counts, and the archives that are held or failed.
+  status                    Show counts, and everything that waits for you.
+  status <id>               Show one archive, with all warnings of its import.
   held import|ignore <id…>  Import possible updates as separate packs, or ignore them.
   retry <id…>               Try failed archives again.
+  retry --all               Try every failed archive again.
   apply-sidecar <id…>       Apply the changed sidecars of imported archives.
 `;
 
 type Write = (text: string) => void;
-type PrintLine = (text: string) => void;
 
 interface Session {
   readonly ctx: Context;
@@ -61,12 +67,8 @@ interface Session {
   readonly line: PrintLine;
 }
 
-interface Command {
-  /** Commands that change the library need it to themselves (spec §2). The others only read. */
-  readonly changesLibrary: boolean;
-  /** Resolves to the exit code. */
-  readonly run: (session: Session) => Promise<number>;
-}
+/** Runs a command and resolves to its exit code. */
+type Command = (config: Config, line: PrintLine) => Promise<number>;
 
 /** Runs one command. Exits 0 on success, 1 when something failed, and 2 on a wrong command. */
 export async function runCli(
@@ -82,70 +84,83 @@ export async function runCli(
   // Much of what is printed came out of an archive, so every line passes through here.
   const line: PrintLine = (text) => write(`${toPrintable(text)}\n`);
   try {
-    const config = loadConfig(env);
-    const run = command.changesLibrary ? runWithLock : runReading;
-    return await run(command, config, line);
+    return await command(loadConfig(env), line);
   } catch (error) {
     line(error instanceof Error ? error.message : String(error));
     return 1;
   }
 }
 
-async function runWithLock(command: Command, config: Config, line: PrintLine): Promise<number> {
-  await mkdir(config.dataDir, { recursive: true });
-  // The lock comes before the database, so a command that is refused changes nothing at all.
-  const lock = acquireLibraryLock(config.dataDir);
-  try {
-    const db = await openDatabase(join(config.dataDir, DATABASE_FILE));
+/** A command that changes the library, so it needs the library to itself (spec §2). */
+function changing(run: (session: Session) => Promise<number>): Command {
+  return async (config, line) => {
+    await mkdir(config.dataDir, { recursive: true });
+    // The lock comes before the database, so a command that is refused changes nothing at all.
+    const lock = acquireLibraryLock(config.dataDir);
     try {
-      return await command.run({ ctx: createContext(db, OWNER), config, line });
+      const db = await openDatabase(join(config.dataDir, DATABASE_FILE));
+      try {
+        return await run({ ctx: createContext(db, OWNER), config, line });
+      } finally {
+        await db.destroy();
+      }
+    } finally {
+      lock.release();
+    }
+  };
+}
+
+/** A command that only reads, at any time. */
+function reading(run: (session: StatusSession) => Promise<number>): Command {
+  return async (config, line) => {
+    const db = await openDatabaseForReading(join(config.dataDir, DATABASE_FILE));
+    if (db === null) return run({ ctx: null, config, line });
+    try {
+      return await run({ ctx: createContext(db, OWNER), config, line });
     } finally {
       await db.destroy();
     }
-  } finally {
-    lock.release();
-  }
-}
-
-async function runReading(command: Command, config: Config, line: PrintLine): Promise<number> {
-  const db = await openDatabaseForReading(join(config.dataDir, DATABASE_FILE));
-  if (db === null) {
-    line("Nothing has been imported yet.");
-    return 0;
-  }
-  try {
-    return await command.run({ ctx: createContext(db, OWNER), config, line });
-  } finally {
-    await db.destroy();
-  }
+  };
 }
 
 function parseCommand(argv: readonly string[]): Command | null {
   let positionals: string[];
+  let isAll: boolean;
   try {
-    positionals = parseArgs({ args: [...argv], allowPositionals: true }).positionals;
+    const parsed = parseArgs({
+      args: [...argv],
+      allowPositionals: true,
+      options: { all: { type: "boolean", default: false } },
+    });
+    positionals = parsed.positionals;
+    isAll = parsed.values.all;
   } catch {
     // An unknown option is answered with the usage, like an unknown command.
     return null;
   }
   const [name, ...rest] = positionals;
-  if (name === "import" && rest.length === 0) return { changesLibrary: true, run: importCommand };
+  if (isAll) {
+    const isRetry = name === "retry" && rest.length === 0;
+    return isRetry ? changing(retryAllCommand) : null;
+  }
+  if (name === "import" && rest.length === 0) return changing(importCommand);
   if (name === "watch" && rest.length === 0) {
-    return {
-      changesLibrary: true,
-      run: (session) => watchCommand(session, { settleMs: SETTLE_MS }),
-    };
+    return changing((session) => watchCommand(session, { settleMs: SETTLE_MS }));
   }
-  if (name === "status" && rest.length === 0) return { changesLibrary: false, run: statusCommand };
-  if (name === "retry" && rest.length > 0) {
-    return { changesLibrary: true, run: (session) => retryCommand(session, rest) };
+  if (name === "status" && rest.length <= 1) {
+    const [id] = rest;
+    return reading(
+      id === undefined ? statusCommand : (session) => archiveStatusCommand(session, id),
+    );
   }
+  if (name === "retry" && rest.length > 0)
+    return changing((session) => retryCommand(session, rest));
   if (name === "apply-sidecar" && rest.length > 0) {
-    return { changesLibrary: true, run: (session) => applySidecarCommand(session, rest) };
+    return changing((session) => applySidecarCommand(session, rest));
   }
   const [decision, ...ids] = rest;
   if (name === "held" && (decision === "import" || decision === "ignore") && ids.length > 0) {
-    return { changesLibrary: true, run: (session) => heldCommand(session, decision, ids) };
+    return changing((session) => heldCommand(session, decision, ids));
   }
   return null;
 }
@@ -154,12 +169,12 @@ async function importCommand(session: Session): Promise<number> {
   const { ctx, config, line } = session;
   const scan = await scanDownloads(ctx, config, { settleMs: SETTLE_MS });
   line(`Scan → ${scan.queued} queued, ${scan.known} known, ${scan.moved} moved.`);
-  listUnder(session, "Not ready yet, still changing", scan.unsettled);
-  listUnder(session, "Skipped, could not be read in downloads", scan.unreadable);
-  listUnder(session, "Not checked for missing files, could not be read", scan.unreadablePacks);
-  listUnder(session, "Loose files, not imported", scan.looseFiles);
+  listUnder(line, "Not ready yet, still changing", scan.unsettled);
+  listUnder(line, UNREADABLE_TITLE, scan.unreadable);
+  listUnder(line, "Not checked for missing files, could not be read", scan.unreadablePacks);
+  listUnder(line, LOOSE_TITLE, scan.looseFiles);
   const code = await runJobs(session);
-  listSidecars(session, await listArchives(ctx));
+  printWaitingSidecars(line, await listArchives(ctx));
   return code;
 }
 
@@ -182,6 +197,14 @@ async function retryCommand(session: Session, ids: readonly string[]): Promise<n
     for (const id of ids) await retryFailedArchive(tx, id);
   });
   return runJobs(session);
+}
+
+async function retryAllCommand(session: Session): Promise<number> {
+  const rows = await listArchives(session.ctx);
+  const failed = rows.filter((row) => row.state === "failed").map((row) => row.id);
+  if (failed.length > 0) return retryCommand(session, failed);
+  session.line("Nothing has failed.");
+  return 0;
 }
 
 async function applySidecarCommand(session: Session, ids: readonly string[]): Promise<number> {
@@ -250,154 +273,79 @@ function recordingHandlers(
   return { [IMPORT_JOB]: record(IMPORT_JOB), [APPLY_SIDECAR_JOB]: record(APPLY_SIDECAR_JOB) };
 }
 
-async function reportJobs(session: Session, handled: HandledArchives): Promise<void> {
-  const { ctx } = session;
-  const paths = new Map((await listArchives(ctx)).map((row) => [row.id, row.path]));
-  const pathOf = (id: string): string => paths.get(id) ?? "unknown archive";
+async function reportJobs({ ctx, line }: Session, handled: HandledArchives): Promise<void> {
+  const rows = new Map((await listArchives(ctx)).map((row) => [row.id, row]));
+  const pathOf = (id: string): string => rows.get(id)?.path ?? "unknown archive";
   const imports = handled[IMPORT_JOB];
-  const sidecars = await reportImports(session, imports);
-  for (const [id, error] of handled[APPLY_SIDECAR_JOB]) {
-    if (handled.unchanged.has(id)) continue;
-    const text = error === null ? await getArchiveReport(ctx, id) : null;
-    const report = text === null ? null : (JSON.parse(text) as ImportReport).sidecar;
-    if (report) sidecars.set(id, report);
+  const reports = new Map<string, ImportReport>();
+  for (const [id, error] of imports) {
+    const report = error === null ? await readReport(ctx, id) : null;
+    if (report !== null) reports.set(id, report);
   }
-  reportSidecars(session, sidecars, pathOf);
+  // An import that ends without an error has written a report, unless it left the archive held.
+  const held = [...imports]
+    .filter(([id, error]) => error === null && !reports.has(id))
+    .flatMap(([id]) => rows.get(id) ?? []);
+  printTotals(line, imports.size, held.length, [...reports.values()]);
+  for (const [id, { warnings }] of reports) {
+    const shown = cutShort(warnings, MAX_ITEMS_SHOWN, statusHint(id));
+    listUnder(line, `Warnings of ${id} ${pathOf(id)}`, shown);
+  }
+
+  const sidecars = new Map<string, SidecarReport>();
+  for (const [id, { sidecar }] of reports) if (sidecar) sidecars.set(id, sidecar);
+  for (const [id, error] of handled[APPLY_SIDECAR_JOB]) {
+    if (error !== null || handled.unchanged.has(id)) continue;
+    const sidecar = (await readReport(ctx, id))?.sidecar;
+    if (sidecar) sidecars.set(id, sidecar);
+  }
+  printSidecarReports(line, sidecars, pathOf, MAX_ITEMS_SHOWN);
   listUnder(
-    session,
+    line,
     "Sidecars that did not change, so nothing was applied",
     [...handled.unchanged].map((id) => `${id} ${pathOf(id)}`),
   );
+  listUnder(line, "Held as possible updates", await describeHeld(ctx, held));
+  if (held.length > 0) {
+    line(
+      'Use "satchel held import <id>" to keep such an archive as a pack of its own, or "satchel held ignore <id>" to leave it out.',
+    );
+  }
   const failures = [...imports, ...handled[APPLY_SIDECAR_JOB]].filter(
     ([, error]) => error !== null,
   );
   listUnder(
-    session,
+    line,
     "Failed",
     failures.map(([id, error]) => `${id} ${pathOf(id)} → ${error}`),
   );
 }
 
-/** Prints the totals of the imports, and returns what their sidecars did by archive. */
-async function reportImports(
-  { ctx, line }: Session,
-  handled: ReadonlyMap<string, string | null>,
-): Promise<Map<string, SidecarReport>> {
-  const sidecars = new Map<string, SidecarReport>();
-  if (handled.size === 0) {
-    line("Archives → nothing to import.");
-    return sidecars;
-  }
-  const totals = { files: 0, assets: 0, animations: 0, ignored: 0, warnings: 0 };
-  let imported = 0;
-  let held = 0;
-  let failed = 0;
-  for (const [id, error] of handled) {
-    if (error !== null) {
-      failed += 1;
-      continue;
-    }
-    const text = await getArchiveReport(ctx, id);
-    if (text === null) {
-      held += 1;
-      continue;
-    }
-    imported += 1;
-    const report = JSON.parse(text) as ImportReport;
-    totals.files += report.files;
-    totals.assets += report.assets;
-    totals.animations += report.animations;
-    totals.ignored += report.ignored;
-    totals.warnings += report.warnings.length;
-    if (report.sidecar) sidecars.set(id, report.sidecar);
-  }
-  line(`Archives → ${imported} imported, ${held} held as possible updates, ${failed} failed.`);
-  line(
-    `Contents → ${totals.files} files, ${totals.assets} assets, ${totals.animations} animations, ${totals.ignored} ignored, ${totals.warnings} warnings.`,
-  );
-  return sidecars;
-}
-
-/** Prints what the applied sidecars did, and every path and term that a person may want to fix. */
-function reportSidecars(
-  session: Session,
-  reports: ReadonlyMap<string, SidecarReport>,
-  pathOf: (id: string) => string,
+function printTotals(
+  line: PrintLine,
+  archives: number,
+  held: number,
+  reports: readonly ImportReport[],
 ): void {
-  if (reports.size === 0) return;
-  const all = [...reports.values()];
-  const matched = all.reduce((sum, report) => sum + report.matchedEntries, 0);
-  const ignored = all.reduce((sum, report) => sum + report.ignoredEntries.length, 0);
-  session.line(
-    `Sidecars → ${reports.size} applied, ${matched} entries matched, ${ignored} ignored.`,
+  if (archives === 0) {
+    line("Archives → nothing to import.");
+    return;
+  }
+  const failed = archives - held - reports.length;
+  const total = (count: (report: ImportReport) => number): number =>
+    reports.reduce((sum, report) => sum + count(report), 0);
+  line(
+    `Archives → ${reports.length} imported, ${held} held as possible updates, ${failed} failed.`,
   );
-  const listPaths = (title: string, pick: (report: SidecarReport) => readonly string[]): void =>
-    listUnder(
-      session,
-      title,
-      [...reports].flatMap(([id, report]) => {
-        const items = pick(report);
-        const shown: string[] = items.slice(0, MAX_PATHS_SHOWN);
-        if (items.length > shown.length) shown.push(`${items.length - shown.length} more`);
-        return shown.map((item) => `${pathOf(id)} → ${item}`);
-      }),
-    );
-  listPaths("Sidecar paths without a file in the pack", (report) => report.unmatchedPaths);
-  listPaths("Sidecar paths that could be more than one file", (report) => report.ambiguousPaths);
-  listPaths("Sidecar warnings", (report) => report.warnings);
-  // Many sidecars can name the same license, and one mention of each difference is enough.
-  const conflicts = new Set(all.flatMap((report) => report.licenseConflicts));
-  listUnder(session, "License terms that were not changed", [...conflicts]);
-}
-
-/** Lists the sidecars that wait for a person. */
-function listSidecars(session: Session, rows: readonly ArchiveRow[]): void {
-  listUnder(
-    session,
-    "Sidecars that changed, waiting for apply-sidecar",
-    rows.filter((row) => row.sidecar_pending === 1).map((row) => `${row.id} ${row.path}`),
+  line(
+    describeContents({
+      files: total((report) => report.files),
+      assets: total((report) => report.assets),
+      animations: total((report) => report.animations),
+      ignored: total((report) => report.ignored),
+      warnings: total((report) => report.warnings.length),
+    }),
   );
-  listUnder(
-    session,
-    "Sidecars that could not be used",
-    rows
-      .filter((row) => row.sidecar_error !== null)
-      .map((row) => `${row.id} ${row.path} → ${row.sidecar_error}`),
-  );
-}
-
-async function statusCommand(session: Session): Promise<number> {
-  const { ctx, line } = session;
-  const archives = await countArchivesByState(ctx);
-  const packs = await countPacksByStatus(ctx);
-  line(`Archives → ${joinCounts(archives.map((row) => [row.state, row.count]))}`);
-  line(`Packs → ${joinCounts(packs.map((row) => [row.status, row.count]))}`);
-  line(`Duplicate files → ${await countDuplicateFiles(ctx)}`);
-  const rows = await listArchives(ctx);
-  listUnder(
-    session,
-    "Held as possible updates",
-    rows.filter((row) => row.state === "held").map((row) => `${row.id} ${row.path}`),
-  );
-  listUnder(
-    session,
-    "Failed",
-    rows
-      .filter((row) => row.state === "failed")
-      .map((row) => `${row.id} ${row.path} → ${row.error}`),
-  );
-  listSidecars(session, rows);
-  return 0;
-}
-
-function joinCounts(counts: readonly (readonly [string, number])[]): string {
-  return counts.map(([name, count]) => `${name} ${count}`).join(", ") || "none";
-}
-
-function listUnder({ line }: Session, title: string, items: readonly string[]): void {
-  if (items.length === 0) return;
-  line(`${title}:`);
-  for (const item of items) line(`  ${item}`);
 }
 
 // True only when this file is the program, through the `satchel` link too, and not an import.

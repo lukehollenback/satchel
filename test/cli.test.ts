@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,12 +8,17 @@ import { sql } from "kysely";
 
 import { runCli } from "../src/cli.ts";
 import { openDatabase } from "../src/db/database.ts";
+import { acquireLibraryLock } from "../src/db/library-lock.ts";
 import { markZipEncrypted, writeZip } from "./support/archives.ts";
 import { sidecarJson } from "./support/sidecars.ts";
 
+type Run = (...argv: string[]) => Promise<{ readonly code: number; readonly output: string }>;
+
 interface CliLibrary {
   readonly root: string;
-  readonly run: (...argv: string[]) => Promise<{ readonly code: number; readonly output: string }>;
+  readonly run: Run;
+  /** Runs commands with some settings changed. */
+  readonly runWith: (changes: Record<string, string>) => Run;
 }
 
 async function withCli(work: (cli: CliLibrary) => Promise<void>): Promise<void> {
@@ -23,16 +28,16 @@ async function withCli(work: (cli: CliLibrary) => Promise<void>): Promise<void> 
     for (const folder of ["new", "more"]) {
       await mkdir(join(root, "downloads", folder), { recursive: true });
     }
-    await work({
-      root,
-      run: async (...argv) => {
+    const runWith =
+      (changes: Record<string, string>): Run =>
+      async (...argv) => {
         let output = "";
-        const code = await runCli(argv, env, (text) => {
+        const code = await runCli(argv, { ...env, ...changes }, (text) => {
           output += text;
         });
         return { code, output };
-      },
-    });
+      };
+    await work({ root, run: runWith({}), runWith });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -155,6 +160,140 @@ test("the command line", { concurrency: true }, async (t) => {
       }),
     ),
 
+    t.test("AC-A13 warnings are printed below their archive, and all of them by status", () =>
+      withCli(async ({ root, run }) => {
+        const evil = "evil\u001b]0;title\u0007\u202e";
+        const names = Array.from({ length: 24 }, (_, n) => `${String(n).padStart(2, "0")}.gltf`);
+        const entries = [...names, `${evil}.gltf`].map((name) => [name, "not a model"]);
+        const downloads = join(root, "downloads");
+        await writeZip(join(downloads, "many.zip"), Object.fromEntries(entries));
+        await writeZip(join(downloads, "fine.zip"), { "a.dat": "a" });
+        await writeFile(join(downloads, "broken.zip"), "not a zip");
+        const { output } = await run("import");
+        const list = /^Warnings of \S+ many\.zip:\n((?: {2}.*\n)+)/m.exec(output)?.[1] ?? "";
+        const printed = list.trimEnd().split("\n");
+        assert.equal(printed.length, 21, output);
+        assert.match(printed[0] ?? "", /00\.gltf/);
+        assert.match(printed[20] ?? "", /^ {2}5 more, see satchel status [0-9A-Z]{26}$/);
+        assert.doesNotMatch(output, /Warnings of \S+ fine\.zip/);
+
+        const status = await run("status", idOf(output, "many.zip"));
+        assert.equal(status.code, 0);
+        assert.match(status.output, /^Path → many\.zip$/m);
+        assert.match(status.output, /^State → imported$/m);
+        assert.match(status.output, /^Pack → "Many" in unsorted\/many$/m);
+        assert.match(status.output, /^Contents → 25 files, 25 assets, .* 25 warnings\.$/m);
+        for (const name of [...names, "evil"]) assert.ok(status.output.includes(name), name);
+        assert.doesNotMatch(status.output, /more/);
+        assert.doesNotMatch(status.output.replaceAll("\n", ""), /[\p{Cc}\u202e]/u);
+
+        const broken = await run("status", idOf(output, "broken.zip"));
+        assert.match(broken.output, /^State → failed$/m);
+        assert.match(broken.output, /^Reason → .*not/m);
+        assert.doesNotMatch(broken.output, /satchel-tmp/, "a pack without a folder names none");
+        const unknown = await run("status", "missing");
+        assert.deepEqual(unknown, { code: 1, output: 'The archive "missing" does not exist.\n' });
+      }),
+    ),
+
+    t.test(
+      "AC-A13 a held archive names the pack it may update, and an ignored one can return",
+      () =>
+        withCli(async ({ root, run }) => {
+          const at = (path: string) => join(root, "downloads", path);
+          await writeZip(at("forest.zip"), { "a.dat": "a" });
+          await run("import");
+          await writeZip(at("new/forest.zip"), { "b.dat": "b" });
+          const { output } = await run("import");
+          const held =
+            /^Held as possible updates:\n {2}\S+ new\/forest\.zip → may update "Forest"$/m;
+          assert.match(output, held);
+          assert.match(output, /satchel held import <id>.*satchel held ignore <id>/);
+          assert.match((await run("status")).output, held);
+          const id = idOf(output, "new/forest.zip");
+          assert.match((await run("status", id)).output, /^May update → "Forest"$/m);
+
+          await run("held", "ignore", id);
+          const ignored = await run("status");
+          assert.match(ignored.output, /^Ignored:\n {2}\S+ new\/forest\.zip$/m);
+          assert.equal(idOf(ignored.output, "new/forest.zip"), id);
+          const released = await run("held", "import", id);
+          assert.equal(released.code, 0);
+          assert.match(released.output, /1 imported, 0 held/);
+          const after = await run("status");
+          assert.match(after.output, /^Packs → imported 2$/m);
+          assert.doesNotMatch(after.output, /Ignored:/);
+        }),
+    ),
+
+    t.test("retry --all tries every failed archive again", () =>
+      withCli(async ({ root, run }) => {
+        const at = (path: string) => join(root, "downloads", path);
+        await writeFile(at("one.zip"), "not a zip");
+        await writeFile(at("two.zip"), "not a zip either");
+        await writeZip(at("fine.zip"), { "a.dat": "a" });
+        await run("import");
+        const { code, output } = await run("retry", "--all");
+        assert.equal(code, 1);
+        assert.match(output, /0 imported, 0 held as possible updates, 2 failed/);
+        await Promise.all([rm(at("one.zip")), rm(at("two.zip"))]);
+        await writeZip(at("one.zip"), { "b.dat": "b" });
+        await writeZip(at("two.zip"), { "c.dat": "c" });
+        await run("import");
+        const none = await run("retry", "--all");
+        assert.deepEqual(none, { code: 0, output: "Nothing has failed.\n" });
+      }),
+    ),
+
+    t.test("AC-A14 status looks into downloads itself, changes nothing, and needs no lock", () =>
+      withCli(async ({ root, run, runWith }) => {
+        const at = (path: string) => join(root, "downloads", path);
+        await writeFile(at("early.txt"), "loose");
+        const early = await run("status");
+        assert.match(early.output, /^Nothing has been imported yet\.\nLoose files.*:\n {2}early/);
+        await mkdir(at("set"));
+        await writeZip(at("set/forest.zip"), { "a.dat": "a" });
+        await run("import");
+        await writeFile(at("set/readme.txt"), "loose");
+        await mkdir(at("locked"));
+        const database = join(root, "data", "satchel.sqlite");
+        const before = await readFile(database);
+        const lock = acquireLibraryLock(join(root, "data"));
+        try {
+          const { code, output } = await run("status");
+          assert.equal(code, 0);
+          assert.match(output, /imported 1/);
+          assert.match(
+            output,
+            /^Loose files, not imported:\n {2}early\.txt\n {2}set\/readme\.txt$/m,
+          );
+          // Permissions do not stop Windows or root.
+          if (process.getuid?.() !== 0 && process.platform !== "win32") {
+            await chmod(at("locked"), 0);
+            const locked = await run("status");
+            assert.match(locked.output, /could not be read in downloads:\n {2}locked$/m);
+          }
+        } finally {
+          lock.release();
+          await chmod(at("locked"), 0o755);
+        }
+        assert.deepEqual(await readFile(database), before);
+
+        const unmounted = runWith({ LIBRARY_ROOT: join(root, "unmounted") });
+        for (const [look, why] of [
+          [unmounted, /LIBRARY_ROOT.*does not exist or is not mounted/],
+          [run, /downloads" does not exist/],
+        ] as const) {
+          if (look === run) await rename(at(""), join(root, "moved"));
+          const { code, output } = await look("status");
+          assert.equal(code, 0);
+          assert.match(output, why);
+          assert.match(output, /^Archives → imported 1$/m);
+          assert.doesNotMatch(output, /Loose files/);
+        }
+      }),
+    ),
+
     t.test("a fatal runner error is reported and exits 1", () =>
       withCli(async ({ root, run }) => {
         await mkdir(join(root, "data"));
@@ -191,6 +330,9 @@ test("the command line", { concurrency: true }, async (t) => {
           ["held", "import"],
           ["held", "burn", "x"],
           ["retry"],
+          ["retry", "--all", "x"],
+          ["import", "--all"],
+          ["status", "x", "y"],
           ["apply-sidecar"],
           ["status", "--loud"],
         ]) {

@@ -25,7 +25,12 @@ import {
 import { listFilePresence, setFilesMissing } from "../query/assets.ts";
 import { listImportedPacks } from "../query/packs.ts";
 import { readSidecarFile } from "../sidecar/sidecar-file.ts";
-import { type Candidate, discoverCandidates, type RecordedPaths } from "./discover.ts";
+import {
+  type Candidate,
+  type Discovery,
+  discoverCandidates,
+  type RecordedPaths,
+} from "./discover.ts";
 import { markerName, removeMarker } from "./import-marker.ts";
 import { chooseSidecarAction, type SidecarAction, takeSidecarAction } from "./late-sidecar.ts";
 import { isInFlux, isSameSnapshot, matchesRow, takeSnapshot } from "./snapshot.ts";
@@ -85,12 +90,8 @@ export async function scanDownloads(
 ): Promise<ScanResult> {
   const { signal, onQueued } = options;
   const importer = withActor(ctx, IMPORTER);
-  const { downloadsDir, libraryRoot } = config;
-  // An unmounted disk looks just like an empty library, and every file would count as missing.
-  if (!(await pathExists(libraryRoot))) {
-    throw new Error(`The LIBRARY_ROOT folder "${libraryRoot}" does not exist or is not mounted.`);
-  }
-  const discovery = await discoverCandidates(downloadsDir, recordedPaths(await listArchives(ctx)));
+  const { downloadsDir } = config;
+  const discovery = await lookAtDownloads(config, await listArchives(ctx));
   const unreadable = [...discovery.unreadable];
   /** Runs a look at one candidate. One that the disk refuses is reported and gives undefined. */
   const unlessRefused = async <T>(path: string, work: () => Promise<T>): Promise<T | undefined> => {
@@ -179,8 +180,22 @@ export async function scanDownloads(
   };
 }
 
-/** What decides which folders of `downloads/` stay packs and which stay organizers (spec §5.1). */
-export function recordedPaths(rows: readonly ArchiveRow[]): RecordedPaths {
+/**
+ * Finds what is in `downloads/` without changing anything. `rows` is every recorded archive, which
+ * decide which folders stay packs and which stay organizers (spec §5.1).
+ */
+export async function lookAtDownloads(
+  { libraryRoot, downloadsDir }: Config,
+  rows: readonly ArchiveRow[],
+): Promise<Discovery> {
+  // An unmounted disk looks just like an empty library, and every file would count as missing.
+  if (!(await pathExists(libraryRoot))) {
+    throw new Error(`The LIBRARY_ROOT folder "${libraryRoot}" does not exist or is not mounted.`);
+  }
+  return discoverCandidates(downloadsDir, recordedPaths(rows));
+}
+
+function recordedPaths(rows: readonly ArchiveRow[]): RecordedPaths {
   const pathsOf = (kind: ArchiveRow["kind"]): string[] =>
     rows.filter((row) => row.kind === kind).map((row) => row.path);
   return { archives: pathsOf("archive"), folders: pathsOf("folder") };

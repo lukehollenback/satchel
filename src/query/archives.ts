@@ -392,8 +392,12 @@ async function endUnfinished(
     .execute();
 }
 
-/** Moves an archive from the state it must be in to queued, with a job. */
-async function requeueArchive(ctx: Context, id: string, from: ArchiveState): Promise<void> {
+/** Moves an archive from a state it must be in to queued, with a job. */
+async function requeueArchive(
+  ctx: Context,
+  id: string,
+  from: readonly ArchiveState[],
+): Promise<void> {
   await inTransaction(ctx, async (tx) => {
     await changeState(tx, id, from, "queued");
     await enqueueNewImport(tx, id);
@@ -403,33 +407,40 @@ async function requeueArchive(ctx: Context, id: string, from: ArchiveState): Pro
 async function changeState(
   ctx: Context,
   id: string,
-  from: ArchiveState,
+  from: readonly ArchiveState[],
   to: ArchiveState,
 ): Promise<void> {
   const result = await ctx.db
     .updateTable("archives")
     .set({ state: to, error: null, failure: null, ...touchStamp(ctx) })
     .where("id", "=", id)
-    .where("state", "=", from)
+    .where("state", "in", from)
     .executeTakeFirst();
   if (result.numUpdatedRows === 0n) {
-    throw new Error(`The archive "${id}" is not ${from}.`);
+    throw new Error(`The archive "${id}" is not ${from.join(" or ")}.`);
   }
 }
 
 /** Queues a failed archive again. The caller must wake the runner afterwards. */
 export function retryFailedArchive(ctx: Context, id: string): Promise<void> {
-  return requeueArchive(ctx, id, "failed");
+  return requeueArchive(ctx, id, ["failed"]);
 }
 
-/** Queues a held archive as a pack of its own. Its flag stays, which is what stops a second hold. */
-export function importHeldArchive(ctx: Context, id: string): Promise<void> {
-  return requeueArchive(ctx, id, "held");
+/**
+ * Queues a held archive as a pack of its own, also one that was ignored before. Its flag stays,
+ * which is what stops a second hold.
+ */
+export async function importHeldArchive(ctx: Context, id: string): Promise<void> {
+  await inTransaction(ctx, async (tx) => {
+    await requeueArchive(tx, id, ["held", "ignored"]);
+    const { packId } = await getImportTarget(tx, id);
+    await setPackStatus(tx, packId, "staged");
+  });
 }
 
 export async function ignoreHeldArchive(ctx: Context, id: string): Promise<void> {
   await inTransaction(ctx, async (tx) => {
-    await changeState(tx, id, "held", "ignored");
+    await changeState(tx, id, ["held"], "ignored");
     const { packId } = await getImportTarget(tx, id);
     await setPackStatus(tx, packId, "ignored");
     await tx.events.record(tx, { type: "archive.ignored", entity: "archive", entityId: id });

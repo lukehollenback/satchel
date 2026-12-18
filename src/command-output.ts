@@ -1,0 +1,107 @@
+import type { Context } from "./context.ts";
+import type { ImportReport } from "./import/import-archive.ts";
+import { type ArchiveRow, getArchiveReport } from "./query/archives.ts";
+import { listPackNames } from "./query/packs.ts";
+import type { SidecarReport } from "./sidecar/apply.ts";
+
+/** Prints one line. Whoever makes it also makes the text safe to print. */
+export type PrintLine = (text: string) => void;
+
+export function listUnder(line: PrintLine, title: string, items: readonly string[]): void {
+  if (items.length === 0) return;
+  line(`${title}:`);
+  for (const item of items) line(`  ${item}`);
+}
+
+/** The first items, and then how many more there are. */
+export function cutShort(items: readonly string[], limit: number, hint = ""): readonly string[] {
+  if (items.length <= limit) return items;
+  return [...items.slice(0, limit), `${items.length - limit} more${hint}`];
+}
+
+/** What the import of an archive found, or null when it was not imported. */
+export async function readReport(ctx: Context, id: string): Promise<ImportReport | null> {
+  const text = await getArchiveReport(ctx, id);
+  return text === null ? null : (JSON.parse(text) as ImportReport);
+}
+
+/** The command that shows everything about an archive. */
+export function statusHint(id: string): string {
+  return `, see satchel status ${id}`;
+}
+
+export interface Contents {
+  readonly files: number;
+  readonly assets: number;
+  readonly animations: number;
+  readonly ignored: number;
+  readonly warnings: number;
+}
+
+export function describeContents(contents: Contents): string {
+  const { files, assets, animations, ignored, warnings } = contents;
+  return `Contents → ${files} files, ${assets} assets, ${animations} animations, ${ignored} ignored, ${warnings} warnings.`;
+}
+
+/** Names each archive with the pack that it may be an update of. */
+export async function describeHeld(
+  ctx: Context,
+  rows: readonly ArchiveRow[],
+): Promise<readonly string[]> {
+  const ids = rows.flatMap((row) => row.possible_update_of ?? []);
+  const names = await listPackNames(ctx, ids);
+  return rows.map((row) => {
+    const name = names.get(row.possible_update_of ?? "");
+    return `${row.id} ${row.path}${name === undefined ? "" : ` → may update "${name}"`}`;
+  });
+}
+
+/**
+ * Prints what applied sidecars did, and every path and term that a person may want to fix. Each
+ * list shows at most `limit` items for one archive.
+ */
+export function printSidecarReports(
+  line: PrintLine,
+  reports: ReadonlyMap<string, SidecarReport>,
+  pathOf: (id: string) => string,
+  limit: number,
+): void {
+  if (reports.size === 0) return;
+  const all = [...reports.values()];
+  const matched = all.reduce((sum, report) => sum + report.matchedEntries, 0);
+  const ignored = all.reduce((sum, report) => sum + report.ignoredEntries.length, 0);
+  line(`Sidecars → ${reports.size} applied, ${matched} entries matched, ${ignored} ignored.`);
+  const listPaths = (title: string, pick: (report: SidecarReport) => readonly string[]): void =>
+    listUnder(
+      line,
+      title,
+      [...reports].flatMap(([id, report]) =>
+        cutShort(pick(report), limit).map((item) => `${pathOf(id)} → ${item}`),
+      ),
+    );
+  listPaths("Sidecar paths without a file in the pack", (report) => report.unmatchedPaths);
+  listPaths("Sidecar paths that could be more than one file", (report) => report.ambiguousPaths);
+  listPaths("Sidecar warnings", (report) => report.warnings);
+  // Many sidecars can name the same license, and one mention of each difference is enough.
+  const conflicts = new Set(all.flatMap((report) => report.licenseConflicts));
+  listUnder(line, "License terms that were not changed", [...conflicts]);
+}
+
+/** Lists the sidecars that wait for a person. */
+export function printWaitingSidecars(line: PrintLine, rows: readonly ArchiveRow[]): void {
+  listUnder(
+    line,
+    "Sidecars that changed, waiting for apply-sidecar",
+    rows.filter((row) => row.sidecar_pending === 1).map((row) => `${row.id} ${row.path}`),
+  );
+  listUnder(
+    line,
+    "Sidecars that could not be used",
+    rows
+      .filter((row) => row.sidecar_error !== null)
+      .map((row) => `${row.id} ${row.path} → ${row.sidecar_error}`),
+  );
+}
+
+export const UNREADABLE_TITLE = "Skipped, could not be read in downloads";
+export const LOOSE_TITLE = "Loose files, not imported";

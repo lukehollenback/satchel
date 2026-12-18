@@ -1,10 +1,11 @@
+import { describeHeld, type PrintLine, readReport, statusHint } from "./command-output.ts";
 import type { Config } from "./config.ts";
 import type { Context } from "./context.ts";
-import { createImportHandlers, type ImportReport } from "./import/import-archive.ts";
+import { createImportHandlers } from "./import/import-archive.ts";
 import { scanDownloads } from "./import/scan.ts";
 import { type JobHandler, JobRunner } from "./jobs/job-runner.ts";
 import { toPrintable } from "./printable.ts";
-import { getArchiveReport, getImportTarget, IMPORT_JOB } from "./query/archives.ts";
+import { getImportTarget, IMPORT_JOB } from "./query/archives.ts";
 import { APPLY_SIDECAR_JOB } from "./query/sidecars.ts";
 import { DownloadsWatcher, type WatchFolder } from "./watcher.ts";
 
@@ -13,7 +14,7 @@ const DEBOUNCE_MS = 1000;
 export interface WatchSession {
   readonly ctx: Context;
   readonly config: Config;
-  readonly line: (text: string) => void;
+  readonly line: PrintLine;
 }
 
 /** What `process` offers, so tests can send a signal without stopping the test process. */
@@ -63,6 +64,9 @@ export async function watchCommand(session: WatchSession, options: WatchOptions)
       stopRequested.resolve();
     },
   });
+  const unreadable = new Findings();
+  const unreadablePacks = new Findings();
+  const looseFiles = new Findings();
   const watcher: DownloadsWatcher = new DownloadsWatcher({
     downloadsDir: config.downloadsDir,
     debounceMs: options.debounceMs ?? DEBOUNCE_MS,
@@ -79,6 +83,16 @@ export async function watchCommand(session: WatchSession, options: WatchOptions)
         checkMissing: isFull,
       });
       runner.wake();
+      for (const path of unreadable.onlyNew(scan.unreadable)) {
+        say(`Could not be read in downloads → ${path}`);
+      }
+      // Only a full scan looks at the packs, so the others say nothing about them.
+      for (const path of isFull ? unreadablePacks.onlyNew(scan.unreadablePacks) : []) {
+        say(`Pack folder that could not be read, so its files were not checked → ${path}`);
+      }
+      for (const path of looseFiles.onlyNew(scan.looseFiles)) {
+        say(`Loose file, not imported → ${path}`);
+      }
       // Something was still being copied, and no event is certain to say when it is done.
       if (scan.unsettled.length > 0) watcher.request(options.settleMs);
     },
@@ -123,6 +137,18 @@ export async function watchCommand(session: WatchSession, options: WatchOptions)
   }
   say("Stopped.");
   return fatal === null ? 0 : 1;
+}
+
+/** Remembers what the last scan found, because every scan finds the same things again. */
+class Findings {
+  #last: ReadonlySet<string> = new Set();
+
+  /** Those that the last scan did not find. One that went away and came back is new again. */
+  onlyNew(paths: readonly string[]): readonly string[] {
+    const last = this.#last;
+    this.#last = new Set(paths);
+    return paths.filter((path) => !last.has(path));
+  }
 }
 
 /** What a person needs to know when the system cannot watch a folder, and what covers for it. */
@@ -179,11 +205,17 @@ async function describeFinished(
     return outcome === "unchanged" ? `Sidecar unchanged → ${path}` : `Sidecar applied → ${path}`;
   }
   const target = await getImportTarget(ctx, archiveId);
-  if (target.state === "held") return `Held as a possible update → ${archiveId} ${path}`;
-  const text = await getArchiveReport(ctx, archiveId);
-  const report = text === null ? null : (JSON.parse(text) as ImportReport);
+  if (target.state === "held") {
+    return `Held as a possible update → ${(await describeHeld(ctx, [target])).join()}`;
+  }
+  const report = await readReport(ctx, archiveId);
   const counts = report === null ? "" : ` (${report.files} files, ${report.assets} assets)`;
-  return `${type === IMPORT_JOB ? "Imported" : "Done"} → ${path}${counts}`;
+  const count = report?.warnings.length ?? 0;
+  const warnings =
+    count === 0
+      ? ""
+      : `, with ${count} ${count === 1 ? "warning" : "warnings"}${statusHint(archiveId)}`;
+  return `${type === IMPORT_JOB ? "Imported" : "Done"} → ${path}${counts}${warnings}`;
 }
 
 /** The path is only for the message, so a failed look must not fail a job or hide its error. */

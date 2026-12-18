@@ -1,6 +1,7 @@
 import { auditStamp, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import { slugify } from "../paths.ts";
+import { inChunks } from "./chunks.ts";
 import { writeFields } from "./fields.ts";
 
 /** The library folder that holds unfinished imports, one folder per archive id. */
@@ -150,6 +151,23 @@ export async function getPackLicensing(ctx: Context, packId: string): Promise<Pa
     entitlementId: pack.entitlement_id,
     hasImportedEntitlement: decided.get("entitlement") === false,
   };
+}
+
+/** The names of these packs, by id. */
+export async function listPackNames(
+  ctx: Context,
+  ids: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  const names = new Map<string, string>();
+  for (const chunk of inChunks(ids)) {
+    const rows = await ctx.db
+      .selectFrom("packs")
+      .select(["id", "name"])
+      .where("id", "in", chunk)
+      .execute();
+    for (const { id, name } of rows) names.set(id, name);
+  }
+  return names;
 }
 
 export interface PackFolder {

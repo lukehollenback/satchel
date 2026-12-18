@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -134,7 +134,7 @@ async function arrive(lib: ImportLibrary, path: string, entries: ZipEntries): Pr
 
 test("the watch command", { concurrency: true }, async (t) => {
   await t.test(
-    "AC-A11 imports what arrives, one line per archive, and stops on a signal",
+    "AC-A11 imports what arrives, one line for each archive, and stops on a signal",
     TEST_TIMEOUT,
     (t) =>
       withWatch(t, async ({ lib, output, signals, done }) => {
@@ -168,9 +168,73 @@ test("the watch command", { concurrency: true }, async (t) => {
       await arrive(lib, "one/pack.zip", { "a.png": "a" });
       await output.waitFor(/^Imported → one\/pack\.zip/);
       await arrive(lib, "two/pack.zip", { "b.png": "b" });
-      await output.waitFor(/^Held as a possible update → \S+ two\/pack\.zip/);
+      await output.waitFor(/^Held as a possible update → \S+ two\/pack\.zip → may update "Pack"$/);
     }),
   );
+
+  await t.test("AC-A15 an import says how many warnings it had", TEST_TIMEOUT, (t) =>
+    withWatch(t, async ({ lib, output }) => {
+      await arrive(lib, "models.zip", { "a.gltf": "not a model", "b.gltf": "nor this" });
+      await output.waitFor(
+        /^Imported → models\.zip \(2 files, 2 assets\), with 2 warnings, see satchel status [0-9A-Z]{26}$/,
+      );
+    }),
+  );
+
+  await t.test(
+    "AC-A15 what cannot be imported is told once, until it was gone",
+    TEST_TIMEOUT,
+    (t) =>
+      withWatch(t, async ({ lib, output }) => {
+        const loose = await lib.inDownloads("readme.txt");
+        const told = /^Loose file, not imported → readme\.txt$/;
+        /** Each archive that arrives proves that one more scan has ended. */
+        const scanWith = async (name: string) => {
+          await arrive(lib, `${name}.zip`, { [`${name}.dat`]: name });
+          await output.waitFor(new RegExp(`^Imported → ${name}\\.zip`));
+        };
+        await writeFile(loose, "loose");
+        await output.waitFor(told);
+        await scanWith("one");
+        await scanWith("two");
+        assert.equal(output.matching(told).length, 1);
+
+        await rm(loose);
+        await scanWith("three");
+        await scanWith("four");
+        await writeFile(loose, "loose");
+        await output.waitForCount(told, 2);
+      }),
+  );
+
+  await t.test("AC-A15 folders that cannot be read are told once", TEST_TIMEOUT, async (t) => {
+    // Permissions do not stop Windows or root.
+    if (process.getuid?.() === 0 || process.platform === "win32") return;
+    await withWatch(
+      t,
+      async ({ lib, output }) => {
+        await arrive(lib, "forest.zip", { "a.dat": "a" });
+        await output.waitFor(/^Imported → forest\.zip/);
+        const folders = [await lib.inDownloads("locked/x"), lib.inLibrary("unsorted/forest/x")];
+        await mkdir(folders[0] ?? "", { recursive: true });
+        const locked = folders.map((path) => dirname(path));
+        try {
+          for (const path of locked) await chmod(path, 0);
+          await output.waitFor(/^Could not be read in downloads → locked$/);
+          await output.waitFor(/^Pack folder that could not be read.* → unsorted\/forest$/);
+          // Every scan here is a full one, so each of these finds both folders again.
+          await arrive(lib, "ocean.zip", { "b.dat": "b" });
+          await output.waitFor(/^Imported → ocean\.zip/);
+          await arrive(lib, "river.zip", { "c.dat": "c" });
+          await output.waitFor(/^Imported → river\.zip/);
+          assert.equal(output.matching(/could not be read/i).length, 2);
+        } finally {
+          for (const path of locked) await chmod(path, 0o755);
+        }
+      },
+      { options: () => ({ rescanMs: 50 }) },
+    );
+  });
 
   await t.test("AC-A11 a sidecar that appears after its archive is applied", TEST_TIMEOUT, (t) =>
     withWatch(t, async ({ lib, output }) => {

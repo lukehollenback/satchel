@@ -31,7 +31,7 @@ Nothing. They stay in `downloads/` with their own names, and Satchel never moves
 
 ## Running it
 
-You can run Satchel with Node or with Docker. Either way, `watch` is the command to leave running. It imports what is in `downloads/` when it starts, and then everything that arrives. It prints one line for each archive that is imported, held or failed, and nothing else.
+You can run Satchel with Node or with Docker. Either way, `watch` is the command to leave running. It imports what is in `downloads/` when it starts, and then everything that arrives. It prints one line for each archive that is imported, held or failed, and for each sidecar that is applied later. It also tells you once about each loose file and each folder that it cannot read, and it says when a scan failed or a folder cannot be watched.
 
 ### With Node
 
@@ -90,10 +90,11 @@ An archive inside another archive is unpacked in a temporary folder first, and t
 | --- | --- |
 | `watch` | Keeps importing what arrives, until you stop it. |
 | `import` | Imports what is new once, then ends. |
-| `status` | Shows counts, and the archives that are held or failed. |
-| `held import <id…>` | Imports archives that were held, as packs of their own. |
+| `status` | Shows counts, the archives that are held, ignored or failed, the sidecars that wait for you, and the loose files and unreadable folders in `downloads/`. |
+| `status <id>` | Shows one archive: its path, state and pack, why it failed, and all warnings of its import. |
+| `held import <id…>` | Imports archives that were held or ignored, as packs of their own. |
 | `held ignore <id…>` | Leaves held archives out. |
-| `retry <id…>` | Tries failed archives again. |
+| `retry <id…>` | Tries failed archives again. `retry --all` tries every one of them. |
 | `apply-sidecar <id…>` | Applies a sidecar that changed after its pack was imported. |
 
 In the examples, `satchel <command>` stands for `node src/cli.ts <command>` with Node, and for `docker compose run --rm satchel <command>` with Docker.
@@ -131,12 +132,14 @@ How to write one → [the spec, section 6](specs/satchel.md), and the [JSON Sche
 
 The archive was unpacked and its files were cataloged. `watch` prints `Imported → forest-tiles.zip (24 files, 6 assets)`. Nothing for you to do.
 
+An import can have warnings, for example about an image that is damaged or an archive inside the archive that could not be unpacked. The pack is there all the same. `watch` prints how many there are, `import` prints the first 20 of each archive, and `satchel status <id>` prints all of them.
+
 ### Held
 
-Satchel thinks the archive may be a newer version of a pack you already have: it has the same name, or a name that differs by a version or a date, or most of its files have the same names and sizes. It waits for you, because it cannot know whether you want both. `status` lists held archives with their ids.
+Satchel thinks the archive may be a newer version of a pack you already have: it has the same name, or a name that differs by a version or a date, or most of its files have the same names and sizes. It waits for you, because it cannot know whether you want both. `status` lists held archives with their ids, and each with the pack that it may update.
 
 - Want both? `satchel held import <id>`. The archive becomes a pack of its own.
-- Want only the one you have? `satchel held ignore <id>`. The archive stays in `downloads/`, and Satchel stops asking.
+- Want only the one you have? `satchel held ignore <id>`. The archive stays in `downloads/`, and Satchel stops asking. If you change your mind, `status` still lists it, and `held import <id>` imports it.
 
 Several ids work in one command. Giving a held archive its own sidecar also imports it.
 
@@ -144,7 +147,7 @@ Several ids work in one command. Giving a held archive its own sidecar also impo
 
 The import stopped, and the message after the arrow says why. Common reasons: the file is not a real archive, it is empty, it needs a password, it is bigger than a limit (`EXTRACT_MAX_BYTES` and `EXTRACT_MAX_FILES`), or the disk is full. Nothing half-finished is left behind. A failed archive is not tried again by itself.
 
-- If you fixed the cause, for example freed disk space, run `satchel retry <id>`.
+- If you fixed the cause, for example freed disk space, run `satchel retry <id>`, or `satchel retry --all` for everything that failed.
 - If it says that the import was interrupted 3 times, something ended Satchel each time while this archive was being imported, most often a lack of memory. Fix that first, and then run `satchel retry <id>`.
 - If the archive itself is broken, copy a good one into `downloads/`. A new file with different content at the same path is imported by itself.
 - If it failed only because the file was missing or changed during the import, Satchel tries again by itself when it finds the file.
@@ -155,6 +158,12 @@ The word appears in two places, and in both of them nothing is lost.
 
 - **Files** → inside a pack, files that are not assets, such as `Thumbs.db`, shortcut files and notes like a readme, are cataloged but hidden from search. Junk that macOS leaves in archives, like `__MACOSX`, is not unpacked at all. The count appears in the import summary.
 - **Archives** → an archive that you chose to leave out with `held ignore`.
+
+### Loose file, or could not be read
+
+A loose file in `downloads/` is not an archive and not part of a folder pack, so it is not imported. Put it into a folder of its own if it should be a pack. Something that could not be read is skipped, most often because Satchel has no permission for it, and is tried again at every scan. A pack folder in the library that could not be read keeps its files in the catalog, and Satchel only cannot tell whether some are gone.
+
+`watch` prints each of these once. `status` shows those in `downloads/` at any time.
 
 ### Scan failed
 
