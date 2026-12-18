@@ -1,3 +1,5 @@
+import { crc32 } from "node:zlib";
+
 import sharp from "sharp";
 
 /** A solid PNG. Different colors give different bytes, and so different hashes. */
@@ -52,4 +54,63 @@ export function makeGlb(json: unknown): Buffer {
   header.writeUInt32LE(chunk.length, 12);
   header.write("JSON", 16);
   return Buffer.concat([header, chunk]);
+}
+
+/** A tiny PNG whose header claims another size. */
+export async function makeLyingPng(width: number, height: number): Promise<Buffer> {
+  const png = await makePng(4, 4);
+  png.writeUInt32BE(width, 16);
+  png.writeUInt32BE(height, 20);
+  // The header's checksum covers its name and its 13 bytes.
+  png.writeUInt32BE(crc32(png.subarray(12, 29)), 29);
+  return png;
+}
+
+/** A PNG with exactly these pixels, four bytes each. */
+export function pngFromPixels(width: number, height: number, pixels: Buffer): Promise<Buffer> {
+  return sharp(pixels, { raw: { width, height, channels: 4 } })
+    .png()
+    .toBuffer();
+}
+
+export interface Picture {
+  readonly width: number;
+  /** Of one frame. */
+  readonly height: number;
+  /** How long each frame is shown. Empty for a still. */
+  readonly delays: readonly number[];
+  readonly format: string;
+  /** Red, green, blue and opacity. */
+  readonly at: (x: number, y: number, frame?: number) => readonly number[];
+  /** Every color in it, as hex. */
+  readonly colors: ReadonlySet<string>;
+}
+
+export async function readPicture(image: Buffer): Promise<Picture> {
+  const {
+    pages = 1,
+    pageHeight,
+    delay = [],
+    format,
+  } = await sharp(image, {
+    animated: true,
+  }).metadata();
+  const { data, info } = await sharp(image, { animated: true })
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const height = pageHeight ?? info.height;
+  const colors = new Set<string>();
+  for (let at = 0; at < data.length; at += 4) colors.add(data.toString("hex", at, at + 4));
+  return {
+    width: info.width,
+    height,
+    delays: pages > 1 ? delay : [],
+    format,
+    at: (x, y, frame = 0) => {
+      const start = ((frame * height + y) * info.width + x) * 4;
+      return [...data.subarray(start, start + 4)];
+    },
+    colors,
+  };
 }

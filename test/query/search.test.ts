@@ -464,11 +464,12 @@ test("a card says what its asset is shown with", () =>
         { name: "Coin", paths: ["coin.png"], side: 32 },
         { name: "Hero", paths: ["hero.psd", "hero.png"], license: "confirmed" },
         { name: "Hit", paths: ["hit.wav"], side: null, kind: "audio_sfx" },
+        { name: "Star", paths: ["star.psd", "star.svg"], side: 32 },
       ],
       { license: "proposed" },
     );
     const load = async () => (await listPackAssets(ctx, { packId }, { limit: 9 })).items;
-    const [coin, hero, hit] = await load();
+    const [coin, hero, hit, star] = await load();
     const { id, ...shown } = coin ?? assert.fail("The first asset is missing.");
     assert.deepEqual(shown, {
       packId,
@@ -487,6 +488,10 @@ test("a card says what its asset is shown with", () =>
       ["hero.psd", "sha of Mixed/hero.png", "confirmed", false],
     );
     assert.deepEqual([hit?.previewKey, hit?.width, hit?.isPixelArt], [null, null, false]);
+    assert.deepEqual(
+      [star?.previewKey, star?.width, star?.isPixelArt],
+      ["sha of Mixed/star.svg", 32, false],
+    );
 
     const agent = withActor(ctx, { source: "agent", name: "helper" });
     await writeFields(agent, "asset", id, { name: "Coin 1" });

@@ -1,4 +1,4 @@
-import { mediaClassOf, splitPath } from "./path-parts.ts";
+import { splitPath } from "./path-parts.ts";
 import { splitWords } from "./words.ts";
 
 /** What sharp can read. The other images, such as `psd`, need a program of their own. */
@@ -13,6 +13,9 @@ const READABLE_IMAGES = new Set([
   "tiff",
   "avif",
 ]);
+
+/** The fonts that can be drawn. WOFF2 needs a decoder that sharp does not have (spec §8). */
+const READABLE_FONTS = new Set(["ttf", "otf", "woff"]);
 
 interface SourceFile {
   readonly path: string;
@@ -41,7 +44,7 @@ export function choosePreviewFile<T extends SourceFile>(files: readonly T[]): T 
 function rankOf({ path, isPrimary }: SourceFile): number {
   const { ext } = splitPath(path);
   const isImage = READABLE_IMAGES.has(ext);
-  if (!isImage && mediaClassOf(ext) !== "font") return Number.POSITIVE_INFINITY;
+  if (!isImage && !READABLE_FONTS.has(ext)) return Number.POSITIVE_INFINITY;
   if (isPrimary) return 0;
   return isImage ? 1 : 2;
 }
@@ -59,8 +62,11 @@ export function isPixelArt(asset: {
   readonly style: string | null;
   /** The asset's tags and those of its pack. */
   readonly tags: readonly string[];
+  /** The file that the asset is shown by. An SVG scales without loss, so it is never pixel art. */
+  readonly path: string;
 }): boolean {
-  const { width, height, style, tags } = asset;
+  const { width, height, style, tags, path } = asset;
+  if (splitPath(path).ext === "svg") return false;
   if (width !== null && height !== null && Math.max(width, height) <= PIXEL_ART_MAX_SIDE) {
     return true;
   }
