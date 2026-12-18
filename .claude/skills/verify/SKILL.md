@@ -43,7 +43,8 @@ Gotchas the tests show:
 - Previews are drawn in processes of their own (`src/previews/render-process.ts`). They end with the process that started them, so one that is still there afterwards is a fault. `test/support/stuck-renderer.ts` stands in for one that hangs or crashes. Fonts work only because of the two variables in `src/previews/renderer.ts`. Without them, sharp ignores the font file on macOS and draws a font of the system, with no error.
 - When a full run hangs, `ps -eo pid,etime,command | grep "node --test"` shows which file, as the last argument.
 - **`t.after()` hooks run in the order in which they were added.** Close a database or server in a hook that comes before the one that removes its folder, or do both in one hook. Windows refuses to remove a folder with an open file (`EBUSY`), and macOS and Linux hide the mistake.
-- No test reads the web. A config for a test has `LICENSE_FETCH=false`, or the test passes its own page reader in. `test/support/web-server.ts` is a web server on loopback with the options that let the real reader reach it.
+- No test reads the web. A config for a test has `LICENSE_FETCH=false`, or the test passes its own page reader in. `test/support/web-server.ts` is an `https` server on loopback with the options that let the real reader reach and trust it. To test the reader that the real commands use, load `test/support/fake-internet.ts` into a child process, as `test/license-reader-command.test.ts` does.
+- While a test file hangs, `node --test` shows none of its tests, not even those that passed. Give tests that wait for a server or a process a `timeout`, so that the one that hangs is named.
 - `npm run sidecar-schema` rewrites `docs/sidecar.schema.json`, and a test fails when it is out of date.
 
 ## Run it by hand

@@ -18,6 +18,7 @@ export const FORBIDDEN_ADDRESSES: Readonly<Record<string, string>> = {
   "IPv6 link-local with a zone": "fe80::1%1",
   "IPv6 unique local": "fd12:3456::1",
   "IPv6 site-local": "fec0::1",
+  "IPv6 that nobody was given": "4000::1",
   "IPv6 multicast": "ff02::fb",
   "IPv4 mapped into IPv6": "::ffff:127.0.0.1",
   "IPv4 mapped in hexadecimal": "::ffff:c0a8:101",
