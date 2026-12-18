@@ -2,5 +2,7 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": { "includes": ["**", "!package-lock.json", "!.claude", "!docs"] },
+  "linter": { "domains": { "react": "none" } },
+  "overrides": [{ "includes": ["web/**"], "linter": { "domains": { "react": "recommended" } } }],
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 }
 }

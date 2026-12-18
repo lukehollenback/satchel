@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
+import { readBuiltPages } from "./api/pages.ts";
 import { removeSevenZipLeftovers } from "./archive/seven-zip-folder.ts";
 import {
   cutShort,
@@ -47,6 +48,8 @@ import { watchCommand } from "./watch-command.ts";
 
 const SETTLE_MS = 2000;
 const DATABASE_FILE = "satchel.sqlite";
+/** Where `npm run build` puts the pages. */
+const PAGES_DIR = join(import.meta.dirname, "../dist/web");
 /** For each archive. Its import can have many warnings, and its sidecar many unknown paths. */
 const MAX_ITEMS_SHOWN = 20;
 const OWNER: Actor = { source: "human", name: "owner" };
@@ -72,14 +75,20 @@ interface Session {
   readonly line: PrintLine;
 }
 
+export interface CliOptions {
+  /** Where the built pages are, for tests. */
+  readonly pagesDir?: string;
+}
+
 /** Runs a command and resolves to its exit code. */
-type Command = (config: Config, line: PrintLine) => Promise<number>;
+type Command = (config: Config, line: PrintLine, options: CliOptions) => Promise<number>;
 
 /** Runs one command. Exits 0 on success, 1 when something failed, and 2 on a wrong command. */
 export async function runCli(
   argv: readonly string[],
   env: Record<string, string | undefined>,
   write: Write,
+  options: CliOptions = {},
 ): Promise<number> {
   const command = parseCommand(argv);
   if (command === null) {
@@ -89,7 +98,7 @@ export async function runCli(
   // Much of what is printed came out of an archive, so every line passes through here.
   const line: PrintLine = (text) => write(`${toPrintable(text)}\n`);
   try {
-    return await command(loadConfig(env), line);
+    return await command(loadConfig(env), line, options);
   } catch (error) {
     line(error instanceof Error ? error.message : String(error));
     return 1;
@@ -152,7 +161,7 @@ function parseCommand(argv: readonly string[]): Command | null {
     const isRetry = name === "retry" && rest.length === 0;
     return isRetry ? changing(retryAllCommand) : null;
   }
-  if (name === "serve" && rest.length === 0) return changing(openAndServe);
+  if (name === "serve" && rest.length === 0) return openAndServe;
   if (name === "import" && rest.length === 0) return changing(importCommand);
   if (name === "watch" && rest.length === 0) {
     return changing((session) => watchCommand(session, { settleMs: SETTLE_MS }));
@@ -175,17 +184,22 @@ function parseCommand(argv: readonly string[]): Command | null {
   return null;
 }
 
-/** Requests that read get a connection of their own, so that no import holds them up (AC-A18). */
-async function openAndServe(session: Session): Promise<number> {
-  const db = await openDatabaseForReading(join(session.config.dataDir, DATABASE_FILE));
-  if (db === null) throw new Error("The database is gone.");
-  try {
-    const reading = createContext(db, OWNER);
-    return await serveCommand({ ...session, reading }, { settleMs: SETTLE_MS });
-  } finally {
-    await db.destroy();
-  }
-}
+const openAndServe: Command = async (config, line, options) => {
+  // Without them nothing is opened or created (AC-A24).
+  const pages = await readBuiltPages(options.pagesDir ?? PAGES_DIR);
+  const serve = changing(async (session) => {
+    // Requests that read get a connection of their own, so that no import holds them up (AC-A18).
+    const db = await openDatabaseForReading(join(config.dataDir, DATABASE_FILE));
+    if (db === null) throw new Error("The database is gone.");
+    try {
+      const reading = createContext(db, OWNER);
+      return await serveCommand({ ...session, reading, pages }, { settleMs: SETTLE_MS });
+    } finally {
+      await db.destroy();
+    }
+  });
+  return serve(config, line, options);
+};
 
 async function importCommand(session: Session): Promise<number> {
   const { ctx, config, line } = session;

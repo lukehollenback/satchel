@@ -7,6 +7,7 @@ import type { PreviewStore } from "../previews/preview-store.ts";
 import type { ApiError } from "./contract.ts";
 import { RequestFailure, toFailure } from "./failures.ts";
 import { createGuard } from "./guard.ts";
+import { addPageRoutes, PAGE_HEADERS, type Pages } from "./pages.ts";
 import { addArchiveRoutes } from "./routes/archives.ts";
 import { addFileRoutes } from "./routes/files.ts";
 import { addLibraryRoutes } from "./routes/library.ts";
@@ -26,6 +27,8 @@ export interface ApiOptions {
   readonly writing: Context;
   readonly signingSecret: string;
   readonly previews: PreviewStore;
+  /** The built pages for the browser. */
+  readonly pages: Pages;
   /** Called after work was queued. */
   readonly onQueued: () => void;
   /** Told of every error that nobody expected, because the answer does not say what it was. */
@@ -33,7 +36,7 @@ export interface ApiOptions {
 }
 
 /** What each group of routes needs. */
-export type RouteOptions = Omit<ApiOptions, "reportError" | "signingSecret">;
+export type RouteOptions = Omit<ApiOptions, "reportError" | "signingSecret" | "pages">;
 
 /** Everything that the server answers (spec §2.4 and §11). The contract says in which form. */
 export function createApp(options: ApiOptions): Hono {
@@ -51,6 +54,10 @@ export function createApp(options: ApiOptions): Hono {
     // No other site may show an answer, and no browser may take it for another type than it says.
     c.res.headers.set("Cross-Origin-Resource-Policy", "same-origin");
     c.res.headers.set("X-Content-Type-Options", "nosniff");
+    for (const [name, value] of Object.entries(PAGE_HEADERS)) {
+      // A file out of a pack has a policy of its own, which forbids more.
+      if (!c.res.headers.has(name)) c.res.headers.set(name, value);
+    }
     if (!c.res.headers.has("Cache-Control")) c.res.headers.set("Cache-Control", "no-store");
   });
   app.use(createGuard(config.publicBaseUrl));
@@ -74,6 +81,7 @@ export function createApp(options: ApiOptions): Hono {
   addLicenseRoutes(api, options);
   addArchiveRoutes(api, options);
   addSettingsRoutes(api, options);
+  addPageRoutes(app, options.pages);
 
   app.notFound(() => {
     throw new RequestFailure(404, "not_found", "There is nothing at this address.");
