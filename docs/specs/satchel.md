@@ -425,13 +425,13 @@ The UI shows the values as Yes, No and Not stated, never as a blank, each with i
 
 **License proposals.** A sidecar assigns its license to the pack with the state `proposed`. An agent's `propose_license` only moves the state from `unknown` to `proposed` → the license, and any draft terms, stay in the proposal until a person acts. Confirming a proposal creates the license record if it is a draft, assigns it and confirms it, in one step that shows the terms and evidence. Confirming always records the person in the provenance of the license. Other open license proposals for that pack are then rejected. Rejecting the last open proposal returns the state to `unknown`, unless a license is assigned.
 
-**Bulk confirmation.** A person can select a license and confirm it for every pack that has it proposed, by sidecar or by an agent. It shows the pack count, the terms, the saved copy and the evidence. It can narrow the list to packs whose license file is identical, and it lists packs with no license evidence separately and unselected.
+**Bulk confirmation.** A person can select a license and confirm it for every pack that has it proposed, by sidecar or by an agent. It shows the pack count, the terms, the saved copy and the evidence. It can narrow the list to packs whose license file is identical, and it lists packs with no license evidence separately and unselected. A person confirms only what the page showed. So the request names the version of the license that was shown, and says of each pack whether the license was shown as the pack's own or only on single assets. The version covers the name, the address, all terms with their notes and sources, and the newest copy. When any of this is different now, nothing is confirmed, and the error says that the license changed or names the packs.
 
-**Which packs have a license.** A pack has a license when it is the pack's own or when one of its assets has it as an override. Such a pack counts as confirmed only when every one of these is confirmed, and otherwise as proposed. The list says when only single assets have it. Confirming covers the pack's own license and the overrides with the same license, and never another license in the same pack. A pack that no longer has the license stops the whole confirmation, and the error names it. Confirming again changes nothing, unless there is a newer copy or no person is recorded yet.
+**Which packs have a license.** A pack has a license when it is the pack's own or when one of its assets has it as an override. Such a pack counts as confirmed only when every one of these is confirmed, and otherwise as proposed. The list says when only single assets have it. Confirming covers the pack's own license and the overrides with the same license, and never another license in the same pack. The whole confirmation is refused when a pack was shown with the license as its own and has another one now, also when some of its assets still have the old one. It is refused as well when only single assets were shown to have the license and it is the pack's own now, because more would be confirmed than was shown. Confirming again changes nothing, unless there is a newer copy or no person is recorded yet.
 
 **Assigning.** A person can give packs another license. Its state is then `proposed`, also when the pack had the same license confirmed, and the person is recorded, so no sidecar replaces it. Overrides of single assets and the entitlement stay, because the entitlement says which license was bought.
 
-**Editing.** Only the given terms change. The note stays when none is given, and an empty one removes it. The quoted source stays. Saving the same values writes nothing and makes no local copy.
+**Editing.** Only the given terms change. The note stays when none is given, and an empty one removes it. The quoted source stays with its value. When the value changes, the quote is removed, because it supported the old one, and the event keeps it. Saving the same values writes nothing and makes no local copy.
 
 - The local copy of a curated license takes over its details, terms and saved copies, and is called "… (local copy)", with a number when that name is taken. Packs, asset overrides and entitlements of the curated license move to it with their states. A confirmation then points to the same text as before.
 - A new license needs a name that no sidecar would already match (§6.4), because the two could not be told apart.
@@ -444,7 +444,7 @@ The UI shows the values as Yes, No and Not stated, never as a blank, each with i
 | `different` | Any piece belongs to another license, or is a license file that cannot be tied to this one |
 | `none` | There is none |
 
-An address belongs to the license that has it. A license file belongs to the license with a saved copy of the same content. Without one, it belongs to the license whose address it holds, if it has at most 1,000 bytes. A longer file has terms of its own and may name the address only in passing, so it cannot be tied to the license. These rules read no text, so they are a help for the person and no proof. In doubt they say `different`, also when a short license file repeats an address that another file of the pack already names, because the import stores each address once.
+An address belongs to the license that has it. A license file belongs to the license with a saved copy of the same content. Without one, it belongs to the license whose address it holds, if it has at most 1,000 bytes. A longer file has terms of its own and may name the address only in passing, so it cannot be tied to the license. So `same` means a text or an address that the license page has, and no pack can vouch for itself by being imported later (§7.1). These rules read no text, so they are a help for the person and no proof. In doubt they say `different`, also when a short license file repeats an address that another file of the pack already names, because the import stores each address once.
 
 **Seeds.**
 
@@ -459,13 +459,13 @@ A web page can change or vanish, and an archive often holds only a link to its l
 
 | Source | When |
 | --- | --- |
-| `pack_file` | At import. A file in the pack whose name says that it is a license is evidence for the pack, and its text becomes a copy of the pack's license. Files with equal content make one copy. |
+| `pack_file` | At import. A file in the pack whose name says that it is a license is evidence for the pack. Its text becomes a copy of the pack's license only when that license has no copy at all yet. |
 | `web_page` | After import, by a job, once for each license that has an address and not once for each pack. |
 | `person` | When a person pastes the text or uploads a file on the license page. |
 | `sidecar` | When a sidecar carries copies. They keep their date and address. |
 
 - A license file that holds nothing but a web address is not a copy. Its address becomes the license's address when that has none.
-- A pack's own license file never changes a curated license. When it differs from the copies of the pack's license, the license page names the packs that have another text, and bulk confirmation lists them apart.
+- A pack's own license file never changes a curated license. Once a license has a copy, whatever its source, the file of a later pack is not added to it either. It stays in the pack as its evidence. A person can still add its text by hand. When the file differs from the copies of the pack's license, the license page names the packs that have another text, and bulk confirmation lists them apart.
 - Satchel saves the text and never interprets it. Terms come from a sidecar, an agent's proposal or a person.
 - Satchel asks for a page openly, as itself. It sends no cookies, runs no scripts and does not try to get past a site that refuses. Then the Inbox asks a person to open the page and paste the text.
 - The address can come from an untrusted file. So only `http` and `https` are followed, only to public addresses, which is checked for the address that is really connected to and again after each redirect. A page is at most 2 MiB and 15 seconds.
@@ -495,8 +495,9 @@ A web page can change or vanish, and an archive often holds only a link to its l
 - **AC-L15** Markup and scripts in a copy are shown as text.
 - **AC-L16** Every term of a license is shown as Yes, No or Not stated, with its note.
 - **AC-L17** The license page shows the whole text of the newest copy and its source. Without a copy it shows "Copy missing" and takes the text in the same place.
-- **AC-L18** When one of the chosen packs no longer has the license, nothing is confirmed and the error names the pack.
+- **AC-L18** A person confirms only what the page showed. When the license changed since, nothing is confirmed. The same holds when one of the chosen packs no longer has the license in the way that was shown, and the error names the pack.
 - **AC-L19** Giving packs another license makes it `proposed` and leaves the overrides of their assets as they are. A sidecar does not replace it.
+- **AC-L20** A pack whose license file has another text than the copies of its license is told apart from packs with the same text, and its file is not added to the copies.
 
 ## 8. Search & Previews
 

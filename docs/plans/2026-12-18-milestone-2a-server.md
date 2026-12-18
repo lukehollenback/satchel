@@ -42,6 +42,7 @@
 | `src/query/search.ts` | Shelves, assets of a pack, facets, cursors |
 | `src/query/asset-details.ts`, `src/query/pack-details.ts` | What one page shows |
 | `src/query/license-admin.ts` | List, read, edit, assign and confirm licenses |
+| `src/query/license-evidence.ts` | Compares the evidence of packs with a license |
 | `src/query/license-copies.ts` | Store and list copies |
 | `src/licenses/read-page.ts` | Reads one web address safely |
 | `src/licenses/page-text.ts` | Turns a page or file into plain text |
@@ -112,17 +113,18 @@ export function countFacets(ctx, filter): Promise<{ total; packs; kinds; license
 
 ```ts
 export interface LicenseTermView { key; label; question; value: "yes" | "no" | "unknown"; note: string | null; sourceText: string | null }
-export interface LicenseSummary { id; slug; name; url; isCurated; packs: { confirmed; proposed }; hasCopy: boolean; terms: readonly LicenseTermView[] }
-export interface LicenseUse { packId; name; state; evidence: "same" | "different" | "none"; assetOverrides: number }
+export interface LicenseSummary { id; slug; name; url; isCurated; packs: { confirmed; proposed }; hasCopy: boolean; revision: string; terms: readonly LicenseTermView[] }
+export interface LicenseUse { packId; name; state; isPackLicense: boolean; evidence: "same" | "different" | "none"; assetOverrides: number }
 export function listLicenses(ctx): Promise<readonly LicenseSummary[]>;
 export function getLicense(ctx, id): Promise<LicenseSummary & { uses: readonly LicenseUse[]; copies: readonly LicenseCopyView[] }>;
 export function createLicense(ctx, input: { name; url?; terms? }): Promise<string>;
 export function editLicenseTerms(ctx, id, terms: Partial<Record<LicenseTermKey, { value; note? }>>): Promise<string>; // id of the record that now holds them
 export function assignLicense(ctx, packIds, licenseId): Promise<void>;       // state becomes proposed
-export function confirmLicense(ctx, licenseId, packIds): Promise<{ confirmed: number }>;
+export function confirmLicense(ctx, { licenseId, revision, packs: readonly { packId: string; isPackLicense: boolean }[] }): Promise<{ confirmed: number }>;
 ```
 
-- `confirmLicense` also confirms asset overrides of the same license in those packs. It fails as a whole when a pack no longer has this license, and names the pack. It stores `confirmed_copy_id`, the provenance of the person, and one event per pack.
+- `confirmLicense` also confirms asset overrides of the same license in those packs. It fails as a whole when the license has another `revision`, or when a pack no longer has the license as `isPackLicense` says, and then names the pack. It stores `confirmed_copy_id`, the provenance of the person, and one event per pack.
+- `revision` is a hash of what the page shows about the license itself: name, address, all ten terms with notes and sources, and the id of the newest copy. `isPackLicense` is false when only single assets have the license.
 - A changed term in a curated license makes a local copy and moves its packs there (AC-L6).
 - Saving the same values writes nothing.
 
