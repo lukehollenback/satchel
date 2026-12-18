@@ -724,6 +724,12 @@ Navigation, buttons and headings use Title Case. Body text uses sentence case.
 - **Fresh data** → an open page asks for the activity every 5 seconds while it can be seen, at once when it can be seen again, and not at all while it is hidden. When the library changed, the number of the Inbox follows at once. A list that a person is reading does not move. The page offers "Show Changes" instead, when something that it shows is older than the change.
 - **Login** → when the server asks for a password, the login opens over the page, which stays as it is below. After it the page reads again what it could not read. It never repeats by itself a request that changes something.
 - **Connection** → while Satchel cannot be reached, one line below the header says so, and the page keeps what it shows. The next answer removes the line, and what could not be read is read again.
+- **List of licenses** → each license with its packs, its state, "Copy missing" and its answers on commercial use, attribution and AI training. "Add License" takes a name, and an address if there is one, and opens the page of the new license.
+- **Page of a license** → its name, its state and a link to the original, then "What It Allows", "Copy" (§7.1), "Packs", and the confirmation, which stays in view at the bottom.
+  - **Terms** → each is one group of Yes, No and Not stated, with its note and its quoted source. Changes are collected, and "Save Terms" sends all of them. For a curated license the page first says that this makes a local copy. It shows that copy afterwards, with what else the person chose or typed. While answers are not saved nothing can be confirmed, because a confirmation is for the saved ones, so "Save Terms" takes the place of the confirmation.
+  - **Packs** → in four groups by evidence (§7), each pack with links to its license files and readmes. Only `same` is selected at first. A pack that is confirmed is listed as such and cannot be selected.
+  - **A page that is out of date** → after a refusal the page loads the new state and says what changed, by name. What the person typed or chose stays, as long as it applies. A pack whose evidence or assets are no longer what the page showed is not selected any more. Nothing is sent again by itself. The page says what changed in the same way after "Show Changes".
+  - **A visit to the original** → while one waits or runs, the page follows the library by itself, because the person waits for the result.
 
 The API is JSON under `/api/v1`, uses the query layer and zod schemas that MCP uses, and adds the human-only actions: accept and reject proposals, confirm licenses, edit policies, trusted restore. `POST /export/sidecars` writes a sidecar beside each pack's archive in `downloads/`, replacing any sidecar already there.
 
@@ -793,6 +799,12 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U21** A server that cannot be reached is told in one line, once, while the page keeps what it shows. The line goes away by itself when the server answers again.
 - **AC-U22** A hidden page asks the server for nothing, and asks again as soon as it can be seen.
 - **AC-U23** "Log Out" is shown only when a password is set. After it the login is open, the page holds nothing of the library, and the session of this browser is gone.
+- **AC-U30** The list of licenses shows for each one its packs, its state, "Copy missing" when it has no copy, and its answers on commercial use, attribution and AI training. "Add License" opens the page of the new license. When the name is taken it says so and keeps what was typed.
+- **AC-U31** Changed terms are sent only with "Save Terms", all together, each with its note. While some are not saved, nothing can be confirmed. Saving a curated license is announced as a local copy before, and the page of that copy has the packs that were chosen and the text that was typed.
+- **AC-U32** When a change is refused because the page is out of date, the page shows the new state, names what changed, and keeps typed terms, typed text and the choice of packs. A pack that changed is no longer selected. Nothing is sent again until the person asks for it.
+- **AC-U33** A license text can be pasted or read from a file, also when there is a copy. A file without plain text or over 1 MiB is refused with the reason before anything is sent. A text that the newest copy has already is answered with that, and adds nothing.
+- **AC-U34** The page of a license says when the original was last checked and what came of it, and "Checking…" while a visit waits or runs, all without a reload. When a check brings another text, the page shows the lines that went and came. Every older copy can be chosen and read.
+- **AC-U35** The packs of a license are in four groups by evidence, each pack with links to its license files and readmes. The button names the number of packs that it confirms. Confirmed packs cannot be chosen, and without a chosen pack nothing can be confirmed.
 
 ## 12. Free Core & Team Tier
 
