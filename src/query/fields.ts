@@ -1,6 +1,6 @@
 import type { ExpressionBuilder, Updateable } from "kysely";
 
-import { actorLabel, auditStamp, type Context, touchStamp } from "../context.ts";
+import { actorLabel, assertHuman, auditStamp, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import type { AssetsTable, DatabaseSchema, PacksTable } from "../db/schema.ts";
 import { slugify } from "../paths.ts";
@@ -74,9 +74,7 @@ export async function writeFields(
  * person can accept a value, so any other actor is refused.
  */
 export async function acceptFields(ctx: Context, entity: FieldEntity, id: string): Promise<void> {
-  if (ctx.actor.source !== "human") {
-    throw new Error(`Only a human can accept metadata, but the actor is ${actorLabel(ctx.actor)}.`);
-  }
+  assertHuman(ctx, "accept metadata");
   await inTransaction(ctx, async (tx) => {
     const at = tx.now().toISOString();
     const result = await tx.db

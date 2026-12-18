@@ -13,6 +13,17 @@ export function isLicenseFile(path: string): boolean {
   return LICENSE_PREFIXES.some((prefix) => name.startsWith(prefix)) && LICENSE_EXTENSIONS.has(ext);
 }
 
+/**
+ * What two spellings of one web address have in common (spec §7), or null when it is none. It is
+ * only for comparing.
+ */
+export function addressKey(url: string): string | null {
+  const parsed = URL.parse(url);
+  if (!parsed) return null;
+  const host = parsed.host.replace(/^www\./, "");
+  return `${host}${parsed.pathname.replace(/\/+$/, "")}${parsed.search}`;
+}
+
 /** Drops trailing punctuation and closing brackets that have no opener, in one pass. */
 function trimTrailing(url: string): string {
   const counts = new Map<string, number>();

@@ -1,6 +1,6 @@
 import { sql } from "kysely";
 
-import { auditStamp, type Context } from "../context.ts";
+import { auditStamp, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import { choosePreviewFile } from "../rules/previews.ts";
 import { naturalSortKey, searchWords, searchWordsOfPaths } from "../rules/search-words.ts";
@@ -11,6 +11,12 @@ import { inChunks } from "./chunks.ts";
  * again for the whole library.
  */
 const SEARCH_INDEX_VERSION = 1;
+
+/** The state of the license that applies to an asset, its own or else its pack's (spec §7). */
+const APPLIED_LICENSE_STATE = sql<string>`coalesce(
+  CASE WHEN assets.license_id IS NULL THEN packs.license_state ELSE assets.license_state END,
+  'unknown'
+)`;
 
 /**
  * Makes the index of a pack equal to what the library says about it. Whoever changes a pack's
@@ -23,6 +29,30 @@ export async function refreshPackSearch(ctx: Context, packId: string): Promise<v
     await removePack(tx, packId);
     await indexPack(tx, packId);
   });
+}
+
+/**
+ * Makes the license states in the index right again for these packs. A change of licenses and
+ * nothing else calls this in its transaction instead of `refreshPackSearch`, because it can be
+ * about many packs, and the text of all their assets stays the same.
+ */
+export async function refreshLicenseStates(
+  ctx: Context,
+  packIds: readonly string[],
+): Promise<void> {
+  const { updated_at, updated_by } = touchStamp(ctx);
+  for (const chunk of inChunks(packIds)) {
+    await sql`
+      UPDATE asset_search
+      SET license_state = applied.state, updated_at = ${updated_at}, updated_by = ${updated_by}
+      FROM (
+        SELECT assets.id, ${APPLIED_LICENSE_STATE} AS state
+        FROM assets JOIN packs ON packs.id = assets.pack_id
+        WHERE assets.pack_id IN (${sql.join(chunk)})
+      ) AS applied
+      WHERE asset_search.asset_id = applied.id AND asset_search.license_state <> applied.state
+    `.execute(ctx.db);
+  }
 }
 
 /** Builds the index for the whole library again. */
@@ -65,23 +95,23 @@ async function indexPack(ctx: Context, packId: string): Promise<void> {
   const pack = await ctx.db
     .selectFrom("packs")
     .leftJoin("collections", "collections.id", "packs.collection_id")
-    .select(["packs.name", "packs.license_state", "collections.name as collection"])
+    .select(["packs.name", "collections.name as collection"])
     .where("packs.id", "=", packId)
     .executeTakeFirstOrThrow();
   const assets = await ctx.db
     .selectFrom("assets")
+    .innerJoin("packs", "packs.id", "assets.pack_id")
     .select([
-      "id",
-      "name",
-      "kind",
-      "description",
-      "status",
-      "primary_file_id",
-      "license_id",
-      "license_state",
+      "assets.id",
+      "assets.name",
+      "assets.kind",
+      "assets.description",
+      "assets.status",
+      "assets.primary_file_id",
+      APPLIED_LICENSE_STATE.as("license_state"),
     ])
-    .where("pack_id", "=", packId)
-    .orderBy("id")
+    .where("assets.pack_id", "=", packId)
+    .orderBy("assets.id")
     .execute();
   if (assets.length === 0) return;
   const files = await listFilesByAsset(ctx, packId);
@@ -109,8 +139,7 @@ async function indexPack(ctx: Context, packId: string): Promise<void> {
           pack_id: packId,
           kind: asset.kind,
           status: asset.status,
-          license_state:
-            (asset.license_id === null ? pack.license_state : asset.license_state) ?? "unknown",
+          license_state: asset.license_state,
           name_key: naturalSortKey(asset.name),
           has_preview: preview === null ? 0 : 1,
           ...stamp,

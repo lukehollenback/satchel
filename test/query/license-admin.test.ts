@@ -1,0 +1,871 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { type Context, IMPORTER, withActor } from "../../src/context.ts";
+import {
+  assignLicense,
+  confirmLicense,
+  createLicense,
+  editLicenseTerms,
+  getLicense,
+  LicenseConflictError,
+  listLicenses,
+} from "../../src/query/license-admin.ts";
+import { ensureLicense } from "../../src/query/licenses.ts";
+import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
+import { applySidecar } from "../../src/sidecar/apply.ts";
+import { parseSidecar } from "../../src/sidecar/schema.ts";
+import { writeZip, type ZipEntries } from "../support/archives.ts";
+import {
+  assetRows,
+  fileRows,
+  type ImportLibrary,
+  packRows,
+  scanAndImport,
+  withImportLibrary,
+} from "../support/importing.ts";
+import { openTestLibrary } from "../support/library.ts";
+import { addPack, insertCopy, licenseIdOf, propose } from "../support/licenses.ts";
+import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
+
+async function withContext(run: (ctx: Context) => Promise<void>): Promise<void> {
+  const lib = await openTestLibrary();
+  try {
+    await run(lib.ctx);
+  } finally {
+    await lib.close();
+  }
+}
+
+/** Every table that these actions may write, to show that one of them wrote nothing. */
+async function contentOf({ db }: Context) {
+  return {
+    licenses: await db.selectFrom("licenses").selectAll().orderBy("id").execute(),
+    terms: await db.selectFrom("license_terms").selectAll().orderBy("id").execute(),
+    copies: await db.selectFrom("license_copies").selectAll().orderBy("id").execute(),
+    packs: await db.selectFrom("packs").selectAll().orderBy("id").execute(),
+    assets: await db.selectFrom("assets").selectAll().orderBy("id").execute(),
+    provenance: await db.selectFrom("provenance").selectAll().orderBy("id").execute(),
+    search: await db.selectFrom("asset_search").selectAll().orderBy("id").execute(),
+    events: await db.selectFrom("events").selectAll().orderBy("id").execute(),
+  };
+}
+
+async function packOf({ db }: Context, id: string) {
+  return db.selectFrom("packs").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
+}
+
+/** The license of each asset of a pack by name, or null for one without its own. */
+async function overridesOf({ db }: Context, packId: string) {
+  const rows = await db.selectFrom("assets").selectAll().where("pack_id", "=", packId).execute();
+  return Object.fromEntries(
+    rows.map((row) => [row.name, row.license_id && [row.license_id, row.license_state]]),
+  );
+}
+
+async function licenseOrigin({ db }: Context, entityId: string) {
+  const row = await db
+    .selectFrom("provenance")
+    .select(["source", "actor"])
+    .where("entity_id", "=", entityId)
+    .where("field", "=", "license")
+    .executeTakeFirst();
+  return row && `${row.source}:${row.actor}`;
+}
+
+async function eventsOf({ db }: Context, type: string) {
+  const rows = await db
+    .selectFrom("events")
+    .selectAll()
+    .where("type", "=", type)
+    .orderBy("id")
+    .execute();
+  return rows.map((row) => ({
+    entity: row.entity,
+    id: row.entity_id,
+    actor: row.actor,
+    payload: JSON.parse(row.payload ?? "null"),
+  }));
+}
+
+async function termOf(ctx: Context, licenseId: string, key: string) {
+  const { terms } = await getLicense(ctx, licenseId);
+  const term = terms.find((candidate) => candidate.key === key);
+  assert.ok(term);
+  return { value: term.value, note: term.note, sourceText: term.sourceText };
+}
+
+test("AC-L4 only a person can create, edit, assign or confirm a license", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const packId = await addPack(ctx, "Forest");
+    await propose(ctx, packId, mit);
+    const before = await contentOf(ctx);
+    for (const actor of [{ source: "agent", name: "indexer" } as const, IMPORTER]) {
+      const other = withActor(ctx, actor);
+      const refused = { message: /^Only a human can .*, but the actor is (agent|importer):/ };
+      await assert.rejects(createLicense(other, { name: "Example License" }), refused);
+      await assert.rejects(
+        editLicenseTerms(other, mit, { ai_training: { value: "yes" } }),
+        refused,
+      );
+      await assert.rejects(assignLicense(other, [packId], mit), refused);
+      await assert.rejects(confirmLicense(other, mit, [packId]), refused);
+    }
+    assert.deepEqual(await contentOf(ctx), before);
+  }));
+
+test("AC-L5 only the given packs are confirmed, with one event for each", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const ids: string[] = [];
+    for (const name of ["One", "Two", "Three"]) {
+      const id = await addPack(ctx, name);
+      await propose(ctx, id, mit);
+      ids.push(id);
+    }
+    const [one = "", two = "", three = ""] = ids;
+    // A pack that is given twice is still one pack.
+    assert.deepEqual(await confirmLicense(ctx, mit, [one, three, one]), { confirmed: 2 });
+    const states = await Promise.all(ids.map(async (id) => (await packOf(ctx, id)).license_state));
+    assert.deepEqual(states, ["confirmed", "proposed", "confirmed"]);
+    assert.equal(await licenseOrigin(ctx, two), "agent:indexer");
+
+    const events = await eventsOf(ctx, "license.confirmed");
+    const payload = { licenseId: mit, copyId: null, isPackLicense: true, assetOverrides: 0 };
+    assert.deepEqual(events, [
+      { entity: "pack", id: one, actor: "tester", payload },
+      { entity: "pack", id: three, actor: "tester", payload },
+    ]);
+    assert.deepEqual(await confirmLicense(ctx, mit, []), { confirmed: 0 });
+  }));
+
+test("AC-L5 a confirmation covers the same license on single assets, and no other license", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const cc0 = await licenseIdOf(ctx, "cc0-1.0");
+    const mixed = await addPack(ctx, "Mixed", ["Inherits", "Same", "Other"]);
+    await propose(ctx, mixed, mit);
+    await propose(ctx, mixed, mit, ["Same"]);
+    await propose(ctx, mixed, cc0, ["Other"]);
+    const onlyAssets = await addPack(ctx, "Only Assets", ["Font", "Wall"]);
+    await propose(ctx, onlyAssets, cc0);
+    await propose(ctx, onlyAssets, mit, ["Font"]);
+    const untouched = await addPack(ctx, "Untouched", ["Same"]);
+    await propose(ctx, untouched, mit, ["Same"]);
+
+    assert.deepEqual(await confirmLicense(ctx, mit, [mixed, onlyAssets]), { confirmed: 2 });
+    assert.equal((await packOf(ctx, mixed)).license_state, "confirmed");
+    assert.deepEqual(await overridesOf(ctx, mixed), {
+      Inherits: null,
+      Same: [mit, "confirmed"],
+      Other: [cc0, "proposed"],
+    });
+    assert.equal((await packOf(ctx, onlyAssets)).license_state, "proposed");
+    assert.deepEqual(await overridesOf(ctx, onlyAssets), { Font: [mit, "confirmed"], Wall: null });
+    assert.deepEqual(await overridesOf(ctx, untouched), { Same: [mit, "proposed"] });
+    const events = await eventsOf(ctx, "license.confirmed");
+    assert.deepEqual(
+      events.map(({ payload }) => [payload.isPackLicense, payload.assetOverrides]),
+      [
+        [true, 1],
+        [false, 1],
+      ],
+    );
+
+    const font = (await assetRows(ctx)).find((asset) => asset.name === "Font");
+    assert.equal(await licenseOrigin(ctx, font?.id ?? ""), "human:tester");
+    assert.equal(await licenseOrigin(ctx, onlyAssets), "agent:indexer");
+  }));
+
+test("confirming records the newest copy and the person", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const packId = await addPack(ctx, "Forest", ["Oak", "Elm"]);
+    await propose(ctx, packId, mit);
+    await propose(ctx, packId, mit, ["Oak"]);
+    const newest = await insertCopy(ctx, mit, {
+      text: "Two.",
+      takenAt: "2026-05-01T00:00:00.000Z",
+    });
+    await insertCopy(ctx, mit, { text: "One.", takenAt: "2025-05-01T00:00:00.000Z" });
+    const other = await licenseIdOf(ctx, "cc0-1.0");
+    await insertCopy(ctx, other, { text: "Other.", takenAt: "2026-06-01T00:00:00.000Z" });
+
+    await confirmLicense(ctx, mit, [packId]);
+    const pack = await packOf(ctx, packId);
+    const oak = (await assetRows(ctx)).find((asset) => asset.name === "Oak");
+    assert.deepEqual([pack.confirmed_copy_id, oak?.confirmed_copy_id], [newest, newest]);
+    assert.equal(pack.updated_by, "human:tester");
+    assert.equal(await licenseOrigin(ctx, packId), "human:tester");
+    assert.equal(await licenseOrigin(ctx, oak?.id ?? ""), "human:tester");
+
+    // The same again writes nothing, but a newer copy is recorded.
+    const before = await contentOf(ctx);
+    assert.deepEqual(await confirmLicense(ctx, mit, [packId]), { confirmed: 0 });
+    assert.deepEqual(await contentOf(ctx), before);
+    const newer = await insertCopy(ctx, mit, {
+      text: "Three.",
+      takenAt: "2026-07-01T00:00:00.000Z",
+    });
+    assert.deepEqual(await confirmLicense(ctx, mit, [packId]), { confirmed: 1 });
+    assert.equal((await packOf(ctx, packId)).confirmed_copy_id, newer);
+  }));
+
+test("confirming again records the person when nobody was recorded", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const packId = await addPack(ctx, "Forest", ["Oak"]);
+    await propose(ctx, packId, mit, "pack", "confirmed");
+    await propose(ctx, packId, mit, ["Oak"], "confirmed");
+    assert.deepEqual(await confirmLicense(ctx, mit, [packId]), { confirmed: 1 });
+    const [oak] = await assetRows(ctx);
+    assert.equal(await licenseOrigin(ctx, packId), "human:tester");
+    assert.equal(await licenseOrigin(ctx, oak?.id ?? ""), "human:tester");
+  }));
+
+test("AC-L18 a confirmation is refused when a pack changed its license meanwhile", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const cc0 = await licenseIdOf(ctx, "cc0-1.0");
+    const kept = await addPack(ctx, "Kept");
+    const changed = await addPack(ctx, "Changed");
+    const none = await addPack(ctx, "Never Had One");
+    await propose(ctx, kept, mit);
+    await propose(ctx, changed, mit);
+    await assignLicense(ctx, [changed], cc0);
+    const before = await contentOf(ctx);
+    await assert.rejects(confirmLicense(ctx, mit, [kept, changed]), (error) => {
+      assert.ok(error instanceof LicenseConflictError);
+      assert.match(error.message, /"MIT License".*"Changed".*nothing was confirmed/);
+      assert.doesNotMatch(error.message, /"Kept"/);
+      return true;
+    });
+    await assert.rejects(confirmLicense(ctx, mit, [none]), /"Never Had One"/);
+    await assert.rejects(confirmLicense(ctx, mit, [kept, "nowhere"]), /pack "nowhere" does not/);
+    await assert.rejects(confirmLicense(ctx, "nothing", [kept]), /license "nothing" does not/);
+    assert.deepEqual(await contentOf(ctx), before);
+  }));
+
+test("AC-L18 a confirmation is refused when its license became a local copy meanwhile", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const packId = await addPack(ctx, "Forest");
+    await propose(ctx, packId, mit);
+    await editLicenseTerms(ctx, mit, { ai_training: { value: "no" } });
+    await assert.rejects(confirmLicense(ctx, mit, [packId]), /"Forest"/);
+    assert.equal((await packOf(ctx, packId)).license_state, "proposed");
+  }));
+
+test("AC-L19 giving packs another license makes it proposed and leaves their assets alone", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const cc0 = await licenseIdOf(ctx, "cc0-1.0");
+    await insertCopy(ctx, mit, { text: "One.", takenAt: "2026-05-01T00:00:00.000Z" });
+    const forest = await addPack(ctx, "Forest", ["Oak", "Elm"]);
+    const plain = await addPack(ctx, "Plain");
+    const other = await addPack(ctx, "Other");
+    await propose(ctx, other, mit);
+    await propose(ctx, forest, mit);
+    await propose(ctx, forest, mit, ["Oak"]);
+    await confirmLicense(ctx, mit, [forest]);
+
+    await assignLicense(ctx, [forest, plain], cc0);
+    for (const id of [forest, plain]) {
+      const pack = await packOf(ctx, id);
+      assert.deepEqual(
+        [pack.license_id, pack.license_state, pack.confirmed_copy_id],
+        [cc0, "proposed", null],
+      );
+      assert.equal(await licenseOrigin(ctx, id), "human:tester");
+    }
+    assert.deepEqual(await overridesOf(ctx, forest), { Oak: [mit, "confirmed"], Elm: null });
+    assert.equal((await packOf(ctx, other)).license_id, mit);
+    assert.deepEqual(await eventsOf(ctx, "license.assigned"), [
+      {
+        entity: "pack",
+        id: forest,
+        actor: "tester",
+        payload: { licenseId: cc0, previousLicenseId: mit, previousState: "confirmed" },
+      },
+      {
+        entity: "pack",
+        id: plain,
+        actor: "tester",
+        payload: { licenseId: cc0, previousLicenseId: null, previousState: "unknown" },
+      },
+    ]);
+
+    const before = await contentOf(ctx);
+    await assignLicense(ctx, [forest, plain], cc0);
+    assert.deepEqual(await contentOf(ctx), before, "The same again writes nothing.");
+    await assert.rejects(assignLicense(ctx, [other, "nowhere"], cc0), /pack "nowhere" does not/);
+    await assert.rejects(assignLicense(ctx, [other], "nothing"), /license "nothing" does not/);
+    assert.deepEqual(await contentOf(ctx), before);
+  }));
+
+test("AC-L19 giving a pack its own license again drops a confirmation, and records a choice", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const confirmed = await addPack(ctx, "Confirmed");
+    const proposed = await addPack(ctx, "Proposed");
+    await propose(ctx, confirmed, mit);
+    await propose(ctx, proposed, mit);
+    await confirmLicense(ctx, mit, [confirmed]);
+    await assignLicense(ctx, [confirmed, proposed], mit);
+    assert.equal((await packOf(ctx, confirmed)).license_state, "proposed");
+    assert.equal(await licenseOrigin(ctx, proposed), "human:tester");
+  }));
+
+test("AC-L6 editing a curated license leaves it unchanged and moves its packs to a local copy", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const cc0 = await licenseIdOf(ctx, "cc0-1.0");
+    const old = await insertCopy(ctx, mit, { text: "One.", takenAt: "2025-05-01T00:00:00.000Z" });
+    const confirmed = await addPack(ctx, "Confirmed", ["Oak", "Elm"]);
+    await propose(ctx, confirmed, mit);
+    await propose(ctx, confirmed, mit, ["Oak"]);
+    await propose(ctx, confirmed, cc0, ["Elm"]);
+    await confirmLicense(ctx, mit, [confirmed]);
+    await insertCopy(ctx, mit, { text: "Two.", takenAt: "2026-05-01T00:00:00.000Z" });
+    const proposed = await addPack(ctx, "Proposed");
+    await propose(ctx, proposed, mit);
+    const before = await getLicense(ctx, mit);
+    const licenseRow = (id: string) =>
+      ctx.db.selectFrom("licenses").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
+    const rowBefore = await licenseRow(mit);
+
+    const local = await editLicenseTerms(ctx, mit, {
+      ai_training: { value: "no", note: "Asked the author." },
+    });
+    assert.notEqual(local, mit);
+    const after = await getLicense(ctx, mit);
+    assert.deepEqual(after.terms, before.terms);
+    assert.deepEqual(after.copies, before.copies);
+    assert.deepEqual(after.uses, []);
+    assert.deepEqual(await licenseRow(mit), rowBefore);
+
+    const copy = await getLicense(ctx, local);
+    assert.deepEqual(
+      [copy.name, copy.slug, copy.url, copy.isCurated],
+      ["MIT License (local copy)", "mit-license-local-copy", before.url, false],
+    );
+    assert.equal((await licenseRow(local)).spdx_id, "MIT");
+    assert.deepEqual(copy.packs, { confirmed: 1, proposed: 1 });
+    assert.deepEqual(await termOf(ctx, local, "ai_training"), {
+      value: "no",
+      note: "Asked the author.",
+      sourceText: null,
+    });
+    assert.deepEqual(
+      copy.terms.filter((term) => term.key !== "ai_training"),
+      before.terms.filter((term) => term.key !== "ai_training"),
+    );
+
+    // The confirmation stays, and still says which text the person saw.
+    const pack = await packOf(ctx, confirmed);
+    assert.deepEqual([pack.license_id, pack.license_state], [local, "confirmed"]);
+    assert.deepEqual(await overridesOf(ctx, confirmed), {
+      Oak: [local, "confirmed"],
+      Elm: [cc0, "proposed"],
+    });
+    const texts = (copies: typeof copy.copies) =>
+      copies.map(({ id, ...content }) => ({ ...content }));
+    assert.deepEqual(texts(copy.copies), texts(before.copies));
+    const seen = copy.copies.find(({ text }) => text === "One.");
+    const oak = (await assetRows(ctx)).find((asset) => asset.name === "Oak");
+    assert.ok(seen && seen.id !== old);
+    assert.deepEqual([pack.confirmed_copy_id, oak?.confirmed_copy_id], [seen.id, seen.id]);
+
+    assert.deepEqual(await eventsOf(ctx, "license.edited"), [
+      {
+        entity: "license",
+        id: local,
+        actor: "tester",
+        payload: {
+          copiedFrom: mit,
+          terms: {
+            ai_training: {
+              from: { value: "unknown", note: null },
+              to: { value: "no", note: "Asked the author." },
+            },
+          },
+        },
+      },
+    ]);
+  }));
+
+test("AC-L6 entitlements of a curated license move with its packs", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    const license = { name: "MIT" };
+    await writeZip(await lib.inDownloads("pack.zip"), { "oak.dat": "oak" });
+    await writeSidecar(
+      lib,
+      "pack.zip",
+      sidecarJson({ license, entitlement: { store: "Example Store" } }),
+    );
+    await scanAndImport(lib);
+    const local = await editLicenseTerms(ctx, await licenseIdOf(ctx, "mit"), {
+      seat_limited: { value: "yes" },
+    });
+    const [pack] = await packRows(ctx);
+    const entitlements = await ctx.db.selectFrom("entitlements").selectAll().execute();
+    assert.deepEqual(
+      entitlements.map((row) => [row.id, row.license_id, row.store]),
+      [[pack?.entitlement_id, local, "Example Store"]],
+    );
+  }));
+
+test("AC-L6 every local copy has a name of its own, and sidecars still find the curated license", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const ids = [];
+    for (const value of ["yes", "no"] as const) {
+      ids.push(await editLicenseTerms(ctx, mit, { ai_training: { value } }));
+    }
+    const names = await Promise.all(ids.map(async (id) => (await getLicense(ctx, id)).name));
+    assert.deepEqual(names, ["MIT License (local copy)", "MIT License (local copy 2)"]);
+    for (const name of ["MIT License", "MIT"]) {
+      assert.equal((await ensureLicense(ctx, { name })).licenseId, mit);
+    }
+  }));
+
+test("a local license is edited in place, and only in the given terms", () =>
+  withContext(async (ctx) => {
+    const { licenseId } = await ensureLicense(ctx, {
+      name: "Example License",
+      terms: {
+        commercial_use: { value: "yes", note: "With credit.", source_quote: "Use it." },
+        modification: { value: "yes", note: "Any change." },
+      },
+    });
+    const packId = await addPack(ctx, "Forest");
+    await propose(ctx, packId, licenseId);
+    await confirmLicense(ctx, licenseId, [packId]);
+    const edited = await editLicenseTerms(ctx, licenseId, {
+      commercial_use: { value: "no" },
+      modification: { value: "yes", note: "" },
+      ai_training: { value: "no", note: "Asked the author." },
+      seat_limited: { value: "unknown" },
+    });
+    assert.equal(edited, licenseId);
+    assert.deepEqual(await termOf(ctx, licenseId, "commercial_use"), {
+      value: "no",
+      note: "With credit.",
+      sourceText: "Use it.",
+    });
+    assert.equal((await termOf(ctx, licenseId, "modification")).note, null);
+    assert.equal((await termOf(ctx, licenseId, "ai_training")).note, "Asked the author.");
+    // Only a person can edit, so confirmations stay (spec §7).
+    assert.equal((await packOf(ctx, packId)).license_state, "confirmed");
+    const [event, ...others] = await eventsOf(ctx, "license.edited");
+    assert.deepEqual(others, []);
+    assert.equal(event?.payload.copiedFrom, null);
+    assert.deepEqual(Object.keys(event?.payload.terms), [
+      "commercial_use",
+      "modification",
+      "ai_training",
+    ]);
+  }));
+
+test("saving the same terms writes nothing, also for a curated license", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const local = await createLicense(ctx, { name: "Example License" });
+    const before = await contentOf(ctx);
+    for (const id of [mit, local]) {
+      const { terms } = await getLicense(ctx, id);
+      const same = Object.fromEntries(
+        terms.map(({ key, value, note }) => [key, { value, note: note ?? "" }]),
+      );
+      assert.equal(await editLicenseTerms(ctx, id, same), id);
+      assert.equal(await editLicenseTerms(ctx, id, {}), id);
+    }
+    assert.deepEqual(await contentOf(ctx), before);
+    await assert.rejects(editLicenseTerms(ctx, "nothing", {}), /license "nothing" does not exist/);
+  }));
+
+test("a new license is local, and its name is not one that a sidecar would already match", () =>
+  withContext(async (ctx) => {
+    const id = await createLicense(ctx, {
+      name: "Example License",
+      url: "https://example.com/license",
+      terms: { commercial_use: { value: "yes", note: "With credit." } },
+    });
+    const license = await getLicense(ctx, id);
+    assert.deepEqual(
+      [license.name, license.slug, license.url, license.isCurated, license.hasCopy],
+      ["Example License", "example-license", "https://example.com/license", false, false],
+    );
+    assert.deepEqual(await termOf(ctx, id, "commercial_use"), {
+      value: "yes",
+      note: "With credit.",
+      sourceText: null,
+    });
+    assert.equal((await termOf(ctx, id, "ai_training")).value, "unknown");
+    const events = await eventsOf(ctx, "license.created");
+    assert.deepEqual(
+      events.map((event) => [event.entity, event.id, event.payload]),
+      [["license", id, { name: "Example License" }]],
+    );
+    assert.equal((await ensureLicense(ctx, { name: "Example License" })).licenseId, id);
+
+    const before = await contentOf(ctx);
+    for (const name of ["Example License", "MIT License", "MIT"]) {
+      await assert.rejects(createLicense(ctx, { name }), LicenseConflictError);
+    }
+    assert.deepEqual(await contentOf(ctx), before);
+  }));
+
+test("AC-L16 every license has all ten terms with label, value and note", () =>
+  withContext(async (ctx) => {
+    await ensureLicense(ctx, {
+      name: "Example License",
+      terms: { engine_restricted: { value: "yes", note: "One engine.", source_quote: "Only it." } },
+    });
+    const labels = [
+      "Allows Commercial Use",
+      "Allows Changes",
+      "Requires Attribution",
+      "Allows Sharing Raw Files",
+      "Allows Resale as Assets",
+      "Allows AI Training",
+      "Allows Use as AI Input",
+      "Limited to Some Engines",
+      "Limited per Person",
+      "Limited Number of Projects",
+    ];
+    const licenses = await listLicenses(ctx);
+    assert.equal(licenses.length, 6);
+    for (const { terms } of licenses) {
+      assert.deepEqual(
+        terms.map((term) => term.label),
+        labels,
+      );
+      assert.deepEqual(
+        terms.map((term) => [term.key, term.question]),
+        LICENSE_TERMS.map((term) => [term.key, term.question]),
+      );
+      assert.ok(terms.every((term) => ["yes", "no", "unknown"].includes(term.value)));
+    }
+    const example = licenses.find((license) => license.name === "Example License");
+    assert.deepEqual(
+      example?.terms.filter((term) => term.value !== "unknown"),
+      [
+        {
+          key: "engine_restricted",
+          label: "Limited to Some Engines",
+          question: "Is use limited to particular engines?",
+          value: "yes",
+          note: "One engine.",
+          sourceText: "Only it.",
+        },
+      ],
+    );
+    assert.ok(
+      example.terms.slice(0, 7).every((term) => term.note === null && term.sourceText === null),
+    );
+  }));
+
+test("the catalog counts a pack as confirmed only when all of it is, and says what has a copy", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const cc0 = await licenseIdOf(ctx, "cc0-1.0");
+    const ten = await addPack(ctx, "Pack 10");
+    const two = await addPack(ctx, "Pack 2", ["Oak", "Elm", "Ash"]);
+    const single = await addPack(ctx, "Single");
+    await addPack(ctx, "Without");
+    await propose(ctx, ten, mit);
+    await propose(ctx, two, mit);
+    await confirmLicense(ctx, mit, [ten, two]);
+    // A regrouping by a sidecar can leave one asset of a confirmed pack to be confirmed again.
+    await propose(ctx, two, mit, ["Oak", "Elm"]);
+    await propose(ctx, single, cc0);
+    await propose(ctx, single, mit, ["Oak"]);
+    await insertCopy(ctx, mit, { text: "One.", takenAt: "2026-05-01T00:00:00.000Z" });
+
+    const licenses = await listLicenses(ctx);
+    assert.deepEqual(
+      licenses.map((license) => [license.slug, license.packs, license.hasCopy]),
+      [
+        ["cc-by-4.0", { confirmed: 0, proposed: 0 }, false],
+        ["cc-by-sa-4.0", { confirmed: 0, proposed: 0 }, false],
+        ["cc0-1.0", { confirmed: 0, proposed: 1 }, false],
+        ["mit", { confirmed: 1, proposed: 2 }, true],
+        ["ofl-1.1", { confirmed: 0, proposed: 0 }, false],
+      ],
+    );
+    const { uses, copies, ...summary } = await getLicense(ctx, mit);
+    assert.deepEqual(
+      summary,
+      licenses.find((license) => license.id === mit),
+    );
+    assert.equal(copies.length, 1);
+    const use = { evidence: "none", isPackLicense: true };
+    assert.deepEqual(uses, [
+      { ...use, packId: two, name: "Pack 2", state: "proposed", assetOverrides: 2 },
+      { ...use, packId: ten, name: "Pack 10", state: "confirmed", assetOverrides: 0 },
+      {
+        ...use,
+        packId: single,
+        name: "Single",
+        state: "proposed",
+        assetOverrides: 1,
+        isPackLicense: false,
+      },
+    ]);
+    await assert.rejects(getLicense(ctx, "nothing"), /license "nothing" does not exist/);
+  }));
+
+test("the copies of a license come newest first, with their text and who took them", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const url = "https://example.com/license";
+    const first = {
+      text: "One.",
+      takenAt: "2025-05-01T00:00:00.000Z",
+      source: "web_page",
+    } as const;
+    const a = await insertCopy(ctx, mit, { ...first, url });
+    const b = await insertCopy(ctx, mit, { text: "Two.", takenAt: "2026-05-01T00:00:00.000Z" });
+    const { copies } = await getLicense(ctx, mit);
+    const shared = { fileId: null, mediaType: "text/plain", takenBy: "human:earlier" };
+    assert.deepEqual(copies, [
+      {
+        ...shared,
+        id: b,
+        source: "person",
+        url: null,
+        text: "Two.",
+        takenAt: "2026-05-01T00:00:00.000Z",
+      },
+      { ...shared, ...first, id: a, url },
+    ]);
+  }));
+
+/** Imports each pack with a sidecar that proposes the license, and gives the evidence by pack. */
+async function evidenceFor(
+  lib: ImportLibrary,
+  licenseName: string,
+  packs: Record<string, ZipEntries>,
+  prepare: (licenseId: string) => Promise<void> = async () => {},
+): Promise<Record<string, string>> {
+  for (const [name, files] of Object.entries(packs)) {
+    // Archives with the same content would be one pack.
+    const content = { "oak.dat": name, ...files };
+    await writeZip(await lib.inDownloads(`${name}.zip`), content);
+    await writeSidecar(lib, `${name}.zip`, sidecarJson({ name, license: { name: licenseName } }));
+  }
+  await scanAndImport(lib);
+  const { licenseId } = await ensureLicense(lib.ctx, { name: licenseName });
+  await prepare(licenseId);
+  const { uses } = await getLicense(lib.ctx, licenseId);
+  return Object.fromEntries(uses.map((use) => [use.name, use.evidence]));
+}
+
+test("AC-L9 packs without evidence are told apart", () =>
+  withImportLibrary(async (lib) => {
+    const own = "https://opensource.org/license/mit";
+    const evidence = await evidenceFor(lib, "MIT License", {
+      Nothing: {},
+      "Store Only": { "readme.txt": "More at https://example.com/store." },
+      "Address In Readme": { "readme.txt": `Licensed under ${own}.` },
+      "Address In License": { "License.txt": `See http://www.OpenSource.org/license/mit/#text` },
+      "Another Address": { "readme.txt": "https://creativecommons.org/publicdomain/zero/1.0/" },
+      "Both Addresses": {
+        "readme.txt": `${own} and https://creativecommons.org/licenses/by/4.0/`,
+      },
+      "Unknown Text": { "License.txt": "Ask before you use it." },
+      "Long Text": {
+        "License.txt": `${"Our own terms. ".repeat(80)} One library is under ${own}.`,
+      },
+      "Readme And Text": { "readme.txt": own, "License.txt": "Ask before you use it." },
+    });
+    assert.deepEqual(evidence, {
+      Nothing: "none",
+      "Store Only": "none",
+      "Address In Readme": "same",
+      "Address In License": "same",
+      "Another Address": "different",
+      "Both Addresses": "different",
+      "Unknown Text": "different",
+      "Long Text": "different",
+      "Readme And Text": "different",
+    });
+  }));
+
+test("AC-L9 a license file belongs to the license with a copy of the same content", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    const terms = "Use it in any game. Do not sell it alone.";
+    const link = "https://example.com/license-page";
+    const evidence = await evidenceFor(
+      lib,
+      "Example License",
+      {
+        "From This Pack": { "License.txt": terms },
+        "Same Text": { "docs/EULA.txt": terms },
+        "Other Text": { "License.txt": `${terms} And do not stream it.` },
+        "Two Texts": { "License.txt": terms, "fonts/License.txt": "Fonts only." },
+        "Text Of Another": { "License.txt": `The text of MIT. See ${link}` },
+        "Address Of The Copy": { "License.txt": link },
+        "By Hand": { "License.txt": "Pasted." },
+      },
+      async (licenseId) => {
+        const pack = (await packRows(ctx)).find((row) => row.name === "From This Pack");
+        const file = (await fileRows(ctx)).find(
+          (row) => row.pack_id === pack?.id && row.rel_path === "License.txt",
+        );
+        const takenAt = "2026-05-01T00:00:00.000Z";
+        // The text of a copy can differ from its file, so the content of the file counts.
+        const ofFile = { source: "pack_file", fileId: file?.id ?? "" } as const;
+        await insertCopy(ctx, licenseId, { text: "As plain text.", takenAt, ...ofFile });
+        await insertCopy(ctx, licenseId, {
+          text: "The page.",
+          takenAt,
+          source: "web_page",
+          url: link,
+        });
+        await insertCopy(ctx, licenseId, { text: "Pasted.", takenAt });
+        const mit = await licenseIdOf(ctx, "mit");
+        await insertCopy(ctx, mit, { text: `The text of MIT. See ${link}`, takenAt });
+      },
+    );
+    assert.deepEqual(evidence, {
+      "From This Pack": "same",
+      "Same Text": "same",
+      "Other Text": "different",
+      "Two Texts": "different",
+      "Text Of Another": "different",
+      "Address Of The Copy": "same",
+      "By Hand": "same",
+    });
+  }));
+
+test("AC-L9 the evidence of packs stays the same when their license becomes a local copy", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    const address = "https://opensource.org/license/mit";
+    const packs = {
+      Address: { "readme.txt": address },
+      Text: { "License.txt": "Pasted." },
+      Nothing: {},
+    };
+    const before = await evidenceFor(lib, "MIT License", packs, async (mit) => {
+      await insertCopy(ctx, mit, { text: "Pasted.", takenAt: "2026-05-01T00:00:00.000Z" });
+    });
+    assert.deepEqual(before, { Address: "same", Nothing: "none", Text: "same" });
+    const local = await editLicenseTerms(ctx, await licenseIdOf(ctx, "mit"), {
+      ai_training: { value: "no" },
+    });
+    const { uses } = await getLicense(ctx, local);
+    assert.deepEqual(Object.fromEntries(uses.map((use) => [use.name, use.evidence])), before);
+  }));
+
+const FILES = { "a.dat": "a", "b.dat": "b", "c.dat": "c", "d.dat": "d" };
+
+test("AC-S11 a late sidecar leaves a license that was confirmed or chosen here", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    for (const name of ["confirmed", "chosen"]) {
+      await writeZip(await lib.inDownloads(`${name}.zip`), { ...FILES, "name.dat": name });
+    }
+    await scanAndImport(lib);
+    const ids = new Map((await packRows(ctx)).map((row) => [row.name.toLowerCase(), row.id]));
+    const [confirmed = "", chosen = ""] = [ids.get("confirmed"), ids.get("chosen")];
+    const mit = await licenseIdOf(ctx, "mit");
+    const copyId = await insertCopy(ctx, mit, {
+      text: "One.",
+      takenAt: "2026-05-01T00:00:00.000Z",
+    });
+    await assignLicense(ctx, [confirmed, chosen], mit);
+    await confirmLicense(ctx, mit, [confirmed]);
+
+    const license = { name: "CC0 1.0" };
+    const entries = [
+      { name: "Both", files: ["a.dat", "b.dat"], license },
+      { name: "One", files: ["c.dat"], license },
+    ];
+    for (const name of ["confirmed", "chosen"]) {
+      const sidecar = sidecarJson({ name, license }, entries, { archive: { name: `${name}.zip` } });
+      await writeSidecar(lib, `${name}.zip`, sidecar);
+    }
+    await scanAndImport(lib);
+    assert.equal((await assetRows(ctx)).filter((row) => row.name === "Both").length, 2);
+    for (const [id, state, copy] of [
+      [confirmed, "confirmed", copyId],
+      [chosen, "proposed", null],
+    ] as const) {
+      const pack = await packOf(ctx, id);
+      assert.deepEqual(
+        [pack.license_id, pack.license_state, pack.confirmed_copy_id],
+        [mit, state, copy],
+      );
+      assert.equal(await licenseOrigin(ctx, id), "human:tester");
+      assert.deepEqual(Object.values(await overridesOf(ctx, id)).filter(Boolean), []);
+    }
+  }));
+
+test("AC-S11 a regrouping keeps the person and the copy of a confirmed license, and drops a lowered one", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    await writeZip(await lib.inDownloads("pack.zip"), FILES);
+    await scanAndImport(lib);
+    const [pack] = await packRows(ctx);
+    const packId = pack?.id ?? "";
+    const mit = await licenseIdOf(ctx, "mit");
+    const copyId = await insertCopy(ctx, mit, {
+      text: "One.",
+      takenAt: "2026-05-01T00:00:00.000Z",
+    });
+    // An agent proposed them first, and must not be named once a person confirmed them.
+    await propose(ctx, packId, mit);
+    await propose(ctx, packId, mit, ["A", "B", "C"]);
+    await confirmLicense(ctx, mit, [packId]);
+    await propose(ctx, packId, mit, ["C"]);
+
+    const entries = [
+      { name: "Kept", files: ["a.dat", "d.dat"] },
+      { name: "Lowered", files: ["b.dat", "c.dat"] },
+    ];
+    await writeSidecar(lib, "pack.zip", sidecarJson({}, entries));
+    await scanAndImport(lib);
+    const assets = await assetRows(ctx);
+    assert.deepEqual(
+      assets.map((row) => [row.name, row.license_id, row.license_state, row.confirmed_copy_id]),
+      [
+        ["Kept", mit, "confirmed", copyId],
+        ["Lowered", mit, "proposed", null],
+      ],
+    );
+    for (const { id } of assets) assert.equal(await licenseOrigin(ctx, id), "human:tester");
+  }));
+
+test("AC-S11 an asset that a regrouping makes takes over the copy its license was confirmed with", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    await writeZip(await lib.inDownloads("pack.zip"), FILES);
+    await writeSidecar(
+      lib,
+      "pack.zip",
+      sidecarJson({}, [{ name: "All", files: Object.keys(FILES), license: { name: "MIT" } }]),
+    );
+    await scanAndImport(lib);
+    const [pack] = await packRows(ctx);
+    const mit = await licenseIdOf(ctx, "mit");
+    const copyId = await insertCopy(ctx, mit, {
+      text: "One.",
+      takenAt: "2026-05-01T00:00:00.000Z",
+    });
+    await confirmLicense(ctx, mit, [pack?.id ?? ""]);
+    const archive = await ctx.db.selectFrom("archives").select("id").executeTakeFirstOrThrow();
+    const split = sidecarJson({}, [{ name: "Alone", files: ["d.dat"], standalone: true }]);
+    await applySidecar(ctx, archive.id, parseSidecar(JSON.stringify(split)));
+    const assets = await assetRows(ctx);
+    assert.deepEqual(
+      assets.map((row) => [row.name, row.license_id, row.license_state, row.confirmed_copy_id]),
+      ["All", "Alone", "B", "C"].map((name) => [name, mit, "confirmed", copyId]),
+    );
+    for (const { id } of assets) assert.equal(await licenseOrigin(ctx, id), "human:tester");
+  }));

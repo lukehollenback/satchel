@@ -130,8 +130,11 @@ function checkArchive({ archive }: Sidecar, target: ImportTarget): readonly stri
 }
 
 async function packLicenseOf(ctx: Context, packId: string): Promise<AppliedLicense> {
-  const { licenseId, licenseState, isLicenseDecided } = await getPackLicensing(ctx, packId);
-  return { id: licenseId, state: licenseState, isDecided: isLicenseDecided };
+  const { licenseId, licenseState, confirmedCopyId, isLicenseDecided } = await getPackLicensing(
+    ctx,
+    packId,
+  );
+  return { id: licenseId, state: licenseState, confirmedCopyId, isDecided: isLicenseDecided };
 }
 
 /** Says why entries were not applied that would have moved files to another license (AC-S10). */

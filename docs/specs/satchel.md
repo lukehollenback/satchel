@@ -433,7 +433,7 @@ The UI shows the values as Yes, No and Not stated, never as a blank, each with i
 
 **Editing.** Only the given terms change. The note stays when none is given, and an empty one removes it. The quoted source stays. Saving the same values writes nothing and makes no local copy.
 
-- The local copy of a curated license takes over its details, terms and saved copies, and is called "… (local copy)", with a number when that name is taken. Packs, asset overrides, entitlements and evidence of the curated license move to it with their states. A confirmation then points to the same text as before.
+- The local copy of a curated license takes over its details, terms and saved copies, and is called "… (local copy)", with a number when that name is taken. Packs, asset overrides and entitlements of the curated license move to it with their states. A confirmation then points to the same text as before.
 - A new license needs a name that no sidecar would already match (§6.4), because the two could not be told apart.
 
 **Evidence.** A pack's evidence is each of its license files and each web address in its files that is the address of a license in the catalog, or of a saved copy of one. Any other address, such as a store page, says nothing about a license. Addresses are the same when they differ only in `http` or `https`, `www.`, the case of the host, the part after `#` or a slash at the end.
