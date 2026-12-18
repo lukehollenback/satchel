@@ -22,6 +22,10 @@ static class ConsoleTool
     static extern bool GenerateConsoleCtrlEvent(uint signal, uint processGroup);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern uint GetConsoleProcessList(uint[] ids, uint length);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool TerminateProcess(IntPtr process, uint exitCode);
 
     // Kept in a field, so that it is not collected while the system may still call it.
     static readonly Handler Ignore = signal => true;
@@ -47,9 +51,12 @@ static class ConsoleTool
             output.Flush();
             return 0;
         }
-        // It belongs to the console as well now, and must not end before it has said that it sent.
+        // It belongs to the console as well now, so the key must not end it before it is done.
         Check(SetConsoleCtrlHandler(Ignore, true));
         Check(GenerateConsoleCtrlEvent(args[1] == "ctrl-break" ? 1u : 0u, 0));
+        // The system calls the handler on a thread of its own at some later moment. When .NET is
+        // already shutting down by then, the call crashes it. So it ends here without a shutdown.
+        Check(TerminateProcess(GetCurrentProcess(), 0));
         return 0;
     }
 }
