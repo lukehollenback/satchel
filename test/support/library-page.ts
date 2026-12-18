@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 
 import type { Locator, Page } from "playwright-core";
 
+/** What a browser says about an asset without a preview, for tests whose files are made up. */
+export const NO_PREVIEW = /404 \(Not Found\).*\/preview/;
+
 /** The names of the packs on the library page that are in the page, from the top. */
 export function packNames(page: Page): Locator {
   return page.getByRole("list", { name: "Packs" }).getByRole("heading", { level: 2 });

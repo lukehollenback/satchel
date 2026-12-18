@@ -4,12 +4,11 @@ import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
 
 import { openSite, type Site } from "../support/browser.ts";
-import { cellsIn, packNames, shelfOf, waitForPacks } from "../support/library-page.ts";
+import { cellsIn, NO_PREVIEW, packNames, shelfOf, waitForPacks } from "../support/library-page.ts";
 import { makePng, makeWav } from "../support/media.ts";
 import { type AssetSpec, addPack } from "../support/searchable-packs.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
-const NO_PREVIEW = /404 \(Not Found\).*\/preview/;
 const DESKTOP = { width: 1400, height: 900 };
 const PHONE = { width: 390, height: 844 };
 /** How far around the view something may be in the page. */

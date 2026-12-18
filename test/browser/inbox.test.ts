@@ -12,6 +12,7 @@ import { assignLicense } from "../../src/query/license-admin.ts";
 import { setPackStatus } from "../../src/query/packs.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
+import { NO_PREVIEW, waitForPacks } from "../support/library-page.ts";
 import { fakeReader } from "../support/license-copies.ts";
 import { addPack, confirmShown, licenseIdOf, propose } from "../support/licenses.ts";
 import { arrive } from "../support/serving.ts";
@@ -138,7 +139,7 @@ test(
     const mit = await licenseIdOf(ctx, "mit");
     const packs = [await addPack(ctx, "Castle"), await addPack(ctx, "Cave")];
     for (const id of packs) await propose(ctx, id, mit);
-    const page = await site.open("/inbox");
+    const page = await site.open("/inbox", { expected: [NO_PREVIEW] });
     const item = itemOf(page, "Confirm MIT License");
     await item.getByText("not confirmed for 2 packs").waitFor();
     await item.getByText("Copy missing").waitFor();
@@ -155,8 +156,10 @@ test(
     await heading(page, "Save a copy of MIT License").waitFor();
     await item.waitFor({ state: "detached" });
     await page.goto("/");
-    await page.getByText("Castle").first().waitFor();
-    assert.equal(await page.getByText("Not confirmed").count(), 0);
+    await waitForPacks(page, ["Castle", "Cave"]);
+    // The filters name this state too.
+    const shelves = page.getByRole("list", { name: "Packs" });
+    assert.equal(await shelves.getByText("Not confirmed").count(), 0);
   },
 );
 
