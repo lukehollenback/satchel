@@ -14,6 +14,7 @@ import { claimNextJob, enqueueJob } from "../../src/query/jobs.ts";
 import { writeZip } from "../support/archives.ts";
 import { archiveRows, fileRows, filesUnder, packRows } from "../support/importing.ts";
 import { TEST_PERSON } from "../support/library.ts";
+import { tempEnvironment } from "../support/workspace.ts";
 
 const CLI = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
 const LOCK_MODULE = new URL("../../src/db/library-lock.ts", import.meta.url).href;
@@ -192,7 +193,7 @@ async function assertBigPackIsWhole(library: Library): Promise<void> {
 /** Runs the real program. A killed one leaves its scratch folder where the test cleans up. */
 function startCli({ root, env }: Library, command: string) {
   const child = spawn(process.execPath, [CLI, command], {
-    env: { ...process.env, ...env, TMPDIR: join(root, "tmp") },
+    env: { ...process.env, ...env, ...tempEnvironment(join(root, "tmp")) },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";

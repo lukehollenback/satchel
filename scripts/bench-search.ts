@@ -17,6 +17,8 @@ import {
 } from "../src/query/search.ts";
 
 const LIMIT_MS = 500;
+/** Leaves room for a slower moment of the machine. */
+const MEDIAN_LIMIT_MS = 400;
 const ROUNDS = 5;
 const SHELVES = { limit: 20, perShelf: 24 };
 const PACK_PAGE = 200;
@@ -35,13 +37,18 @@ async function chooseWords(ctx: Context) {
   }
   const words = [...counts].sort((a, b) => b[1] - a[1]).map(([word]) => word);
   const middle = words.find((word) => (counts.get(word) ?? 0) < rows.length * 0.01);
-  const first = (word: string | undefined): string => word ?? "";
   return {
-    rare: first(words.at(-1)),
-    middle: first(middle),
-    common: first(words[0]),
-    broad: first(await findBroadest(ctx, words)),
+    rare: found("rare word", words.at(-1)),
+    middle: found("word in some assets", middle),
+    common: found("common word", words[0]),
+    broad: found("word that is just ranked", await findBroadest(ctx, words)),
   };
+}
+
+/** Without its word, a case would measure "no query" under another name. */
+function found(what: string, word: string | undefined): string {
+  if (!word) throw new Error(`The library has no ${what}, so it cannot be measured.`);
+  return word;
 }
 
 /** Ranking reads every match, so the word with the most matches that are ranked costs the most. */
@@ -65,6 +72,9 @@ async function chooseTags(ctx: Context): Promise<string[]> {
   return rows.map((row) => row.name);
 }
 
+/** The same connection without the counts that a search keeps, so each round is a first one. */
+const forget = (ctx: Context): Context => ({ ...ctx, db: ctx.db.withoutPlugins() });
+
 interface Measured {
   readonly ms: readonly number[];
   readonly facets: Facets;
@@ -74,21 +84,25 @@ async function measure(ctx: Context, filter: AssetFilter): Promise<Measured> {
   const ms: number[] = [];
   let facets: Facets | null = null;
   for (let round = 0; round < ROUNDS; round += 1) {
+    const fresh = forget(ctx);
     const start = performance.now();
-    await searchShelves(ctx, filter, SHELVES);
-    facets = await countFacets(ctx, filter);
+    await searchShelves(fresh, filter, SHELVES);
+    facets = await countFacets(fresh, filter);
     ms.push(performance.now() - start);
   }
   if (facets === null) throw new Error("Nothing was measured.");
   return { ms, facets };
 }
 
+const medianOf = (ms: readonly number[]): number =>
+  ms.toSorted((a, b) => a - b)[Math.floor(ms.length / 2)] ?? 0;
+
 function print(label: string, ms: readonly number[], detail: string): void {
-  const slowest = Math.max(...ms);
-  const verdict = slowest < LIMIT_MS ? "ok" : "TOO SLOW";
+  const isFast = Math.max(...ms) < LIMIT_MS && medianOf(ms) <= MEDIAN_LIMIT_MS;
+  const verdict = isFast ? "ok" : "TOO SLOW";
   const times = ms.map((value) => value.toFixed(0)).join(" ");
-  console.log(`${label.padEnd(34)} ${times.padEnd(26)} ms  ${verdict}  ${detail}`);
-  if (slowest >= LIMIT_MS) process.exitCode = 1;
+  console.log(`${label.padEnd(36)} ${times.padEnd(26)} ms  ${verdict}  ${detail}`);
+  if (!isFast) process.exitCode = 1;
 }
 
 const [folder] = process.argv.slice(2);
@@ -98,23 +112,43 @@ if (db === null) throw new Error(`"${folder}" holds no library.`);
 try {
   const ctx = createContext(db, IMPORTER);
   const { rare, middle, common, broad } = await chooseWords(ctx);
+  const tags = await chooseTags(ctx);
   const cases: [string, AssetFilter][] = [
     ["no query", {}],
     [`rare word "${rare}"`, { query: rare }],
     [`middle word "${middle}"`, { query: middle }],
     [`common word "${common}"`, { query: common }],
     [`broadest ranked "${broad}"`, { query: broad }],
-    ["png", { query: "png" }],
-    ["one letter", { query: middle.slice(0, 1) }],
+    ["broadest ranked, any of three tags", { query: broad, tags, tagMode: "any" }],
     ["two words", { query: `${common} ${middle}` }],
     ["kind and license state", { kinds: ["icon"], licenseStates: ["confirmed"] }],
-    ["png, kind and license state", { query: "png", kinds: ["ui"], licenseStates: ["unknown"] }],
   ];
-  const tags = await chooseTags(ctx);
   cases.push(
     [`tag "${tags[0]}"`, { tags: tags.slice(0, 1) }],
-    ["png with any of three tags", { query: "png", tags, tagMode: "any" }],
+    ["any of three tags", { tags, tagMode: "any" }],
   );
+  // What a person has typed after one and two letters matches more than most whole words.
+  for (const [label, query] of [
+    ["one letter", common.slice(0, 1)],
+    ["two letters", common.slice(0, 2)],
+    ["png", "png"],
+  ] as const) {
+    cases.push(
+      [label, { query }],
+      [`${label}, any of three tags`, { query, tags, tagMode: "any" }],
+      [`${label}, kind and license`, { query, kinds: ["ui"], licenseStates: ["unknown"] }],
+    );
+  }
+  cases.push([
+    "one letter, tags, kind and license",
+    {
+      query: common.slice(0, 1),
+      tags,
+      tagMode: "any",
+      kinds: ["ui"],
+      licenseStates: ["unknown"],
+    },
+  ]);
   console.log(`First page of ${SHELVES.limit} shelves with facets, ${ROUNDS} rounds each.`);
   for (const [label, filter] of cases) {
     const { ms, facets } = await measure(ctx, filter);
@@ -131,8 +165,9 @@ try {
   for (const [label, filter] of cases) {
     const ms: number[] = [];
     for (let round = 0; round < ROUNDS; round += 1) {
+      const fresh = forget(ctx);
       const start = performance.now();
-      await listPackAssets(ctx, { ...filter, packId: largest.pack_id }, { limit: PACK_PAGE });
+      await listPackAssets(fresh, { ...filter, packId: largest.pack_id }, { limit: PACK_PAGE });
       ms.push(performance.now() - start);
     }
     print(label, ms, "");

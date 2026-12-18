@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
-import { appendFile, chmod, copyFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { sql } from "kysely";
+
 import { scanDownloads } from "../../src/import/scan.ts";
 import { claimNextJob, failJob } from "../../src/query/jobs.ts";
+import { allowReading, CAN_DENY_READING, denyReading } from "../support/access.ts";
 import { writeZip } from "../support/archives.ts";
+import { withFsHook } from "../support/fs-hook.ts";
 import {
   archiveRows,
   fileRows,
@@ -17,6 +21,7 @@ import {
   withImportLibrary,
   writeTree,
 } from "../support/importing.ts";
+import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
 function jobs(ctx: Parameters<typeof archiveRows>[0]) {
   return ctx.db.selectFrom("jobs").selectAll().orderBy("id").execute();
@@ -34,6 +39,7 @@ test("AC-I1 an unknown archive gets a staged pack and one queued job", () =>
       unreadable: [],
       unreadablePacks: [],
       looseFiles: [],
+      waitingSidecars: [],
     });
     const [archive] = await archiveRows(lib.ctx);
     const [pack] = await packRows(lib.ctx);
@@ -419,9 +425,8 @@ test("archives and packs that cannot be read are reported, and everything else g
       await lib.inDownloads("art/deep"),
       await lib.inDownloads("lost+found"),
     ];
-    // Permissions do not stop Windows or root.
-    if (process.getuid?.() === 0 || process.platform === "win32") return;
-    for (const path of locked) await chmod(path, 0);
+    if (!CAN_DENY_READING) return;
+    for (const path of locked) denyReading(path);
     try {
       const result = await scanAndImport(lib);
       assert.deepEqual(result.unreadable, ["art", "lost+found", "secret.zip"]);
@@ -435,7 +440,7 @@ test("archives and packs that cannot be read are reported, and everything else g
       assert.equal(flags["a.dat"], 0, "a pack that cannot be read keeps its flags");
       assert.equal(flags["c.dat"], 1, "a readable pack is still checked");
     } finally {
-      for (const path of locked) await chmod(path, 0o755);
+      for (const path of locked) allowReading(path);
     }
   }));
 
@@ -526,4 +531,111 @@ test("a scan that is told not to check for missing files leaves the flags alone"
     assert.deepEqual(await flags(), [0, 0]);
     await scan(lib);
     assert.deepEqual(await flags(), [0, 1]);
+  }));
+
+/**
+ * Scans while another program holds the sidecar of `archive`, from the given look at it on. Gives
+ * the result and how many rows the scan wrote.
+ */
+async function scanWhileHeld(lib: ImportLibrary, archive: string, fromLook = 1) {
+  const sidecar = await lib.inDownloads(`${archive}.satchel.json`);
+  let looks = 0;
+  const beforeOpen = async (path: string): Promise<void> => {
+    if (path !== sidecar) return;
+    looks += 1;
+    if (looks >= fromLook) throw Object.assign(new Error("EBUSY: open"), { code: "EBUSY" });
+  };
+  const before = await countWrites(lib);
+  const result = await withFsHook({ beforeOpen }, () => scan(lib));
+  assert.ok(looks >= fromLook, `The sidecar was looked at ${looks} times.`);
+  return { result, writes: (await countWrites(lib)) - before };
+}
+
+/** Every row that this connection has inserted, updated or deleted. */
+async function countWrites({ ctx }: ImportLibrary): Promise<number> {
+  const { rows } = await sql<{ count: number }>`SELECT total_changes() AS count`.execute(ctx.db);
+  return rows[0]?.count ?? 0;
+}
+
+for (const [when, fromLook] of [
+  ["from the start", 1],
+  ["after the settle time", 2],
+] as const) {
+  test(`AC-S15 a new archive whose sidecar is held ${when} waits, and the others are imported`, () =>
+    withImportLibrary(async (lib) => {
+      await writeZip(await lib.inDownloads("held.zip"), { "a.dat": "a" });
+      await writeSidecar(lib, "held.zip", sidecarJson({ name: "Forest Tiles" }));
+      await writeZip(await lib.inDownloads("other.zip"), { "b.dat": "b" });
+      const { result } = await scanWhileHeld(lib, "held.zip", fromLook);
+      assert.deepEqual([result.queued, result.unsettled], [1, ["held.zip"]]);
+      await runJobs(lib);
+      const names = async () => (await packRows(lib.ctx)).map((pack) => pack.name);
+      assert.deepEqual(await names(), ["Other"]);
+
+      const free = await scanAndImport(lib);
+      assert.deepEqual([free.queued, free.known, free.unsettled], [1, 1, []]);
+      assert.deepEqual(await names(), ["Forest Tiles", "Other"]);
+    }));
+}
+
+test("AC-S15 nothing is written about an imported pack while its applied sidecar is held", () =>
+  withImportLibrary(async (lib) => {
+    await writeZip(await lib.inDownloads("pack.zip"), { "a.dat": "a" });
+    await writeSidecar(lib, "pack.zip", sidecarJson());
+    await scanAndImport(lib);
+    const before = await scan(lib);
+    assert.deepEqual([before.known, before.unsettled], [1, []]);
+    const held = await scanWhileHeld(lib, "pack.zip");
+    assert.deepEqual(held, {
+      result: { ...before, unsettled: ["pack.zip.satchel.json"] },
+      writes: 0,
+    });
+    const start = await countWrites(lib);
+    assert.deepEqual(await scan(lib), before);
+    assert.equal(await countWrites(lib), start);
+    assert.equal((await jobs(lib.ctx)).length, 1);
+  }));
+
+test("AC-S15 a copy does not take the place of an archive whose sidecar is held", () =>
+  withImportLibrary(async (lib) => {
+    const path = await lib.inDownloads("pack.zip");
+    await writeZip(path, { "a.dat": "a" });
+    await writeSidecar(lib, "pack.zip", sidecarJson());
+    await scanAndImport(lib);
+    await copyFile(path, await lib.inDownloads("sub/copy.zip"));
+    const { result } = await scanWhileHeld(lib, "pack.zip");
+    assert.deepEqual([result.known, result.moved], [2, 0]);
+    assert.deepEqual(
+      (await archiveRows(lib.ctx)).map((row) => row.path),
+      ["pack.zip"],
+    );
+  }));
+
+test("AC-S15 a late sidecar that is held at any look is left for the next scan", () =>
+  withImportLibrary(async (lib) => {
+    await writeZip(await lib.inDownloads("forest_v1.zip"), { "a.dat": "a" });
+    await writeZip(await lib.inDownloads("ocean.zip"), { "c.dat": "c" });
+    await scanAndImport(lib);
+    await writeZip(await lib.inDownloads("forest_v2.zip"), { "b.dat": "b" });
+    await scanAndImport(lib);
+    await writeSidecar(lib, "forest_v2.zip", sidecarJson());
+    // The third look is the one that decides whether the sidecar can release its held archive.
+    for (const [archive, looks] of [
+      ["forest_v2.zip", [1, 2, 3]],
+      ["ocean.zip", [1, 2]],
+    ] as const) {
+      await writeSidecar(lib, archive, sidecarJson({ name: `Late ${archive.slice(0, 5)}` }));
+      for (const look of looks) {
+        const { result, writes } = await scanWhileHeld(lib, archive, look);
+        assert.deepEqual(result.unsettled, [`${archive}.satchel.json`], `look ${look}`);
+        assert.deepEqual([result.queued, writes], [0, 0], `look ${look}`);
+      }
+      await scanAndImport(lib);
+    }
+    const rows = await archiveRows(lib.ctx);
+    assert.deepEqual([...new Set(rows.map((row) => row.state))], ["imported"]);
+    assert.deepEqual(
+      (await packRows(lib.ctx)).map((pack) => pack.name),
+      ["Forest V 1", "Late fores", "Late ocean"],
+    );
   }));

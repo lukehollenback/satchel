@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { chmodSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -11,9 +10,10 @@ import { createImportHandlers } from "../src/import/import-archive.ts";
 import { countArchivesByState, IMPORT_JOB } from "../src/query/archives.ts";
 import { type ProcessSignals, type WatchOptions, watchCommand } from "../src/watch-command.ts";
 import type { WatchFolder } from "../src/watcher.ts";
+import { allowReading, CAN_DENY_READING, denyReading } from "./support/access.ts";
 import { writeZip, type ZipEntries } from "./support/archives.ts";
 import { deferred } from "./support/deferred.ts";
-import { type ImportLibrary, openImportLibrary } from "./support/importing.ts";
+import { type ImportLibrary, openImportLibrary, packRows } from "./support/importing.ts";
 import { openTestLibrary } from "./support/library.ts";
 import { sidecarJson, writeSidecar } from "./support/sidecars.ts";
 
@@ -173,12 +173,15 @@ test("the watch command", { concurrency: true }, async (t) => {
     }),
   );
 
-  await t.test("AC-A15 an import says how many warnings it had", TEST_TIMEOUT, (t) =>
+  await t.test("AC-A15 AC-I24 an import says how many warnings it had", TEST_TIMEOUT, (t) =>
     withWatch(t, async ({ lib, output }) => {
       await arrive(lib, "models.zip", { "a.gltf": "not a model", "b.gltf": "nor this" });
       await output.waitFor(
         /^Imported → models\.zip \(2 files, 2 assets\), with 2 warnings, see satchel status [0-9A-Z]{26}$/,
       );
+      const broken = Array.from({ length: 1003 }, (_, n) => [`${n}.png`, "broken"]);
+      await arrive(lib, "images.zip", Object.fromEntries(broken));
+      await output.waitFor(/^Imported → images\.zip .*, with 1003 warnings,/);
     }),
   );
 
@@ -208,9 +211,23 @@ test("the watch command", { concurrency: true }, async (t) => {
       }),
   );
 
+  await t.test("AC-A20 a sidecar without its archive is told once", TEST_TIMEOUT, (t) =>
+    withWatch(t, async ({ lib, output }) => {
+      await writeSidecar(lib, "forest.zip", sidecarJson({ name: "Forest Tiles" }));
+      const told = /^Sidecar that waits for its archive → forest\.zip\.satchel\.json$/;
+      await output.waitFor(told);
+      await arrive(lib, "ocean.zip", { "b.dat": "b" });
+      await output.waitFor(/^Imported → ocean\.zip/);
+      await arrive(lib, "forest.zip", { "a.dat": "a" });
+      await output.waitFor(/^Imported → forest\.zip/);
+      assert.equal(output.matching(told).length, 1);
+      assert.equal(output.matching(/^Loose file/).length, 0);
+      assert.equal((await packRows(lib.ctx)).at(0)?.name, "Forest Tiles");
+    }),
+  );
+
   await t.test("AC-A15 folders that cannot be read are told once", TEST_TIMEOUT, async (t) => {
-    // Permissions do not stop Windows or root.
-    if (process.getuid?.() === 0 || process.platform === "win32") return;
+    if (!CAN_DENY_READING) return;
     const locked: string[] = [];
     await withWatch(
       t,
@@ -220,7 +237,7 @@ test("the watch command", { concurrency: true }, async (t) => {
         await mkdir(await lib.inDownloads("locked"));
         for (const path of [await lib.inDownloads("locked"), lib.inLibrary("unsorted/forest")]) {
           locked.push(path);
-          await chmod(path, 0);
+          denyReading(path);
         }
         await output.waitFor(/^Could not be read in downloads → locked$/);
         await output.waitFor(/^Pack folder that could not be read.* → unsorted\/forest$/);
@@ -235,7 +252,7 @@ test("the watch command", { concurrency: true }, async (t) => {
         options: () => ({ rescanMs: 50 }),
         // The library can only be removed once its folders can be read again.
         release: () => {
-          for (const path of locked) chmodSync(path, 0o755);
+          for (const path of locked) allowReading(path);
         },
       },
     );

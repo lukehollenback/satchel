@@ -1,11 +1,25 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 
 import { ArchiveError, type ArchiveErrorReason } from "../../src/archive/extract.ts";
 
+/** `os.tmpdir()` reads TMPDIR on macOS and Linux, and TEMP or TMP on Windows. */
 const TEMP_VARIABLES = ["TMPDIR", "TEMP", "TMP"] as const;
+
+/** The variables that make a folder the system's temp folder, for this process or another. */
+export function tempEnvironment(folder: string): Record<string, string> {
+  return Object.fromEntries(TEMP_VARIABLES.map((name) => [name, folder]));
+}
+
+/**
+ * Removes a folder that held a program which has run. Windows calls a process ended a moment before
+ * it lets go of the program's file, so the removal is tried again for up to some seconds.
+ */
+export function removeProgramFolder(folder: string): Promise<void> {
+  return rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+}
 
 export interface Sandbox {
   /** Where a test puts its input zip. */
@@ -31,9 +45,8 @@ export async function createWorkspace(): Promise<Workspace> {
   const root = await mkdtemp(join(tmpdir(), "satchel-test-"));
   const temp = join(root, "tmp");
   await mkdir(temp);
-  // `os.tmpdir()` reads TMPDIR on macOS and Linux, and TEMP or TMP on Windows.
   const previous = TEMP_VARIABLES.map((name) => [name, process.env[name]] as const);
-  for (const name of TEMP_VARIABLES) process.env[name] = temp;
+  Object.assign(process.env, tempEnvironment(temp));
   let count = 0;
   return {
     temp,
@@ -48,7 +61,7 @@ export async function createWorkspace(): Promise<Workspace> {
         if (value === undefined) delete process.env[name];
         else process.env[name] = value;
       }
-      await rm(root, { recursive: true, force: true });
+      await removeProgramFolder(root);
     },
   };
 }
@@ -62,13 +75,18 @@ export async function exists(path: string): Promise<boolean> {
   }
 }
 
-/** Every file under a folder with its contents, by relative path. */
+/** A path of this system with `/` between its parts, as Satchel stores paths. */
+export function withSlashes(path: string): string {
+  return path.split(sep).join("/");
+}
+
+/** Every file under a folder with its contents, by relative path with `/`. */
 export async function tree(folder: string): Promise<Record<string, string>> {
   const result: Record<string, string> = {};
   for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue;
     const full = join(entry.parentPath, entry.name);
-    result[relative(folder, full).normalize("NFC")] = await readFile(full, "utf8");
+    result[withSlashes(relative(folder, full)).normalize("NFC")] = await readFile(full, "utf8");
   }
   return result;
 }

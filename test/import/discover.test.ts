@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { discoverCandidates, type RecordedPaths } from "../../src/import/discover.ts";
+import { allowReading, CAN_DENY_READING, denyReading } from "../support/access.ts";
 import { writeTree } from "../support/importing.ts";
 
 const NOTHING: RecordedPaths = { archives: [], folders: [] };
@@ -81,13 +82,9 @@ test("AC-I25 a folder with a recorded archive at any depth stays an organizer", 
     "archive set/inner/a.zip",
     "archive set/more/c.zip",
   ]);
-  const { looseFiles } = await discover(paths, undefined, recorded);
-  assert.deepEqual(looseFiles, [
-    "set.satchel.json",
-    "set/inner/notes.txt",
-    "set/lost.zip.satchel.json",
-    "set/readme.txt",
-  ]);
+  const { looseFiles, waitingSidecars } = await discover(paths, undefined, recorded);
+  assert.deepEqual(looseFiles, ["set.satchel.json", "set/inner/notes.txt", "set/readme.txt"]);
+  assert.deepEqual(waitingSidecars, ["set/lost.zip.satchel.json"]);
 });
 
 test("AC-I25 a folder that no longer holds a recorded archive is decided anew", async () => {
@@ -103,16 +100,16 @@ test("AC-I25 a folder that holds a recorded folder pack stays an organizer too",
 });
 
 test("AC-I25 a recorded archive that the disk hides still keeps its folder an organizer", async () => {
-  if (process.getuid?.() === 0 || process.platform === "win32") return;
+  if (!CAN_DENY_READING) return;
   let locked = "";
   const { candidates, unreadable } = await discover(
     ["set/b.zip", "set/readme.txt", "set/inner/a.zip"],
     async (root) => {
       locked = join(root, "set/inner");
-      await chmod(locked, 0);
+      denyReading(locked);
     },
     { archives: ["set/inner/a.zip"], folders: [] },
-    () => chmod(locked, 0o755),
+    async () => allowReading(locked),
   );
   assert.deepEqual(
     candidates.map(({ path }) => path),
@@ -169,19 +166,48 @@ test("hidden entries, partial downloads and system files are ignored", async () 
   assert.deepEqual(result.looseFiles, []);
 });
 
-test("loose top-level files, links and sidecars without a pack are listed, not imported", async () => {
-  const result = await discover(["notes.txt", "gone.zip.satchel.json"], (root) =>
+test("loose top-level files, links and sidecars of loose files are listed, not imported", async () => {
+  const result = await discover(["notes.txt", "notes.txt.satchel.json"], (root) =>
     symlink(join(root, "notes.txt"), join(root, "link.zip")),
   );
   assert.deepEqual(result.candidates, []);
-  assert.deepEqual(result.looseFiles, ["gone.zip.satchel.json", "link.zip", "notes.txt"]);
+  assert.deepEqual(result.looseFiles, ["link.zip", "notes.txt", "notes.txt.satchel.json"]);
+  assert.deepEqual(result.waitingSidecars, []);
+});
+
+test("AC-A20 a sidecar without its archive waits at any depth, also while that is downloading", async () => {
+  const result = await discover([
+    "gone.zip.satchel.json",
+    "busy.zip.part",
+    "busy.zip.satchel.json",
+    "set/a.zip",
+    "set/a.zip.satchel.json",
+    "set/deep/late.7z.satchel.json",
+    "pack/hero.png",
+    "pack/own.zip.satchel.json",
+  ]);
+  assert.deepEqual(
+    result.candidates.map(({ path }) => path),
+    ["pack", "set/a.zip"],
+  );
+  assert.deepEqual(result.waitingSidecars, [
+    "busy.zip.satchel.json",
+    "gone.zip.satchel.json",
+    "set/deep/late.7z.satchel.json",
+  ]);
+  assert.deepEqual(result.looseFiles, []);
 });
 
 test("an empty folder gives nothing", async () => {
   const result = await discover([], async (root) => {
     await mkdir(join(root, "empty/inner"), { recursive: true });
   });
-  assert.deepEqual(result, { candidates: [], looseFiles: [], unreadable: [] });
+  assert.deepEqual(result, {
+    candidates: [],
+    looseFiles: [],
+    waitingSidecars: [],
+    unreadable: [],
+  });
 });
 
 test("a missing downloads folder is an error that says what to check", async () => {
@@ -189,8 +215,7 @@ test("a missing downloads folder is an error that says what to check", async () 
 });
 
 test("a folder that cannot be read is reported and does not hide the others", async () => {
-  // Permissions do not stop Windows or root.
-  if (process.getuid?.() === 0 || process.platform === "win32") return;
+  if (!CAN_DENY_READING) return;
   const root = await mkdtemp(join(tmpdir(), "satchel-discover-"));
   const locked = ["lost+found", "bundle/locked", "art/locked"].map((path) => join(root, path));
   try {
@@ -202,7 +227,7 @@ test("a folder that cannot be read is reported and does not hide the others", as
       "bundle/locked/d.zip": "x",
       "art/locked/e.zip": "x",
     });
-    for (const folder of locked) await chmod(folder, 0);
+    for (const folder of locked) denyReading(folder);
     const result = await discoverCandidates(root, NOTHING);
     assert.deepEqual(
       result.candidates.map((candidate) => candidate.path),
@@ -211,7 +236,7 @@ test("a folder that cannot be read is reported and does not hide the others", as
     );
     assert.deepEqual(result.unreadable, ["bundle/locked", "lost+found"]);
   } finally {
-    for (const folder of locked) await chmod(folder, 0o755);
+    for (const folder of locked) allowReading(folder);
     await rm(root, { recursive: true, force: true });
   }
 });

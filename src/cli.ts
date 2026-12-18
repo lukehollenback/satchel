@@ -4,14 +4,15 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
+import { removeSevenZipLeftovers } from "./archive/seven-zip-folder.ts";
 import {
   cutShort,
   describeContents,
   describeHeld,
-  LOOSE_TITLE,
   listUnder,
   type PrintLine,
   printSidecarReports,
+  printUnusedFiles,
   printWaitingSidecars,
   readReport,
   statusHint,
@@ -32,10 +33,12 @@ import {
   type ImportReport,
   releaseHeldArchive,
 } from "./import/import-archive.ts";
+import { countWarnings } from "./import/pack-findings.ts";
 import { scanDownloads } from "./import/scan.ts";
 import { type JobHandler, JobRunner } from "./jobs/job-runner.ts";
 import { toPrintable } from "./printable.ts";
 import { IMPORT_JOB, listArchives, retryFailedArchive } from "./query/archives.ts";
+import { TEMP_FOLDER } from "./query/packs.ts";
 import { APPLY_SIDECAR_JOB, requestSidecar } from "./query/sidecars.ts";
 import type { SidecarReport } from "./sidecar/apply.ts";
 import { archiveStatusCommand, type StatusSession, statusCommand } from "./status-command.ts";
@@ -98,6 +101,7 @@ function changing(run: (session: Session) => Promise<number>): Command {
     // The lock comes before the database, so a command that is refused changes nothing at all.
     const lock = acquireLibraryLock(config.dataDir);
     try {
+      await removeSevenZipLeftovers([config.downloadsDir, join(config.libraryRoot, TEMP_FOLDER)]);
       const db = await openDatabase(join(config.dataDir, DATABASE_FILE));
       try {
         return await run({ ctx: createContext(db, OWNER), config, line });
@@ -172,7 +176,7 @@ async function importCommand(session: Session): Promise<number> {
   listUnder(line, "Not ready yet, still changing", scan.unsettled);
   listUnder(line, UNREADABLE_TITLE, scan.unreadable);
   listUnder(line, "Not checked for missing files, could not be read", scan.unreadablePacks);
-  listUnder(line, LOOSE_TITLE, scan.looseFiles);
+  printUnusedFiles(line, scan);
   const code = await runJobs(session);
   printWaitingSidecars(line, await listArchives(ctx));
   return code;
@@ -287,8 +291,9 @@ async function reportJobs({ ctx, line }: Session, handled: HandledArchives): Pro
     .filter(([id, error]) => error === null && !reports.has(id))
     .flatMap(([id]) => rows.get(id) ?? []);
   printTotals(line, imports.size, held.length, [...reports.values()]);
-  for (const [id, { warnings }] of reports) {
-    const shown = cutShort(warnings, MAX_ITEMS_SHOWN, statusHint(id));
+  for (const [id, report] of reports) {
+    const total = countWarnings(report);
+    const shown = cutShort(report.warnings, MAX_ITEMS_SHOWN, statusHint(id), total);
     listUnder(line, `Warnings of ${id} ${pathOf(id)}`, shown);
   }
 
@@ -343,14 +348,28 @@ function printTotals(
       assets: total((report) => report.assets),
       animations: total((report) => report.animations),
       ignored: total((report) => report.ignored),
-      warnings: total((report) => report.warnings.length),
+      warnings: total(countWarnings),
     }),
   );
 }
 
+/**
+ * Prints to the standard output until its reader stops reading, as `head` does. The command then
+ * still finishes what it does, because an import must not be cut off by that (AC-A21).
+ */
+function writeWhileRead(): Write {
+  let isRead = true;
+  process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+    // Windows can also report the closed pipe as the end of a file.
+    if (error.code !== "EPIPE" && error.code !== "EOF") throw error;
+    isRead = false;
+  });
+  return (text) => {
+    if (isRead) process.stdout.write(text);
+  };
+}
+
 // True only when this file is the program, through the `satchel` link too, and not an import.
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === import.meta.filename) {
-  process.exitCode = await runCli(process.argv.slice(2), process.env, (text) => {
-    process.stdout.write(text);
-  });
+  process.exitCode = await runCli(process.argv.slice(2), process.env, writeWhileRead());
 }

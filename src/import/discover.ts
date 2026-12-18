@@ -16,6 +16,8 @@ export interface Candidate {
 export interface Discovery {
   readonly candidates: readonly Candidate[];
   readonly looseFiles: readonly string[];
+  /** Sidecars with nothing beside them that they could belong to. */
+  readonly waitingSidecars: readonly string[];
   /** Folders that could not be read. A folder they leave undecided is not a candidate. */
   readonly unreadable: readonly string[];
 }
@@ -51,7 +53,7 @@ export async function discoverCandidates(
     );
   }
   const paths = [...recorded.archives, ...recorded.folders];
-  const { candidates, looseFiles, unreadable } = await listOrganizer(
+  const { candidates, looseFiles, waitingSidecars, unreadable } = await listOrganizer(
     { folder: downloadsDir, storedPath: "", entries },
     {
       packs: new Set(paths),
@@ -62,6 +64,7 @@ export async function discoverCandidates(
   return {
     candidates: candidates.toSorted((a, b) => compareText(a.path, b.path)),
     looseFiles: looseFiles.toSorted(compareText),
+    waitingSidecars: waitingSidecars.toSorted(compareText),
     unreadable: unreadable.toSorted(compareText),
   };
 }
@@ -87,6 +90,7 @@ async function listOrganizer(
 ): Promise<Discovery> {
   const candidates: Candidate[] = [];
   const looseFiles: string[] = [];
+  const waitingSidecars: string[] = [];
   const unreadable: string[] = [];
   const claimedSidecars = new Set<string>();
   const names = new Set(entries.map((entry) => entry.name));
@@ -95,7 +99,7 @@ async function listOrganizer(
     const path = `${prefix}${normalizeRelPath(entry.name)}`;
     const sidecarPath = sidecarOf(entry.name, prefix, names);
     if (!entry.isDirectory() && !isArchive(entry)) {
-      looseFiles.push(path);
+      (isWaiting(entry, names) ? waitingSidecars : looseFiles).push(path);
       continue;
     }
     const inside = entry.isDirectory()
@@ -109,13 +113,15 @@ async function listOrganizer(
     } else {
       candidates.push(...inside.candidates);
       looseFiles.push(...inside.looseFiles);
+      waitingSidecars.push(...inside.waitingSidecars);
       unreadable.push(...inside.unreadable);
     }
   }
   return {
     candidates,
-    // A sidecar that found its pack is not loose. One without a pack is worth showing.
+    // A sidecar that found its pack is not loose. One beside something else is worth showing.
     looseFiles: looseFiles.filter((path) => !claimedSidecars.has(path)),
+    waitingSidecars,
     unreadable,
   };
 }
@@ -193,10 +199,14 @@ function lookInside(folder: string, storedPath: string): Promise<Inside> {
     if (entries.some(isLoose)) return { is: "pack" };
 
     const candidates: Candidate[] = [];
+    const waitingSidecars: string[] = [];
     const unreadable: string[] = [];
     for (const entry of entries) {
-      if (isSidecar(entry)) continue;
       const path = `${storedPath}/${normalizeRelPath(entry.name)}`;
+      if (isSidecar(entry)) {
+        if (isWaiting(entry, names)) waitingSidecars.push(path);
+        continue;
+      }
       const sidecarPath = sidecarOf(entry.name, `${storedPath}/`, names);
       if (isArchive(entry)) {
         candidates.push({ path, kind: "archive", sidecarPath });
@@ -206,12 +216,15 @@ function lookInside(folder: string, storedPath: string): Promise<Inside> {
         const inside = await lookInside(join(folder, entry.name), path);
         if (inside.is === "pack") return inside;
         if (inside.is === "unreadable") unreadable.push(...inside.paths);
-        else candidates.push(...inside.candidates);
+        else {
+          candidates.push(...inside.candidates);
+          waitingSidecars.push(...inside.waitingSidecars);
+        }
       }
     }
     return unreadable.length > 0
       ? { is: "unreadable", paths: unreadable }
-      : { is: "organizer", candidates, looseFiles: [], unreadable };
+      : { is: "organizer", candidates, looseFiles: [], waitingSidecars, unreadable };
   });
 }
 
@@ -243,6 +256,11 @@ function isArchive(entry: Dirent): boolean {
 /** A link with such a name counts too. It is refused later, with a reason (spec §6). */
 function isSidecar(entry: Dirent): boolean {
   return !entry.isDirectory() && entry.name.endsWith(SIDECAR_SUFFIX);
+}
+
+/** A sidecar with nothing of its archive's name beside it, so the archive may still come. */
+function isWaiting(entry: Dirent, names: ReadonlySet<string>): boolean {
+  return isSidecar(entry) && !names.has(entry.name.slice(0, -SIDECAR_SUFFIX.length));
 }
 
 function sidecarOf(name: string, folder: string, names: ReadonlySet<string>): string | null {
