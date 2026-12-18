@@ -278,6 +278,45 @@ test("AC-U12 a held archive remembers how many of its files the pack has, until 
     assert.deepEqual(await numbersOf("forest_v3.zip"), ["queued", null, null]);
   }));
 
+for (const { by, first, second, files } of [
+  // Only the names match here, and only the files in the second one.
+  { by: "name", first: "castle_v1", second: "castle_v2", files: { "x.dat": "x", "y.dat": "yy" } },
+  { by: "content", first: "castle", second: "fortress", files: { "a.dat": "a", "b.dat": "bb" } },
+]) {
+  test(`AC-I31 a folder that matches by ${by} and was renamed inside after its scan is not held under its old hash`, () =>
+    withImportLibrary(async (lib) => {
+      await writeTree(await lib.inDownloads(first), { "a.dat": "a", "b.dat": "bb" });
+      await scanAndImport(lib);
+      const content = { ...files, "own.dat": "own" };
+      const folder = await lib.inDownloads(second);
+      await writeTree(folder, content);
+      await scan(lib);
+      const scanned = await archiveAt(lib.ctx, second);
+      // Size, count and times all stay the same. Only the hash can tell.
+      await rename(join(folder, "own.dat"), join(folder, "new.dat"));
+      await runJobs(lib);
+      const failed = await archiveAt(lib.ctx, second);
+      assert.deepEqual([failed.state, failed.failure], ["failed", "source_changed"]);
+
+      await scanAndImport(lib);
+      const held = await archiveAt(lib.ctx, second);
+      assert.deepEqual([held.id, held.state], [scanned.id, "held"]);
+      assert.equal(held.sha256, (await hashFolder(folder)).sha256);
+      await releaseHeldArchive(lib.ctx, held.id, "ignore");
+
+      // The content that was scanned first is nobody's now, so it is a pack of its own.
+      await writeTree(await lib.inDownloads("tower"), content);
+      await scanAndImport(lib);
+      const tower = await archiveAt(lib.ctx, "tower");
+      assert.equal(tower.sha256, scanned.sha256);
+      if (tower.state === "held") {
+        await releaseHeldArchive(lib.ctx, tower.id, "import");
+        await runJobs(lib);
+      }
+      assert.equal((await archiveAt(lib.ctx, "tower")).state, "imported");
+    }));
+}
+
 test("AC-I2 overlap is found inside nested archives and folder packs too", () =>
   withImportLibrary(async (lib) => {
     const inner = join(lib.config.libraryRoot, "inner.zip");

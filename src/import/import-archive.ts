@@ -276,7 +276,10 @@ async function runImport(run: ImportRun): Promise<string> {
   // A folder is compared by content in the last step.
   const listed = isArchive ? names : null;
   // A flag that is already set means a person chose to import this archive.
-  let possibleUpdateOf = target.possible_update_of ?? (await checkForUpdate(run, found, names));
+  let possibleUpdateOf =
+    target.possible_update_of ??
+    // Nothing has compared the content with its hash yet, and a held archive is known by that.
+    (await checkForUpdate(run, found, names, () => assertSourceUnchanged(run, source)));
 
   const wantedPath = await chooseFolder(run, found?.sidecar ?? null);
   run.rootPath = await reserveFolder(run, wantedPath);
@@ -359,14 +362,21 @@ function sourceChanged(target: ImportTarget): ImportError {
   );
 }
 
-/** Returns the pack this may be an update of, and stops unless a sidecar speaks for the archive. */
+/**
+ * Returns the pack this may be an update of, and stops unless a sidecar speaks for the archive.
+ * `beforeStop` runs only then, and can fail the import instead.
+ */
 async function checkForUpdate(
   { ctx, target }: ImportRun,
   found: FoundSidecar | null,
   files: readonly PathAndSize[],
+  beforeStop?: () => Promise<void>,
 ): Promise<string | null> {
   const update = await findPossibleUpdate(ctx, target.path, files);
-  if (update !== null && !found?.sidecar) throw new NeedsDecision(update, found);
+  if (update !== null && !found?.sidecar) {
+    await beforeStop?.();
+    throw new NeedsDecision(update, found);
+  }
   return update?.packId ?? null;
 }
 
