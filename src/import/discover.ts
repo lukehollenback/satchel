@@ -117,7 +117,7 @@ async function listEntries(folder: string): Promise<Dirent[]> {
 }
 
 /** Hidden entries, downloads still in progress, and files an operating system leaves behind. */
-function isIgnoredName(name: string): boolean {
+export function isIgnoredName(name: string): boolean {
   const lower = name.toLowerCase();
   return name.startsWith(".") || PARTIAL_EXTENSIONS.has(extname(lower)) || SYSTEM_NAMES.has(lower);
 }

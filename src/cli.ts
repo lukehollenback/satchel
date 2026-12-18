@@ -33,6 +33,7 @@ import { countDuplicateFiles } from "./query/assets.ts";
 import { countPacksByStatus } from "./query/packs.ts";
 import { APPLY_SIDECAR_JOB, requestSidecar } from "./query/sidecars.ts";
 import type { SidecarReport } from "./sidecar/apply.ts";
+import { watchCommand } from "./watch-command.ts";
 
 const SETTLE_MS = 2000;
 const DATABASE_FILE = "satchel.sqlite";
@@ -43,6 +44,7 @@ const OWNER: Actor = { source: "human", name: "owner" };
 const USAGE = `Usage: satchel <command>
 
   import                    Scan the downloads folder once and import what is new.
+  watch                     Keep importing what arrives in the downloads folder, until stopped.
   status                    Show counts, and the archives that are held or failed.
   held import|ignore <id…>  Import possible updates as separate packs, or ignore them.
   retry <id…>               Try failed archives again.
@@ -127,6 +129,12 @@ function parseCommand(argv: readonly string[]): Command | null {
   }
   const [name, ...rest] = positionals;
   if (name === "import" && rest.length === 0) return { changesLibrary: true, run: importCommand };
+  if (name === "watch" && rest.length === 0) {
+    return {
+      changesLibrary: true,
+      run: (session) => watchCommand(session, { settleMs: SETTLE_MS }),
+    };
+  }
   if (name === "status" && rest.length === 0) return { changesLibrary: false, run: statusCommand };
   if (name === "retry" && rest.length > 0) {
     return { changesLibrary: true, run: (session) => retryCommand(session, rest) };

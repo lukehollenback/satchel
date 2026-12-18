@@ -1,0 +1,184 @@
+import type { Config } from "./config.ts";
+import type { Context } from "./context.ts";
+import { createImportHandlers, type ImportReport } from "./import/import-archive.ts";
+import { scanDownloads } from "./import/scan.ts";
+import { type JobHandler, JobRunner } from "./jobs/job-runner.ts";
+import { toPrintable } from "./printable.ts";
+import { getArchiveReport, getImportTarget, IMPORT_JOB } from "./query/archives.ts";
+import { APPLY_SIDECAR_JOB } from "./query/sidecars.ts";
+import { DownloadsWatcher } from "./watcher.ts";
+
+const DEBOUNCE_MS = 1000;
+
+export interface WatchSession {
+  readonly ctx: Context;
+  readonly config: Config;
+  readonly line: (text: string) => void;
+}
+
+/** What `process` offers, so tests can send a signal without stopping the test process. */
+export interface ProcessSignals {
+  on(signal: "SIGINT" | "SIGTERM", listener: () => void): void;
+  off(signal: "SIGINT" | "SIGTERM", listener: () => void): void;
+  /** Ends the program at once. */
+  exit(code: number): void;
+}
+
+export interface WatchOptions {
+  /** How long a scan waits for a file that is still being copied. */
+  readonly settleMs: number;
+  /** How long to wait for more changes before scanning. */
+  readonly debounceMs?: number;
+  readonly rescanMs?: number;
+  readonly retryMs?: number;
+  /** Replaces the handlers of the jobs, for tests. */
+  readonly handlers?: Readonly<Record<string, JobHandler>>;
+  readonly signals?: ProcessSignals;
+}
+
+type Signal = "SIGINT" | "SIGTERM";
+const SIGNALS: readonly Signal[] = ["SIGINT", "SIGTERM"];
+
+/**
+ * Imports whatever arrives in `downloads/` until it is stopped (spec §2). Resolves to the exit
+ * code: 0 after a stop that a signal asked for, and 1 when the runner or the watcher failed,
+ * because a process that does nothing must not look like one that works.
+ */
+export async function watchCommand(session: WatchSession, options: WatchOptions): Promise<number> {
+  const { ctx, config } = session;
+  const signals = options.signals ?? processSignals();
+  const say = (text: string): void => session.line(toPrintable(text));
+
+  let fatal: Error | null = null;
+  const stopRequested = deferred();
+  const runner = new JobRunner({
+    ctx,
+    concurrency: config.jobConcurrency,
+    handlers: reportingHandlers(ctx, options.handlers ?? createImportHandlers(ctx, config), say),
+    onFatal: (error) => {
+      fatal = error;
+      say(`The job runner stopped: ${error.message}`);
+      stopRequested.resolve();
+    },
+  });
+  const watcher: DownloadsWatcher = new DownloadsWatcher({
+    downloadsDir: config.downloadsDir,
+    debounceMs: options.debounceMs ?? DEBOUNCE_MS,
+    ...(options.rescanMs === undefined ? {} : { rescanMs: options.rescanMs }),
+    ...(options.retryMs === undefined ? {} : { retryMs: options.retryMs }),
+    onChange: async () => {
+      const scan = await scanDownloads(ctx, config, { settleMs: options.settleMs });
+      runner.wake();
+      // Something was still being copied, and no event is certain to say when it is done.
+      if (scan.unsettled.length > 0) watcher.request(options.settleMs);
+    },
+    onError: (error) => {
+      const reason = error instanceof Error ? error.message : String(error);
+      say(`Scan failed, trying again later → ${reason}`);
+    },
+  });
+
+  let isStopping = false;
+  const onSignal = (): void => {
+    if (isStopping) {
+      signals.exit(1);
+      return;
+    }
+    isStopping = true;
+    say("Stopping, after the imports that are running. Stop again to quit at once.");
+    stopRequested.resolve();
+  };
+  for (const signal of SIGNALS) signals.on(signal, onSignal);
+
+  try {
+    await runner.start();
+    say(`Watching "${config.downloadsDir}". Stop with Ctrl-C.`);
+    const started = watcher.start();
+    // After a stop that came first, the start may never finish, and nobody is left to hear of it.
+    started.catch(() => {});
+    await Promise.race([started, stopRequested.promise]);
+    await stopRequested.promise;
+  } catch (error) {
+    // A runner that could not start has told `onFatal`. Anything else is told here.
+    if (fatal === null) {
+      fatal = error instanceof Error ? error : new Error(String(error));
+      say(`The watcher stopped: ${fatal.message}`);
+    }
+  } finally {
+    // The runner claims nothing more at once, and the watcher scans nothing more. Imports that
+    // are running finish, because an import that is cut off is only recovered at the next start.
+    await Promise.all([watcher.stop(), settled(runner.stop(), () => fatal)]);
+    for (const signal of SIGNALS) signals.off(signal, onSignal);
+  }
+  say("Stopped.");
+  return fatal === null ? 0 : 1;
+}
+
+/** Waits for a promise whose only rejection can be the runner's fatal error, which was reported. */
+async function settled(work: Promise<void>, fatal: () => Error | null): Promise<void> {
+  try {
+    await work;
+  } catch (error) {
+    if (error !== fatal()) throw error;
+  }
+}
+
+/** Wraps each handler so that one line is printed for every archive that finishes or fails. */
+function reportingHandlers(
+  ctx: Context,
+  handlers: Readonly<Record<string, JobHandler>>,
+  say: (text: string) => void,
+): Record<string, JobHandler> {
+  const wrap =
+    (type: string, handler: JobHandler): JobHandler =>
+    async (payload) => {
+      const { archiveId } = payload as { archiveId: string };
+      try {
+        await handler(payload);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        say(`Failed → ${archiveId} ${await pathOf(ctx, archiveId)} → ${reason}`);
+        throw error;
+      }
+      say(await describeFinished(ctx, type, archiveId));
+    };
+  return Object.fromEntries(
+    Object.entries(handlers).map(([type, handler]) => [type, wrap(type, handler)]),
+  );
+}
+
+async function describeFinished(ctx: Context, type: string, archiveId: string): Promise<string> {
+  const path = await pathOf(ctx, archiveId);
+  if (type === APPLY_SIDECAR_JOB) return `Sidecar applied → ${path}`;
+  const target = await getImportTarget(ctx, archiveId);
+  if (target.state === "held") return `Held as a possible update → ${archiveId} ${path}`;
+  const text = await getArchiveReport(ctx, archiveId);
+  const report = text === null ? null : (JSON.parse(text) as ImportReport);
+  const counts = report === null ? "" : ` (${report.files} files, ${report.assets} assets)`;
+  return `${type === IMPORT_JOB ? "Imported" : "Done"} → ${path}${counts}`;
+}
+
+/** The path is only for the message, so a failed look must not fail a job or hide its error. */
+async function pathOf(ctx: Context, archiveId: string): Promise<string> {
+  try {
+    return (await getImportTarget(ctx, archiveId)).path;
+  } catch {
+    return "unknown archive";
+  }
+}
+
+function processSignals(): ProcessSignals {
+  return {
+    on: (signal, listener) => void process.on(signal, listener),
+    off: (signal, listener) => void process.off(signal, listener),
+    exit: (code) => process.exit(code),
+  };
+}
+
+function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
+  let resolve: () => void = () => {};
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}

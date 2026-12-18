@@ -48,7 +48,7 @@ One Node process runs the HTTP API, the web UI static files, the MCP endpoint an
 - **Job runner** → an in-process queue backed by the `jobs` table. CPU-heavy work (hashing, extraction, image processing) does not block the HTTP event loop. Jobs left running by a crash are requeued at startup.
 - **Library lock** → only one process at a time runs jobs on a library or changes it from the command line. It takes an exclusive lock on `<DATA_DIR>/satchel.lock` before it opens the database for writing and requeues interrupted jobs, because a job that looks interrupted may be running elsewhere. The operating system releases the lock when the process dies. A second process that needs it stops with a message and changes nothing. `status` needs no lock. It opens the database read-only, so it neither migrates nor seeds, and when nothing is set up yet it says that nothing has been imported and creates no file.
 - **Transactions** → each one takes SQLite's write lock when it begins, so one that meets another writer waits for it instead of failing halfway. Schema migrations and the record of them are committed in one transaction.
-- **Watcher** → watches `downloads/` and runs a full rescan at startup and on demand.
+- **Watcher** → `satchel watch` watches `downloads/` at any depth, sidecars included, and runs a full rescan at startup, after changes settle, and every 10 minutes, because file system events are not reliable on network drives and in some container setups. It holds the library lock until it exits.
 - **stdio entry point** → `bin/mcp-stdio` starts the same query layer and tools without HTTP. It may run beside the server on the same database, and only the server runs jobs and the watcher.
 
 ### 2.1 Stack
@@ -111,6 +111,7 @@ With bridge networking the proxy is not a loopback client, so `MCP_LOCAL_ONLY` m
 - **AC-A8** Two processes never run jobs on one library at once. The second changes nothing and says why, the lock is free again when its holder is killed, and an import never records fewer files than it extracted. `status` runs at any time, also while a new library is created, and never disturbs an import.
 - **AC-A9** A migration that fails or is killed halfway changes nothing, and the next start completes it.
 - **AC-A10** A database from a newer version is refused unchanged, also by `satchel status`, with a message that says a newer Satchel made it.
+- **AC-A11** `satchel watch` imports what arrives, including a sidecar that arrives after its archive. It stops on SIGINT or SIGTERM by claiming no more jobs, waiting for the running ones, releasing the lock and exiting 0. A second signal exits at once. A fatal error of the job runner exits 1. A scan that fails is printed and tried again, and never ends the process.
 
 ## 3. Data Model
 
