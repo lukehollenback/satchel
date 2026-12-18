@@ -141,6 +141,8 @@ export const confirmLicenseRequestSchema = z.strictObject({
 export const assignLicenseRequestSchema = z.strictObject({
   licenseId: idSchema,
   packIds: z.array(idSchema).min(1).max(MAX_PACKS),
+  /** What the person saw on all of these packs, or null for none. Another one by now is a 409. */
+  seenLicenseId: idSchema.nullable(),
 });
 
 const shownAssetSchema = z.strictObject({ assetId: idSchema, revision: revisionSchema });
@@ -162,13 +164,18 @@ export const saveCopyRequestSchema = z.strictObject({
   /** Where the person found it. */
   url: webAddressSchema.nullish(),
 });
-export const dismissRequestSchema = z.strictObject({
+/** An item of the Inbox as the person saw it. */
+const shownItemSchema = z.strictObject({
   key: z.string().min(1).max(MAX_INBOX_KEY),
   fingerprint: revisionSchema,
 });
+export const dismissRequestSchema = shownItemSchema;
+/** With the item at which a person decided, it is refused when that is out of date (AC-U60). */
+export const decideRequestSchema = z.strictObject({ item: shownItemSchema.optional() });
 
 export type SaveCopyRequest = z.input<typeof saveCopyRequestSchema>;
 export type DismissRequest = z.input<typeof dismissRequestSchema>;
+export type DecideRequest = z.input<typeof decideRequestSchema>;
 export type SplitAssetRequest = z.input<typeof splitAssetRequestSchema>;
 export type MergeAssetsRequest = z.input<typeof mergeAssetsRequestSchema>;
 export type LoginRequest = z.input<typeof loginRequestSchema>;

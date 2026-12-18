@@ -11,6 +11,7 @@ import { PageRefusedError } from "../../src/licenses/read-page.ts";
 import { assignLicense } from "../../src/query/license-admin.ts";
 import { setPackStatus } from "../../src/query/packs.ts";
 import { openSite, type Site } from "../support/browser.ts";
+import { deferred } from "../support/deferred.ts";
 import { fakeReader } from "../support/license-copies.ts";
 import { addPack, confirmShown, licenseIdOf, propose } from "../support/licenses.ts";
 import { arrive } from "../support/serving.ts";
@@ -177,7 +178,7 @@ test(
     await poll(page);
     await item.waitFor();
     await button(item, "Try Again").click();
-    await told(page, "broken.zip is tried again.").waitFor();
+    await told(page, "broken.zip will be tried again.").waitFor();
     await site.output.waitForCount(/^Failed → /, 3);
     await poll(page);
     await item.waitFor();
@@ -296,7 +297,7 @@ test("AC-U37 a pack that got a license meanwhile keeps it", TEST_TIMEOUT, async 
   await button(item, "Choose for 2 Packs").click();
   await item
     .getByRole("alert")
-    .getByText(/got a license meanwhile/)
+    .getByText(/no longer wait for a license, so nothing was chosen/)
     .waitFor();
   const packs = () => ctx.db.selectFrom("packs").select("license_id").orderBy("name").execute();
   assert.deepEqual(await packs(), [{ license_id: other }, { license_id: null }]);
@@ -314,7 +315,7 @@ test("AC-U37 a pack that got a license meanwhile keeps it", TEST_TIMEOUT, async 
   );
   await page.unroute("**/api/v1/activity");
   await poll(page);
-  await item.getByText("All of these packs have a license now.").waitFor();
+  await item.getByText("None of these packs waits for a license here any more.").waitFor();
   assert.equal(await item.getByLabel("Name").inputValue(), "Example License");
   assert.equal(await button(item, /^Choose for/).isDisabled(), true);
   await button(item, "Cancel").click();
@@ -337,13 +338,14 @@ test("AC-U38 a held archive says how much of it is the same", TEST_TIMEOUT, asyn
     await item.waitFor();
     return (await item.textContent()) ?? "";
   };
+  assert.match(await show(3, 1), /1 of 3 files is the same\./);
   const byName = await show(3, 0);
   assert.match(byName, /because of its name/);
   assert.doesNotMatch(byName, /0 of 3/);
   assert.doesNotMatch(await show(null, null), /files|name/);
 
   await button(item, "Import Separately").click();
-  await told(page, "forest_v2.zip is imported separately.").waitFor();
+  await told(page, "forest_v2.zip will be imported separately.").waitFor();
   await site.output.waitFor(/^Imported → forest_v2\.zip/);
   assert.equal(await item.count(), 0);
 });
@@ -420,7 +422,7 @@ test(
       await Promise.all([page.waitForResponse("**/api/v1/activity"), poll(page)]);
     }
     await button(item, "Apply Sidecar").click();
-    await told(page, "The sidecar of castle.zip is applied.").waitFor();
+    await told(page, "The sidecar of castle.zip will be applied.").waitFor();
     await site.output.waitFor(/^Sidecar applied → castle\.zip/);
     await poll(page);
     await item.waitFor({ state: "detached" });
@@ -479,12 +481,18 @@ test("AC-U41 the keyboard goes on at the next item", TEST_TIMEOUT, async (t) => 
   await button(itemOf(page, /^a\.zip/), "Dismiss").focus();
   await press("Enter");
   await told(page, "a.zip was dismissed.").waitFor();
-  await focused.filter({ has: heading(page, /^b\.zip/) }).waitFor();
+  await page
+    .locator("li:focus")
+    .filter({ has: heading(page, /^b\.zip/) })
+    .waitFor();
   await press("Tab");
   assert.equal(await focused.textContent(), "Try Again");
   await press("Tab");
   await press("Enter");
-  await focused.filter({ has: heading(page, /^c\.zip/) }).waitFor();
+  await page
+    .locator("li:focus")
+    .filter({ has: heading(page, /^c\.zip/) })
+    .waitFor();
   await button(itemOf(page, /^c\.zip/), "Dismiss").focus();
   await press("Enter");
   // Nothing follows in this group.
@@ -502,6 +510,197 @@ test("AC-U41 the keyboard goes on at the next item", TEST_TIMEOUT, async (t) => 
   await press("Enter");
   await told(page, "MIT License was chosen for 1 pack.").waitFor();
   await page.locator("main li:focus, main:focus").waitFor();
+});
+
+/** Lets a request wait until the test says how it ends. */
+async function hold(page: Page, url: string) {
+  const arrived = deferred();
+  const released = deferred();
+  await page.route(url, async (route) => {
+    arrived.resolve();
+    await released.promise;
+    await route.fallback();
+  });
+  return { arrived: arrived.promise, release: released.resolve };
+}
+
+/** Two clicks before the page can render anything. */
+const clickTwice = (target: Locator) =>
+  target.evaluate((element: unknown) => {
+    const clicked = element as { click: () => void };
+    clicked.click();
+    clicked.click();
+  });
+
+/** Counts what the page sends to change something. */
+function countChanges(page: Page): string[] {
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() !== "GET") sent.push(new URL(request.url()).pathname);
+  });
+  return sent;
+}
+
+async function openChoice(page: Page, title: string | RegExp, license: string): Promise<Locator> {
+  const item = itemOf(page, title);
+  await button(item, "Choose License").click();
+  await item.getByLabel("License", { exact: true }).selectOption({ label: license });
+  return item;
+}
+
+test("AC-U60 what one page settled is not done over by another", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await drop(site, "forest_v1.zip.satchel.json", "not JSON");
+  await addHeld(site, { "a.dat": "a", "b.dat": "b", "c.dat": "other" });
+  await dropBroken(site, "broken.zip");
+  const rows = () =>
+    site.ctx.db.selectFrom("archives").select(["path", "state"]).orderBy("path").execute();
+  // Three that were opened before, because a page shows the new state after the first refusal.
+  const openLate = async (): Promise<Page> => {
+    const page = await site.open("/inbox", { expected: REFUSED });
+    await itemOf(page, /^forest_v2/).waitFor();
+    await freezeActivity(page);
+    return page;
+  };
+  const [late, later, latest] = [await openLate(), await openLate(), await openLate()];
+
+  const first = await site.open("/inbox");
+  await button(itemOf(first, /^forest_v2/), "Ignore").click();
+  await told(first, "forest_v2.zip is ignored.").waitFor();
+  for (const title of [/^broken/, /^The sidecar of forest_v1/]) {
+    const item = itemOf(first, title);
+    await button(item, "Dismiss").click();
+    await item.waitFor({ state: "detached" });
+  }
+  const before = await rows();
+  const isForest = { name: /^forest_v2/, action: "Import Separately", page: late };
+  const isBroken = { name: /^broken/, action: "Try Again", page: later };
+  const isSidecar = { name: /^The sidecar of forest_v1/, action: "Try Again", page: latest };
+  for (const { name, action, page } of [isForest, isBroken, isSidecar]) {
+    await button(itemOf(page, name), action).click();
+    await told(page, /was settled elsewhere meanwhile, so nothing was done\./).waitFor();
+    assert.deepEqual(await rows(), before);
+  }
+});
+
+test("AC-U61 a license that was confirmed in the last moment stays", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  const castle = await addFrom(site, "Castle");
+  const mit = await licenseIdOf(ctx, "mit");
+  const page = await site.open("/inbox", { expected: REFUSED });
+  const item = await openChoice(page, /^Choose a license for/, "New License");
+  await item.getByLabel("Name").fill("Example License");
+  // After the page looked, and before its request arrives.
+  const request = await hold(page, "**/api/v1/packs/license");
+  await button(item, "Choose for 1 Pack").click();
+  await request.arrived;
+  await assignLicense(ctx, [castle], mit, NO_PAGES);
+  await confirmShown(ctx, mit, [castle]);
+  request.release();
+  await item
+    .getByRole("alert")
+    .getByText(/so nothing was chosen/)
+    .waitFor();
+  const pack = ctx.db.selectFrom("packs").select(["license_id", "license_state"]);
+  assert.deepEqual(await pack.execute(), [{ license_id: mit, license_state: "confirmed" }]);
+});
+
+test("AC-U62 the time of a running job goes on by itself", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const page = await site.open("/inbox");
+  const id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+  const startedAt = new Date().toISOString();
+  const archive = { id, path: "harbor.zip" };
+  await freezeActivity(page, (now) => ({
+    ...now,
+    running: [{ id, type: "import-archive", archive, startedAt }],
+  }));
+  await poll(page);
+  await page.getByText("just started").waitFor();
+  await page.clock.fastForward(61_000);
+  await page.getByText("for 1 minute", { exact: true }).waitFor();
+  await page.clock.fastForward(120_000);
+  await page.getByText("for 3 minutes").waitFor();
+});
+
+test("AC-U63 a choice that is cancelled in time changes nothing", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addFrom(site, "Castle");
+  const page = await site.open("/inbox", { expected: [/ERR_FAILED/] });
+  const changes = countChanges(page);
+  const item = await openChoice(page, "Choose a license for Castle", "MIT License");
+  const look = await hold(page, "**/api/v1/inbox");
+  await button(item, "Choose for 1 Pack").click();
+  await look.arrived;
+  const looked = page.waitForResponse("**/api/v1/inbox");
+  await button(item, "Cancel").click();
+  look.release();
+  await looked;
+  await page.unroute("**/api/v1/inbox");
+  await button(item, "Choose License").waitFor();
+  // Another round trip of the page, after which the cancelled one would have been sent.
+  await Promise.all([page.waitForResponse("**/api/v1/activity"), poll(page)]);
+  assert.deepEqual(changes, []);
+
+  // Once it is on its way it is too late, and what became of it is told.
+  await openChoice(page, "Choose a license for Castle", "MIT License");
+  await page.route("**/api/v1/packs/license", (route) => route.abort());
+  const change = await hold(page, "**/api/v1/packs/license");
+  await button(item, "Choose for 1 Pack").click();
+  await change.arrived;
+  const cancel = button(item, "Cancel");
+  await item.locator('button[aria-disabled="true"]', { hasText: "Cancel" }).waitFor();
+  await cancel.click({ force: true });
+  assert.equal(await cancel.count(), 1, "The form is still open.");
+  change.release();
+  await item.getByRole("alert").getByText("Satchel cannot be reached.").waitFor();
+  assert.deepEqual(changes, ["/api/v1/packs/license"]);
+  await cancel.click();
+  await button(item, "Choose License").waitFor();
+});
+
+test("AC-U63 a session that ends after a license was added says so", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addFrom(site, "Castle");
+  const page = await site.open("/inbox", { expected: [/401 \(Unauthorized\)/] });
+  const item = await openChoice(page, "Choose a license for Castle", "New License");
+  await item.getByLabel("Name").fill("Example License");
+  const error = { code: "login_required", message: "Log in to use Satchel." };
+  await page.route("**/api/v1/packs/license", (route) =>
+    route.fulfill({ status: 401, json: { error } }),
+  );
+  await button(item, "Choose for 1 Pack").click();
+  await page.getByText(/the license was added and no pack got it/).waitFor();
+  assert.equal(await page.getByText(/nothing was done/).count(), 0);
+});
+
+test("AC-U64 two clicks at once are one", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await dropBroken(site, "broken.zip");
+  await addFrom(site, "Castle");
+  const page = await site.open("/inbox");
+  const changes = countChanges(page);
+  await clickTwice(button(itemOf(page, /^broken/), "Dismiss"));
+  await told(page, "broken.zip was dismissed.").waitFor();
+  const item = await openChoice(page, "Choose a license for Castle", "MIT License");
+  await clickTwice(button(item, "Choose for 1 Pack"));
+  await told(page, "MIT License was chosen for 1 pack.").waitFor();
+  assert.deepEqual(changes, ["/api/v1/inbox/dismissals", "/api/v1/packs/license"]);
+});
+
+test("AC-U41 the focus goes on in the next group", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await propose(ctx, await addPack(ctx, "Castle"), await licenseIdOf(ctx, "mit"));
+  await dropBroken(site, "broken.zip");
+  const page = await site.open("/inbox");
+  // The last one of the licenses.
+  await button(itemOf(page, "Save a copy of MIT License"), "Dismiss").click();
+  await page
+    .locator("li:focus")
+    .filter({ has: heading(page, /^broken\.zip/) })
+    .waitFor();
 });
 
 test("names from outside stay text and inside their box", TEST_TIMEOUT, async (t) => {

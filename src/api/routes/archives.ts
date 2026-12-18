@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 
+import type { Context } from "../../context.ts";
 import { releaseHeldArchive } from "../../import/import-archive.ts";
 import {
   countWaitingJobs,
@@ -14,11 +15,11 @@ import {
   listArchives,
   retryFailedArchive,
 } from "../../query/archives.ts";
-import { countInbox } from "../../query/inbox.ts";
+import { countInbox, decideAtInboxItem } from "../../query/inbox.ts";
 import { listPackNames } from "../../query/packs.ts";
 import { requestSidecar } from "../../query/sidecars.ts";
 import type { RouteOptions } from "../app.ts";
-import { type Activity, type Archives, noBodySchema, noQuerySchema } from "../contract.ts";
+import { type Activity, type Archives, decideRequestSchema, noQuerySchema } from "../contract.ts";
 import { readBody, readId, readQuery } from "../requests.ts";
 
 const IMPORTS_SHOWN = 50;
@@ -36,17 +37,18 @@ export function addArchiveRoutes(api: Hono, options: RouteOptions): void {
     return c.json({ items: rows.map((row) => toView(row, names)) } satisfies Archives);
   });
 
-  const decisions: Readonly<Record<string, (id: string) => Promise<void>>> = {
-    import: (id) => releaseHeldArchive(writing, id, "import"),
-    ignore: (id) => releaseHeldArchive(writing, id, "ignore"),
-    retry: (id) => retryFailedArchive(writing, id),
-    "apply-sidecar": (id) => requestSidecar(writing, id),
+  const decisions: Readonly<Record<string, (ctx: Context, id: string) => Promise<void>>> = {
+    import: (ctx, id) => releaseHeldArchive(ctx, id, "import"),
+    ignore: (ctx, id) => releaseHeldArchive(ctx, id, "ignore"),
+    retry: retryFailedArchive,
+    "apply-sidecar": requestSidecar,
   };
   for (const [name, decide] of Object.entries(decisions)) {
     api.post(`/archives/:id/${name}`, async (c) => {
       const id = readId(c);
-      await readBody(c, noBodySchema);
-      await decide(id);
+      const { item } = await readBody(c, decideRequestSchema);
+      if (item) await decideAtInboxItem(writing, id, item, (tx) => decide(tx, id));
+      else await decide(writing, id);
       onQueued();
       return c.body(null, 204);
     });

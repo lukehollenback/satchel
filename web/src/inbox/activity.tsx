@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useReducer, useState } from "react";
 
 import type { Activity } from "../../../src/api/contract.ts";
 import { useActivity } from "../live.ts";
@@ -26,6 +26,7 @@ export function RecentActivity() {
 
 function ActivityLists({ activity }: { readonly activity: Activity }) {
   const { running, waiting, imports } = activity;
+  useMinutes(running.length > 0);
   const isQuiet = running.length === 0 && waiting === 0 && imports.length === 0;
   if (isQuiet) return <p className="quiet">Nothing was imported yet.</p>;
   return (
@@ -47,6 +48,16 @@ function ActivityLists({ activity }: { readonly activity: Activity }) {
       ))}
     </ul>
   );
+}
+
+/** Renders again each minute, because the time goes on when the activity stays the same (AC-U62). */
+function useMinutes(isNeeded: boolean): void {
+  const [, renderAgain] = useReducer((count: number) => count + 1, 0);
+  useEffect(() => {
+    if (!isNeeded) return;
+    const timer = setInterval(renderAgain, MINUTE_MS);
+    return () => clearInterval(timer);
+  }, [isNeeded]);
 }
 
 /** The types are those of the server, which can have more than a person needs to tell apart. */

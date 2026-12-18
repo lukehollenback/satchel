@@ -1,5 +1,5 @@
 import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 
 import type { Inbox, InboxItemView } from "../../../src/api/contract.ts";
 import { ApiError, readJson } from "../api.ts";
@@ -28,6 +28,8 @@ export function useItemActions(
   tell: Tell,
 ): ItemActions {
   const client = useQueryClient();
+  // Known at once, while what `useMutation` says comes with the next render (AC-U64).
+  const isSending = useRef(false);
   const { mutate, isPending, error } = useMutation({
     mutationFn: async ({ send, done }: ItemAction) => {
       tell(null);
@@ -40,10 +42,15 @@ export function useItemActions(
         </>,
       );
     },
+    onSettled: () => {
+      isSending.current = false;
+    },
   });
   return {
     act: (action) => {
-      if (!isPending) mutate(action);
+      if (isSending.current) return;
+      isSending.current = true;
+      mutate(action);
     },
     isPending,
     problem: error === null ? null : describeProblem(error),
@@ -56,9 +63,14 @@ async function sendUnlessOutdated(send: () => Promise<void>): Promise<boolean> {
     await send();
     return true;
   } catch (error) {
-    if (error instanceof ApiError && (error.status === 409 || error.status === 404)) return false;
+    if (isConflict(error) || (error instanceof ApiError && error.status === 404)) return false;
     throw error;
   }
+}
+
+/** Satchel did nothing, because the library is not what the person saw. */
+export function isConflict(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409;
 }
 
 async function describeOutdated(key: string): Promise<string> {
@@ -83,9 +95,10 @@ export async function refreshInbox(client: QueryClient): Promise<void> {
   }
 }
 
-export function describeProblem(error: Error): string {
+/** `outcome` says what a session that had ended has left undone. */
+export function describeProblem(error: Error, outcome = "so nothing was done"): string {
   const hasNoSession = error instanceof ApiError && error.code === "login_required";
   return hasNoSession
-    ? "Your session had ended, so nothing was done. Log in and try it again."
+    ? `Your session had ended, ${outcome}. Log in and try it again.`
     : error.message;
 }

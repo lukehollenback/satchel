@@ -257,13 +257,15 @@ export async function editLicenseTerms(
  * Gives packs another license, which a person then has to confirm. That holds for a pack that had
  * the same one confirmed too. Assets with a license of their own keep it. When the page of the
  * license was never read and may be, a visit is queued, so the caller must wake the runner
- * afterwards.
+ * afterwards. With the license that the person saw, or null for none, it is refused as a whole when
+ * a pack has another one by now (AC-U61).
  */
 export async function assignLicense(
   ctx: Context,
   packIds: readonly string[],
   licenseId: string,
   reading: PageReading,
+  seenLicenseId?: string | null,
 ): Promise<void> {
   assertHuman(ctx, "assign a license");
   await inTransaction(ctx, async (tx) => {
@@ -271,6 +273,12 @@ export async function assignLicense(
     const changed: string[] = [];
     const packs = await listPackLicenses(tx, [...new Set(packIds)]);
     assertImported(packs);
+    const others = packs.filter((pack) => pack.licenseId !== seenLicenseId);
+    if (seenLicenseId !== undefined && others.length > 0) {
+      throw new LicenseConflictError(
+        `These packs have another license than the page showed: ${namePacks(others)}. So nothing was changed.`,
+      );
+    }
     for (const pack of packs) {
       const { id, licenseId: previousLicenseId, state: previousState } = pack;
       if (previousLicenseId === licenseId && previousState === "proposed" && pack.isByHuman) {

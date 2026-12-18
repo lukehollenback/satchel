@@ -37,15 +37,17 @@ export function ItemFrame({ title, children, actions, problem, form }: ItemFrame
   );
 }
 
-/** An item that leaves with the focus in it gives that to the next one of its group (AC-U41). */
+/** An item that leaves with the focus in it gives that to the next one on the page (AC-U41). */
 function useFocusHandedOn(item: RefObject<HTMLLIElement | null>): void {
   useLayoutEffect(() => {
     const leaving = item.current;
     // Runs before the item is taken out, so it still has its place and the focus.
     return () => {
       if (!leaving?.contains(document.activeElement)) return;
-      const next = leaving.nextElementSibling ?? leaving.closest("main");
-      if (next instanceof HTMLElement) next.focus();
+      const main = leaving.closest("main");
+      const items = [...(main?.querySelectorAll<HTMLElement>(".todo > li") ?? [])];
+      const next = items[items.indexOf(leaving) + 1] ?? main;
+      next?.focus();
     };
   }, [item]);
 }

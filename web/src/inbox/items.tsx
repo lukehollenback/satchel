@@ -1,4 +1,4 @@
-import type { InboxItemView } from "../../../src/api/contract.ts";
+import type { DecideRequest, DismissRequest, InboxItemView } from "../../../src/api/contract.ts";
 import { sendJson } from "../api.ts";
 import { LicenseStateLabel } from "../license-state.tsx";
 import { Link } from "../navigation.tsx";
@@ -114,7 +114,7 @@ function LicenseCopy({ item, tell }: DecisionProps<"license-copy">) {
 }
 
 function PossibleUpdate({ item, tell }: DecisionProps<"possible-update">) {
-  const { archiveId, path, packName } = item;
+  const { path, packName } = item;
   const actions = useItemActions(item, <Name>{path}</Name>, tell);
   return (
     <ItemFrame
@@ -130,12 +130,12 @@ function PossibleUpdate({ item, tell }: DecisionProps<"possible-update">) {
             isMain
             label="Import Separately"
             actions={actions}
-            action={decision(archiveId, "import", "is imported separately.")}
+            action={decision(item, "import", "will be imported separately.")}
           />
           <ActionButton
             label="Ignore"
             actions={actions}
-            action={decision(archiveId, "ignore", "is ignored.")}
+            action={decision(item, "ignore", "is ignored.")}
           />
         </>
       }
@@ -149,11 +149,12 @@ function describeOverlap({ sameFiles, files }: ItemOf<"possible-update">): strin
   if (sameFiles === null || files === null) return null;
   // The name alone can hold an archive too (spec §5.1).
   if (sameFiles === 0) return "It is here because of its name. None of the files are the same.";
-  return `${formatNumber(sameFiles)} of ${formatCount(files, "file")} are the same.`;
+  const verb = sameFiles === 1 ? "is" : "are";
+  return `${formatNumber(sameFiles)} of ${formatCount(files, "file")} ${verb} the same.`;
 }
 
 function FailedImport({ item, tell }: DecisionProps<"failed-import">) {
-  const { archiveId, path, reason, keptFolders } = item;
+  const { path, reason, keptFolders } = item;
   const actions = useItemActions(item, <Name>{path}</Name>, tell);
   return (
     <ItemFrame
@@ -169,7 +170,7 @@ function FailedImport({ item, tell }: DecisionProps<"failed-import">) {
             isMain
             label="Try Again"
             actions={actions}
-            action={decision(archiveId, "retry", "is tried again.")}
+            action={decision(item, "retry", "will be tried again.")}
           />
           <ActionButton label="Dismiss" actions={actions} action={dismissal(item)} />
         </>
@@ -208,7 +209,7 @@ function SidecarProblem({
   tell,
   isHeld,
 }: DecisionProps<"sidecar"> & Pick<ItemProps, "isHeld">) {
-  const { archiveId, path, problem, detail } = item;
+  const { path, problem, detail } = item;
   const subject = (
     <>
       The sidecar of <Name>{path}</Name>
@@ -216,7 +217,7 @@ function SidecarProblem({
   );
   const actions = useItemActions(item, subject, tell);
   const label = isHeld ? null : SIDECAR_ACTIONS[problem];
-  const done = problem === "changed" ? "is applied." : "is tried again.";
+  const done = problem === "changed" ? "will be applied." : "will be tried again.";
   return (
     <ItemFrame
       title={
@@ -232,7 +233,7 @@ function SidecarProblem({
               isMain
               label={label}
               actions={actions}
-              action={decision(archiveId, "apply-sidecar", done)}
+              action={decision(item, "apply-sidecar", done)}
             />
           )}
           <ActionButton
@@ -269,14 +270,21 @@ function ReadyForReview({ item: { packs } }: { readonly item: ItemOf<"ready-for-
 
 type Decision = "import" | "ignore" | "retry" | "apply-sidecar";
 
-function decision(archiveId: string, name: Decision, done: string): ItemAction {
-  return { send: () => sendJson("POST", `/archives/${archiveId}/${name}`, {}), done };
+/** Names what the person saw too, so that nothing settled elsewhere is done over (AC-U60). */
+function decision(
+  { archiveId, key, fingerprint }: ItemOf<"possible-update" | "failed-import" | "sidecar">,
+  name: Decision,
+  done: string,
+): ItemAction {
+  const request: DecideRequest = { item: { key, fingerprint } };
+  return { send: () => sendJson("POST", `/archives/${archiveId}/${name}`, request), done };
 }
 
 /** Names what the person saw, so that nothing else is dismissed (AC-U9). */
 function dismissal({ key, fingerprint }: InboxItemView): ItemAction {
+  const request: DismissRequest = { key, fingerprint };
   return {
-    send: () => sendJson("POST", "/inbox/dismissals", { key, fingerprint }),
+    send: () => sendJson("POST", "/inbox/dismissals", request),
     done: "was dismissed.",
   };
 }

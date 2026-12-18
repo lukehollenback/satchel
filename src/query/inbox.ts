@@ -113,6 +113,53 @@ export function countInbox(ctx: Context): Promise<number> {
   );
 }
 
+/** An item as a person saw it. */
+export type ShownItem = Pick<InboxItemBase, "key" | "fingerprint">;
+
+/** The item, when it still is what the person saw. Otherwise nothing may be done about it. */
+async function getAsShown(
+  ctx: Context,
+  { key, fingerprint }: ShownItem,
+  canAct: (item: InboxItem) => boolean,
+  refusal: string,
+): Promise<InboxItem> {
+  const item = (await listAllItems(ctx)).find((candidate) => candidate.key === key);
+  if (!item) throw new InboxConflictError(SETTLED);
+  if (!canAct(item)) throw new InboxConflictError(refusal);
+  if (item.fingerprint !== fingerprint) {
+    throw new InboxConflictError(
+      "This changed since the page was opened, so nothing was done. Look at it again.",
+    );
+  }
+  return item;
+}
+
+const SETTLED = "This is no longer in the Inbox, because it was settled.";
+
+/**
+ * Does what a person decided at an item about an archive, unless that was settled, changed or
+ * dismissed since they saw it (AC-U60). The check and the decision are one transaction.
+ */
+export async function decideAtInboxItem(
+  ctx: Context,
+  archiveId: string,
+  shown: ShownItem,
+  decide: (tx: Context) => Promise<void>,
+): Promise<void> {
+  await inTransaction(ctx, async (tx) => {
+    await getAsShown(
+      tx,
+      shown,
+      (item) => "archiveId" in item && item.archiveId === archiveId,
+      "This item of the Inbox is about another archive, so nothing was done.",
+    );
+    if ((await listDismissals(tx)).get(shown.key) === shown.fingerprint) {
+      throw new InboxConflictError(SETTLED);
+    }
+    await decide(tx);
+  });
+}
+
 /**
  * Takes this occurrence of an item out of the Inbox (AC-U8, AC-U13, AC-U15). `fingerprint` is the
  * one that the person saw. Dismissing the same item again changes nothing.
@@ -124,20 +171,12 @@ export async function dismissInboxItem(
 ): Promise<void> {
   assertHuman(ctx, "dismiss an Inbox item");
   await inTransaction(ctx, async (tx) => {
-    const item = (await listAllItems(tx)).find((candidate) => candidate.key === key);
-    if (!item) {
-      throw new InboxConflictError("This is no longer in the Inbox, because it was settled.");
-    }
-    if (!item.canDismiss) {
-      throw new InboxConflictError(
-        "This cannot be dismissed. It leaves the Inbox once it is done.",
-      );
-    }
-    if (item.fingerprint !== fingerprint) {
-      throw new InboxConflictError(
-        "This changed since the page was opened, so it was not dismissed. Look at it again.",
-      );
-    }
+    await getAsShown(
+      tx,
+      { key, fingerprint },
+      (item) => item.canDismiss,
+      "This cannot be dismissed. It leaves the Inbox once it is done.",
+    );
     if ((await listDismissals(tx)).get(key) === fingerprint) return;
     await tx.db
       .insertInto("inbox_dismissals")

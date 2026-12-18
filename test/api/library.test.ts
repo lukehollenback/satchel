@@ -260,7 +260,11 @@ test("AC-L18 AC-L21 a license is edited, given and confirmed only as it was show
   const { items } = await api.read("/licenses", licensesSchema);
   assert.ok(items.some((license) => license.id === id && license.name === "House License"));
 
-  const given = await api.post("/packs/license", { licenseId: id, packIds: [packId] });
+  const given = await api.post("/packs/license", {
+    licenseId: id,
+    packIds: [packId],
+    seenLicenseId: null,
+  });
   assert.equal(given.status, 204);
   const shown = await get(id);
   const [use] = shown.uses;
