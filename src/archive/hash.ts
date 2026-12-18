@@ -1,32 +1,43 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
-import { normalizeRelPath } from "../paths.ts";
+import { isArchiveLeftover, normalizeRelPath } from "../paths.ts";
 
 /** The sha256 of a file as lowercase hex, streamed so large files are never held in memory. */
 export async function hashFile(path: string): Promise<string> {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
-  return hash.digest("hex");
+  return (await digestFile(path)).sha256;
 }
 
 /**
  * A hash for a pack that arrived as a folder. It covers each regular file's relative path, size
- * and content, ordered by path, so the disk's listing order never matters. Links and other
- * special files are skipped because `copyFolderPack` refuses them.
+ * and content, ordered by path, so the disk's listing order never matters. Leftovers are skipped,
+ * because macOS adds them when someone only looks at a folder. Links and other special files are
+ * skipped because `copyFolderPack` refuses them.
  */
 export async function hashFolder(path: string): Promise<{ sha256: string; size: number }> {
   const lines: string[] = [];
-  let size = 0;
+  let total = 0;
   for await (const file of walkRegularFiles(path, "")) {
-    const fileSize = (await stat(join(path, file))).size;
-    size += fileSize;
-    lines.push(`${normalizeRelPath(file)}\0${fileSize}\0${await hashFile(join(path, file))}\n`);
+    if (isArchiveLeftover(file)) continue;
+    const { sha256, size } = await digestFile(join(path, file));
+    total += size;
+    lines.push(`${normalizeRelPath(file)}\0${size}\0${sha256}\n`);
   }
   lines.sort();
-  return { sha256: createHash("sha256").update(lines.join("")).digest("hex"), size };
+  return { sha256: createHash("sha256").update(lines.join("")).digest("hex"), size: total };
+}
+
+/** The size is that of the bytes hashed, so the two agree even if the file is being changed. */
+async function digestFile(path: string): Promise<{ sha256: string; size: number }> {
+  const hash = createHash("sha256");
+  let size = 0;
+  for await (const chunk of createReadStream(path) as AsyncIterable<Buffer>) {
+    hash.update(chunk);
+    size += chunk.length;
+  }
+  return { sha256: hash.digest("hex"), size };
 }
 
 async function* walkRegularFiles(root: string, relative: string): AsyncGenerator<string> {

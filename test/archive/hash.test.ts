@@ -63,3 +63,16 @@ test("hashFolder changes when a file is renamed or edited", async () => {
   assert.notEqual(edited, renamed);
   assert.notEqual(edited, before);
 });
+
+test("AC-I1 hashFolder ignores the files that macOS adds when a folder is opened", async () => {
+  const files = [["sub/a.txt", "one"]] as const;
+  const plain = await makeFolder("plain", files);
+  const opened = await makeFolder("opened", [
+    ...files,
+    [".DS_Store", "junk"],
+    ["sub/._a.txt", "junk"],
+    ["__MACOSX/sub/x", "junk"],
+  ]);
+  assert.deepEqual(await hashFolder(opened), await hashFolder(plain));
+  assert.equal((await hashFolder(opened)).size, 3);
+});
