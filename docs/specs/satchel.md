@@ -81,7 +81,7 @@ Every npm dependency is declared at an exact version and installed with `npm ci`
 | `SIGNING_SECRET` | generated on first run into `DATA_DIR` | HMAC key for download tokens and sessions, at least 32 characters |
 | `DOWNLOAD_TTL` | `15m` | Lifetime of a signed link |
 | `JOB_CONCURRENCY` | `2` | Background workers. Reading web pages has places of its own (§2) |
-| `EXTRACT_MAX_BYTES` | `20GiB` | Limit on the extracted size of one archive |
+| `EXTRACT_MAX_BYTES` | `20GiB` | Limit on the extracted size of one archive, and on the size of one upload (§11.3) |
 | `EXTRACT_MAX_FILES` | `200000` | Limit on the file count of one archive |
 | `FFMPEG_PATH`, `SEVENZIP_PATH`, `BLENDER_PATH` | unset | Optional tools |
 | `LICENSE_FETCH` | `true` | Whether Satchel may visit the address of a license to save a copy (§7.1) |
@@ -114,7 +114,7 @@ Satchel often runs in a home network without a password, and the people there us
 - **Password** → `UI_PASSWORD` is compared in constant time. After 5 wrong tries within a minute, an address has to wait until the first of them is a minute old, also with the right password. The address is that of the connection, whatever a header says. The session is a cookie that scripts cannot read and that other sites cannot send (`HttpOnly`, `SameSite=Strict`). It is signed with a key made from `SIGNING_SECRET` and the password, so a new password ends every session. It lasts 30 days. On `https` at the host of `PUBLIC_BASE_URL` it is `Secure` as well. Logging out removes the cookie from that browser.
 - **Files of packs** → are found by the id that the database gave them, or by a pack and the path that the database has for the file, and never by a path on the disk. A path is compared after the same changes that the import made to the names (§5.3), so a model finds its textures by the names that it has for them. A link is not followed. A file is sent under its own type only when it is a raster image, audio, a font or glTF. Everything else is sent as `application/octet-stream` and as a download, SVG and HTML too. All of them carry `Content-Security-Policy: sandbox; default-src 'none'`. One range can be asked for, so audio can be played from the middle. A file that is gone from the disk gets 410 with its name.
 - **Errors** → `{ "error": { "code", "message" } }`. The message is a sentence for a person. An unexpected error is printed with its cause by `serve`, and the answer only says that it happened. An id that nothing has gets 404, one that is no id 400, and a change to something that is different by now 409.
-- **Limits** → every text, list and number in a request has a limit, and a body of JSON is at most 2 MiB.
+- **Limits** → every text, list and number in a request has a limit, and the body of a request is at most 2 MiB. Only a file of an upload may be larger, up to the size that was announced for it (§11.3). A request may take as long as it needs to arrive, because a large file over a slow network takes hours, but its headers have to be there within a minute.
 - **Reading while importing** → requests that read use a database connection of their own, so they do not wait for the transaction of an import. What writes gives way to waiting requests about every 10 milliseconds, also in the middle of a transaction. One statement cannot be interrupted, so none may read or write a whole large library. The longest one is the commit of a large pack.
 - **`serve`** → holds the library lock, opens the port before it starts any work, and prints the address. It says before the first request can be answered when the search index has to be built, because that can take a while after an update. A port that cannot be opened ends it with a message that names `BIND`. Without a password it warns when it can be reached from other computers. A signal stops it as it stops `watch`, and requests that are running may finish for 5 seconds. `watch` stays for a library that needs no server.
 
@@ -200,9 +200,10 @@ The pack is the unit of purchase and license. The asset is the unit people and a
     <archive>.satchel.json            optional sidecar (§6)
   <collection-slug>/<pack-slug>/...   extracted files, original internal structure kept
   .satchel-tmp/<archive-id>/          what a running import works on, gone when it ends (§5.3)
+  .satchel-tmp/uploads/<upload-id>/   what a browser is sending, gone when it is added or dropped (§11.3)
 ```
 
-Satchel owns this layout. It never writes to, renames or deletes an archive. A pack with no collection goes under `unsorted/`. Changing a pack's collection or name later changes metadata only → its folder does not move. To have packs land in their collection's folder, copy sidecars in before or together with the archives. A collection whose name differs from an existing one only in case or spacing is the same collection.
+Satchel owns this layout. It never writes to, renames or deletes an archive. It adds what a person uploads to `downloads/`, and only under names that are free there. A pack with no collection goes under `unsorted/`. Changing a pack's collection or name later changes metadata only → its folder does not move. To have packs land in their collection's folder, copy sidecars in before or together with the archives. A collection whose name differs from an existing one only in case or spacing is the same collection.
 
 ## 5. Import
 
@@ -763,6 +764,43 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U13** A dismissed sidecar comes back when the sidecar changes again, also when it changes back to what was dismissed, and stays away while it does not change. The exception is a sidecar that an import refuses again. It comes back unchanged, because the import ran anew.
 - **AC-U14** A change that is committed while the Inbox is read hides no work. The list is as the library was at one moment.
 - **AC-U15** A dismissed license copy stays dismissed when Satchel tries the page again and it ends in the same way.
+- **AC-U20** An upload with a name that `downloads/` has already is refused before anything is sent, and again when it is committed, and the answer lists the names. Names that differ only in case or Unicode form are the same. What is there is never changed.
+- **AC-U21** A path that climbs out, a hidden or loose file, and two files that would get the same name are refused with the path and the reason. A name that some disk cannot hold is changed, and the answer says into what.
+- **AC-U22** A folder arrives in `downloads/` whole or not at all, and a sidecar is there before its archive or folder.
+- **AC-U23** After a commit that was killed at any point, every name in `downloads/` is a whole file or folder, and the next start of a command that changes the library adds the rest of the upload or none of it, and removes what was left over. A name that was taken meanwhile is not overwritten, and the command names the file that was not added.
+- **AC-U24** When `downloads/` is on another disk than the rest of the library, AC-U22 and AC-U23 hold in the same way.
+- **AC-U25** A file with more or fewer bytes than announced is refused and not kept, and an upload of more than `EXTRACT_MAX_BYTES` is refused before anything is sent. A file of more than 2 MiB is taken, and every other request of that size is refused.
+- **AC-U26** A full disk, a browser that goes away, a commit during a running file and a second commit each end in an error with a sentence for a person. Nothing of it is in `downloads/`, and no part of a file is kept. What had arrived whole can still be committed or dropped.
+- **AC-U27** An upload that gets nothing for an hour is removed, also in the middle of a file, and so is one that was dropped or not committed before Satchel ended.
+
+### 11.3 Uploads
+
+An upload is a list of files that arrive together: archives, folders and sidecars. It ends in `downloads/`, from where everything goes on as for files that a person copied there (§5.1).
+
+| Request | What it does |
+| --- | --- |
+| `POST /uploads` | Takes the path and size of every file, checks all names, and gives the upload an id |
+| `PUT /uploads/:id/files?path=` | Takes one file as plain bytes. `path` is the one that was announced. Several files can be sent at once, and one that failed, or came already, can be sent again |
+| `POST /uploads/:id/commit` | Adds all of it to `downloads/` and has it scanned. Every file must have arrived |
+| `DELETE /uploads/:id` | Drops it, also while files are arriving |
+
+- **What can be uploaded** → archives, sidecars and folders. The first part of a path is the name in `downloads/`. A single file that is neither an archive nor a sidecar is refused, because no import would ever take it (§5.1), and so is a first name that a scan passes over, such as a hidden one. Inside a folder every file is taken, as when the folder is copied.
+- **Names** → are made safe for every common file system, as in an archive (§5.3). Two files that would then have the same name are refused, and so are two spellings of one folder, because some disks would mix them. Names are compared without case and Unicode form.
+- **Free names** → a name in `downloads/` is taken once, for a folder too. An upload never adds to a folder that is there, because that could not happen all at once and could change a pack. All names are checked when the upload is announced and again when it is committed. The error has a list of at most 50 names, each with the reason, and the number of the others.
+- **Limits** → all files together have at most `EXTRACT_MAX_BYTES`. An upload has at most 50,000 files, and the list of them has to fit into a request of 2 MiB. At most 50 uploads are open at a time.
+- **While it arrives** → files are written to `.satchel-tmp/uploads/<id>/`, where no scan looks. An upload that gets nothing for an hour is dropped. Uploads do not outlive the process: a stop drops them, and so does the next start.
+
+**Commit.** A commit first does everything that can fail for want of space, and only then gives names. Nothing in `downloads/` is visible before all of it is on its disk.
+
+1. The contents and folders of the upload are flushed, as in an import (§5.3).
+2. The folder of the upload is renamed to `downloads/.satchel-upload-<id>`. This one step says that the upload is whole and committed. Scans pass over hidden names.
+3. When `downloads/` is another disk or mount, the system refuses that rename. The files are then copied to `downloads/.satchel-copy-<id>` and flushed, and that folder is renamed instead. The hidden name says which of the two it is, so a copy that was cut off is never taken for a whole one.
+4. Each file and folder gets its name in `downloads/`, sidecars first. Both are on the same disk by now, so each name appears at once with everything in it. A file gets its name as a hard link, which the system refuses when the name is taken. On a disk without hard links, and for folders, the name is checked and the file or folder is renamed.
+5. `downloads/` is flushed, and the hidden folder is removed.
+
+When something fails before step 4, nothing was visible. When it fails in step 4, the names that were given are taken back. The upload stays open in both cases and can be committed again or dropped. When a name cannot be taken back, the hidden folder stays for the next start.
+
+**After a kill.** Every command that changes the library looks for leftovers once it holds the lock and before it scans. `.satchel-tmp/uploads/` and `downloads/.satchel-copy-*` were never committed and are removed. The upload in `downloads/.satchel-upload-*` was committed, so step 4 goes on where it stopped, and the command prints that it did. If a name was taken meanwhile, that archive or folder and its sidecar are left out and named, and the others are added. So a person finds all of a committed upload, or is told what is missing. The page that waited for the answer gets none, and its upload is unknown after the start.
 
 ## 12. Free Core & Team Tier
 
@@ -826,4 +864,5 @@ How an existing library, with metadata from another tool, gets into Satchel.
 | Satchel keeps license texts and never refreshes them by itself | The text at the time of import is what a person confirmed, and pages change or vanish |
 | No way around sites that refuse automatic reading | It would be dishonest toward the site. Pasting the text takes a minute, once per license |
 | rar only through `7zz` | No maintained built-in extractor; zip always works |
+| An upload never adds to a folder that exists | Files would appear one by one, and a pack could change under the person's hands. Archives for that folder can be uploaded beside it |
 | Elastic License 2.0 | Free to self-host, blocks hosted resale |
