@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { setFlagsFromString } from "node:v8";
@@ -8,6 +8,7 @@ import { runInNewContext } from "node:vm";
 import { Budget } from "../../src/archive/budget.ts";
 import { extractArchive } from "../../src/archive/extract.ts";
 import { openSevenZip } from "../../src/archive/read-seven-zip.ts";
+import { runSevenZip } from "../../src/archive/seven-zip-process.ts";
 import type { SourceEntry } from "../../src/archive/source.ts";
 import {
   type FakeSevenZip,
@@ -239,8 +240,16 @@ describe("leftovers are counted and skipped without being remembered", () => {
 
   test("AC-I3 more listed files than the work limit are refused while listing", async () => {
     const leftovers = Array.from({ length: 20 }, (_, index) => entry(`__MACOSX/${index}`)).join("");
+    // The tool never ends its listing, so only a refusal that comes before its end is in time.
     const { tool, archive } = await fakeCase({ listing: leftovers + entry("a"), stallOn: "l" });
-    await assertFails(readAs("linux", tool.path, archive), "too_many_files", /EXTRACT_MAX_FILES/);
+    const budget = new Budget({ maxBytes: 1000, maxFiles: 10 });
+    const seen: string[] = [];
+    const opening = openSevenZip(
+      { tool: tool.path, path: archive, label: "pack.7z", budget, idleMs: 2000 },
+      ({ path }) => void seen.push(path),
+    );
+    await assertFails(opening, "too_many_files", /EXTRACT_MAX_FILES/);
+    assert.equal(seen.length, 20, "the first one over twice the limit was refused");
     assert.equal((await tool.calls()).length, 1);
   });
 
@@ -274,6 +283,10 @@ function usedMemory(): number {
   setFlagsFromString("--expose-gc");
   runInNewContext("gc")();
   return process.memoryUsage().heapUsed;
+}
+
+async function drain(chunks: AsyncIterable<unknown>): Promise<void> {
+  for await (const _ of chunks);
 }
 
 test("AC-I3 a rar with a hard link entry is refused", async () => {
@@ -311,6 +324,38 @@ describe("with the real tool", () => {
     const extract = extractArchive(archive, out, { limits: LIMITS, sevenZipPath: sevenZip.path });
     await assertFails(extract, "corrupt", /password-pack\.7z/);
   });
+
+  for (const name of [
+    "x input.7z : Can not open encrypted archive. Wrong password?",
+    "x\nERROR: input.7z\nCan not open encrypted archive. Wrong password?",
+  ]) {
+    test(`AC-I21 a damaged 7z is corrupt, also with an entry named ${JSON.stringify(name)}`, async () => {
+      // Windows allows neither character in a name, so no such archive can be made there.
+      if (process.platform === "win32") return;
+      const { dir } = await workspace.sandbox();
+      const archive = join(dir, "input.7z");
+      await writeSevenZip(
+        archive,
+        { [name]: "contents to damage" },
+        { tool: sevenZip, store: true },
+      );
+      const bytes = await readFile(archive);
+      const at = bytes.indexOf("contents to damage");
+      assert.ok(at > 0, "the contents are stored as they are");
+      bytes.writeUInt8(bytes.readUInt8(at) ^ 1, at);
+      await writeFile(archive, bytes);
+      // Run directly, because Satchel's own checksum would notice this damage first.
+      const run = runSevenZip({
+        tool: sevenZip.path,
+        command: ["x", "-so", "-bd", "-pnone", "-t7z"],
+        input: "input.7z",
+        folder: dir,
+        idleMs: 10_000,
+        label: "pack.7z",
+      });
+      await assertFails(drain(run), "corrupt");
+    });
+  }
 
   test("solid and empty files, folders and odd names all come through", async () => {
     const { dir, out } = await workspace.sandbox();

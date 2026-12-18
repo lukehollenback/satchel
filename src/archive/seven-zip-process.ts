@@ -6,7 +6,7 @@ import { basename, resolve, sep } from "node:path";
 import { ArchiveError, shorten } from "./source.ts";
 
 const MAX_MESSAGE_CHARACTERS = 65_536;
-/** Both the older and the current wording. */
+/** Why 7-Zip cannot open an archive whose names are encrypted, in the older and current wording. */
 const WRONG_PASSWORD = /^Can ?not open encrypted archive\. Wrong password\?$/;
 
 export interface SevenZipRun {
@@ -140,22 +140,33 @@ async function withinIdleLimit<T>(waiting: Promise<T>, run: SevenZipRun): Promis
   }
 }
 
+/**
+ * An archive that cannot be opened gives this as the first message, before 7-Zip has read any name.
+ * Later messages quote names from the archive, line breaks included, so they can say anything.
+ * Listing puts the reason on the line that names the input, and extracting on the next one.
+ */
+function isWrongPassword([first = "", second = ""]: readonly string[], input: string): boolean {
+  const start = `ERROR: ${input}`;
+  if (first === start) return WRONG_PASSWORD.test(second);
+  return first.startsWith(`${start} : `) && WRONG_PASSWORD.test(first.slice(start.length + 3));
+}
+
 function describeFailure(
   messages: string,
   exitCode: number | null,
   run: SevenZipRun,
 ): ArchiveError {
   const name = shorten(run.label);
-  const lines = messages.split("\n").map((line) => line.trim());
-  // A line can start with the input, which is a link or a path that should not be shown.
-  const inputName = basename(run.input);
-  const afterInput = (line: string) => line.split(`${inputName} : `).at(-1) ?? line;
-  if (lines.some((line) => WRONG_PASSWORD.test(afterInput(line)))) {
+  const lines = messages
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  if (isWrongPassword(lines, run.input)) {
     return new ArchiveError("encrypted", `"${name}" is password protected.`);
   }
-  const detail = lines.find(
-    (line) => line !== "" && !/^ERRORS?:$/.test(line) && !line.includes(inputName),
-  );
+  // A line can name the input, which is a link or a path that should not be shown.
+  const inputName = basename(run.input);
+  const detail = lines.find((line) => !/^ERRORS?:$/.test(line) && !line.includes(inputName));
   return new ArchiveError(
     "corrupt",
     `7-Zip could not read "${name}": ${shorten(detail ?? `exit code ${exitCode}`)}`,

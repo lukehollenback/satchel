@@ -216,6 +216,8 @@ export interface SevenZipOptions {
   readonly password?: string;
   /** Encrypts only the contents, so the names can still be listed. */
   readonly plainNames?: boolean;
+  /** Stores the contents uncompressed, so a test can find and damage them. */
+  readonly store?: boolean;
   /** Entries to rename inside the finished archive, as `[from, to]` pairs. */
   readonly renames?: readonly (readonly [string, string])[];
   /** Link entries to store as symbolic links, as `[name, target]` pairs. */
@@ -236,6 +238,7 @@ export async function writeSevenZip(
     }
     for (const [name, target] of options.links ?? []) await symlink(target, join(source, name));
     const args = ["a", "-bd", "-y", "-snl", path, "."];
+    if (options.store) args.push("-mx0");
     if (options.password !== undefined) {
       args.push(`-p${options.password}`, `-mhe=${options.plainNames ? "off" : "on"}`);
     }
