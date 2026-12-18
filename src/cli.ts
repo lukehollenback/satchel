@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
+import { removeSevenZipLeftovers } from "./archive/seven-zip-folder.ts";
 import {
   cutShort,
   describeContents,
@@ -99,6 +100,7 @@ function changing(run: (session: Session) => Promise<number>): Command {
     // The lock comes before the database, so a command that is refused changes nothing at all.
     const lock = acquireLibraryLock(config.dataDir);
     try {
+      await removeSevenZipLeftovers(config.libraryRoot);
       const db = await openDatabase(join(config.dataDir, DATABASE_FILE));
       try {
         return await run({ ctx: createContext(db, OWNER), config, line });

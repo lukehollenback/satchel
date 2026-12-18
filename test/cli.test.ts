@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -353,6 +362,21 @@ test("the command line", { concurrency: true }, async (t) => {
         assert.deepEqual(await runUnread(root, "import"), { code: 0, errors: "" });
         assert.match((await run("status")).output, /^Archives → imported 1$/m);
         assert.deepEqual(await runUnread(root, "status"), { code: 0, errors: "" });
+      }),
+    ),
+
+    t.test("AC-I29 a start removes the folder of a killed 7z import, and status does not", () =>
+      withCli(async ({ root, run }) => {
+        const folder = await mkdtemp(join(tmpdir(), "satchel-7z-"));
+        try {
+          await symlink(join(root, "downloads", "a.7z"), join(folder, "input.7z"), "file");
+          await run("status");
+          assert.deepEqual(await readdir(folder), ["input.7z"]);
+          assert.equal((await run("retry", "--all")).code, 0);
+          await assert.rejects(readdir(folder), { code: "ENOENT" });
+        } finally {
+          await rm(folder, { recursive: true, force: true });
+        }
       }),
     ),
 

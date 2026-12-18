@@ -1,8 +1,8 @@
-import { mkdtemp, open, rm, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { open, rm, symlink } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 
 import type { Budget } from "./budget.ts";
+import { createSevenZipFolder, type LinkName } from "./seven-zip-folder.ts";
 import { type ListedEntry, parseListing } from "./seven-zip-listing.ts";
 import { runSevenZip } from "./seven-zip-process.ts";
 import {
@@ -24,7 +24,7 @@ const ARCHIVE_TYPES = [
   { signature: "377abcaf271c", argument: "-t7z", linkName: "input.7z" },
   { signature: "526172211a0700", argument: "-trar", linkName: "input.rar" },
   { signature: "526172211a070100", argument: "-trar5", linkName: "input.rar" },
-] as const;
+] as const satisfies readonly { readonly linkName: LinkName; readonly [key: string]: string }[];
 const LONGEST_SIGNATURE = 8;
 
 export interface SevenZipRequest {
@@ -48,9 +48,7 @@ export async function openSevenZip(
 ): Promise<OpenArchive> {
   const { budget, label } = request;
   const type = await detectType(request.path, label);
-  // In the system's temp folder, because the disk of a library may not support links. It holds
-  // nothing but the link.
-  const folder = await mkdtemp(join(tmpdir(), "satchel-7z-"));
+  const folder = await createSevenZipFolder();
   try {
     const platform = request.platform ?? process.platform;
     const input = await prepareInput(platform, request.path, join(folder, type.linkName));
