@@ -488,8 +488,8 @@ Full-text search covers asset name, description, tags, pack and collection names
 - **Order in a pack** → the best match first, or by name without a query. The assets on a shelf are the first ones of that list.
 - **Facets** → each list of choices is counted without its own filter, so a person sees what another choice would give.
 - **Index** → it changes in the same transaction as the library, once for each pack that changed. When a newer Satchel indexes differently, it builds the index again at its start.
-- **Preview file** → the preview of an asset is made from its primary file if that is a PNG, JPEG, WebP, GIF, SVG, TIFF or AVIF image or a font, otherwise from its first such image by path, otherwise from its first font. An asset without one has no preview.
-- **Pixel art** → an image whose larger side is at most 128 px, and every asset whose style or tags say "pixel art".
+- **Preview file** → the preview of an asset is made from its primary file if that is a PNG, JPEG, WebP, GIF, SVG, TIFF or AVIF image or a TTF, OTF or WOFF font, otherwise from its first such image by path, otherwise from its first such font. An asset without one has no preview. WOFF2 is not among them, because nothing that Satchel ships can draw it.
+- **Pixel art** → an image whose larger side is at most 128 px, and every asset whose style or tags say "pixel art". An asset that is shown by an SVG is never pixel art, because an SVG scales without loss.
 
 | Kind | Preview | Needs |
 | --- | --- | --- |
@@ -500,6 +500,18 @@ Full-text search covers asset name, description, tags, pack and collection names
 | GLB, glTF | Interactive viewer; thumbnail captured in the browser on first view. Rendered on the server when `BLENDER_PATH` is set | none |
 | Fonts | A rendered sample line | sharp |
 | Other | Kind icon. An asset that also contains an image uses that image | none |
+
+**Making previews.** A preview is made when it is first asked for, not at import, because a person looks at few of a library's assets. It is a WebP file in `<DATA_DIR>`, and it can be deleted at any time, because it is made again.
+
+- **Key** → a preview is stored under a key made of the hashes of the files it shows, in their order, the recipe and its version, whether it is pixel art, and the size. Assets with equal files share one, and file names play no part.
+- **Size** → the picture fits into a square of 256 or 1024 px. An image is made smaller but never larger, except for an SVG, which is drawn at the size. Pixel art that is smaller is enlarged by the largest whole number that fits, and pixel art that is larger is reduced, both without smoothing.
+- **Frames** → files with a frame number play in its order, the first 60 of them, 100 ms each. Frames of different sizes are centered on the size of the largest. An image file that is itself animated plays its own first 60 frames at its own speed.
+- **Sprite sheets** → the frame data is a JSON, atlas or XML file beside the image with the same base name. The first 60 frames play in the order of the data, 100 ms each unless the data gives a time. Data that Satchel does not understand, that is larger than 1 MiB, that describes several images or that names a place outside the image gives a still.
+- **Fonts** → "AaBbGg 123" in black on white, without the characters that the font lacks. A font with fewer than three of them, such as one of icons, shows its first characters instead. A font that cannot be drawn fails. It is never replaced by another font.
+- **Untrusted files** → previews are drawn in processes of their own, which get the content of the files and never their place, so an SVG cannot read another file or an address. An image has at most 100 million pixels, all frames of a file together, the files of one preview have at most 128 MiB, and drawing takes at most 30 seconds. After that the process is ended. A file that crashes it does not stop Satchel.
+- **Failures** → a file that cannot be drawn is recorded with the reason under the key of the preview, and is not tried again until the recipe changes. What says nothing about the file is not recorded, and is tried again when somebody asks: a disk error, a file that is missing, is a link, or no longer has the content that was imported, and a request that was given up.
+- **Requests** → requests for the same preview share one drawing, and only a set number are drawn at once. A request that is given up leaves the queue, and a drawing that nobody waits for any more is ended.
+- **Captured previews** → for a model, the browser sends a PNG of at most 2 MiB. Satchel draws it again at both sizes and keeps the first one for the same files. A model without one is shown by its texture, if it has any.
 
 ### 8.1 Acceptance criteria
 
@@ -513,6 +525,13 @@ Full-text search covers asset name, description, tags, pack and collection names
 - **AC-Q8** After an import, a sidecar, a regrouping, and a change of tags, licenses or names, the index equals one that is built anew. An import indexes its pack once. A library from before the index gets one at the next start, also when that start is interrupted and tried again.
 - **AC-Q9** Quotes, stars, brackets and operators in a query are plain text and never cause an error.
 - **AC-Q10** A shelf shows the first assets of the list that its pack shows for the same search.
+
+- **AC-Q11** A file of a pack that is broken, lies about its size, takes too long or crashes the drawing gives a failed preview with a reason, and the server goes on. An SVG reads no other file and no address.
+- **AC-Q12** A disk error, a missing or changed file and a request that is given up are never recorded as a failed preview, and the next request tries again.
+- **AC-Q13** Pixel art is enlarged only by whole numbers and gets no color that it did not have.
+- **AC-Q14** A font's preview is drawn with that font. One that cannot be drawn fails, and no other font is shown.
+- **AC-Q15** A preview that the browser captured is taken for models only, as a PNG of at most 2 MiB, and is drawn again before it is stored.
+- **AC-Q16** Requests for one preview share one drawing. It ends early only when nobody waits for it any more.
 
 ## 9. MCP Server
 
