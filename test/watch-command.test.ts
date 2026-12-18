@@ -6,10 +6,10 @@ import { test } from "node:test";
 
 import { runCli } from "../src/cli.ts";
 import { createImportHandlers } from "../src/import/import-archive.ts";
-import type { JobHandler } from "../src/jobs/job-runner.ts";
 import { countArchivesByState, IMPORT_JOB } from "../src/query/archives.ts";
 import { type ProcessSignals, type WatchOptions, watchCommand } from "../src/watch-command.ts";
 import { writeZip } from "./support/archives.ts";
+import { deferred } from "./support/deferred.ts";
 import { type ImportLibrary, withImportLibrary } from "./support/importing.ts";
 import { openTestLibrary } from "./support/library.ts";
 import { sidecarJson, writeSidecar } from "./support/sidecars.ts";
@@ -17,19 +17,6 @@ import { sidecarJson, writeSidecar } from "./support/sidecars.ts";
 const TEST_TIMEOUT = { timeout: 10_000 };
 /** Short, so a test never waits for the real times, which are seconds and minutes. */
 const FAST: WatchOptions = { settleMs: 0, debounceMs: 1, rescanMs: 60_000, retryMs: 10 };
-
-interface Deferred {
-  readonly promise: Promise<void>;
-  readonly resolve: () => void;
-}
-
-function deferred(): Deferred {
-  let resolve: () => void = () => {};
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 
 /** What the command printed, with a way to wait for a line instead of for a time. */
 class Output {
@@ -84,27 +71,36 @@ class FakeSignals implements ProcessSignals {
   }
 }
 
+interface Watching {
+  readonly lib: ImportLibrary;
+  readonly output: Output;
+  readonly signals: FakeSignals;
+  readonly done: Promise<number>;
+}
+
+interface WatchSetup {
+  readonly options?: (lib: ImportLibrary) => Partial<WatchOptions>;
+  /** Opens whatever gate a test closed, so the command can end even when an assertion failed. */
+  readonly release?: () => void;
+}
+
+/** Starts the command on a library, and always stops it, so that no watcher outlives its test. */
 async function withWatch(
-  run: (watching: {
-    readonly lib: ImportLibrary;
-    readonly output: Output;
-    readonly signals: FakeSignals;
-    readonly done: Promise<number>;
-  }) => Promise<void>,
-  options: Partial<WatchOptions> = {},
+  run: (watching: Watching) => Promise<void>,
+  setup: WatchSetup = {},
 ): Promise<void> {
   await withImportLibrary(async (lib) => {
     const output = new Output();
     const signals = new FakeSignals();
     const done = watchCommand(
       { ctx: lib.ctx, config: lib.config, line: output.line },
-      { ...FAST, signals, ...options },
+      { ...FAST, signals, ...setup.options?.(lib) },
     );
     try {
       await output.waitFor(/^Watching/);
       await run({ lib, output, signals, done });
     } finally {
-      // A test that failed halfway must not leave a watcher running.
+      setup.release?.();
       signals.send();
       await done;
     }
@@ -178,11 +174,11 @@ test("the watch command", { concurrency: true }, async (t) => {
       const lib = await openTestLibrary();
       const output = new Output();
       const signals = new FakeSignals();
+      const done = watchCommand(
+        { ctx: lib.ctx, config: lib.config, line: output.line },
+        { ...FAST, signals },
+      );
       try {
-        const done = watchCommand(
-          { ctx: lib.ctx, config: lib.config, line: output.line },
-          { ...FAST, signals },
-        );
         await output.waitFor(/^Scan failed, trying again later → .*not mounted/);
         // A second failure shows that it was tried again.
         await output.waitForCount(/^Scan failed/, 2);
@@ -192,6 +188,8 @@ test("the watch command", { concurrency: true }, async (t) => {
         signals.send();
         assert.equal(await done, 0, "a failing scan never ended the process");
       } finally {
+        signals.send();
+        await done;
         await lib.close();
       }
     },
@@ -201,90 +199,77 @@ test("the watch command", { concurrency: true }, async (t) => {
     const insideImport = deferred();
     const letImportEnd = deferred();
     let finished = false;
-    const slow =
-      (real: JobHandler): JobHandler =>
-      async (payload) => {
-        insideImport.resolve();
-        await letImportEnd.promise;
-        await real(payload);
-        finished = true;
-      };
-    return withImportLibrary(async (lib) => {
-      const output = new Output();
-      const signals = new FakeSignals();
-      const done = watchCommand(
-        { ctx: lib.ctx, config: lib.config, line: output.line },
-        {
-          ...FAST,
-          signals,
-          handlers: { [IMPORT_JOB]: slow(createImportHandlers(lib.ctx, lib.config)[IMPORT_JOB]) },
-        },
-      );
-      await output.waitFor(/^Watching/);
-      await writeZip(await lib.inDownloads("big.zip"), { "a.png": "a" });
-      await insideImport.promise;
-      signals.send();
-      await output.waitFor(/^Stopping/);
-      assert.equal(finished, false);
-      letImportEnd.resolve();
-      assert.equal(await done, 0);
-      assert.ok(finished, "the command ended only after the import did");
-      assert.deepEqual(await countArchivesByState(lib.ctx), [{ state: "imported", count: 1 }]);
-      assert.equal(signals.exits.length, 0);
-      assert.equal(signals.send(), false, "its signal handlers are removed");
-    });
+    return withWatch(
+      async ({ lib, output, signals, done }) => {
+        await writeZip(await lib.inDownloads("big.zip"), { "a.png": "a" });
+        await insideImport.promise;
+        signals.send();
+        await output.waitFor(/^Stopping/);
+        assert.equal(finished, false);
+        letImportEnd.resolve();
+        assert.equal(await done, 0);
+        assert.ok(finished, "the command ended only after the import did");
+        assert.deepEqual(await countArchivesByState(lib.ctx), [{ state: "imported", count: 1 }]);
+        assert.equal(signals.exits.length, 0);
+        assert.equal(signals.send(), false, "its signal handlers are removed");
+      },
+      {
+        release: letImportEnd.resolve,
+        options: (lib) => ({
+          handlers: {
+            [IMPORT_JOB]: async (payload) => {
+              insideImport.resolve();
+              await letImportEnd.promise;
+              await createImportHandlers(lib.ctx, lib.config)[IMPORT_JOB](payload);
+              finished = true;
+            },
+          },
+        }),
+      },
+    );
   });
 
   await t.test("AC-A11 a second signal exits at once", TEST_TIMEOUT, () => {
     const insideImport = deferred();
     const letImportEnd = deferred();
-    return withImportLibrary(async (lib) => {
-      const output = new Output();
-      const signals = new FakeSignals();
-      const done = watchCommand(
-        { ctx: lib.ctx, config: lib.config, line: output.line },
-        {
-          ...FAST,
-          signals,
+    return withWatch(
+      async ({ lib, signals }) => {
+        await writeZip(await lib.inDownloads("big.zip"), { "a.png": "a" });
+        await insideImport.promise;
+        signals.send();
+        assert.deepEqual(signals.exits, []);
+        signals.send();
+        assert.deepEqual(signals.exits, [1]);
+      },
+      {
+        release: letImportEnd.resolve,
+        options: () => ({
           handlers: {
             [IMPORT_JOB]: async () => {
               insideImport.resolve();
               await letImportEnd.promise;
             },
           },
-        },
-      );
-      await output.waitFor(/^Watching/);
-      await writeZip(await lib.inDownloads("big.zip"), { "a.png": "a" });
-      await insideImport.promise;
-      signals.send();
-      assert.deepEqual(signals.exits, []);
-      signals.send();
-      assert.deepEqual(signals.exits, [1]);
-      letImportEnd.resolve();
-      await done;
-    });
+        }),
+      },
+    );
   });
 
   await t.test("AC-A11 a fatal error of the runner ends the command with 1", TEST_TIMEOUT, () =>
-    withImportLibrary(async (lib) => {
-      const output = new Output();
-      const signals = new FakeSignals();
-      const done = watchCommand(
-        { ctx: lib.ctx, config: lib.config, line: output.line },
-        {
-          ...FAST,
-          signals,
+    withWatch(
+      async ({ lib, output, signals, done }) => {
+        await writeZip(await lib.inDownloads("a.zip"), { "a.png": "a" });
+        assert.equal(await done, 1);
+        assert.equal(output.matching(/^The job runner stopped: /).length, 1);
+        assert.equal(signals.send(), false, "its signal handlers are removed");
+      },
+      {
+        options: (lib) => ({
           // With the database gone, the runner cannot record that the job ended.
           handlers: { [IMPORT_JOB]: async () => void (await lib.ctx.db.destroy()) },
-        },
-      );
-      await output.waitFor(/^Watching/);
-      await writeZip(await lib.inDownloads("a.zip"), { "a.png": "a" });
-      assert.equal(await done, 1);
-      assert.equal(output.matching(/^The job runner stopped: /).length, 1);
-      assert.equal(signals.send(), false, "its signal handlers are removed");
-    }),
+        }),
+      },
+    ),
   );
 
   await t.test("untrusted text is made printable", TEST_TIMEOUT, () =>
@@ -298,11 +283,13 @@ test("the watch command", { concurrency: true }, async (t) => {
         assert.ok(!(failed ?? "").includes("\n"), "it stays one line");
       },
       {
-        handlers: {
-          [IMPORT_JOB]: async () => {
-            throw new Error("\u001b[31mred\nFake line");
+        options: () => ({
+          handlers: {
+            [IMPORT_JOB]: async () => {
+              throw new Error("\u001b[31mred\nFake line");
+            },
           },
-        },
+        }),
       },
     ),
   );
@@ -319,12 +306,13 @@ test(
       const code = await runCli(argv, env, (text) => output.line(text.trimEnd()));
       return { code, output };
     };
+    const watching = new Output();
+    let done: Promise<number> | undefined;
     try {
       await mkdir(join(root, "downloads"), { recursive: true });
       await writeZip(join(root, "downloads", "forest.zip"), { "a.png": "a" });
-      const watching = new Output();
       // `watch` takes its signals from the process, so this stops it the way the system would.
-      const done = runCli(["watch"], env, (text) => watching.line(text.trimEnd()));
+      done = runCli(["watch"], env, (text) => watching.line(text.trimEnd()));
       await watching.waitFor(/^Imported → forest\.zip/);
 
       for (const argv of [
@@ -349,6 +337,9 @@ test(
       const again = await run("import");
       assert.equal(again.code, 0, "the lock is free after the watcher stopped");
     } finally {
+      // Nothing listens when it has stopped already, and a failed test must not leave it running.
+      process.emit("SIGINT");
+      await done;
       await rm(root, { recursive: true, force: true });
     }
   },
