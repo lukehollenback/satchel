@@ -339,7 +339,7 @@ A sidecar whose `archive.sha256` is set and differs from the archive is still ap
 ### 6.3 When a sidecar is applied
 
 - It is applied automatically once per pack → at import, or when a sidecar first appears for a pack that never had one.
-- A scan notices a sidecar that appeared or changed beside an unchanged archive. One that is still being written waits for the next scan, and so does a new archive beside it.
+- A scan notices a sidecar that appeared or changed beside an unchanged archive. One that is still being written waits for the next scan, and so does a new archive beside it. One that another program holds, so that it cannot be read, counts as still being written. Its archive waits if it is new, nothing is written about one that is already imported, and all other archives are handled as usual.
 - An import reads the sidecar again, because it may have waited long in the queue. When the sidecar cannot be used, or another program holds it, the import looks again after 2 seconds, and goes on for as long as the sidecar changes between two looks, but for no more than 30 seconds of waiting. Only then is it refused, and the pack is imported without it. If it changes later, or the other program lets it go, it is applied like any late sidecar. This is part of one start of the job, so it does not count as an interruption (§2).
 - A held archive that gets a valid sidecar is imported, and keeps its flag as a possible update (§5.1).
 - A late sidecar is applied only while the archive beside it looks like the recorded one, in size and time. Otherwise it may belong to another archive, so nothing is applied and the next scan looks again. The same holds for `satchel apply-sidecar`, which also says so when the sidecar is the applied one already.
@@ -403,6 +403,7 @@ A license named in a sidecar is matched to an existing record by slug, then by e
 - **AC-S12** A late sidecar is not applied when another archive has taken the place of its own since the scan, and the next scan decides again. Applying an unchanged sidecar says that nothing changed.
 - **AC-S13** No text from a sidecar holds a control character, except line breaks and tabs in descriptions, notes and quotes.
 - **AC-S14** An import that meets a sidecar that is still being written waits and applies it once it is complete, in the same start of its job. One that does not change is refused after one wait, and one that never stops changing, or that another program never lets go, after 30 seconds of waiting. The pack is then imported without it, and a later scan applies it once it can be used.
+- **AC-S15** While another program holds the sidecar of one archive, a scan imports the others. A new archive waits, and is imported with its sidecar once that is free. About an imported pack nothing is written and no job is queued, and the next scan finds everything as before.
 
 ## 7. Licensing
 
