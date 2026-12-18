@@ -37,6 +37,8 @@ export interface ArchivesTable extends Audited {
   sha256: string;
   size: number;
   mtime_ms: number | null;
+  /** Files in a folder pack, and 1 for an archive. A rescan compares it to notice a change. */
+  file_count: Generated<number>;
   first_seen_at: string;
   state: Generated<string>;
   error: string | null;

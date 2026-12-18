@@ -13,6 +13,7 @@ import {
 
 // Only reached when a pack name has no words at all, so an asset still never ends up as a number.
 const LAST_RESORT_NAME = "Asset";
+const LAST_RESORT_PACK_NAME = "Untitled";
 
 const NUMERIC = /^\p{N}+$/u;
 
@@ -35,6 +36,11 @@ function isNoiseFolder(folder: string, hasWithoutTwin: boolean): boolean {
 function capitalize(word: string): string {
   if (isNumber(word) || (word.length > 1 && word === word.toUpperCase())) return word;
   return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
+/** A pack's first name: its archive or folder name split into words, in title case. */
+export function derivePackName(stem: string): string {
+  return splitWordsRaw(stem).map(capitalize).join(" ") || LAST_RESORT_PACK_NAME;
 }
 
 /** The words of the nearest meaningful folder that adds something to `nameWords`. */

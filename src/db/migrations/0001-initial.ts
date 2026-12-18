@@ -85,6 +85,7 @@ const STATEMENTS: readonly string[] = [
     "archives",
     `path TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'archive' CHECK (kind IN ('archive', 'folder')),
     sha256 TEXT NOT NULL UNIQUE, size INTEGER NOT NULL, mtime_ms INTEGER,
+    file_count INTEGER NOT NULL DEFAULT 1,
     first_seen_at TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN (${ARCHIVE_STATES})),
     error TEXT, report TEXT, sidecar_path TEXT, sidecar_sha256 TEXT,
@@ -103,6 +104,7 @@ const STATEMENTS: readonly string[] = [
     license_state TEXT CHECK (license_state IN (${LICENSE_STATES})),
     preview_path TEXT`,
   ),
+  "CREATE INDEX assets_pack_id ON assets (pack_id)",
 
   table(
     "files",

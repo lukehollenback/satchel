@@ -9,6 +9,9 @@ export interface Actor {
   readonly name: string;
 }
 
+/** Who scans and imports act as, whoever started them. */
+export const IMPORTER: Actor = { source: "importer", name: "import" };
+
 export interface DomainEvent {
   readonly type: string;
   readonly entity: string;
@@ -53,4 +56,9 @@ export function auditStamp(ctx: Context): AuditStamp {
   const at = ctx.now().toISOString();
   const by = actorLabel(ctx.actor);
   return { created_at: at, created_by: by, updated_at: at, updated_by: by };
+}
+
+/** The two audit columns an update changes. */
+export function touchStamp(ctx: Context): Pick<AuditStamp, "updated_at" | "updated_by"> {
+  return { updated_at: ctx.now().toISOString(), updated_by: actorLabel(ctx.actor) };
 }

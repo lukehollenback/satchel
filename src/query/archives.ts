@@ -1,0 +1,399 @@
+import { type Selectable, sql } from "kysely";
+
+import { auditStamp, type Context, touchStamp } from "../context.ts";
+import { inTransaction } from "../db/database.ts";
+import type { ArchivesTable } from "../db/schema.ts";
+import { isVersionVariant } from "../rules/updates.ts";
+import { enqueueJob } from "./jobs.ts";
+import { createStagedPack, moveRootPath, setPackStatus } from "./packs.ts";
+
+export const IMPORT_JOB = "import-archive";
+
+export type ArchiveKind = "archive" | "folder";
+export type ArchiveState = "queued" | "held" | "imported" | "ignored" | "failed";
+
+/** What a cheap look at the disk says about an archive, enough to notice a change. */
+export interface ArchiveStats {
+  readonly size: number;
+  readonly fileCount: number;
+  readonly mtimeMs: number;
+}
+
+export interface SeenArchive extends ArchiveStats {
+  readonly path: string;
+  readonly kind: ArchiveKind;
+  readonly sha256: string;
+  readonly sidecarPath: string | null;
+}
+
+/** The report is left out, because a scan reads every archive and reports can be long. */
+export type ArchiveRow = Omit<Selectable<ArchivesTable>, "report">;
+
+const ARCHIVE_COLUMNS = [
+  "id",
+  "path",
+  "kind",
+  "sha256",
+  "size",
+  "mtime_ms",
+  "file_count",
+  "first_seen_at",
+  "state",
+  "error",
+  "sidecar_path",
+  "sidecar_sha256",
+  "sidecar_pending",
+  "pack_id",
+  "possible_update_of",
+  "created_at",
+  "created_by",
+  "updated_at",
+  "updated_by",
+] as const satisfies readonly (keyof ArchiveRow)[];
+
+export function listArchives(ctx: Context): Promise<ArchiveRow[]> {
+  return ctx.db.selectFrom("archives").select(ARCHIVE_COLUMNS).orderBy("id").execute();
+}
+
+export function findArchiveByHash(ctx: Context, sha256: string): Promise<ArchiveRow | undefined> {
+  return ctx.db
+    .selectFrom("archives")
+    .select(ARCHIVE_COLUMNS)
+    .where("sha256", "=", sha256)
+    .executeTakeFirst();
+}
+
+/** The archive at a path that failed or is held, which new content at that path replaces. */
+export function findReplaceableArchive(
+  ctx: Context,
+  path: string,
+): Promise<ArchiveRow | undefined> {
+  return ctx.db
+    .selectFrom("archives")
+    .select(ARCHIVE_COLUMNS)
+    .where("path", "=", path)
+    .where("state", "in", ["failed", "held"])
+    .orderBy("id", "desc")
+    .executeTakeFirst();
+}
+
+/** Queues the import of an archive. The caller must wake the runner after the commit. */
+export async function enqueueImport(ctx: Context, archiveId: string): Promise<void> {
+  await enqueueJob(ctx, IMPORT_JOB, { archiveId }, `${IMPORT_JOB}:${archiveId}`);
+}
+
+/** Records an archive nobody has seen before, with its staged pack and its import job. */
+export async function addArchive(
+  ctx: Context,
+  seen: SeenArchive,
+  packName: string,
+): Promise<string> {
+  return inTransaction(ctx, async (tx) => {
+    const id = tx.newId();
+    const packId = await createStagedPack(tx, packName, id);
+    await tx.db
+      .insertInto("archives")
+      .values({
+        id,
+        kind: seen.kind,
+        pack_id: packId,
+        first_seen_at: tx.now().toISOString(),
+        ...seenColumns(seen),
+        ...auditStamp(tx),
+      })
+      .execute();
+    await enqueueImport(tx, id);
+    await tx.events.record(tx, {
+      type: "archive.queued",
+      entity: "archive",
+      entityId: id,
+      payload: { path: seen.path },
+    });
+    return id;
+  });
+}
+
+/** Points an archive at where and how it was last seen. Its content is the same. */
+export async function updateArchiveLocation(
+  ctx: Context,
+  id: string,
+  seen: SeenArchive,
+): Promise<void> {
+  await ctx.db
+    .updateTable("archives")
+    .set({ ...seenColumns(seen), ...touchStamp(ctx) })
+    .where("id", "=", id)
+    .execute();
+}
+
+/** Gives a failed or held archive new content. It starts over, so any earlier verdict is dropped. */
+export async function replaceArchiveContent(
+  ctx: Context,
+  id: string,
+  seen: SeenArchive,
+): Promise<void> {
+  await inTransaction(ctx, async (tx) => {
+    await tx.db
+      .updateTable("archives")
+      .set({
+        ...seenColumns(seen),
+        kind: seen.kind,
+        state: "queued",
+        error: null,
+        possible_update_of: null,
+        ...touchStamp(tx),
+      })
+      .where("id", "=", id)
+      .execute();
+    await enqueueImport(tx, id);
+    await tx.events.record(tx, {
+      type: "archive.replaced",
+      entity: "archive",
+      entityId: id,
+      payload: { path: seen.path },
+    });
+  });
+}
+
+function seenColumns(seen: SeenArchive) {
+  return {
+    path: seen.path,
+    sha256: seen.sha256,
+    size: seen.size,
+    file_count: seen.fileCount,
+    mtime_ms: seen.mtimeMs,
+    sidecar_path: seen.sidecarPath,
+  };
+}
+
+/** Everything the import job needs to know about an archive and its pack. */
+export interface ImportTarget extends ArchiveRow {
+  readonly packId: string;
+  readonly packName: string;
+  readonly packSlug: string;
+  readonly packStatus: string;
+  readonly rootPath: string;
+  readonly collectionSlug: string | null;
+}
+
+export async function getImportTarget(ctx: Context, archiveId: string): Promise<ImportTarget> {
+  const archive = await ctx.db
+    .selectFrom("archives")
+    .select(ARCHIVE_COLUMNS)
+    .where("id", "=", archiveId)
+    .executeTakeFirst();
+  if (!archive) {
+    throw new Error(`The archive "${archiveId}" does not exist.`);
+  }
+  const pack = await ctx.db
+    .selectFrom("packs")
+    .leftJoin("collections", "collections.id", "packs.collection_id")
+    .select([
+      "packs.id as packId",
+      "packs.name as packName",
+      "packs.slug as packSlug",
+      "packs.status as packStatus",
+      "packs.root_path as rootPath",
+      "collections.slug as collectionSlug",
+    ])
+    .where("packs.id", "=", archive.pack_id)
+    .executeTakeFirstOrThrow();
+  return { ...archive, ...pack };
+}
+
+export interface PathAndSize {
+  readonly path: string;
+  readonly size: number;
+}
+
+/**
+ * The imported pack an archive may be a new version of, or null (spec §5.1). It matches on the
+ * filename first, then on more than half of both file lists having the same path and size.
+ */
+export async function findPossibleUpdate(
+  ctx: Context,
+  archivePath: string,
+  files: readonly PathAndSize[],
+): Promise<string | null> {
+  const imported = await ctx.db
+    .selectFrom("archives")
+    .select(["path", "pack_id"])
+    .where("state", "=", "imported")
+    .orderBy("id", "desc")
+    .execute();
+  const sameName = imported.find((other) => isVersionVariant(other.path, archivePath));
+  return sameName?.pack_id ?? (await findPackSharingMostFiles(ctx, files));
+}
+
+async function findPackSharingMostFiles(
+  ctx: Context,
+  files: readonly PathAndSize[],
+): Promise<string | null> {
+  if (files.length === 0) return null;
+  // The list travels as one JSON value, and CROSS JOIN keeps it on the outside, so each entry is a
+  // lookup in the (rel_path, size) index however many files the library holds.
+  const list = JSON.stringify(files.map((file) => [file.path, file.size]));
+  const overlaps = await sql<{ pack_id: string; shared: number }>`
+    SELECT files.pack_id, count(*) AS shared
+    FROM json_each(${list}) AS entry
+    CROSS JOIN files
+      ON files.rel_path = entry.value ->> 0 AND files.size = entry.value ->> 1
+    GROUP BY files.pack_id
+    HAVING count(*) * 2 > ${files.length}
+    ORDER BY shared DESC, files.pack_id DESC
+  `.execute(ctx.db);
+  for (const { pack_id, shared } of overlaps.rows) {
+    const { total } = await ctx.db
+      .selectFrom("files")
+      .select((eb) => eb.fn.countAll<number>().as("total"))
+      .where("pack_id", "=", pack_id)
+      .executeTakeFirstOrThrow();
+    if (shared * 2 > total) return pack_id;
+  }
+  return null;
+}
+
+export interface ImportOutcome {
+  readonly report: unknown;
+  readonly possibleUpdateOf: string | null;
+}
+
+export async function markArchiveImported(
+  ctx: Context,
+  id: string,
+  outcome: ImportOutcome,
+): Promise<void> {
+  await ctx.db
+    .updateTable("archives")
+    .set({
+      state: "imported",
+      error: null,
+      report: JSON.stringify(outcome.report),
+      possible_update_of: outcome.possibleUpdateOf,
+      ...touchStamp(ctx),
+    })
+    .where("id", "=", id)
+    .execute();
+}
+
+/**
+ * Records why an import stopped. `rootPath` is where the pack now points: its unused placeholder
+ * once nothing of it is left on disk, so a later retry never mistakes someone's folder for its own.
+ */
+export async function markArchiveFailed(
+  ctx: Context,
+  target: ImportTarget,
+  error: string,
+  rootPath: string,
+): Promise<void> {
+  await inTransaction(ctx, async (tx) => {
+    await tx.db
+      .updateTable("archives")
+      .set({ state: "failed", error, ...touchStamp(tx) })
+      .where("id", "=", target.id)
+      .execute();
+    await moveRootPath(tx, target.packId, rootPath);
+    await tx.events.record(tx, {
+      type: "archive.failed",
+      entity: "archive",
+      entityId: target.id,
+      payload: { error },
+    });
+  });
+}
+
+/** Leaves an archive waiting for a person to decide about a possible update. */
+export async function holdArchive(
+  ctx: Context,
+  target: ImportTarget,
+  possibleUpdateOf: string,
+  rootPath: string,
+): Promise<void> {
+  await inTransaction(ctx, async (tx) => {
+    await tx.db
+      .updateTable("archives")
+      .set({
+        state: "held",
+        error: null,
+        possible_update_of: possibleUpdateOf,
+        ...touchStamp(tx),
+      })
+      .where("id", "=", target.id)
+      .execute();
+    await moveRootPath(tx, target.packId, rootPath);
+    await tx.events.record(tx, {
+      type: "archive.held",
+      entity: "archive",
+      entityId: target.id,
+      payload: { possibleUpdateOf },
+    });
+  });
+}
+
+/** Moves an archive from the state it must be in to queued, with a job. */
+async function requeueArchive(ctx: Context, id: string, from: ArchiveState): Promise<void> {
+  await inTransaction(ctx, async (tx) => {
+    await changeState(tx, id, from, "queued");
+    await enqueueImport(tx, id);
+  });
+}
+
+async function changeState(
+  ctx: Context,
+  id: string,
+  from: ArchiveState,
+  to: ArchiveState,
+): Promise<void> {
+  const result = await ctx.db
+    .updateTable("archives")
+    .set({ state: to, error: null, ...touchStamp(ctx) })
+    .where("id", "=", id)
+    .where("state", "=", from)
+    .executeTakeFirst();
+  if (result.numUpdatedRows === 0n) {
+    throw new Error(`The archive "${id}" is not ${from}.`);
+  }
+}
+
+/** Queues a failed archive again. The caller must wake the runner afterwards. */
+export function retryFailedArchive(ctx: Context, id: string): Promise<void> {
+  return requeueArchive(ctx, id, "failed");
+}
+
+/** Queues a held archive as a pack of its own. Its flag stays, which is what stops a second hold. */
+export function importHeldArchive(ctx: Context, id: string): Promise<void> {
+  return requeueArchive(ctx, id, "held");
+}
+
+export async function ignoreHeldArchive(ctx: Context, id: string): Promise<void> {
+  await inTransaction(ctx, async (tx) => {
+    await changeState(tx, id, "held", "ignored");
+    const { packId } = await getImportTarget(tx, id);
+    await setPackStatus(tx, packId, "ignored");
+    await tx.events.record(tx, { type: "archive.ignored", entity: "archive", entityId: id });
+  });
+}
+
+export interface StateCount {
+  readonly state: string;
+  readonly count: number;
+}
+
+export function countArchivesByState(ctx: Context): Promise<StateCount[]> {
+  return ctx.db
+    .selectFrom("archives")
+    .select((eb) => ["state", eb.fn.countAll<number>().as("count")])
+    .groupBy("state")
+    .orderBy("state")
+    .execute();
+}
+
+/** The stored report of one archive, as JSON text. */
+export async function getArchiveReport(ctx: Context, id: string): Promise<string | null> {
+  const row = await ctx.db
+    .selectFrom("archives")
+    .select("report")
+    .where("id", "=", id)
+    .executeTakeFirstOrThrow();
+  return row.report;
+}

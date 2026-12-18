@@ -1,6 +1,6 @@
 import type { Updateable } from "kysely";
 
-import { actorLabel, type Context } from "../context.ts";
+import { actorLabel, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import type { AssetsTable, PacksTable } from "../db/schema.ts";
 
@@ -150,7 +150,7 @@ async function updateEntity(
   id: string,
   changes: Record<string, string | null>,
 ): Promise<void> {
-  const stamp = { updated_at: ctx.now().toISOString(), updated_by: actorLabel(ctx.actor) };
+  const stamp = touchStamp(ctx);
   // The allow-list above guarantees the keys are real columns, which the type system cannot see
   // through a string-keyed record, so the cast is confined to these two lines.
   const result =

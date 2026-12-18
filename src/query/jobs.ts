@@ -1,4 +1,4 @@
-import { actorLabel, auditStamp, type Context } from "../context.ts";
+import { auditStamp, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 
 export interface JobRow {
@@ -73,7 +73,7 @@ export async function claimNextJob(ctx: Context): Promise<JobRow | null> {
             state: "failed",
             attempts,
             error: `The payload of job "${next.id}" is not valid JSON.`,
-            ...touch(tx),
+            ...touchStamp(tx),
           })
           .where("id", "=", next.id)
           .execute();
@@ -81,7 +81,7 @@ export async function claimNextJob(ctx: Context): Promise<JobRow | null> {
       }
       await tx.db
         .updateTable("jobs")
-        .set({ state: "running", attempts, ...touch(tx) })
+        .set({ state: "running", attempts, ...touchStamp(tx) })
         .where("id", "=", next.id)
         .execute();
       return { id: next.id, type: next.type, payload, attempts };
@@ -92,7 +92,7 @@ export async function claimNextJob(ctx: Context): Promise<JobRow | null> {
 export async function finishJob(ctx: Context, id: string): Promise<void> {
   await ctx.db
     .updateTable("jobs")
-    .set({ state: "done", error: null, ...touch(ctx) })
+    .set({ state: "done", error: null, ...touchStamp(ctx) })
     .where("id", "=", id)
     .execute();
 }
@@ -100,7 +100,7 @@ export async function finishJob(ctx: Context, id: string): Promise<void> {
 export async function failJob(ctx: Context, id: string, error: string): Promise<void> {
   await ctx.db
     .updateTable("jobs")
-    .set({ state: "failed", error, ...touch(ctx) })
+    .set({ state: "failed", error, ...touchStamp(ctx) })
     .where("id", "=", id)
     .execute();
 }
@@ -109,7 +109,7 @@ export async function failJob(ctx: Context, id: string, error: string): Promise<
 export async function requeueInterruptedJobs(ctx: Context): Promise<number> {
   const result = await ctx.db
     .updateTable("jobs")
-    .set({ state: "queued", ...touch(ctx) })
+    .set({ state: "queued", ...touchStamp(ctx) })
     .where("state", "=", "running")
     .executeTakeFirst();
   return Number(result.numUpdatedRows);
@@ -142,12 +142,8 @@ export async function retryJob(ctx: Context, id: string): Promise<void> {
     }
     await tx.db
       .updateTable("jobs")
-      .set({ state: "queued", error: null, ...touch(tx) })
+      .set({ state: "queued", error: null, ...touchStamp(tx) })
       .where("id", "=", id)
       .execute();
   });
-}
-
-function touch(ctx: Context): { updated_at: string; updated_by: string } {
-  return { updated_at: ctx.now().toISOString(), updated_by: actorLabel(ctx.actor) };
 }

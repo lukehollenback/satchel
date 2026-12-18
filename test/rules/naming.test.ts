@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { FileGroup, GroupRule } from "../../src/rules/grouping.ts";
-import { deriveName } from "../../src/rules/naming.ts";
+import { deriveName, derivePackName } from "../../src/rules/naming.ts";
 
 function group(primary: string, rule: GroupRule = "single"): FileGroup {
   return { rule, primary, members: [{ path: primary, frameIndex: null, form: null }] };
@@ -67,4 +67,10 @@ test("strips a size suffix from the name", () => {
   const sword = forms(["Icons/Sword_64x64.png", "Icons/Sword_32px.png"]);
   assert.equal(deriveName(sword, "Loot"), "Sword");
   assert.equal(deriveName(group("Icons/Sword@2x.png"), "Loot"), "Sword");
+});
+
+test("a pack is named after its file, in title case", () => {
+  assert.equal(derivePackName("forest-tiles_HD"), "Forest Tiles HD");
+  assert.equal(derivePackName("freeIconPack 2"), "Free Icon Pack 2");
+  assert.equal(derivePackName("---"), "Untitled");
 });
