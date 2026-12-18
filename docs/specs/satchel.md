@@ -488,7 +488,8 @@ Full-text search covers asset name, description, tags, pack and collection names
 - **Order of shelves** → without a query by the pack's name, and with one by the best match in the pack. Numbers in names sort in natural order, so "Pack 2" comes before "Pack 12". A query with more than 100,000 matches keeps the order of names, because a word that so many assets have does not say which is better.
 - **Order in a pack** → the best match first, or by name without a query. The assets on a shelf are the first ones of that list.
 - **Facets** → each list of choices is counted without its own filter, so a person sees what another choice would give.
-- **Index** → it changes in the same transaction as the library, once for each pack that changed. When a newer Satchel indexes differently, it builds the index again at its start.
+- **Index** → it changes in the same transaction as the library, once for each pack that changed. When a newer Satchel indexes differently, it builds the index again at its start. Words are also indexed by their first letter and their first two, because a person who begins to type matches most of the library.
+- **Counting** → the shelves and the facets of a search are added up from one count of its matches. It is kept until anything in the library changes, so another kind, license state, collection or page needs no new count.
 - **Preview file** → the preview of an asset is made from its primary file if that is a PNG, JPEG, WebP, GIF, SVG, TIFF or AVIF image or a font, otherwise from its first such image by path, otherwise from its first font. An asset without one has no preview.
 - **Pixel art** → an image whose larger side is at most 128 px, and every asset whose style or tags say "pixel art".
 
@@ -507,7 +508,7 @@ Full-text search covers asset name, description, tags, pack and collection names
 - **AC-Q1** Filename tokens split on `_`, `-`, `.`, digits and camel case.
 - **AC-Q2** Filters combine with AND, except within a multi-value filter set to any.
 - **AC-Q3** Paging through results neither repeats nor skips an asset when nothing changes between pages.
-- **AC-Q4** With 400,000 synthetic assets, a first page with facets returns in under 500 ms on the development machine.
+- **AC-Q4** With 400,000 synthetic assets, a first page with facets returns in under 500 ms on the development machine. Its statements read indexes and no whole table, and count the matches once.
 - **AC-Q5** Ignored assets never appear unless the status filter asks for them.
 - **AC-Q6** A preview is generated once and served from the cache. A failed preview falls back to the kind icon and records the reason.
 - **AC-Q7** An `animation` asset plays in the library on hover and on its asset page.

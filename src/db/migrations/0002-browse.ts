@@ -50,7 +50,8 @@ const STATEMENTS: readonly string[] = [
   "CREATE INDEX asset_search_names ON asset_search (pack_id, name_key, asset_id)",
 
   `CREATE VIRTUAL TABLE assets_fts USING fts5(
-    name, tags, description, pack, paths, content='', contentless_delete=1
+    name, tags, description, pack, paths, content='', contentless_delete=1,
+    prefix='1 2'
   )`,
 ];
 

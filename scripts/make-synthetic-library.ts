@@ -24,6 +24,7 @@ const SEED = 20_261_218;
 const LARGE_PACKS = [50_000, 8_500];
 const FRAMES = 8;
 const TAGS_PER_ASSET = 3;
+const WORDS_PER_DESCRIPTION = 12;
 const SYLLABLES = "ba ce di fo gu ha ke li mo nu pa re si to vu wa ye zi dra gor lum nek".split(
   " ",
 );
@@ -102,6 +103,15 @@ function makeAsset(folder: string, number: number): { asset: NewAsset; files: Ne
   };
 }
 
+/** Descriptions come from sidecars and agents, so no function writes them in bulk. */
+async function describeAssets({ db }: Context, packId: string): Promise<void> {
+  const assets = await db.selectFrom("assets").select("id").where("pack_id", "=", packId).execute();
+  for (const { id } of assets) {
+    const description = Array.from({ length: WORDS_PER_DESCRIPTION }, word).join(" ");
+    await db.updateTable("assets").set({ description }).where("id", "=", id).execute();
+  }
+}
+
 async function addPack(
   ctx: Context,
   index: number,
@@ -112,9 +122,11 @@ async function addPack(
     const name = `${capital(word())} ${capital(word())} ${1 + randomInt(30)}`;
     const packId = await createStagedPack(tx, name, `synthetic-${index}`);
     await tryReserveRootPath(tx, packId, `packs/${index}`);
-    const folders = Array.from({ length: 1 + randomInt(8) }, () => capital(word()));
+    const folders = Array.from({ length: 1 + randomInt(8) }, () =>
+      Array.from({ length: 2 + randomInt(3) }, () => capital(word())).join("/"),
+    );
     const made = Array.from({ length: size }, (_, number) =>
-      makeAsset(`${pick(random, folders)}`, number + 1),
+      makeAsset(pick(random, folders), number + 1),
     );
     await insertPackContents(
       tx,
@@ -122,6 +134,7 @@ async function addPack(
       made.map(({ asset }) => asset),
       made.flatMap(({ files }) => files),
     );
+    await describeAssets(tx, packId);
     await assignCollection(tx, packId, `Collection ${index % 12}`);
     await replaceTags(tx, "pack", [
       { id: packId, tags: [tag(), tag()], source: "importer", confidence: null },

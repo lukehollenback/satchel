@@ -33,3 +33,11 @@ export function writtenTable(node: RootOperationNode): string | null {
       : undefined;
   return target && TableNode.is(target) ? target.table.identifier.name : null;
 }
+
+/** The statements that `run` sends, as SQL. */
+export async function recordStatements(ctx: Context, run: (ctx: Context) => Promise<unknown>) {
+  const nodes: RootOperationNode[] = [];
+  await run(withQueryHook(ctx, { before: (node) => nodes.push(node) }));
+  const executor = ctx.db.getExecutor();
+  return nodes.map((node) => executor.compileQuery(node, { queryId: "plan" }).sql);
+}
