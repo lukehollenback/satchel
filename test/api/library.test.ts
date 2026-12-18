@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 import {
   assetDetailsSchema,
@@ -294,4 +295,33 @@ test("a request that reads does not wait for a transaction", { timeout: 10_000 }
   finish.resolve();
   await importing;
   assert.equal((await api.read("/shelves", shelvesSchema)).items[0]?.name, "Half done");
+});
+
+test("AC-A18 requests are answered while a transaction is busy", { timeout: 10_000 }, async (t) => {
+  const api = await openTestApi(t);
+  await addPack(api.ctx, "Castle", [{ name: "Wall" }]);
+  let [isBusy, answered] = [true, 0];
+  const order: string[] = [];
+  const importing = inTransaction(api.ctx, async (tx) => {
+    // Statement after statement with nothing to wait for, as an import writes its rows.
+    const end = performance.now() + 300;
+    while (performance.now() < end) {
+      await tx.db.updateTable("packs").set({ name: "Half done" }).execute();
+    }
+    isBusy = false;
+    order.push("import");
+  });
+  const other = inTransaction(api.ctx, async () => void order.push("other"));
+  while (isBusy) {
+    // A request from the network is only read in a turn of the event loop.
+    await setImmediate();
+    const { items } = await api.read("/shelves", shelvesSchema);
+    if (isBusy) {
+      answered += 1;
+      assert.equal(items[0]?.name, "Castle");
+    }
+  }
+  await Promise.all([importing, other]);
+  assert.ok(answered >= 3, `${answered} requests were answered.`);
+  assert.deepEqual(order, ["import", "other"], "Nothing else gets into the transaction.");
 });

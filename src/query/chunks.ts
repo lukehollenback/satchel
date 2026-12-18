@@ -4,8 +4,12 @@
  */
 const ROWS_PER_STATEMENT = 500;
 
-export function* inChunks<T>(rows: readonly T[]): Generator<readonly T[]> {
-  for (let at = 0; at < rows.length; at += ROWS_PER_STATEMENT) {
-    yield rows.slice(at, at + ROWS_PER_STATEMENT);
+/** A smaller `size` is for rows that each stand for many others. */
+export function* inChunks<T>(
+  rows: readonly T[],
+  size: number = ROWS_PER_STATEMENT,
+): Generator<readonly T[]> {
+  for (let at = 0; at < rows.length; at += size) {
+    yield rows.slice(at, at + size);
   }
 }

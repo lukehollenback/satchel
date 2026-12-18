@@ -12,6 +12,9 @@ import { inChunks } from "./chunks.ts";
  */
 const SEARCH_INDEX_VERSION = 2;
 
+/** Few, because no request is answered while one statement changes all of their assets. */
+const PACKS_PER_UPDATE = 20;
+
 /** The state of the license that applies to an asset, its own or else its pack's (spec §7). */
 const APPLIED_LICENSE_STATE = sql<string>`coalesce(
   CASE WHEN assets.license_id IS NULL THEN packs.license_state ELSE assets.license_state END,
@@ -41,7 +44,7 @@ export async function refreshLicenseStates(
   packIds: readonly string[],
 ): Promise<void> {
   const { updated_at, updated_by } = touchStamp(ctx);
-  for (const chunk of inChunks(packIds)) {
+  for (const chunk of inChunks(packIds, PACKS_PER_UPDATE)) {
     await sql`
       UPDATE asset_search
       SET license_state = applied.state, updated_at = ${updated_at}, updated_by = ${updated_by}

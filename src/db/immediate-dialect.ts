@@ -1,8 +1,11 @@
+import { setImmediate } from "node:timers/promises";
+
 import {
   CompiledQuery,
   type DatabaseConnection,
   type DialectAdapter,
   type Driver,
+  type QueryResult,
   SqliteAdapter,
   SqliteDialect,
   type SqliteDialectConfig,
@@ -17,6 +20,8 @@ import {
  * process wrote after this transaction's first read, SQLite then refuses the write at once, since
  * waiting could not help: what was read is out of date. A transaction that begins with the lock
  * waits for it up to the busy timeout, and nothing it reads can change until it ends.
+ *
+ * Statements also give way to the rest of the process now and then, see `GivingWay`.
  */
 export class ImmediateSqliteDialect extends SqliteDialect {
   readonly #config: SqliteDialectConfig;
@@ -49,7 +54,44 @@ class TransactionalDdlAdapter extends SqliteAdapter {
   }
 }
 
+/** How long statements may follow each other before other work of the process gets its turn. */
+const MAX_TURN_MS = 10;
+
+/**
+ * A connection that lets the event loop go on between statements. SQLite runs them on the main
+ * thread and has nothing to wait for, so the thousands of one import would otherwise follow each
+ * other without a gap, and no request would be answered for seconds (AC-A18). Nobody else can use
+ * the connection meanwhile, so a transaction stays as whole as before.
+ */
+class GivingWay implements DatabaseConnection {
+  readonly #connection: DatabaseConnection;
+  #turnBegan = 0;
+
+  constructor(connection: DatabaseConnection) {
+    this.#connection = connection;
+  }
+
+  async executeQuery<R>(query: CompiledQuery): Promise<QueryResult<R>> {
+    if (performance.now() - this.#turnBegan > MAX_TURN_MS) {
+      await setImmediate();
+      this.#turnBegan = performance.now();
+    }
+    return this.#connection.executeQuery<R>(query);
+  }
+
+  streamQuery<R>(query: CompiledQuery, chunkSize: number): AsyncIterableIterator<QueryResult<R>> {
+    return this.#connection.streamQuery<R>(query, chunkSize);
+  }
+}
+
 class ImmediateSqliteDriver extends SqliteDriver {
+  #connection: GivingWay | null = null;
+
+  override async acquireConnection(): Promise<DatabaseConnection> {
+    this.#connection ??= new GivingWay(await super.acquireConnection());
+    return this.#connection;
+  }
+
   override async beginTransaction(connection: DatabaseConnection): Promise<void> {
     await connection.executeQuery(CompiledQuery.raw("begin immediate"));
   }

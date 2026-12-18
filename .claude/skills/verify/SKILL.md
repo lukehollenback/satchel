@@ -64,6 +64,18 @@ wait $WATCH; echo $?
 
 While it runs, `import` must be refused with exit 1, and `status` must work. A second signal during a stop exits at once with 1, and the next start finishes the interrupted import. A stop also aborts a scan that is hashing, so SIGTERM during a first scan of a large library does not wait for it. Afterwards check that no `node` process of yours is left (`ps aux | grep "cli.ts"`), and remove `$S`.
 
+`serve` does the same and answers over HTTP. Give it a free port, and take the address from its output:
+
+```bash
+LIBRARY_ROOT="$S/library" DATA_DIR="$S/data" BIND=127.0.0.1:0 node src/cli.ts serve &
+curl -s http://127.0.0.1:<port>/api/v1/shelves
+curl -s --json '{}' -H 'Sec-Fetch-Site: same-origin' http://127.0.0.1:<port>/api/v1/archives/<id>/retry
+```
+
+A request that changes something needs `Sec-Fetch-Site: same-origin` or the right `Origin`, and gets 403 without. After a change to `src/api/guard.ts`, break each of its rules once and see a test of `test/api/guard.test.ts` fail. Each route checks the type of its body again, so only an address without a route shows whether the guard does.
+
+`node scripts/bench-serve.ts` measures AC-A18 with the real program and a pack of 20,000 files, in about 15 seconds. Run nothing else meanwhile. It starts requests at a fixed rate, because one that asks again only after an answer counts a long block once and shows nothing. For comparison, on an M-series Mac the 95th percentile is about 30 ms, and about 830 ms when `src/db/immediate-dialect.ts` does not give way.
+
 ## What this machine cannot check
 
 - **Docker** → `Dockerfile`, `compose.example.yaml` and the `image` job in `.github/workflows/check.yml` need a Docker engine. With one, `docker build -t satchel:local .` and then the same `docker run` options as the job, with a user id such as 12345, a read-only root file system and a `tmpfs` on `/tmp`. Every pin in the `Dockerfile` and the workflow has a comment naming its source. When one is upgraded, check the base image's digest on the registry and each 7-Zip asset's `digest` on its release page.
