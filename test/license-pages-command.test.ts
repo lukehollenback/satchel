@@ -3,12 +3,13 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout } from "node:timers/promises";
 
 import { runCli } from "../src/cli.ts";
 import { PageFailedError, type PageReader, PageRefusedError } from "../src/licenses/read-page.ts";
 import { writeZip } from "./support/archives.ts";
 import { deferred } from "./support/deferred.ts";
-import { fakeReader } from "./support/license-copies.ts";
+import { fakeReader, NO_READER } from "./support/license-copies.ts";
 import { sidecarJson, writeSidecar } from "./support/sidecars.ts";
 
 interface Commands {
@@ -18,6 +19,7 @@ interface Commands {
     readPage: PageReader,
     onOutput?: (output: string) => void,
     changes?: Record<string, string>,
+    pagesTimeoutMs?: number,
   ) => Promise<{ readonly code: number; readonly output: string }>;
 }
 
@@ -32,13 +34,22 @@ async function withCommands(work: (commands: Commands) => Promise<void>): Promis
         await writeZip(await inDownloads(`${name}.zip`), { "a.dat": name });
         await writeSidecar({ inDownloads }, `${name}.zip`, sidecarJson({ name, license }));
       },
-      run: async (command, readPage, onOutput = () => {}, changes = {}) => {
+      run: async (
+        command,
+        readPage,
+        onOutput = () => {},
+        changes = {},
+        pagesTimeoutMs = 60_000,
+      ) => {
         let output = "";
         const write = (text: string): void => {
           output += text;
           onOutput(output);
         };
-        const code = await runCli([command], { ...env, ...changes }, write, { readPage });
+        const code = await runCli([command], { ...env, ...changes }, write, {
+          readPage,
+          pagesTimeoutMs,
+        });
         return { code, output };
       },
     });
@@ -140,4 +151,87 @@ test("watch says which license needs a person, and why", () =>
       output,
       /License text needed → Closed License → https:\/\/example\.com\/license → The site does not let Satchel in\./,
     );
+  }));
+
+/** Never resolves, and rejects when the command stops. */
+const untilStopped = (signal: AbortSignal): Promise<never> =>
+  new Promise((_resolve, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+
+test("AC-L25 import prints its results before it waits for pages, and says how many it reads", () =>
+  withCommands(async ({ addPack, run }) => {
+    // A page that waits already takes the only place, unless pages have places of their own.
+    await addPack("Forest", { name: "Forest License", url: `${PAGE}/forest` });
+    await run("import", NO_READER, undefined, { LICENSE_FETCH: "false" });
+    await addPack("Ocean", { name: "Ocean License", url: `${PAGE}/ocean` });
+    const printed = deferred();
+    const limit = new AbortController();
+    const { readPage } = fakeReader();
+    const { code, output } = await run(
+      "import",
+      async (url, signal) => {
+        // Without places of its own, the first page gives up here, and the test fails below.
+        const late = setTimeout(10_000, undefined, { signal: limit.signal });
+        await Promise.race([printed.promise, untilStopped(signal), late]);
+        return readPage(url, signal);
+      },
+      (text) => {
+        if (!text.includes("Still reading")) return;
+        assert.match(text, /1 imported, 0 held[\s\S]*Still reading 2 license pages/);
+        printed.resolve();
+      },
+      { JOB_CONCURRENCY: "1" },
+    );
+    limit.abort();
+    assert.equal(code, 0);
+    assert.match(output, /Still reading 2 license pages/);
+    assert.doesNotMatch(output, /next start|needs? a person/);
+  }));
+
+test("AC-L25 import waits for all pages together, and leaves the rest to the next start", () =>
+  withCommands(async ({ addPack, run }) => {
+    for (let pack = 0; pack < 6; pack += 1) {
+      await addPack(`Pack${pack}x`, { name: `License ${pack}`, url: `${PAGE}/${pack}` });
+    }
+    const { readPage, asked } = fakeReader();
+    const slow: PageReader = (url, signal) =>
+      url.endsWith("/0") ? readPage(url, signal) : untilStopped(signal);
+    const first = await run("import", slow, undefined, undefined, 50);
+    assert.equal(first.code, 0, first.output);
+    assert.match(first.output, /6 imported/);
+    assert.match(
+      first.output,
+      /5 license pages were not read in time\. The next start reads them\./,
+    );
+    assert.doesNotMatch(first.output, /needs? a person/);
+    const second = await run("import", readPage);
+    assert.equal(asked.length, 6);
+    assert.doesNotMatch(second.output, /next start|needs? a person/);
+  }));
+
+test("AC-L25 watch imports a new archive while the only page it waits for is slow", () =>
+  withCommands(async ({ addPack, run }) => {
+    await addPack("Forest", { name: "Forest License", url: PAGE });
+    await run("import", NO_READER, undefined, { LICENSE_FETCH: "false" });
+    const imported = deferred();
+    const limit = new AbortController();
+    const { output } = await run(
+      "watch",
+      async (_url, signal) => {
+        await addPack("Ocean", { name: "MIT License" });
+        // Without places of its own, this page gives up here, and the test fails below.
+        const late = setTimeout(15_000, undefined, { signal: limit.signal });
+        await Promise.race([imported.promise, untilStopped(signal), late]);
+        process.emit("SIGINT");
+        return untilStopped(signal);
+      },
+      (text) => {
+        if (text.includes("Imported → Ocean.zip")) imported.resolve();
+      },
+      { JOB_CONCURRENCY: "1" },
+    );
+    limit.abort();
+    assert.match(output, /Imported → Ocean\.zip[\s\S]*Stopping/);
   }));
