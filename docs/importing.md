@@ -35,15 +35,23 @@ You can run Satchel with Node or with Docker. Either way, `watch` is the command
 
 ### With Node
 
-You need Node.js 24.
+You need Node.js 24 and a copy of this repository. In its folder, install once:
 
 ```bash
 npm ci
 ```
 
+Create the folders. Put your archives into `downloads/`, and keep `data/` on a local disk.
+
 ```bash
-LIBRARY_ROOT=/path/to/library DATA_DIR=/path/to/data node src/cli.ts watch
+mkdir -p ~/satchel/library/downloads ~/satchel/data
 ```
+
+```bash
+LIBRARY_ROOT=~/satchel/library DATA_DIR=~/satchel/data node src/cli.ts watch
+```
+
+Nothing installs a `satchel` command. Where this page says `satchel <command>`, run `node src/cli.ts <command>` with the same two settings.
 
 Stop it with Ctrl-C. It finishes the imports that are running, and then ends. Press Ctrl-C a second time to stop at once. That is safe, because an import that was cut off is finished the next time you start.
 
@@ -51,7 +59,11 @@ To import once and stop, use `import` in place of `watch`.
 
 ### With Docker
 
-Copy `compose.example.yaml` to `compose.yaml`. Create two folders yourself, one for the library and one for Satchel's data. Put your own numeric user and group id in a `.env` file next to it (run `id` to see them), and the folders' paths if they are not `./library` and `./data`.
+Copy `compose.example.yaml` to `compose.yaml`. Create the folders yourself, as the user that will own them: the library with a `downloads/` folder in it, and one for Satchel's data. Docker would create them as root, and Satchel could not write to them. Put your own numeric user and group id in a `.env` file next to the compose file (run `id` to see them), and the folders' paths if they are not `./library` and `./data`.
+
+```bash
+mkdir -p library/downloads data
+```
 
 ```
 PUID=1000
@@ -70,6 +82,8 @@ docker compose logs -f satchel
 
 The container is limited to 2 GB of memory, because 7-Zip can use a lot when it unpacks a big archive. An archive that is too big for that fails with a reason, and the others go on. The container has a stop time of 10 minutes, so a running import has time to finish when you stop it.
 
+An archive inside another archive is unpacked in a temporary folder first, and the compose file limits that folder to 512 MB, and it counts against the 2 GB. A pack with a bigger archive inside fails with "The disk is full." To allow more, raise `size=512m` on the `tmpfs` line in `compose.yaml`, and the memory limit with it, or mount a folder on a local disk at `/tmp` instead.
+
 ## Commands
 
 | Command | What it does |
@@ -81,6 +95,8 @@ The container is limited to 2 GB of memory, because 7-Zip can use a lot when it 
 | `held ignore <id…>` | Leaves held archives out. |
 | `retry <id…>` | Tries failed archives again. |
 | `apply-sidecar <id…>` | Applies a sidecar that changed after its pack was imported. |
+
+In the examples, `satchel <command>` stands for `node src/cli.ts <command>` with Node, and for `docker compose run --rm satchel <command>` with Docker.
 
 Only one program at a time may change a library. While `watch` runs, every command except `status` stops with a message that another process is using the library. To use one of them, stop the watcher first, run the command, and start the watcher again. `status` works at any time, also while `watch` runs.
 
@@ -151,6 +167,8 @@ Two rules matter more than the rest:
 
 - **Always use a library with the same `DATA_DIR`.** The database in it knows which archives were imported and where their files are. With a fresh `DATA_DIR`, Satchel has forgotten everything and imports it all again as new packs beside the old ones. With one `DATA_DIR` for two libraries, Satchel believes that the files of the other library are missing. The lock that keeps two programs apart is in `DATA_DIR` too, so two different folders for one library are not protected from each other.
 - **Keep `DATA_DIR` on a local disk**, never on a network share. SQLite cannot lock files reliably over a network, and a broken lock can damage the database. The library itself can be on a network drive.
+
+A `downloads/` folder that is itself a link gets no events from the system, so there only the rescan every 10 minutes finds new files. Links inside `downloads/` are not followed.
 
 On a network drive, the system may not report new files. Satchel therefore scans everything again every 10 minutes. If you want new files noticed sooner, set `CHOKIDAR_USEPOLLING=1`, which is a setting of the file watching library it uses. It checks the folder over and over, and costs some processor time.
 

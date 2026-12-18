@@ -5,8 +5,9 @@
 #   LIBRARY_PATH The folder that holds `downloads/`. Defaults to ./library.
 #   DATA_PATH    The database and caches. Must be on a local disk, never a network share.
 #
-# Create both folders yourself before the first start, owned by PUID:PGID. Otherwise Docker
-# creates them as root, and Satchel cannot write to them.
+# Create both folders yourself before the first start, owned by PUID:PGID, and `downloads/`
+# inside the library folder. Otherwise Docker creates them as root, and Satchel cannot write to
+# them.
 #
 # No ports are published, because there is no server yet. The auth proxy joins in milestone 4.
 services:

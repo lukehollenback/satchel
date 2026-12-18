@@ -25,13 +25,21 @@ Satchel imports game asset archives from a folder and keeps a catalog of them in
 
 ## Running it
 
-With Node 24:
+With Node 24, from a clone of this repository:
 
 ```bash
-LIBRARY_ROOT=/path/to/library DATA_DIR=/path/to/data node src/cli.ts watch
+npm ci
 ```
 
-With Docker, copy [`compose.example.yaml`](compose.example.yaml) to `compose.yaml`, follow the comments in it, and run `docker compose up -d`. The image and the compose file have not been run by their author yet, so expect to fix a first mistake.
+```bash
+mkdir -p ~/satchel/library/downloads ~/satchel/data
+```
+
+```bash
+LIBRARY_ROOT=~/satchel/library DATA_DIR=~/satchel/data node src/cli.ts watch
+```
+
+Copy archives into `~/satchel/library/downloads/`. With Docker, copy [`compose.example.yaml`](compose.example.yaml) to `compose.yaml`, create the folders it names, and follow the comments in it. [Importing](docs/importing.md) has the steps for both. The image and the compose file have not been run by their author yet, so expect to fix a first mistake.
 
 ## Documentation
 
