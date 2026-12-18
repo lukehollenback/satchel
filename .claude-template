@@ -1,5 +1,4 @@
 # Managed by claude-template. Do not edit checksums manually.
-template_repo=/Users/luke/Developer/claude-template
 profiles=typescript
 
 # Checksums of managed files (used for conflict detection on sync).
