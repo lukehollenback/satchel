@@ -78,10 +78,11 @@ export function createRenderer(options: RendererOptions = {}): Renderer {
     return { child, ended };
   }
 
-  function takeIdle(): Worker {
+  /** A process that has drawn before, if there is one without work. */
+  function takeIdle(): Worker | undefined {
     for (;;) {
       const next = idle.pop();
-      if (!next) return start({});
+      if (!next) return undefined;
       clearTimeout(next.timer);
       const { child } = next.worker;
       if (!child.connected || child.exitCode !== null || child.signalCode !== null) continue;
@@ -139,7 +140,7 @@ export function createRenderer(options: RendererOptions = {}): Renderer {
       }
       if (isCrash(first, process.platform)) {
         const reason = "Drawing it crashed the program that draws previews.";
-        return { type: "failed", reason, isLast: true };
+        return { type: "doubtful", reason, isLast: true };
       }
       const message = `The process ended early (${first.signal ?? first.code}).`;
       return { type: "error", message, isLast: true };
@@ -152,9 +153,22 @@ export function createRenderer(options: RendererOptions = {}): Renderer {
 
   async function finish(reply: RenderReply, signal: AbortSignal): Promise<RenderResult> {
     if (reply.type === "done") return { webp: reply.webp };
-    if (reply.type === "failed") return { failed: reply.reason };
+    if (reply.type !== "error") return { failed: reply.reason };
     signal.throwIfAborted();
     throw new Error(`The preview could not be drawn. ${reply.message}`);
+  }
+
+  /** Draws, and keeps the process for the next request when it can be used again. */
+  async function drawAndKeep(
+    worker: Worker,
+    request: RenderRequest,
+    signal: AbortSignal,
+  ): Promise<RenderReply> {
+    const reply = await draw(worker, request, "", signal);
+    if (reply.isLast) worker.child.kill("SIGKILL");
+    if (worker.child.killed || !worker.child.connected) await worker.ended;
+    else keepIdle(worker);
+    return reply;
   }
 
   async function renderFont(request: RenderRequest, signal: AbortSignal): Promise<RenderResult> {
@@ -178,11 +192,12 @@ export function createRenderer(options: RendererOptions = {}): Renderer {
     async render(request, signal) {
       signal.throwIfAborted();
       if (request.recipe === "font") return renderFont(request, signal);
-      const worker = takeIdle();
-      const reply = await draw(worker, request, "", signal);
-      if (reply.isLast) worker.child.kill("SIGKILL");
-      if (worker.child.killed || !worker.child.connected) await worker.ended;
-      else keepIdle(worker);
+      const used = takeIdle();
+      let reply = used && (await drawAndKeep(used, request, signal));
+      if (!reply || reply.type === "doubtful") {
+        signal.throwIfAborted();
+        reply = await drawAndKeep(start({}), request, signal);
+      }
       return finish(reply, signal);
     },
   };

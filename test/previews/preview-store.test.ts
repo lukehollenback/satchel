@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import type { Context } from "../../src/context.ts";
 import {
@@ -191,6 +192,24 @@ test("AC-Q6 a failed one gives its reason and is not tried again", async (t) => 
     .where("type", "=", "preview.failed")
     .execute();
   assert.deepEqual(events, [{ entity: "asset", entity_id: id }]);
+});
+
+test("AC-Q11 a file that also fails in a new process is drawn twice and recorded once", async (t) => {
+  const program = fileURLToPath(new URL("../support/stuck-renderer.ts", import.meta.url));
+  const renderer = createRenderer({ program });
+  const { addAsset, cacheDir, ctx, get } = await openStore(t, { renderer });
+  const log = join(dirname(cacheDir), "log");
+  await get(await addAsset({ "a.png": Buffer.from("draw") }));
+  const id = await addAsset({ "a.png": Buffer.from(`crash\n${log}`) });
+  const reason = "Drawing it crashed the program that draws previews.";
+  assert.deepEqual(await get(id), { failed: reason });
+  assert.deepEqual(await get(id), { failed: reason });
+  const processes = (await readFile(log, "utf8")).trim().split("\n");
+  assert.deepEqual([processes.length, new Set(processes).size], [2, 2]);
+  assert.deepEqual(
+    (await failures(ctx)).map((failure) => failure.reason),
+    [reason],
+  );
 });
 
 test("an asset without a file that can be shown says so, and nothing is recorded", async (t) => {

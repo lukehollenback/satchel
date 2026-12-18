@@ -3,7 +3,20 @@
 import { type RenderRequest, renderPreview } from "./render.ts";
 import { describeError, type RenderProblem } from "./render-outcome.ts";
 
-export type RenderReply = ({ readonly type: "done"; readonly webp: Buffer } | RenderProblem) & {
+/**
+ * The file failed, unless this process drew another one before. What that left behind can be the
+ * cause too, and only a new process can tell.
+ */
+export interface DoubtfulFailure {
+  readonly type: "doubtful";
+  readonly reason: string;
+}
+
+export type RenderReply = (
+  | { readonly type: "done"; readonly webp: Buffer }
+  | RenderProblem
+  | DoubtfulFailure
+) & {
   /** The process must not be used again. */
   readonly isLast: boolean;
 };
@@ -18,7 +31,7 @@ export interface RenderMessage {
 const MEMORY_CHECK_MS = 10;
 /**
  * A process that still holds this part of its limit after a drawing is not used again, because the
- * next file would be blamed for it.
+ * next file would often have to be drawn a second time.
  */
 const REUSABLE_PART = 0.5;
 
@@ -49,7 +62,7 @@ process.on("message", async (message: RenderMessage) => {
     hasAnswered = true;
     const limit = Math.round(memoryLimitBytes / 1_000_000);
     const reason = `Drawing it needed more than ${limit} MB of memory.`;
-    process.send?.({ type: "failed", reason, isLast: true } satisfies RenderReply, end);
+    process.send?.({ type: "doubtful", reason, isLast: true } satisfies RenderReply, end);
   }, MEMORY_CHECK_MS);
   const outcome = await draw(message);
   clearInterval(watch);

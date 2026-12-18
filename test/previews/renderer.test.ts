@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { ChildProcess } from "node:child_process";
-import { readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import sharp from "sharp";
 
 import type { RenderRequest } from "../../src/previews/render.ts";
 import { createRenderer, type RenderResult } from "../../src/previews/renderer.ts";
@@ -14,6 +16,7 @@ const workspace = await createWorkspace();
 after(() => workspace.dispose());
 
 const STUCK = fileURLToPath(new URL("../support/stuck-renderer.ts", import.meta.url));
+const HOARDING = fileURLToPath(new URL("../support/hoarding-renderer.ts", import.meta.url));
 const never = new AbortController().signal;
 
 const request = (
@@ -50,15 +53,48 @@ test("AC-Q11 a drawing that takes too long is ended and fails", async () => {
 });
 
 test("AC-Q11 a file that crashes the drawing fails, and the next one is drawn", async () => {
-  // Windows cannot end a process with a signal of a crash, so there this is an early end.
   const renderer = createRenderer({ program: STUCK });
-  const crash = renderer.render(request("crash"), never);
-  if (process.platform === "win32") await assert.rejects(crash, /ended early/);
-  else
-    assert.deepEqual(await crash, {
-      failed: "Drawing it crashed the program that draws previews.",
-    });
+  assert.deepEqual(await renderer.render(request("crash"), never), {
+    failed: "Drawing it crashed the program that draws previews.",
+  });
   webpOf(await renderer.render(request("draw"), never));
+});
+
+test("AC-Q11 a crash of a process that has drawn before is not blamed on the next file", async () => {
+  const renderer = createRenderer({ program: STUCK });
+  const pid = async (order: string) =>
+    webpOf(await renderer.render(request(order), never)).toString();
+  const first = await pid("draw");
+  const second = await pid("crash when used");
+  assert.notEqual(second, first);
+  // The new process is kept like any other.
+  assert.equal(await pid("draw"), second);
+});
+
+test("AC-Q11 the memory that another file left behind is not blamed on the next one", async () => {
+  // Reading this one needs some 150 MB for a while, which is fine alone and too much on top of
+  // what was left.
+  const large = await sharp({
+    create: { width: 4000, height: 4000, channels: 3, background: "red" },
+  })
+    .jpeg({ progressive: true, chromaSubsampling: "4:4:4" })
+    .toBuffer();
+  const renderer = createRenderer({ program: HOARDING, memoryLimitBytes: 300_000_000 });
+  webpOf(await renderer.render(request(await makePng(10, 10)), never));
+  const picture = webpOf(await renderer.render(request(large), never));
+  assert.equal((await readPicture(picture)).width, 256);
+});
+
+test("AC-Q11 a file that ran out of time is not drawn again", async () => {
+  const log = join((await workspace.sandbox()).dir, "log");
+  const renderer = createRenderer({ program: STUCK, timeLimitMs: 2000 });
+  webpOf(await renderer.render(request(`draw\n${log}`), never));
+  assert.deepEqual(await renderer.render(request(`hang\n${log}`), never), {
+    failed: "Drawing it took longer than 2 seconds.",
+  });
+  // One line for each of the two drawings, by the same process.
+  const [first, ...others] = (await readFile(log, "utf8")).trim().split("\n");
+  assert.deepEqual(others, [first]);
 });
 
 test("AC-Q11 a picture inside an SVG cannot use up the memory", async () => {
