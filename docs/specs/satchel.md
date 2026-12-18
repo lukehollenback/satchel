@@ -301,7 +301,7 @@ A sidecar sits beside its archive as `<archive filename>.satchel.json`, or is up
 
 Only `format`, `version`, `archive.name` and `pack.name` are required. An asset entry also needs `files`, and may have `primary_file`, `standalone`, `style`, `status` and `license`. A pack may have an `entitlement`, and a license a `slug`. A value that is null, empty or absent says nothing. Files a sidecar does not mention go through normal grouping, and an asset it does not describe keeps what the importer derived. An exported sidecar also carries entitlements, per-field provenance and group membership, so a round trip loses nothing.
 
-A sidecar is untrusted input. A file over 32 MiB, or one that is not a regular file, such as a symbolic link, is refused unread. So is one with more than 100,000 assets, 500,000 paths and tags or 100 different asset licenses, with a string over its limit, with an unknown field, or with an address that is not `http` or `https`. Nothing in a sidecar is used as a path on disk. File paths are only compared with the pack's own, and the names of the pack and its collection become folder names as plain lowercase words.
+A sidecar is untrusted input. A file over 32 MiB, or one that is not a regular file, such as a symbolic link, is refused unread. So is one with more than 100,000 assets, 500,000 paths and tags or 100 different asset licenses, with a string over its limit, with an unknown field, or with an address that is not `http` or `https`. Control characters are removed from all of its text. A name or any other text of one line gets a space in place of a line break or tab, and descriptions, notes and quotes keep both. Nothing in a sidecar is used as a path on disk. File paths are only compared with the pack's own, and the names of the pack and its collection become folder names as plain lowercase words.
 
 ### 6.1 Entries and groups
 
@@ -384,6 +384,7 @@ A license named in a sidecar is matched to an existing record by slug, then by e
 - **AC-S10** No asset ever holds files that were under different licenses before a sidecar was applied. An entry that asks for it is not applied, and the report names the licenses.
 - **AC-S11** Over generated packs and sidecars, no file gets a higher license state by regrouping, and no file leaves a confirmed license.
 - **AC-S12** A late sidecar is not applied when another archive has taken the place of its own since the scan, and the next scan decides again. Applying an unchanged sidecar says that nothing changed.
+- **AC-S13** No text from a sidecar holds a control character, except line breaks and tabs in descriptions, notes and quotes.
 
 ## 7. Licensing
 

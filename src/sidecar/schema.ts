@@ -30,13 +30,25 @@ export class SidecarError extends Error {
   }
 }
 
-/** Text for people. Half of a character pair, which JSON allows, would not survive storage. */
-const text = (max: number) =>
+const BREAKS = /[\t\n\v\f\r\x85\u2028\u2029]+/g;
+const CONTROLS = /\p{Cc}/gu;
+const CONTROLS_IN_PROSE = /(?![\t\n\r])\p{Cc}/gu;
+
+/**
+ * Text for people on one line, so breaks become spaces and other control characters go. Half of a
+ * character pair, which JSON allows, would not survive storage.
+ */
+const line = (max: number) =>
   z
     .string()
     .max(max)
-    .overwrite((value) => value.toWellFormed().trim());
-const label = text(MAX_LABEL).min(1);
+    .overwrite((value) => value.toWellFormed().replace(BREAKS, " ").replace(CONTROLS, "").trim());
+/** Longer text, which keeps its line breaks and tabs. */
+const prose = z
+  .string()
+  .max(MAX_PROSE)
+  .overwrite((value) => value.toWellFormed().replace(CONTROLS_IN_PROSE, "").trim());
+const label = line(MAX_LABEL).min(1);
 const url = z
   .string()
   .max(MAX_URL)
@@ -55,8 +67,8 @@ const provenanceSchema = z.strictObject({
 
 const termSchema = z.strictObject({
   value: z.enum(["yes", "no", "unknown"]),
-  note: text(MAX_PROSE).nullish(),
-  source_quote: text(MAX_PROSE).nullish(),
+  note: prose.nullish(),
+  source_quote: prose.nullish(),
 });
 
 const optionalTerm = termSchema.optional();
@@ -80,22 +92,22 @@ const licenseSchema = z.strictObject({
 });
 
 const entitlementSchema = z.strictObject({
-  store: text(MAX_LABEL).nullish(),
-  account: text(MAX_LABEL).nullish(),
-  order_ref: text(MAX_LABEL).nullish(),
-  purchased_at: text(MAX_LABEL).nullish(),
+  store: line(MAX_LABEL).nullish(),
+  account: line(MAX_LABEL).nullish(),
+  order_ref: line(MAX_LABEL).nullish(),
+  purchased_at: line(MAX_LABEL).nullish(),
   seats: z.int().min(1).nullish(),
-  receipt: text(MAX_URL).nullish(),
-  notes: text(MAX_PROSE).nullish(),
+  receipt: line(MAX_URL).nullish(),
+  notes: prose.nullish(),
 });
 
 const packSchema = z.strictObject({
   name: label,
-  description: text(MAX_PROSE).nullish(),
-  vendor: text(MAX_LABEL).nullish(),
-  collection: text(MAX_LABEL).nullish(),
+  description: prose.nullish(),
+  vendor: line(MAX_LABEL).nullish(),
+  collection: line(MAX_LABEL).nullish(),
   source_url: url.nullish(),
-  version: text(MAX_LABEL).nullish(),
+  version: line(MAX_LABEL).nullish(),
   status: status.nullish(),
   tags: tags.nullish(),
   license: licenseSchema.nullish(),
@@ -107,10 +119,10 @@ const assetSchema = z
     files: z.array(path).min(1).max(MAX_FILES_PER_ASSET),
     primary_file: path.nullish(),
     standalone: z.boolean().nullish(),
-    name: text(MAX_LABEL).nullish(),
+    name: line(MAX_LABEL).nullish(),
     kind: z.enum(ASSET_KINDS).nullish(),
-    description: text(MAX_PROSE).nullish(),
-    style: text(MAX_LABEL).nullish(),
+    description: prose.nullish(),
+    style: line(MAX_LABEL).nullish(),
     status: status.nullish(),
     tags: tags.nullish(),
     license: licenseSchema.nullish(),

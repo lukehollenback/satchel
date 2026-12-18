@@ -193,6 +193,45 @@ test("a sidecar for a pack of 8,500 described assets is accepted", () => {
   assert.equal(parse(sidecarJson({}, assets)).assets?.length, 8500);
 });
 
+test("AC-S13 control characters are taken out of text, and only longer text keeps its lines", () => {
+  const dirty = "\u0000 One\u001b[31m\r\ntwo\tthree\u0085four\u2028five\u007f ";
+  const line = "One[31m two three four five";
+  const prose = "One[31m\r\ntwo\tthreefour\u2028five";
+  const license = {
+    name: dirty,
+    terms: { modification: { value: "yes", note: dirty, source_quote: dirty } },
+  };
+  const entitlement = { store: dirty, order_ref: dirty, receipt: dirty, notes: dirty };
+  const provenance = { source: "agent", actor: dirty };
+  const {
+    pack,
+    assets,
+    provenance: from,
+  } = parse(
+    sidecarJson(
+      { name: dirty, description: dirty, vendor: dirty, tags: [dirty], license, entitlement },
+      [{ files: ["a.png"], name: dirty, description: dirty, style: dirty, tags: [dirty] }],
+      { provenance },
+    ),
+  );
+  const asset = assets?.[0];
+  assert.deepEqual(
+    [pack.name, pack.vendor, pack.tags?.[0], pack.license?.name, pack.entitlement?.store],
+    Array(5).fill(line),
+  );
+  assert.deepEqual(
+    [pack.entitlement?.order_ref, pack.entitlement?.receipt, from?.actor, asset?.name],
+    Array(4).fill(line),
+  );
+  assert.deepEqual([asset?.style, asset?.tags?.[0]], [line, line]);
+  const term = pack.license?.terms?.modification;
+  assert.deepEqual(
+    [pack.description, asset?.description, term?.note, term?.source_quote, pack.entitlement?.notes],
+    Array(5).fill(prose),
+  );
+  refuse(sidecarJson({ name: "\u0007\n" }), /pack\.name → /);
+});
+
 test("text is trimmed and made well formed, but file paths are left as they are", () => {
   const sidecar = parse(
     sidecarJson({ name: " Forest \ud800 " }, [{ name: " Oak ", files: [" oak.png"] }]),
