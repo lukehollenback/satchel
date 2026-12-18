@@ -363,6 +363,25 @@ test("AC-S14 a sidecar that never stops changing is refused after 30 seconds of 
     assert.match((await only(lib)).sidecar_error ?? "", /not valid JSON/);
   }));
 
+test("AC-S14 a sidecar that another program never lets go is refused, and applied once it is free", () =>
+  withImportLibrary(async (lib) => {
+    const beforeOpen = async (path: string): Promise<void> => {
+      if (!path.endsWith(".satchel.json")) return;
+      throw Object.assign(new Error("EBUSY: open"), { code: "EBUSY" });
+    };
+    const write = (path: string) => writeFile(path, COMPLETE);
+    const waits = await importWhileWriting(lib, write, { beforeOpen });
+    assert.equal(waits * SIDECAR_PAUSE_MS, 30_000);
+    const { sidecar_error, report } = await only(lib);
+    const problem = '"pack.zip.satchel.json" was not applied. Another program is using it.';
+    assert.equal(sidecar_error, problem);
+    assert.deepEqual(JSON.parse(report ?? "").warnings, [problem]);
+    assert.equal(await packName(lib), "Pack");
+    await scanAndImport(lib);
+    assert.equal((await only(lib)).sidecar_error, null);
+    assert.equal(await packName(lib), "Forest Tiles");
+  }));
+
 test("AC-S14 a sidecar that goes away while the import waits is no sidecar", () =>
   withImportLibrary(async (lib) => {
     assert.equal(await importWhileWriting(lib, (path) => rm(path)), 1);

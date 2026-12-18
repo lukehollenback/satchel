@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 
+import { SIDECAR_SUFFIX } from "../paths.ts";
 import { type Sidecar, SidecarError } from "../sidecar/schema.ts";
 import { openSidecar, readSidecarFile, type SidecarFile } from "../sidecar/sidecar-file.ts";
 import { isInFlux } from "./snapshot.ts";
@@ -47,11 +48,21 @@ export async function findSidecar(
       lastFingerprint = file.fingerprint;
     } catch (error) {
       // Windows lets a program that writes a file keep others from reading it.
-      if (!isInFlux(error) || isLastLook) throw error;
+      if (!isInFlux(error)) throw error;
+      if (isLastLook) return open(heldSidecar(archivePath));
       lastFingerprint = null;
     }
     await pause();
   }
+}
+
+/** Stands for a sidecar that was never read. No content has its fingerprint, so a scan looks again. */
+function heldSidecar(archivePath: string): SidecarFile {
+  return {
+    path: `${archivePath}${SIDECAR_SUFFIX}`,
+    fingerprint: "unread:held",
+    content: { problem: "Another program is using it." },
+  };
 }
 
 function open(file: SidecarFile): FoundSidecar {
