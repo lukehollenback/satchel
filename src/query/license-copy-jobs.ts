@@ -50,6 +50,11 @@ export async function enqueueRequestedCopy(ctx: Context, licenseId: string): Pro
   await inTransaction(ctx, async (tx) => {
     const request = { licenseId, isRequested: true };
     await renewJob(tx, await enqueueVisit(tx, request), request);
+    await tx.events.record(tx, {
+      type: "license.copy_requested",
+      entity: "license",
+      entityId: licenseId,
+    });
   });
 }
 
@@ -98,13 +103,21 @@ export async function recordFailedVisit(
   const stamp = auditStamp(ctx);
   const { updated_at, updated_by } = stamp;
   const values = { url, state, reason, tried_at: updated_at };
-  await ctx.db
-    .insertInto("license_copy_attempts")
-    .values({ id: ctx.newId(), license_id: licenseId, ...values, ...stamp })
-    .onConflict((conflict) =>
-      conflict.column("license_id").doUpdateSet({ ...values, updated_at, updated_by }),
-    )
-    .execute();
+  await inTransaction(ctx, async (tx) => {
+    await tx.db
+      .insertInto("license_copy_attempts")
+      .values({ id: tx.newId(), license_id: licenseId, ...values, ...stamp })
+      .onConflict((conflict) =>
+        conflict.column("license_id").doUpdateSet({ ...values, updated_at, updated_by }),
+      )
+      .execute();
+    await tx.events.record(tx, {
+      type: "license.copy_failed",
+      entity: "license",
+      entityId: licenseId,
+      payload: { url, state, reason },
+    });
+  });
 }
 
 /** A site that refused must not be asked again because its license got a local copy. */

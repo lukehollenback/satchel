@@ -1,11 +1,12 @@
 import { once } from "node:events";
+import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 
-import { createAdaptorServer, type HttpBindings } from "@hono/node-server";
+import { getRequestListener, type HttpBindings, RequestError } from "@hono/node-server";
 
-import { createApp } from "./api/app.ts";
+import { answerMalformed, createApp } from "./api/app.ts";
 import { ensureSigningSecret } from "./api/signing-secret.ts";
 import type { Config } from "./config.ts";
 import type { Context } from "./context.ts";
@@ -49,6 +50,10 @@ function createServerCompanion(
   graceMs: number,
 ): Companion {
   const say = (text: string): void => line(toPrintable(text));
+  const reportError = (request: string, error: unknown): void => {
+    say(`Request failed → ${request}`);
+    for (const text of describeError(error)) say(`  ${text}`);
+  };
   let hooks: CompanionHooks | null = null;
   const app = createApp({
     config,
@@ -62,22 +67,28 @@ function createServerCompanion(
       reading,
     }),
     onQueued: () => hooks?.wake(),
-    reportError: (request, error) => {
-      say(`Request failed → ${request}`);
-      for (const text of describeError(error)) say(`  ${text}`);
-    },
+    reportError,
   });
   /** A request can go on after its connection is closed, and then it still uses the database. */
   const answering = new Set<Promise<Response>>();
-  const server = createAdaptorServer({
-    fetch: (request, env) => {
+  const listener = getRequestListener(
+    (request, env) => {
       const answer = Promise.resolve(app.fetch(request, env as HttpBindings));
       answering.add(answer);
       const forget = (): void => void answering.delete(answer);
       answer.then(forget, forget);
       return answer;
     },
-  });
+    {
+      // The app answers its own errors, so only what never reached it comes here.
+      errorHandler: (error) => {
+        if (error instanceof RequestError) return answerMalformed();
+        reportError("before it was understood", error);
+        return new Response(null, { status: 500 });
+      },
+    },
+  );
+  const server = createServer(listener);
 
   return {
     async start(watching) {
@@ -102,7 +113,7 @@ function createServerCompanion(
         server.close();
         const timer = new AbortController();
         const late = setTimeout(graceMs, undefined, { signal: timer.signal }).then(
-          () => void ("closeAllConnections" in server && server.closeAllConnections()),
+          () => server.closeAllConnections(),
           () => {},
         );
         await closed;

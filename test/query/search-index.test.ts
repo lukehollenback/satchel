@@ -230,7 +230,7 @@ function removeIndex(file: string): void {
     ALTER TABLE license_evidence DROP COLUMN is_address_only;
     ALTER TABLE jobs DROP COLUMN next_payload;
     DROP TABLE license_copies;
-    DROP INDEX asset_tags_tag_id;
+    DROP INDEX asset_tags_tag_id; DROP INDEX assets_license_id;
     DELETE FROM kysely_migration WHERE name = '0002-browse';
     PRAGMA user_version = 0;
   `),

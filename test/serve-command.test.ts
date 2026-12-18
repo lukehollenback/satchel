@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
-import { request } from "node:http";
+import { type IncomingMessage, request } from "node:http";
 import { type AddressInfo, connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { json } from "node:stream/consumers";
 import { type TestContext, test } from "node:test";
 
 import { sql } from "kysely";
 
-import { archivesSchema, shelvesSchema } from "../src/api/contract.ts";
+import { archivesSchema, errorSchema, shelvesSchema } from "../src/api/contract.ts";
 import { runCli } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
 import type { Context } from "../src/context.ts";
@@ -143,6 +144,15 @@ test("AC-A16 AC-A23 the guard sees the real host and address", TEST_TIMEOUT, asy
   const [answer] = await once(rebound, "response");
   answer.resume();
   assert.equal(answer.statusCode, 421);
+  for (const host of ["two words", "localhost:port", "[::1", "user@localhost"]) {
+    const malformed = request(`${address}/api/v1/shelves`, { headers: { host } });
+    malformed.end();
+    const [response] = (await once(malformed, "response")) as [IncomingMessage];
+    const { error } = errorSchema.parse(await json(response));
+    assert.deepEqual([response.statusCode, error.code], [400, "bad_request"], host);
+    assert.equal(response.headers["x-content-type-options"], "nosniff");
+    assert.equal(response.headers["cross-origin-resource-policy"], "same-origin");
+  }
 
   const logIn = (password: string) =>
     fetch(`${address}/api/v1/login`, {

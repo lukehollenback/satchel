@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { sql } from "kysely";
 
 import type { Context } from "../../src/context.ts";
+import { listUses } from "../../src/query/license-uses.ts";
 import {
   type AssetFilter,
   countFacets,
@@ -78,4 +79,17 @@ test("AC-Q4 a first page, a pack page and the facets read indexes and no whole t
         }
       }
     }
+  }));
+
+test("the packs of one license are found without reading every asset", () =>
+  withThreePacks(async (ctx) => {
+    const steps = await explain(
+      ctx,
+      await recordStatements(ctx, (hooked) => listUses(hooked, "x")),
+    );
+    assert.ok(
+      steps.some((step) => step.includes("assets_license_id")),
+      steps.join("; "),
+    );
+    for (const step of steps) assert.doesNotMatch(step, LARGE);
   }));

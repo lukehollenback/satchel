@@ -22,7 +22,7 @@ import {
   type SeenArchive,
   updateArchiveLocation,
 } from "../query/archives.ts";
-import { listFilePresence, setFilesMissing } from "../query/assets.ts";
+import { listFilePresence, recordFilePresence } from "../query/assets.ts";
 import { listImportedPacks } from "../query/packs.ts";
 import { readSidecarFile } from "../sidecar/sidecar-file.ts";
 import {
@@ -410,8 +410,7 @@ async function refreshMissingFiles(ctx: Context, config: Config): Promise<string
     const gone = files.filter((file) => file.missing === 0 && !present.has(file.path));
     const returned = files.filter((file) => file.missing === 1 && present.has(file.path));
     const ids = (list: typeof files): string[] => list.map((file) => file.id);
-    await setFilesMissing(ctx, ids(gone), true);
-    await setFilesMissing(ctx, ids(returned), false);
+    await recordFilePresence(ctx, pack.id, { gone: ids(gone), returned: ids(returned) });
   }
   return unreadable.sort();
 }

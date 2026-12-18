@@ -90,7 +90,7 @@ Satchel listens only to the computer that it runs on, until you change that. To 
 
 - **Set `UI_PASSWORD` then.** Without it, everybody who can reach the port can look at the library and change it. After 5 wrong passwords in a minute, Satchel makes that computer wait.
 - **By name** → Satchel answers at an IP address and at `localhost`. If you open it by another name, such as `http://nas.local:8480`, set `PUBLIC_BASE_URL` to exactly that address. Otherwise it answers that it does not know the name. This keeps a site on the internet from reaching your library through your own browser.
-- **Not on the internet** → Satchel speaks plain HTTP, so a password can be read on the way. Keep the port inside your network, or put a proxy with `https` in front and set `PUBLIC_BASE_URL` to its address.
+- **Not on the internet** → Satchel speaks plain HTTP, so a password can be read on the way. Keep the port inside your network, or put a proxy with `https` in front and set `PUBLIC_BASE_URL` to its address. The proxy has to pass on the `Host` of the request as it is, or Satchel answers that it does not know the name. Behind a proxy all people come from one address for Satchel, so 5 wrong passwords of one of them make everybody wait for up to a minute.
 
 If the port is taken, Satchel says so and stops without importing anything. Choose another one with `BIND`.
 

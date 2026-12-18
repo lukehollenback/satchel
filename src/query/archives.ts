@@ -147,11 +147,21 @@ export async function updateArchiveLocation(
   id: string,
   seen: SeenArchive,
 ): Promise<void> {
-  await ctx.db
-    .updateTable("archives")
-    .set({ ...seenColumns(seen), ...touchStamp(ctx) })
-    .where("id", "=", id)
-    .execute();
+  await inTransaction(ctx, async (tx) => {
+    const { path } = await getImportTarget(tx, id);
+    await tx.db
+      .updateTable("archives")
+      .set({ ...seenColumns(seen), ...touchStamp(tx) })
+      .where("id", "=", id)
+      .execute();
+    if (path === seen.path) return;
+    await tx.events.record(tx, {
+      type: "archive.moved",
+      entity: "archive",
+      entityId: id,
+      payload: { from: path, to: seen.path },
+    });
+  });
 }
 
 /** Gives a failed or held archive new content. It starts over, so any earlier verdict is dropped. */
@@ -430,15 +440,17 @@ async function endUnfinished(
     .execute();
 }
 
-/** Moves an archive from a state it must be in to queued, with a job. */
+/** Moves an archive from a state it must be in to queued, with a job. `type` is that of the event. */
 async function requeueArchive(
   ctx: Context,
   id: string,
   from: readonly ArchiveState[],
+  type: "archive.retried" | "archive.released",
 ): Promise<void> {
   await inTransaction(ctx, async (tx) => {
     await changeState(tx, id, from, "queued");
     await enqueueNewImport(tx, id);
+    await tx.events.record(tx, { type, entity: "archive", entityId: id });
   });
 }
 
@@ -463,7 +475,7 @@ async function changeState(
 
 /** Queues a failed archive again. The caller must wake the runner afterwards. */
 export function retryFailedArchive(ctx: Context, id: string): Promise<void> {
-  return requeueArchive(ctx, id, ["failed"]);
+  return requeueArchive(ctx, id, ["failed"], "archive.retried");
 }
 
 /**
@@ -472,7 +484,7 @@ export function retryFailedArchive(ctx: Context, id: string): Promise<void> {
  */
 export async function importHeldArchive(ctx: Context, id: string): Promise<void> {
   await inTransaction(ctx, async (tx) => {
-    await requeueArchive(tx, id, ["held", "ignored"]);
+    await requeueArchive(tx, id, ["held", "ignored"], "archive.released");
     const { packId } = await getImportTarget(tx, id);
     await setPackStatus(tx, packId, "staged");
   });
@@ -549,6 +561,12 @@ export async function addReportWarning(ctx: Context, id: string, warning: string
       .set({ report: JSON.stringify(changed), ...touchStamp(tx) })
       .where("id", "=", id)
       .execute();
+    await tx.events.record(tx, {
+      type: "archive.warned",
+      entity: "archive",
+      entityId: id,
+      payload: { warning },
+    });
   });
 }
 

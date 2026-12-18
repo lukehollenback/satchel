@@ -62,19 +62,27 @@ export async function markSidecarRefused(
   { path, fingerprint }: SeenSidecar,
   error: string,
 ): Promise<void> {
-  await ctx.db
-    .updateTable("archives")
-    .set({
-      sidecar_path: path,
-      sidecar_pending: 0,
-      sidecar_listed: null,
-      sidecar_noted_at: ctx.now().toISOString(),
-      sidecar_refused: fingerprint,
-      sidecar_error: error,
-      ...touchStamp(ctx),
-    })
-    .where("id", "=", archiveId)
-    .execute();
+  await inTransaction(ctx, async (tx) => {
+    await tx.db
+      .updateTable("archives")
+      .set({
+        sidecar_path: path,
+        sidecar_pending: 0,
+        sidecar_listed: null,
+        sidecar_noted_at: tx.now().toISOString(),
+        sidecar_refused: fingerprint,
+        sidecar_error: error,
+        ...touchStamp(tx),
+      })
+      .where("id", "=", archiveId)
+      .execute();
+    await tx.events.record(tx, {
+      type: "sidecar.refused",
+      entity: "archive",
+      entityId: archiveId,
+      payload: { path, error },
+    });
+  });
 }
 
 /**
@@ -87,20 +95,28 @@ export async function noteSidecar(
   path: string | null,
   listed: string | null,
 ): Promise<void> {
-  await ctx.db
-    .updateTable("archives")
-    .set({
-      sidecar_path: path,
-      sidecar_pending: listed === null ? 0 : 1,
-      sidecar_listed: listed,
-      // Dropping is not news. It also happens when the archive only moved.
-      ...(listed === null ? {} : { sidecar_noted_at: ctx.now().toISOString() }),
-      sidecar_refused: null,
-      sidecar_error: null,
-      ...touchStamp(ctx),
-    })
-    .where("id", "=", archiveId)
-    .execute();
+  await inTransaction(ctx, async (tx) => {
+    await tx.db
+      .updateTable("archives")
+      .set({
+        sidecar_path: path,
+        sidecar_pending: listed === null ? 0 : 1,
+        sidecar_listed: listed,
+        // Dropping is not news. It also happens when the archive only moved.
+        ...(listed === null ? {} : { sidecar_noted_at: tx.now().toISOString() }),
+        sidecar_refused: null,
+        sidecar_error: null,
+        ...touchStamp(tx),
+      })
+      .where("id", "=", archiveId)
+      .execute();
+    await tx.events.record(tx, {
+      type: listed === null ? "sidecar.settled" : "sidecar.waiting",
+      entity: "archive",
+      entityId: archiveId,
+      payload: { path },
+    });
+  });
 }
 
 /** Puts the result of a late sidecar into the report of the import. */

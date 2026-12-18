@@ -11,9 +11,10 @@ const BODY_TYPES: ReadonlySet<string> = new Set([JSON_TYPE, PNG_TYPE, "applicati
 
 /**
  * Tells Satchel's own page from every other site that the same browser has open (spec §2.4). It
- * stands before everything else that the server answers.
+ * stands before everything else that the server answers. `api` is what the paths of the API start
+ * with.
  */
-export function createGuard(publicBaseUrl: string): MiddlewareHandler {
+export function createGuard(publicBaseUrl: string, api: string): MiddlewareHandler {
   const publicUrl = new URL(publicBaseUrl);
   return async (c, next) => {
     const host = c.req.header("host")?.toLowerCase() ?? "";
@@ -24,11 +25,21 @@ export function createGuard(publicBaseUrl: string): MiddlewareHandler {
         "Satchel does not know the name that it was reached by. Use its IP address, or set PUBLIC_BASE_URL to the address that you use.",
       );
     }
-    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+    const site = c.req.header("sec-fetch-site");
+    if (c.req.method === "GET" || c.req.method === "HEAD") {
+      // It could not read the answer, but Satchel would work for it. A page can be linked to.
+      if (site === "cross-site" && c.req.path.startsWith(`${api}/`)) {
+        throw new RequestFailure(
+          403,
+          "wrong_origin",
+          "Satchel answers no request of another site.",
+        );
+      }
+    } else {
       // Another program on this computer can have the same name at another port or without
       // encryption, so the address has to be the same as a whole.
       const ownOrigin = host === publicUrl.host ? publicUrl.origin : `http://${host}`;
-      if (!isFromOwnPage(c.req.header("sec-fetch-site"), c.req.header("origin"), ownOrigin)) {
+      if (!isFromOwnPage(site, c.req.header("origin"), ownOrigin)) {
         throw new RequestFailure(
           403,
           "wrong_origin",
