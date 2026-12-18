@@ -1,10 +1,11 @@
 import {
+  cutShort,
   describeContents,
   describeHeld,
-  LOOSE_TITLE,
   listUnder,
   type PrintLine,
   printSidecarReports,
+  printUnusedFiles,
   printWaitingSidecars,
   readReport,
   UNREADABLE_TITLE,
@@ -12,6 +13,7 @@ import {
 import type { Config } from "./config.ts";
 import type { Context } from "./context.ts";
 import type { Discovery } from "./import/discover.ts";
+import { countWarnings } from "./import/pack-findings.ts";
 import { lookAtDownloads } from "./import/scan.ts";
 import {
   type ArchiveRow,
@@ -81,8 +83,14 @@ export async function archiveStatusCommand(
   printWaitingSidecars(line, [archive]);
   const report = await readReport(ctx, id);
   if (report === null) return 0;
-  line(describeContents({ ...report, warnings: report.warnings.length }));
-  listUnder(line, "Warnings", report.warnings);
+  const { warnings } = report;
+  const total = countWarnings(report);
+  line(describeContents({ ...report, warnings: total }));
+  listUnder(
+    line,
+    "Warnings",
+    cutShort(warnings, warnings.length, " warnings were left out.", total),
+  );
   const sidecars = new Map(report.sidecar ? [[id, report.sidecar]] : []);
   printSidecarReports(line, sidecars, () => archive.path, Number.POSITIVE_INFINITY);
   return 0;
@@ -102,7 +110,7 @@ async function printDownloads(
     return;
   }
   listUnder(line, UNREADABLE_TITLE, found.unreadable);
-  listUnder(line, LOOSE_TITLE, found.looseFiles);
+  printUnusedFiles(line, found);
 }
 
 function joinCounts(counts: readonly (readonly [string, number])[]): string {

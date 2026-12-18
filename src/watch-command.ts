@@ -2,6 +2,7 @@ import { describeHeld, type PrintLine, readReport, statusHint } from "./command-
 import type { Config } from "./config.ts";
 import type { Context } from "./context.ts";
 import { createImportHandlers } from "./import/import-archive.ts";
+import { countWarnings } from "./import/pack-findings.ts";
 import { scanDownloads } from "./import/scan.ts";
 import { type JobHandler, JobRunner } from "./jobs/job-runner.ts";
 import { toPrintable } from "./printable.ts";
@@ -67,6 +68,7 @@ export async function watchCommand(session: WatchSession, options: WatchOptions)
   const unreadable = new Findings();
   const unreadablePacks = new Findings();
   const looseFiles = new Findings();
+  const waitingSidecars = new Findings();
   const watcher: DownloadsWatcher = new DownloadsWatcher({
     downloadsDir: config.downloadsDir,
     debounceMs: options.debounceMs ?? DEBOUNCE_MS,
@@ -92,6 +94,9 @@ export async function watchCommand(session: WatchSession, options: WatchOptions)
       }
       for (const path of looseFiles.onlyNew(scan.looseFiles)) {
         say(`Loose file, not imported → ${path}`);
+      }
+      for (const path of waitingSidecars.onlyNew(scan.waitingSidecars)) {
+        say(`Sidecar that waits for its archive → ${path}`);
       }
       // Something was still being copied, and no event is certain to say when it is done.
       if (scan.unsettled.length > 0) watcher.request(options.settleMs);
@@ -210,7 +215,7 @@ async function describeFinished(
   }
   const report = await readReport(ctx, archiveId);
   const counts = report === null ? "" : ` (${report.files} files, ${report.assets} assets)`;
-  const count = report?.warnings.length ?? 0;
+  const count = report === null ? 0 : countWarnings(report);
   const warnings =
     count === 0
       ? ""

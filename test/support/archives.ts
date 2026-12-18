@@ -19,6 +19,9 @@ import { crc32, deflateRawSync } from "node:zlib";
 import { path7za } from "7zip-bin";
 import yazl from "yazl";
 
+import { windowsProgram } from "./windows-programs.ts";
+import { removeProgramFolder } from "./workspace.ts";
+
 const execFileAsync = promisify(execFile);
 
 /** The zip general-purpose flag bits the tests flip by hand. */
@@ -160,7 +163,7 @@ export async function prepareSevenZip(): Promise<SevenZipTool> {
   const path = join(folder, `7za${extname(path7za)}`);
   await copyFile(path7za, path);
   await chmod(path, 0o755);
-  return { path, dispose: () => rm(folder, { recursive: true, force: true }) };
+  return { path, dispose: () => removeProgramFolder(folder) };
 }
 
 export interface FakeSevenZipBehavior {
@@ -182,28 +185,33 @@ export interface FakeSevenZip {
 }
 
 /**
- * Writes a script that stands in for 7-Zip, so tests can send output that a real archive cannot
- * be made to produce. It must be called with a folder of its own.
+ * Writes a program that stands in for 7-Zip, so tests can send output that a real archive cannot
+ * be made to produce. It must be called with a folder of its own. It is a script, or on Windows,
+ * which starts only real programs without a shell, a small one that does the same.
  */
 export async function writeFakeSevenZip(
   folder: string,
   behavior: FakeSevenZipBehavior,
 ): Promise<FakeSevenZip> {
-  const path = join(folder, "fake-7z");
+  const isWindows = process.platform === "win32";
+  const path = join(folder, isWindows ? "fake-7z.exe" : "fake-7z");
   await writeFile(`${path}.l`, behavior.listing);
   await writeFile(`${path}.x`, behavior.output ?? "");
+  await writeFile(`${path}.stall`, behavior.stallOn ?? "");
+  await writeFile(`${path}.exit`, String(behavior.extractExitCode ?? 0));
   const script = [
     "#!/bin/sh",
     'echo "$*" >> "$0.calls"',
     'echo "$$" > "$0.pid"',
     'cat "$0.$1"',
     // exec keeps the process id, so killing it leaves nothing behind.
-    `[ "$1" = "${behavior.stallOn ?? ""}" ] && exec sleep 60`,
-    `[ "$1" = x ] && exit ${behavior.extractExitCode ?? 0}`,
+    '[ "$1" = "$(cat "$0.stall")" ] && exec sleep 60',
+    '[ "$1" = x ] && exit "$(cat "$0.exit")"',
     "exit 0",
     "",
   ];
-  await writeFile(path, script.join("\n"), { mode: 0o755 });
+  const program = isWindows ? await windowsProgram("fake-seven-zip") : script.join("\n");
+  await writeFile(path, program, { mode: 0o755 });
   return {
     path,
     calls: async () => (await readFile(`${path}.calls`, "utf8")).trimEnd().split("\n"),

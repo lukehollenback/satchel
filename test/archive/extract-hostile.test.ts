@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fstatSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -11,10 +12,12 @@ import {
   extractArchive,
   listArchive,
 } from "../../src/archive/extract.ts";
+import { mapConcurrent } from "../../src/import/map-concurrent.ts";
 import {
   prepareSevenZip,
   type RawZipEntry,
   rawZip,
+  type SevenZipOptions,
   type SevenZipTool,
   writeSevenZip,
 } from "../support/archives.ts";
@@ -23,6 +26,7 @@ import {
   assertFails,
   createWorkspace,
   exists,
+  tempEnvironment,
   tree,
   type Workspace,
 } from "../support/workspace.ts";
@@ -157,6 +161,20 @@ describe("a nested archive owns its folder", () => {
   });
 });
 
+/** Asks for every number that an open file can have here, as only some systems can list them. */
+function countOpenFiles(): number {
+  let count = 0;
+  for (let number = 0; number < 1024; number += 1) {
+    try {
+      fstatSync(number);
+      count += 1;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EBADF") throw error;
+    }
+  }
+  return count;
+}
+
 describe("entries that cannot be opened", () => {
   test("many nested zips with an unsupported method are kept without crashing", async () => {
     const inner = rawZip([{ name: "q.bin", data: "2", method: 99 }]);
@@ -175,33 +193,32 @@ describe("entries that cannot be opened", () => {
   });
 
   test("failed extractions leave no file open", async () => {
-    const openFiles = async () => (await readdir("/dev/fd")).length;
     const failing = [
       [{ name: "q.bin", data: "2", method: 99 }],
       [{ name: "q.bin", data: "2".repeat(5000), badCrc: true }],
       [{ name: "q.bin", data: Buffer.alloc(400_000), deflate: true }],
     ];
-    const before = await openFiles();
+    const before = countOpenFiles();
     for (let round = 0; round < 10; round += 1) {
       for (const entries of failing) {
         await assert.rejects(extractRaw(entries, limits(300_000, 10)));
       }
     }
     // The zip reader closes its file just after the extraction settles.
-    for (let wait = 0; wait < 40 && (await openFiles()) > before; wait += 1) {
+    for (let wait = 0; wait < 40 && countOpenFiles() > before; wait += 1) {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    assert.ok((await openFiles()) <= before, "file descriptors leaked");
+    assert.ok(countOpenFiles() <= before, "file descriptors leaked");
   });
 
   test("AC-I27 nested archives do not need the system's temp folder", async () => {
     const nested = [{ name: "in.zip", data: rawZip([{ name: "a.txt", data: "a" }]) }];
-    process.env.TMPDIR = join(workspace.temp, "missing");
+    Object.assign(process.env, tempEnvironment(join(workspace.temp, "missing")));
     try {
       const { files } = await extractRaw([{ name: "out.zip", data: rawZip(nested) }]);
       assert.deepEqual(files, { "out/in/a.txt": "a" });
     } finally {
-      process.env.TMPDIR = workspace.temp;
+      Object.assign(process.env, tempEnvironment(workspace.temp));
     }
   });
 
@@ -421,7 +438,8 @@ test("AC-I3 a folder with very many files is walked without overflowing the stac
   const source = join(dir, "source");
   await mkdir(join(source, "sub"), { recursive: true });
   const names = Array.from({ length: 20_000 }, (_, index) => join(source, "sub", `${index}.t`));
-  await Promise.all(names.map((name) => writeFile(name, "")));
+  // One process may only have so many files open, and some systems allow very few.
+  await mapConcurrent(names, 64, (name) => writeFile(name, ""));
   // A small stack stands in for the 130,000 files that overflow a normal one.
   const script = `
     const { workerData, parentPort } = require("node:worker_threads");
@@ -445,10 +463,13 @@ test("AC-I3 a folder with very many files is walked without overflowing the stac
 });
 
 describe("AC-I3 a hostile 7z is refused or bounded", () => {
-  async function sevenZipBytes(entries: Record<string, string | Buffer>): Promise<Buffer> {
+  async function sevenZipBytes(
+    entries: Record<string, string | Buffer>,
+    renames: SevenZipOptions["renames"] = [],
+  ): Promise<Buffer> {
     const { dir } = await workspace.sandbox();
     const archive = join(dir, "made.7z");
-    await writeSevenZip(archive, entries, { tool: sevenZip });
+    await writeSevenZip(archive, entries, { tool: sevenZip, renames });
     return readFile(archive);
   }
 
@@ -518,10 +539,20 @@ describe("AC-I3 a hostile 7z is refused or bounded", () => {
   });
 
   test("AC-I3 a name with newlines cannot hide the size of an entry", async () => {
-    const bytes = await sevenZipBytes({ "a.txt": "a", "x\n\ny": Buffer.alloc(3 * MEGABYTE) });
+    // Windows cannot hold a file with such a name, but an archive can, so it is renamed inside.
+    const bytes = await sevenZipBytes({ "a.txt": "a", "x--y": Buffer.alloc(3 * MEGABYTE) }, [
+      ["x--y", "x\n\ny"],
+    ]);
     const { direct, nested } = await extractBoth(bytes, limits(MEGABYTE, 10));
-    await assertFails(direct, "corrupt");
-    assert.equal((await nested()).warnings.length, 1);
+    if (process.platform === "win32") {
+      // The newer 7-Zip of the Windows tests prints the name without its line breaks, so the size
+      // is read, and counts like any other.
+      await assertFails(direct, "too_large");
+      await assertFails(nested(), "too_large");
+    } else {
+      await assertFails(direct, "corrupt");
+      assert.equal((await nested()).warnings.length, 1);
+    }
   });
 });
 

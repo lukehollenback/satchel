@@ -6,7 +6,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 
 import { Budget } from "../../src/archive/budget.ts";
-import { extractArchive } from "../../src/archive/extract.ts";
+import { type ArchiveError, extractArchive } from "../../src/archive/extract.ts";
 import { openSevenZip } from "../../src/archive/read-seven-zip.ts";
 import { runSevenZip } from "../../src/archive/seven-zip-process.ts";
 import type { SourceEntry } from "../../src/archive/source.ts";
@@ -32,6 +32,7 @@ const SIGNATURES = {
   rar5: Buffer.from("526172211a070100", "hex"),
 };
 const LIMITS = { maxBytes: 1000, maxFiles: 10 };
+const IS_WINDOWS = process.platform === "win32";
 
 /** Checksums of `hello` and `bye`. */
 const LISTING = [
@@ -73,6 +74,11 @@ async function fakeCase(
   return { tool, archive, out, extract: () => extractArchive(archive, out, options) };
 }
 
+/** How 7-Zip is told which archive to read: by its path on Windows, and by a link elsewhere. */
+function inputFor(archive: string, linkName: string): string {
+  return IS_WINDOWS ? archive : linkName;
+}
+
 async function assertGone(processId: number): Promise<void> {
   assert.ok(processId > 0);
   assert.throws(() => process.kill(processId, 0), { code: "ESRCH" });
@@ -80,12 +86,16 @@ async function assertGone(processId: number): Promise<void> {
 
 describe("the output stream is cut into files by the listing", () => {
   test("files get their contents and 7-Zip is told to write to its output", async () => {
-    const { tool, out, extract } = await fakeCase({ listing: LISTING, output: "hellobye" });
+    const { tool, archive, out, extract } = await fakeCase({
+      listing: LISTING,
+      output: "hellobye",
+    });
     await extract();
+    const input = inputFor(archive, "input.7z");
     assert.deepEqual(await tree(out), { "a.txt": "hello", "empty.txt": "", "b.txt": "bye" });
     assert.deepEqual(await tool.calls(), [
-      "l -slt -ba -sccUTF-8 -bd -pnone -t7z -- input.7z",
-      "x -so -bd -pnone -t7z -- input.7z",
+      `l -slt -ba -sccUTF-8 -bd -pnone -t7z -- ${input}`,
+      `x -so -bd -pnone -t7z -- ${input}`,
     ]);
   });
 
@@ -129,7 +139,7 @@ describe("the process never outlives the work", () => {
     test(`AC-I3 it is killed when the ${stallOn} command goes silent`, async () => {
       const { tool, archive } = await fakeCase({ listing: LISTING, output: "hello", stallOn });
       const budget = new Budget(LIMITS);
-      const request = { tool: tool.path, path: archive, label: "pack.7z", budget, idleMs: 300 };
+      const request = { tool: tool.path, path: archive, label: "pack.7z", budget, idleMs: 1000 };
       const work = async () => {
         const opened = await openSevenZip(request, () => {});
         try {
@@ -149,15 +159,16 @@ describe("the process never outlives the work", () => {
 });
 
 describe("the archive type comes from the signature", () => {
-  for (const [label, name, bytes, expected] of [
-    ["a 7z", "a.7z", SIGNATURES.sevenZip, "-t7z -- input.7z"],
-    ["a rar 4", "a.rar", SIGNATURES.rar4, "-trar -- input.rar"],
-    ["a rar 5", "a.rar", SIGNATURES.rar5, "-trar5 -- input.rar"],
-    ["a rar 5 named .7z", "a.7z", SIGNATURES.rar5, "-trar5 -- input.rar"],
+  for (const [label, name, bytes, type, linkName] of [
+    ["a 7z", "a.7z", SIGNATURES.sevenZip, "-t7z", "input.7z"],
+    ["a rar 4", "a.rar", SIGNATURES.rar4, "-trar", "input.rar"],
+    ["a rar 5", "a.rar", SIGNATURES.rar5, "-trar5", "input.rar"],
+    ["a rar 5 named .7z", "a.7z", SIGNATURES.rar5, "-trar5", "input.rar"],
   ] as const) {
     test(`${label} is forced to its type for both commands`, async () => {
       const fake = { listing: LISTING, output: "hellobye" };
-      const { tool, extract } = await fakeCase(fake, name, bytes);
+      const { tool, archive, extract } = await fakeCase(fake, name, bytes);
+      const expected = `${type} -- ${inputFor(archive, linkName)}`;
       await extract();
       const calls = await tool.calls();
       assert.equal(calls.length, 2);
@@ -226,10 +237,14 @@ describe("on Windows the archive is passed by its path, without a link", () => {
     for (const name of ["password-pack.7z", "Can not open encrypted archive. Wrong password.7z"]) {
       const garbage = join(folder, name);
       await writeFile(garbage, Buffer.concat([SIGNATURES.sevenZip, Buffer.from("garbage")]));
-      const expected = `7-Zip could not read "${name}": Open ERROR: Can not open the file as [7z] archive`;
-      await assert.rejects(readAs("win32", sevenZip.path, garbage), {
-        reason: "corrupt",
-        message: expected,
+      const start = `7-Zip could not read "${name}": Open ERROR: `;
+      await assert.rejects(readAs("win32", sevenZip.path, garbage), (error: ArchiveError) => {
+        assert.equal(error.reason, "corrupt");
+        assert.ok(error.message.startsWith(start), error.message);
+        // The versions of 7-Zip write the second word in two ways.
+        const rest = error.message.slice(start.length);
+        assert.match(rest, /^Can ?not open the file as \[7z\] archive$/);
+        return true;
       });
     }
   });
@@ -297,7 +312,9 @@ test("AC-I3 a rar with a hard link entry is refused", async () => {
 });
 
 describe("with the real tool", () => {
-  for (const name of ["pa*k.7z", "@at.7z", "-dash.7z", "password, encrypted.7z"]) {
+  // Windows allows no wildcard in a name, but it has other characters that a shell would expand.
+  const special = IS_WINDOWS ? "%TEMP% ^& pack.7z" : "pa*k.7z";
+  for (const name of [special, "@at.7z", "-dash.7z", "password, encrypted.7z"]) {
     test(`an archive named ${name} reads only itself`, async () => {
       const { dir, out } = await workspace.sandbox();
       await writeSevenZip(join(dir, "plain.7z"), { "a.txt": "A" }, { tool: sevenZip });
@@ -330,14 +347,13 @@ describe("with the real tool", () => {
     "x\nERROR: input.7z\nCan not open encrypted archive. Wrong password?",
   ]) {
     test(`AC-I21 a damaged 7z is corrupt, also with an entry named ${JSON.stringify(name)}`, async () => {
-      // Windows allows neither character in a name, so no such archive can be made there.
-      if (process.platform === "win32") return;
       const { dir } = await workspace.sandbox();
       const archive = join(dir, "input.7z");
+      // Windows cannot hold files with such names, but an archive can, so it is renamed inside.
       await writeSevenZip(
         archive,
-        { [name]: "contents to damage" },
-        { tool: sevenZip, store: true },
+        { "plain.txt": "contents to damage" },
+        { tool: sevenZip, store: true, renames: [["plain.txt", name]] },
       );
       const bytes = await readFile(archive);
       const at = bytes.indexOf("contents to damage");
@@ -369,6 +385,19 @@ describe("with the real tool", () => {
     await writeSevenZip(archive, files, { tool: sevenZip });
     await extractArchive(archive, out, { limits: LIMITS, sevenZipPath: sevenZip.path });
     assert.deepEqual(await tree(out), files);
+  });
+
+  test("a file that the system cannot run as a program is tool_missing", async () => {
+    const { dir, out } = await workspace.sandbox();
+    const archive = join(dir, "pack.7z");
+    await writeFile(archive, SIGNATURES.sevenZip);
+    // Windows says something different for a script and for a program that is none.
+    for (const name of ["tool.cmd", "tool.exe"]) {
+      const path = join(dir, name);
+      await writeFile(path, "not a program");
+      const extract = extractArchive(archive, out, { limits: LIMITS, sevenZipPath: path });
+      await assertFails(extract, "tool_missing", /SEVENZIP_PATH/);
+    }
   });
 
   test("a relative tool path is relative to the server's folder", async () => {

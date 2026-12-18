@@ -1,18 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { type Context, IMPORTER, withActor } from "../../src/context.ts";
-import { insertPackContents } from "../../src/query/assets.ts";
-import { assignCollection } from "../../src/query/collections.ts";
+import { type Context, withActor } from "../../src/context.ts";
 import { InvalidCursorError, type Page } from "../../src/query/cursors.ts";
 import { acceptFields, writeFields } from "../../src/query/fields.ts";
-import {
-  ensureLicense,
-  type LicenseState,
-  setAssetLicense,
-  setPackLicense,
-} from "../../src/query/licenses.ts";
-import { createStagedPack, type PackStatus } from "../../src/query/packs.ts";
 import {
   type AssetFilter,
   countFacets,
@@ -20,81 +11,9 @@ import {
   searchShelves,
 } from "../../src/query/search.ts";
 import { refreshPackSearch } from "../../src/query/search-index.ts";
-import { replaceTags } from "../../src/query/tags.ts";
-import type { AssetKind } from "../../src/rules/kinds.ts";
 import { pick, seededRandom } from "../support/generated-packs.ts";
 import { openTestLibrary } from "../support/library.ts";
-
-interface AssetSpec {
-  readonly name: string;
-  /** The first one is the primary file. */
-  readonly paths?: readonly string[];
-  readonly kind?: AssetKind;
-  readonly status?: PackStatus;
-  readonly tags?: readonly string[];
-  readonly side?: number | null;
-  readonly license?: LicenseState;
-}
-
-interface PackSpec {
-  readonly collection?: string;
-  readonly tags?: readonly string[];
-  readonly license?: LicenseState;
-}
-
-/** Adds a pack as an import would, so a person has decided about nothing in it yet. */
-async function addPack(
-  person: Context,
-  name: string,
-  assets: readonly AssetSpec[],
-  { collection, tags, license }: PackSpec = {},
-): Promise<string> {
-  const ctx = withActor(person, IMPORTER);
-  const packId = await createStagedPack(ctx, name, `${name}-${ctx.newId()}`);
-  const pathsOf = (asset: AssetSpec, index: number) => asset.paths ?? [`${index}/file.png`];
-  await insertPackContents(
-    ctx,
-    packId,
-    assets.map((asset, index) => ({
-      name: asset.name,
-      kind: asset.kind ?? "sprite",
-      status: asset.status ?? "imported",
-      primary: pathsOf(asset, index)[0] ?? "",
-      members: pathsOf(asset, index).map((path) => ({ path, frameIndex: null, form: null })),
-    })),
-    assets.flatMap((asset, index) =>
-      pathsOf(asset, index).map((path) => ({
-        path,
-        sha256: `sha of ${name}/${path}`,
-        size: 1,
-        mime: "application/octet-stream",
-        width: asset.side === undefined ? 512 : asset.side,
-        height: asset.side === undefined ? 512 : asset.side,
-        durationMs: null,
-        frameCount: null,
-        references: [],
-      })),
-    ),
-  );
-  const rows = await ctx.db
-    .selectFrom("assets")
-    .select(["id", "name"])
-    .where("pack_id", "=", packId)
-    .orderBy("id")
-    .execute();
-  const { licenseId } = await ensureLicense(ctx, { name: "MIT License" });
-  if (license) await setPackLicense(ctx, packId, licenseId, license);
-  if (collection) await assignCollection(ctx, packId, collection);
-  const origin = { source: "importer", confidence: null } as const;
-  if (tags) await replaceTags(ctx, "pack", [{ id: packId, tags, ...origin }]);
-  for (const [index, asset] of assets.entries()) {
-    const id = rows[index]?.id ?? "";
-    if (asset.tags) await replaceTags(ctx, "asset", [{ id, tags: asset.tags, ...origin }]);
-    if (asset.license) await setAssetLicense(ctx, id, licenseId, asset.license);
-  }
-  await refreshPackSearch(ctx, packId);
-  return packId;
-}
+import { addPack } from "../support/searchable-packs.ts";
 
 async function withLibrary(run: (ctx: Context) => Promise<void>): Promise<void> {
   const lib = await openTestLibrary();
@@ -314,6 +233,85 @@ test("AC-Q3 AC-Q10 paging over shelves and pack assets neither repeats nor skips
     }
   }));
 
+/** Ten matches in one pack and in ten packs, some better than others. */
+async function addTenMatches(ctx: Context): Promise<string> {
+  const assets = Array.from({ length: 10 }, (_, n) => ({
+    name: n % 3 === 0 ? `Wall ${n}` : `Part ${n}`,
+    paths: [`wall/${n}.png`],
+  }));
+  for (const [n, asset] of assets.slice(1).entries()) await addPack(ctx, `Pack ${n}`, [asset]);
+  return addPack(ctx, "Pack 9", assets);
+}
+
+test("AC-Q3 a list keeps the order it began with when the number of matches changes", () =>
+  withLibrary(async (ctx) => {
+    const packId = await addTenMatches(ctx);
+    const query = "wall";
+    const [many, few] = [{ maxRanked: 100 }, { maxRanked: 1 }];
+    const shelves = { limit: 100, perShelf: 1 };
+    const filter = { query, packId };
+    const runs = [
+      { before: many, after: few },
+      { before: few, after: many },
+    ];
+    for (const { before, after } of runs) {
+      const whole = await searchShelves(ctx, { query }, shelves, before);
+      const first = await searchShelves(ctx, { query }, { ...shelves, limit: 4 }, before);
+      const cursor = first.nextCursor ?? "";
+      const rest = await searchShelves(ctx, { query }, { ...shelves, cursor }, after);
+      const idsOf = (items: typeof whole.items) => items.map((shelf) => shelf.packId);
+      assert.deepEqual(idsOf([...first.items, ...rest.items]), idsOf(whole.items));
+
+      const all = await listPackAssets(ctx, filter, { limit: 100 }, before);
+      assert.equal(all.items.length, 10);
+      const start = await listPackAssets(ctx, filter, { limit: 4 }, before);
+      const next = start.nextCursor ?? "";
+      const end = await listPackAssets(ctx, filter, { limit: 100, cursor: next }, after);
+      assert.deepEqual([...start.items, ...end.items], all.items);
+    }
+  }));
+
+test("AC-Q3 a cursor of another search or of another list is refused", () =>
+  withLibrary(async (ctx) => {
+    const packId = await addTenMatches(ctx);
+    const filter = { query: "Wall_", kinds: ["sprite", "icon"], tags: [] } as const;
+    const shelves = { limit: 4, perShelf: 1 };
+    const cursor = (await searchShelves(ctx, filter, shelves)).nextCursor ?? "";
+    const next = (await listPackAssets(ctx, { ...filter, packId }, { limit: 4 })).nextCursor ?? "";
+    const others: readonly AssetFilter[] = [
+      {},
+      { query: "wall" },
+      { ...filter, query: "wall part" },
+      { ...filter, kinds: ["sprite"] },
+      { ...filter, licenseStates: ["unknown"] },
+      { ...filter, statuses: ["imported"] },
+      { ...filter, collectionId: "another" },
+      { ...filter, tags: ["tree"] },
+    ];
+    for (const other of others) {
+      const label = JSON.stringify(other);
+      await assert.rejects(
+        searchShelves(ctx, other, { ...shelves, cursor }),
+        InvalidCursorError,
+        label,
+      );
+      await assert.rejects(
+        listPackAssets(ctx, { ...other, packId }, { limit: 4, cursor: next }),
+        InvalidCursorError,
+        label,
+      );
+    }
+    const inPack = { ...filter, packId };
+    await assert.rejects(listPackAssets(ctx, inPack, { limit: 4, cursor }), InvalidCursorError);
+    await assert.rejects(
+      searchShelves(ctx, inPack, { ...shelves, cursor: next }),
+      InvalidCursorError,
+    );
+    // The same search in other words.
+    const same = { query: " wall", kinds: ["icon", "sprite", "icon"], statuses: [] } as const;
+    assert.equal((await searchShelves(ctx, same, { ...shelves, cursor })).items.length, 4);
+  }));
+
 test("a cursor that no list made is refused", () =>
   withLibrary(async (ctx) => {
     const packId = await addPack(ctx, "Tiles", [{ name: "One" }]);
@@ -324,6 +322,7 @@ test("a cursor that no list made is refused", () =>
       encode(null),
       encode([1, "a"]),
       encode(["1", "a", "b"]),
+      encode([1, "a", "b"]),
     ]) {
       await assert.rejects(searchShelves(ctx, {}, { ...FIRST_PAGE, cursor }), InvalidCursorError);
       await assert.rejects(
@@ -446,6 +445,14 @@ test("AC-Q9 a query of quotes, stars and operators is plain text", () =>
       assert.deepEqual(await find(ctx, { query }), {}, query);
     }
     assert.deepEqual(await find(ctx, { query: "wall ".repeat(3000) }), { Tiles: ["Wall"] });
+
+    // Many emoji end in an invisible mark, which is neither a letter nor a digit.
+    const emoji = "\u2764\ufe0f";
+    await addPack(ctx, "Cards", [{ name: `Heart ${emoji}` }]);
+    for (const query of [`Heart ${emoji}`, `${emoji} heart`, `heart${emoji}`]) {
+      assert.deepEqual(await find(ctx, { query }), { Cards: [`Heart ${emoji}`] }, query);
+    }
+    assert.equal(Object.keys(await find(ctx, { query: emoji })).length, 2);
   }));
 
 test("a card says what its asset is shown with", () =>

@@ -1,7 +1,7 @@
 import { auditStamp, type Context } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import type { AssetKind } from "../rules/kinds.ts";
-import { loadTags } from "./search.ts";
+import { loadTags } from "./asset-cards.ts";
 
 export interface PreviewAssetFile {
   /** Relative to the pack. */

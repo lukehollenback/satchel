@@ -2,13 +2,23 @@ import { type RawBuilder, sql } from "kysely";
 
 import type { Context } from "../context.ts";
 import type { AssetKind } from "../rules/kinds.ts";
-import { choosePreviewFile, isPixelArt } from "../rules/previews.ts";
 import { naturalSortKey, wordRuns } from "../rules/search-words.ts";
 import { foldName } from "../rules/words.ts";
-import { inChunks } from "./chunks.ts";
-import { comparePlaces, decodeCursor, encodeCursor, type Page, type SortPlace } from "./cursors.ts";
+import { type AssetCard, loadCards } from "./asset-cards.ts";
+import {
+  comparePlaces,
+  decodeCursor,
+  encodeCursor,
+  listKey,
+  type Page,
+  type SortOrder,
+  type SortPlace,
+} from "./cursors.ts";
 import type { LicenseState } from "./licenses.ts";
 import type { PackStatus } from "./packs.ts";
+import { remember } from "./remembered.ts";
+
+export type { AssetCard };
 
 /** What to show. Each part that is left out or empty allows everything, except for `statuses`. */
 export interface AssetFilter {
@@ -24,25 +34,6 @@ export interface AssetFilter {
   readonly licenseStates?: readonly LicenseState[];
   /** Without it, every status but `ignored` is shown. */
   readonly statuses?: readonly PackStatus[];
-}
-
-export interface AssetCard {
-  readonly id: string;
-  readonly packId: string;
-  readonly name: string;
-  readonly kind: AssetKind;
-  /** The primary file, relative to the pack. */
-  readonly path: string;
-  /** The size of the primary file, or else of the file that the preview is made from. */
-  readonly width: number | null;
-  readonly height: number | null;
-  readonly isPixelArt: boolean;
-  /** The sha256 of the file that a preview is made from, or null when no file can give one. */
-  readonly previewKey: string | null;
-  /** That of the license that applies, the asset's own or its pack's. */
-  readonly licenseState: LicenseState;
-  /** True when an agent chose the name and no person has accepted it. */
-  readonly isAgentNamed: boolean;
 }
 
 /** A pack with its first matching assets, in the order in which `listPackAssets` gives them all. */
@@ -95,14 +86,20 @@ export async function searchShelves(
   page: { readonly cursor?: string; readonly limit: number; readonly perShelf: number },
   { maxRanked = MAX_RANKED }: SearchOptions = {},
 ): Promise<Page<Shelf>> {
-  const after = page.cursor === undefined ? null : decodeCursor(page.cursor);
-  const search = await openSearch(ctx, filter, maxRanked);
-  const matches = new Map((await countByPack(ctx, search)).map((row) => [row.packId, row]));
-  const packs = await ctx.db.selectFrom("packs").select(["id", "name"]).execute();
+  const key = keyOf("shelves", filter);
+  const from = page.cursor === undefined ? null : decodeCursor(key, page.cursor);
+  const after = from?.place ?? null;
+  const search = await openSearch(ctx, filter, maxRanked, from?.order);
+  const packs = await ctx.db
+    .selectFrom("packs")
+    .select(["id", "name", "collection_id as collectionId"])
+    .execute();
+  const matches = addUpPacks(filter, await countMatches(ctx, search));
   const places = packs
-    .flatMap(({ id, name }): SortPlace[] => {
+    .flatMap(({ id, name, collectionId }): SortPlace[] => {
       const match = matches.get(id);
-      return match ? [{ rank: match.rank, nameKey: naturalSortKey(name), id }] : [];
+      const isShown = filter.collectionId === undefined || collectionId === filter.collectionId;
+      return match && isShown ? [{ rank: match.rank, nameKey: naturalSortKey(name), id }] : [];
     })
     .sort(comparePlaces);
   const start = after === null ? 0 : places.findIndex((place) => comparePlaces(place, after) > 0);
@@ -120,7 +117,7 @@ export async function searchShelves(
       const total = matches.get(id)?.total ?? 0;
       return pack ? [{ ...pack, total, assets: cards.get(id) ?? [] }] : [];
     }),
-    nextCursor: hasMore ? encodeCursor(last) : null,
+    nextCursor: hasMore ? encodeCursor(key, { order: orderOf(search), place: last }) : null,
   };
 }
 
@@ -131,31 +128,24 @@ export async function listPackAssets(
   page: { readonly cursor?: string; readonly limit: number },
   { maxRanked = MAX_RANKED }: SearchOptions = {},
 ): Promise<Page<AssetCard>> {
-  const after = page.cursor === undefined ? null : decodeCursor(page.cursor);
-  const search = await openSearch(ctx, filter, maxRanked);
-  const found = await findAssets(ctx, search, [filter.packId], page.limit + 1, after);
+  const key = keyOf("assets", filter);
+  const from = page.cursor === undefined ? null : decodeCursor(key, page.cursor);
+  const search = await openSearch(ctx, filter, maxRanked, from?.order);
+  const found = await findAssets(ctx, search, [filter.packId], page.limit + 1, from?.place ?? null);
   const shown = found.slice(0, page.limit);
   const last = shown.at(-1);
   return {
     items: await loadCards(ctx, shown),
-    nextCursor: last && found.length > shown.length ? encodeCursor(last) : null,
+    nextCursor:
+      last && found.length > shown.length
+        ? encodeCursor(key, { order: orderOf(search), place: last })
+        : null,
   };
 }
 
 export async function countFacets(ctx: Context, filter: AssetFilter): Promise<Facets> {
-  const { kinds, licenseStates, collectionId, ...common } = filter;
-  // Nothing is sorted here, so no match has to be ranked.
-  const search = await openSearch(ctx, common, 0);
-  // One pass gives a few numbers for each pack, from which every list is added up.
-  const { rows } = await sql<{
-    pack_id: string;
-    kind: AssetKind;
-    license_state: LicenseState;
-    count: number;
-  }>`
-    SELECT pack_id, kind, license_state, count(*) AS count FROM asset_search AS s
-    WHERE ${matchesSearch(search)} GROUP BY pack_id, kind, license_state
-  `.execute(ctx.db);
+  const { collectionId } = filter;
+  const matches = await countMatches(ctx, await openSearch(ctx, filter, MAX_RANKED));
   const packs = await ctx.db
     .selectFrom("packs")
     .innerJoin("collections", "collections.id", "packs.collection_id")
@@ -168,17 +158,17 @@ export async function countFacets(ctx: Context, filter: AssetFilter): Promise<Fa
   const collectionCounts = new Map<string, number>();
   const packIds = new Set<string>();
   let total = 0;
-  for (const { pack_id, kind, license_state, count } of rows) {
-    const collection = collections.get(pack_id)?.collectionId;
-    const isKind = !kinds?.length || kinds.includes(kind);
-    const isState = !licenseStates?.length || licenseStates.includes(license_state);
+  for (const { packId, kind, licenseState, count } of matches) {
+    const collection = collections.get(packId)?.collectionId;
+    const isKind = allows(filter.kinds, kind);
+    const isState = allows(filter.licenseStates, licenseState);
     const isCollection = collectionId === undefined || collection === collectionId;
     if (isState && isCollection) add(kindCounts, kind, count);
-    if (isKind && isCollection) add(stateCounts, license_state, count);
+    if (isKind && isCollection) add(stateCounts, licenseState, count);
     if (isKind && isState && collection !== undefined) add(collectionCounts, collection, count);
     if (isKind && isState && isCollection) {
       total += count;
-      packIds.add(pack_id);
+      packIds.add(packId);
     }
   }
   const names = new Map(packs.map((pack) => [pack.collectionId, pack.name]));
@@ -193,6 +183,10 @@ export async function countFacets(ctx: Context, filter: AssetFilter): Promise<Fa
     })),
   };
 }
+
+/** Whether a choice allows a value. Without a choice, all are allowed. */
+const allows = <T>(chosen: readonly T[] | undefined, value: T): boolean =>
+  !chosen?.length || chosen.includes(value);
 
 function add<T>(counts: Map<T, number>, value: T, count: number): void {
   counts.set(value, (counts.get(value) ?? 0) + count);
@@ -216,14 +210,49 @@ interface Search {
   readonly tagGroups: readonly (readonly string[])[];
 }
 
-async function openSearch(ctx: Context, filter: AssetFilter, maxRanked: number): Promise<Search> {
+/**
+ * Looks up what a filter needs. A list that goes on keeps its `order`, also when an import has
+ * changed the number of matches since, or it would repeat some items and skip others.
+ */
+async function openSearch(
+  ctx: Context,
+  filter: AssetFilter,
+  maxRanked: number,
+  order?: SortOrder,
+): Promise<Search> {
   const match = toMatch(filter.query ?? "");
+  const isRanked = async (): Promise<boolean> => {
+    if (order !== undefined) return order === "rank";
+    if (match === null) return false;
+    const key = JSON.stringify(["is ranked", match, maxRanked]);
+    return remember(ctx, key, async () => !(await hasMoreMatches(ctx, match, maxRanked)));
+  };
   return {
     filter,
     match,
-    isRanked: match !== null && maxRanked > 0 && !(await hasMoreMatches(ctx, match, maxRanked)),
+    isRanked: await isRanked(),
     tagGroups: await findTagGroups(ctx, filter),
   };
+}
+
+const orderOf = ({ isRanked }: Search): SortOrder => (isRanked ? "rank" : "name");
+
+/** The same for two filters that find the same assets, however they are written. */
+function keyOf(list: string, filter: AssetFilter): string {
+  const { query = "", kinds, packId, collectionId, tags = [], tagMode, licenseStates } = filter;
+  const sorted = (values: readonly string[] = []): readonly string[] => [...new Set(values)].sort();
+  const tagNames = sorted(tags.map(foldName));
+  return listKey([
+    list,
+    toMatch(query),
+    sorted(kinds),
+    packId ?? null,
+    collectionId ?? null,
+    tagNames,
+    tagNames.length > 1 && tagMode === "any",
+    sorted(licenseStates),
+    sorted(filter.statuses),
+  ]);
 }
 
 /**
@@ -307,39 +336,76 @@ function matchesFilter(
   return sql<boolean>`${sql.join(conditions, sql` AND `)}`;
 }
 
-/**
- * The same for a statement that reads the whole library, with the text. The plus keeps SQLite from
- * looking up each match by its number. Reading one index of all assets in the order of their packs
- * is faster when there are many.
- */
-function matchesSearch(search: Search): RawBuilder<boolean> {
-  const others = matchesFilter(search, "library");
-  if (search.match === null) return others;
-  return sql<boolean>`${others}
-    AND +s.row_no IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH ${search.match})`;
-}
-
-interface PackMatches {
+/** The matches of one kind and license state in one pack. */
+interface MatchGroup {
   readonly packId: string;
-  readonly total: number;
+  readonly kind: AssetKind;
+  readonly licenseState: LicenseState;
+  readonly count: number;
   /** The rank of the best match, or 0 when the search is not ranked. */
   readonly rank: number;
 }
 
-async function countByPack(ctx: Context, search: Search): Promise<readonly PackMatches[]> {
-  const query = search.isRanked
-    ? sql<PackMatches>`
-        WITH ranks AS MATERIALIZED (
-          SELECT rowid AS row_no, ${RANK} AS rank FROM assets_fts
-          WHERE assets_fts MATCH ${search.match}
-        )
-        SELECT s.pack_id AS "packId", count(*) AS total, min(ranks.rank) AS rank
-        FROM ranks CROSS JOIN asset_search AS s ON s.row_no = ranks.row_no
-        WHERE ${matchesFilter(search, "library")} GROUP BY s.pack_id`
-    : sql<PackMatches>`
-        SELECT s.pack_id AS "packId", count(*) AS total, 0 AS rank FROM asset_search AS s
-        WHERE ${matchesSearch(search)} GROUP BY s.pack_id`;
-  return (await query.execute(ctx.db)).rows;
+/**
+ * Counts the matches as if no kind, license state or collection were chosen, because the facets
+ * show those too. The shelves and the facets of a search are added up from this one result, and so
+ * are those of the next choice. Reading every match is the slowest part of a search, so it is done
+ * once.
+ */
+async function countMatches(ctx: Context, search: Search): Promise<readonly MatchGroup[]> {
+  const { kinds, licenseStates, collectionId, ...common } = search.filter;
+  const key = keyOf(`matches by ${orderOf(search)}`, common);
+  return remember(ctx, key, async () => {
+    const query = groupMatches({ ...search, filter: common });
+    return (await query.execute(ctx.db)).rows;
+  });
+}
+
+function groupMatches(search: Search): RawBuilder<MatchGroup> {
+  const { match, isRanked } = search;
+  const isFound = matchesFilter(search, "library");
+  const group = sql`s.pack_id AS "packId", s.kind, s.license_state AS "licenseState",
+    count(*) AS count`;
+  if (isRanked) {
+    return sql<MatchGroup>`
+      WITH ranks AS MATERIALIZED (
+        SELECT rowid AS row_no, ${RANK} AS rank FROM assets_fts WHERE assets_fts MATCH ${match}
+      )
+      SELECT ${group}, min(ranks.rank) AS rank
+      FROM ranks CROSS JOIN asset_search AS s ON s.row_no = ranks.row_no
+      WHERE ${isFound} GROUP BY s.pack_id, s.kind, s.license_state`;
+  }
+  // The plus keeps SQLite from looking up each match by its number. Reading one index of all
+  // assets in the order of their packs is faster when there are many.
+  const hasText =
+    match === null
+      ? sql``
+      : sql`AND +s.row_no IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH ${match})`;
+  return sql<MatchGroup>`
+    SELECT ${group}, 0 AS rank FROM asset_search AS s
+    WHERE ${isFound} ${hasText} GROUP BY s.pack_id, s.kind, s.license_state`;
+}
+
+interface PackMatches {
+  readonly total: number;
+  readonly rank: number;
+}
+
+/** How many assets of each pack have an allowed kind and license state, and their best rank. */
+function addUpPacks(
+  { kinds, licenseStates }: AssetFilter,
+  groups: readonly MatchGroup[],
+): ReadonlyMap<string, PackMatches> {
+  const packs = new Map<string, PackMatches>();
+  for (const { packId, kind, licenseState, count, rank } of groups) {
+    if (!allows(kinds, kind) || !allows(licenseStates, licenseState)) continue;
+    const pack = packs.get(packId);
+    packs.set(packId, {
+      total: (pack?.total ?? 0) + count,
+      rank: Math.min(pack?.rank ?? rank, rank),
+    });
+  }
+  return packs;
 }
 
 interface FoundAsset extends SortPlace {
@@ -439,127 +505,4 @@ async function describePacks(
   return new Map(
     rows.map((row) => [row.packId, { ...row, licenseState: row.licenseState as LicenseState }]),
   );
-}
-
-/** Loads what a card shows, in the given order. An asset that is gone by now is left out. */
-async function loadCards(
-  ctx: Context,
-  assets: readonly { readonly id: string }[],
-): Promise<readonly AssetCard[]> {
-  const cards = new Map<string, AssetCard>();
-  for (const chunk of inChunks(assets)) {
-    for (const card of await loadChunk(
-      ctx,
-      chunk.map((asset) => asset.id),
-    )) {
-      cards.set(card.id, card);
-    }
-  }
-  return assets.flatMap(({ id }) => cards.get(id) ?? []);
-}
-
-async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly AssetCard[]> {
-  const rows = await ctx.db
-    .selectFrom("assets")
-    .innerJoin("asset_search", "asset_search.asset_id", "assets.id")
-    .innerJoin("files", "files.id", "assets.primary_file_id")
-    .leftJoin("provenance", (join) =>
-      join
-        .onRef("provenance.entity_id", "=", "assets.id")
-        .on("provenance.entity", "=", "asset")
-        .on("provenance.field", "=", "name"),
-    )
-    .select([
-      "assets.id",
-      "assets.pack_id as packId",
-      "assets.name",
-      "assets.kind",
-      "assets.style",
-      "asset_search.license_state as licenseState",
-      "asset_search.has_preview",
-      "files.rel_path as path",
-      "files.sha256",
-      "files.width",
-      "files.height",
-      "provenance.source",
-      "provenance.accepted_at",
-    ])
-    .where("assets.id", "in", ids)
-    .execute();
-  const tags = await loadTags(ctx, ids);
-  // Most assets are shown by their primary file. An animation can have thousands of others, so
-  // they are read only where they are needed.
-  const isOwnPreview = (row: { readonly path: string }): boolean =>
-    choosePreviewFile([{ path: row.path, isPrimary: true }]) !== null;
-  const others = await loadOtherPreviews(
-    ctx,
-    rows.filter((row) => row.has_preview === 1 && !isOwnPreview(row)).map((row) => row.id),
-  );
-  return rows.map((row) => {
-    const preview = isOwnPreview(row) ? row : (others.get(row.id) ?? null);
-    const { width, height } = row.width === null && preview ? preview : row;
-    const { path } = preview ?? row;
-    const own = tags.get(row.id) ?? [];
-    return {
-      id: row.id,
-      packId: row.packId,
-      name: row.name,
-      kind: row.kind as AssetKind,
-      path: row.path,
-      width,
-      height,
-      isPixelArt: isPixelArt({ width, height, style: row.style, tags: own, path }),
-      previewKey: preview?.sha256 ?? null,
-      licenseState: row.licenseState as LicenseState,
-      isAgentNamed: row.source === "agent" && row.accepted_at === null,
-    };
-  });
-}
-
-/** The names of the tags of each asset and of its pack. */
-export async function loadTags(
-  ctx: Context,
-  ids: readonly string[],
-): Promise<ReadonlyMap<string, readonly string[]>> {
-  const own = ctx.db
-    .selectFrom("asset_tags")
-    .innerJoin("tags", "tags.id", "asset_tags.tag_id")
-    .select(["asset_tags.asset_id as id", "tags.name"])
-    .where("asset_tags.asset_id", "in", ids);
-  const inherited = ctx.db
-    .selectFrom("assets")
-    .innerJoin("pack_tags", "pack_tags.pack_id", "assets.pack_id")
-    .innerJoin("tags", "tags.id", "pack_tags.tag_id")
-    .select(["assets.id", "tags.name"])
-    .where("assets.id", "in", ids);
-  const rows = await own.unionAll(inherited).execute();
-  return new Map(
-    [...Map.groupBy(rows, (row) => row.id)].map(([id, tags]) => [id, tags.map((tag) => tag.name)]),
-  );
-}
-
-interface PreviewFile {
-  readonly path: string;
-  readonly sha256: string;
-  readonly width: number | null;
-  readonly height: number | null;
-}
-
-async function loadOtherPreviews(
-  ctx: Context,
-  ids: readonly string[],
-): Promise<ReadonlyMap<string, PreviewFile>> {
-  if (ids.length === 0) return new Map();
-  const rows = await ctx.db
-    .selectFrom("files")
-    .select(["asset_id", "rel_path as path", "sha256", "width", "height"])
-    .where("asset_id", "in", ids)
-    .execute();
-  const previews = new Map<string, PreviewFile>();
-  for (const [id, files] of Map.groupBy(rows, (row) => row.asset_id)) {
-    // Their primary files are known to give none.
-    const preview = choosePreviewFile(files.map((file) => ({ ...file, isPrimary: false })));
-    if (id !== null && preview) previews.set(id, preview);
-  }
-  return previews;
 }

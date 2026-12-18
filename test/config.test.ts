@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 import { loadConfig } from "../src/config.ts";
@@ -9,8 +10,9 @@ test("AC-A1 refuses to start without LIBRARY_ROOT and names the variable", () =>
 
 test("reads defaults and size suffixes", () => {
   const config = loadConfig({ LIBRARY_ROOT: "/library", EXTRACT_MAX_BYTES: "2MiB" });
-  assert.equal(config.libraryRoot, "/library");
-  assert.equal(config.downloadsDir, "/library/downloads");
+  // Windows puts the current drive in front of such a path.
+  assert.equal(config.libraryRoot, resolve("/library"));
+  assert.equal(config.downloadsDir, join(resolve("/library"), "downloads"));
   assert.equal(config.extractMaxBytes, 2 * 1024 * 1024);
   assert.equal(config.extractMaxFiles, 200_000);
   assert.equal(config.jobConcurrency, 2);
@@ -36,7 +38,7 @@ test("reads optional overrides", () => {
     EXTRACT_MAX_FILES: "10",
     SEVENZIP_PATH: "/usr/bin/7zz",
   });
-  assert.equal(config.dataDir, "/var/satchel");
+  assert.equal(config.dataDir, resolve("/var/satchel"));
   assert.equal(config.jobConcurrency, 4);
   assert.equal(config.extractMaxFiles, 10);
   assert.equal(config.sevenZipPath, "/usr/bin/7zz");

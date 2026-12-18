@@ -1,13 +1,18 @@
+import { createHash } from "node:crypto";
+
 /** A page of a list. A null cursor means that nothing follows. */
 export interface Page<T> {
   readonly items: readonly T[];
   readonly nextCursor: string | null;
 }
 
-/** The cursor of a request was not made by the list that it was sent to. */
+/** The cursor of a request was not made by the list and the search that it was sent to. */
 export class InvalidCursorError extends Error {
   constructor(options?: ErrorOptions) {
-    super("The cursor is not valid. Start again from the first page.", options);
+    super(
+      "The cursor is not valid, or belongs to another search. Start again from the first page.",
+      options,
+    );
     this.name = "InvalidCursorError";
   }
 }
@@ -20,22 +25,47 @@ export interface SortPlace {
   readonly id: string;
 }
 
-export function encodeCursor({ rank, nameKey, id }: SortPlace): string {
-  return Buffer.from(JSON.stringify([rank, nameKey, id])).toString("base64url");
+/** Whether the best match comes first, or the first name. */
+export type SortOrder = "rank" | "name";
+
+/** Where a list goes on, and in which order it began. */
+export interface ListPosition {
+  readonly order: SortOrder;
+  readonly place: SortPlace;
 }
 
-/** Cursors come back from outside, so anything that is not one is refused. */
-export function decodeCursor(cursor: string): SortPlace {
+const LIST_KEY_LENGTH = 16;
+
+/** A short name for a list, from everything that decides what is in it. */
+export function listKey(parts: readonly unknown[]): string {
+  return createHash("sha256")
+    .update(JSON.stringify(parts))
+    .digest("base64url")
+    .slice(0, LIST_KEY_LENGTH);
+}
+
+export function encodeCursor(key: string, { order, place }: ListPosition): string {
+  const parts = [key, order, place.rank, place.nameKey, place.id];
+  return Buffer.from(JSON.stringify(parts)).toString("base64url");
+}
+
+/** Cursors come back from outside, so one that this list did not make is refused. */
+export function decodeCursor(key: string, cursor: string): ListPosition {
   let parts: unknown;
   try {
     parts = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
   } catch (cause) {
     throw new InvalidCursorError({ cause });
   }
-  if (Array.isArray(parts) && parts.length === 3) {
-    const [rank, nameKey, id] = parts as unknown[];
-    if (typeof rank === "number" && typeof nameKey === "string" && typeof id === "string") {
-      return { rank, nameKey, id };
+  if (Array.isArray(parts) && parts.length === 5 && parts[0] === key) {
+    const [, order, rank, nameKey, id] = parts as unknown[];
+    if (
+      (order === "rank" || order === "name") &&
+      typeof rank === "number" &&
+      typeof nameKey === "string" &&
+      typeof id === "string"
+    ) {
+      return { order, place: { rank, nameKey, id } };
     }
   }
   throw new InvalidCursorError();
