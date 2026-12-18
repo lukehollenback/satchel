@@ -31,7 +31,7 @@ test("AC-I29 the folder that an import left when it was killed is removed", asyn
   // Without a link, as on Windows, only its age shows that nobody uses it.
   const hasLink = (await readdir(join(workspace.temp, name))).length === 1;
   assert.equal(hasLink, process.platform !== "win32");
-  await removeSevenZipLeftovers(dir, Date.now() + (hasLink ? 0 : 2 * DAY_MS));
+  await removeSevenZipLeftovers([dir], Date.now() + (hasLink ? 0 : 2 * DAY_MS));
   assert.deepEqual(await readdir(workspace.temp), []);
   await killed.close();
 });
@@ -53,6 +53,10 @@ test("AC-I29 a folder that Satchel may not have made, or may be using, is left a
   await make("satchel-7z-more01", { "input.7z": "link", "mine.txt": "mine" });
   await make("satchel-7z-name01", { "other.7z": "link" });
   await make("satchel-7z-lib001", { "input.7z": "link" }, join(dir, "library-2", "pack.7z"));
+  // A library inside the folder of this one, which has a lock and imports of its own.
+  const inner = join(dir, "library", "inner");
+  await make("satchel-7z-inner1", { "input.7z": "link" }, join(inner, "downloads", "pack.7z"));
+  await make("satchel-7z-inner2", { "input.7z": "link" }, join(inner, ".satchel-tmp", "x", "1"));
   await make("satchel-7z-rel001", { "input.rar": "link" }, "pack.rar");
   await make("satchel-7z-fresh1", {});
   await mkdir(at("satchel-7z-sub001", "input.7z"), { recursive: true });
@@ -64,10 +68,12 @@ test("AC-I29 a folder that Satchel may not have made, or may be using, is left a
     if (!name.includes("link01")) await utimes(at(name), yesterday, yesterday);
   }
   await make("satchel-7z-mine01", { "input.7z": "link" });
-  await make("satchel-7z-mine02", { "input.rar": "link" });
+  const nested = join(dir, "library", ".satchel-tmp", "id", "nested-x", "1");
+  await make("satchel-7z-mine02", { "input.rar": "link" }, nested);
   await make("satchel-7z-empty1", {});
   await utimes(at("satchel-7z-empty1"), yesterday, yesterday);
 
-  await removeSevenZipLeftovers(join(dir, "library"));
+  const library = join(dir, "library");
+  await removeSevenZipLeftovers([join(library, "downloads"), join(library, ".satchel-tmp")]);
   assert.deepEqual((await readdir(workspace.temp, { recursive: true })).toSorted(), kept);
 });

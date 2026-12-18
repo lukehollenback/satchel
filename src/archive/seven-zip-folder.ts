@@ -21,25 +21,34 @@ export function createSevenZipFolder(): Promise<string> {
 }
 
 /**
- * Removes the folders that killed imports of this library left behind (spec §5.3, AC-I29). Call it
- * with the library lock held and before any job runs, because then no import can be using them.
+ * Removes the folders that killed imports of this library left behind (spec §5.3, AC-I29).
+ * `archiveFolders` are the folders of this library that hold archives while they are read.
+ *
+ * Call it with the library lock held and before any job runs, so that no import of a process with
+ * the same DATA_DIR is using them. The lock is in DATA_DIR, so it does not exclude a process that
+ * uses this library with another one. An import there can then fail when it starts 7-Zip, and can be
+ * retried. Its archive and the library are not touched.
  *
  * The system's temp folder is shared with every other program, so a folder goes only when all that
  * is in it is the link that Satchel makes. No more than that link and an empty folder is ever
  * deleted, so whatever is added in the meantime stays too.
  */
 export async function removeSevenZipLeftovers(
-  libraryRoot: string,
+  archiveFolders: readonly string[],
   now = Date.now(),
 ): Promise<void> {
   const names = await unlessRefused(() => readdir(tmpdir()));
   for (const name of names ?? []) {
     if (!FOLDER_NAME.test(name)) continue;
-    await unlessRefused(() => removeLeftover(join(tmpdir(), name), libraryRoot, now));
+    await unlessRefused(() => removeLeftover(join(tmpdir(), name), archiveFolders, now));
   }
 }
 
-async function removeLeftover(folder: string, libraryRoot: string, now: number): Promise<void> {
+async function removeLeftover(
+  folder: string,
+  archiveFolders: readonly string[],
+  now: number,
+): Promise<void> {
   const stats = await lstat(folder);
   // Windows has no user ids, but its temp folder belongs to one user.
   if (!stats.isDirectory() || (process.getuid && stats.uid !== process.getuid())) return;
@@ -53,8 +62,9 @@ async function removeLeftover(folder: string, libraryRoot: string, now: number):
   if (others.length > 0 || !(LINK_NAMES as readonly string[]).includes(name)) return;
   const link = join(folder, name);
   if (!(await lstat(link)).isSymbolicLink()) return;
-  // Another library may be importing right now, and this process does not hold its lock.
-  if (!(await readlink(link)).startsWith(libraryRoot + sep)) return;
+  // Another library may be importing right now, also one that is inside the folder of this one.
+  const target = await readlink(link);
+  if (!archiveFolders.some((parent) => target.startsWith(parent + sep))) return;
   await unlink(link);
   await rmdir(folder);
 }

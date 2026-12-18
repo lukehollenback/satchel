@@ -38,6 +38,7 @@ import { scanDownloads } from "./import/scan.ts";
 import { type JobHandler, JobRunner } from "./jobs/job-runner.ts";
 import { toPrintable } from "./printable.ts";
 import { IMPORT_JOB, listArchives, retryFailedArchive } from "./query/archives.ts";
+import { TEMP_FOLDER } from "./query/packs.ts";
 import { APPLY_SIDECAR_JOB, requestSidecar } from "./query/sidecars.ts";
 import type { SidecarReport } from "./sidecar/apply.ts";
 import { archiveStatusCommand, type StatusSession, statusCommand } from "./status-command.ts";
@@ -100,7 +101,7 @@ function changing(run: (session: Session) => Promise<number>): Command {
     // The lock comes before the database, so a command that is refused changes nothing at all.
     const lock = acquireLibraryLock(config.dataDir);
     try {
-      await removeSevenZipLeftovers(config.libraryRoot);
+      await removeSevenZipLeftovers([config.downloadsDir, join(config.libraryRoot, TEMP_FOLDER)]);
       const db = await openDatabase(join(config.dataDir, DATABASE_FILE));
       try {
         return await run({ ctx: createContext(db, OWNER), config, line });
