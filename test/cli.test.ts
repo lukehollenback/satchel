@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { sql } from "kysely";
+
+import { runCli } from "../src/cli.ts";
+import { openDatabase } from "../src/db/database.ts";
+import { writeZip } from "./support/archives.ts";
+
+interface CliLibrary {
+  readonly root: string;
+  readonly run: (...argv: string[]) => Promise<{ readonly code: number; readonly output: string }>;
+}
+
+async function withCli(work: (cli: CliLibrary) => Promise<void>): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), "satchel-cli-"));
+  const env = { LIBRARY_ROOT: root, DATA_DIR: join(root, "data") };
+  try {
+    for (const folder of ["new", "more"]) {
+      await mkdir(join(root, "downloads", folder), { recursive: true });
+    }
+    await work({
+      root,
+      run: async (...argv) => {
+        let output = "";
+        const code = await runCli(argv, env, (text) => {
+          output += text;
+        });
+        return { code, output };
+      },
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+/** The id the status output prints for a path. */
+function idOf(output: string, path: string): string {
+  const line = output.split("\n").find((text) => text.includes(path));
+  const id = /[0-9A-HJKMNP-TV-Z]{26}/.exec(line ?? "")?.[0];
+  assert.ok(id, `No id for ${path} in:\n${output}`);
+  return id;
+}
+
+// Each import waits two seconds for new files to settle, so these tests share the wait.
+test("the command line", { concurrency: true }, async (t) => {
+  await Promise.all([
+    t.test("AC-I9 AC-D3 import, status, held and retry work through a whole library", () =>
+      withCli(async ({ root, run }) => {
+        const at = (path: string) => join(root, "downloads", path);
+        await writeZip(at("forest.zip"), { "a.dat": "same", "b.txt": "b" });
+        await writeZip(at("ocean.zip"), { "z.dat": "same", "c.dat": "c" });
+        await writeFile(at("broken.zip"), "not a zip");
+        await writeFile(at("loose.txt"), "loose");
+
+        const first = await run("import");
+        assert.equal(first.code, 1);
+        assert.match(first.output, /3 queued/);
+        assert.match(first.output, /2 imported/);
+        assert.match(first.output, /1 failed/);
+        assert.match(first.output, /broken\.zip/);
+        assert.match(first.output, /loose\.txt/);
+
+        const status = await run("status");
+        assert.equal(status.code, 0);
+        assert.match(status.output, /Duplicate files → 2/);
+        assert.match(status.output, /imported 2/);
+        const broken = idOf(status.output, "broken.zip");
+
+        await writeZip(at("new/forest.zip"), { "d.dat": "d" });
+        await writeZip(at("more/forest.zip"), { "e.dat": "e" });
+        const second = await run("import");
+        assert.equal(second.code, 0, "an old failure does not fail a new run");
+        assert.match(second.output, /2 held/);
+
+        const held = await run("status");
+        const one = idOf(held.output, "new/forest.zip");
+        const two = idOf(held.output, "more/forest.zip");
+        const released = await run("held", "import", one);
+        assert.equal(released.code, 0);
+        assert.match(released.output, /1 imported/);
+        assert.equal((await run("held", "ignore", two)).code, 0);
+
+        const twice = await run("held", "ignore", two);
+        assert.equal(twice.code, 1);
+        assert.match(twice.output, /not held/);
+
+        const retried = await run("retry", broken);
+        assert.equal(retried.code, 1, "it is still broken");
+        assert.match(retried.output, /broken\.zip/);
+        const wrong = await run("retry", one);
+        assert.equal(wrong.code, 1);
+        assert.match(wrong.output, /not failed/);
+      }),
+    ),
+
+    t.test("a fatal runner error is reported and exits 1", () =>
+      withCli(async ({ root, run }) => {
+        await run("status");
+        const db = await openDatabase(join(root, "data", "satchel.sqlite"));
+        await sql`CREATE TRIGGER broken_jobs BEFORE UPDATE ON jobs WHEN NEW.state = 'done'
+          BEGIN SELECT RAISE(ABORT, 'Injected failure.'); END`.execute(db);
+        await db.destroy();
+        await writeZip(join(root, "downloads", "a.zip"), { "a.dat": "a" });
+        const { code, output } = await run("import");
+        assert.equal(code, 1);
+        assert.match(output, /job runner stopped.*Injected failure/);
+      }),
+    ),
+
+    t.test("a wrong command prints the usage and exits 2", () =>
+      withCli(async ({ run }) => {
+        for (const argv of [
+          [],
+          ["explode"],
+          ["import", "extra"],
+          ["held"],
+          ["held", "import"],
+          ["held", "burn", "x"],
+          ["retry"],
+          ["status", "--loud"],
+        ]) {
+          const { code, output } = await run(...argv);
+          assert.equal(code, 2, argv.join(" "));
+          assert.match(output, /Usage/);
+        }
+      }),
+    ),
+  ]);
+});
+
+test("AC-A1 a missing LIBRARY_ROOT is named and exits 1", async () => {
+  let output = "";
+  const code = await runCli(["status"], {}, (text) => {
+    output += text;
+  });
+  assert.equal(code, 1);
+  assert.match(output, /LIBRARY_ROOT/);
+});
