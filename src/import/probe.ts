@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import { hashFile } from "../archive/hash.ts";
 import { normalizeRelPath, toSafeRelPath } from "../paths.ts";
+import { asSentence } from "../printable.ts";
 import { extractUrls } from "../rules/evidence.ts";
 import type { GroupingFile } from "../rules/grouping.ts";
 import { mediaClassOf, splitPath } from "../rules/path-parts.ts";
@@ -140,10 +141,6 @@ export async function probeFile(
       references: isCut && found.references !== undefined,
     },
   };
-}
-
-function asSentence(text: string): string {
-  return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
 async function readFindings(
