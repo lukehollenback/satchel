@@ -721,7 +721,7 @@ Navigation, buttons and headings use Title Case. Body text uses sentence case.
 
 - **Addresses** → the search, the filters and the open asset are in the query of the address, under the names that the API has for them. So back, a reload and a shared link open the same view. What an address holds that Satchel does not know is left out. Typing in the search does not fill the history of the browser with every letter.
 - **Header** → the name, the pages with the number of the Inbox (§11.1), the search and the theme. "Log Out" is there when a password is set. It ends the session of this browser and opens Satchel anew, so nothing of the library stays on the page. The first visit follows the theme of the system. The button changes it, and the browser remembers that.
-- **Fresh data** → an open page asks for the activity every 5 seconds while it can be seen, at once when it can be seen again, and not at all while it is hidden. When the library changed, the number of the Inbox follows at once. A list that a person is reading does not move. The page offers "Show Changes" instead, when something that it shows is older than the change.
+- **Fresh data** → an open page asks for the activity every 5 seconds while it can be seen, at once when it can be seen again, and not at all while it is hidden. When the library changed, the number of the Inbox follows at once. A list that a person is reading does not move. The page offers "Show Changes" instead, when something that it shows is older than the change. The Inbox page is the exception. It follows at once, because what it lists is work, and an item that is settled must not wait there to be done again.
 - **Login** → when the server asks for a password, the login opens over the page, which stays as it is below. After it the page reads again what it could not read. It never repeats by itself a request that changes something.
 - **Connection** → while Satchel cannot be reached, one line below the header says so, and the page keeps what it shows. The next answer removes the line, and what could not be read is read again.
 
@@ -768,6 +768,15 @@ The Inbox is the one place for work that only a person can do. There is no other
 - Only a license copy, a failed import and a sidecar can be dismissed, and only by a person. The others stay until they are settled. A dismissal names what the person saw. When that is something else by now, or is settled, the dismissal is refused and nothing is stored. Dismissing the same item twice changes nothing.
 - Reasons and paths can come from an untrusted archive or sidecar. They are passed on as plain text and never as markup.
 
+**The page.** It says how many things need the person, or that nothing does. Below that are the groups "Licenses", "Imports" and "When You Have Time", the last one for what does not count, and then "Recent Activity". A group without items is left out.
+
+- Each item has one main action, and at most one other. "Review License" and "Add Copy" open the page of the license (§7), and nothing of that page is repeated here. "Browse Packs" opens the library with the packs that are ready for review.
+- **Choose License** → opens in the item. It lists the packs, all selected, and takes a license from the catalog or a new one with a name and maybe an address. Only packs that the person saw and left selected get it, so a pack that arrives meanwhile is listed and not selected. Before it is sent, the page asks whether the packs still have no license. When one got a license meanwhile, nothing is chosen and the page says so. What a person typed or selected stays until they close it, also when the item is settled elsewhere. A new license that was created stays chosen when giving it to the packs fails, so trying again does not create it twice.
+- **Possible update** → when none of the files are the same, the page says that the archive waits because of its name.
+- **Sidecar** → one that changed can be applied, and one that cannot be used can be tried again. While the archive is held, its sidecar cannot be applied, so only the dismissal is offered. So it is for paths that match no file, because applying the same sidecar again changes nothing.
+- **After an action** → the page says in one line what was done, with the word of the button. When the item was settled or is something else by now, it says that nothing was done and shows the new state. Any other refusal is told at the item, which stays.
+- **Recent Activity** → what is running and since when, how many jobs wait, and how the last imports ended, with their assets and warnings. The warnings open in place. When there are more than the answer holds, the page says how many and names the command that shows all of them.
+
 ### 11.2 Acceptance criteria
 
 - **AC-U1** Shelves over 400,000 synthetic assets, and one pack of 50,000, stay responsive while scrolling, because only visible cells render.
@@ -793,6 +802,12 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U21** A server that cannot be reached is told in one line, once, while the page keeps what it shows. The line goes away by itself when the server answers again.
 - **AC-U22** A hidden page asks the server for nothing, and asks again as soon as it can be seen.
 - **AC-U23** "Log Out" is shown only when a password is set. After it the login is open, the page holds nothing of the library, and the session of this browser is gone.
+- **AC-U36** The Inbox groups its items as "Licenses", "Imports" and "When You Have Time" in the order of §11.1, and each has one main action and at most one other. An item that appears or is settled while the page is open is shown or leaves without a reload. Without any the page says that nothing needs the person.
+- **AC-U37** "Choose License" gives a license from the catalog or a new one to the packs that were left selected, and to no others. A pack that arrives or gets a license meanwhile is not changed, and what was typed is still there after a refusal.
+- **AC-U38** A held archive names the pack that it may update. It shows how many files are the same, says that it waits because of its name when none are, and says nothing about files when the numbers are missing.
+- **AC-U39** An action on an item that was settled or changed elsewhere changes nothing, says so in plain words and shows the new state.
+- **AC-U40** "Recent Activity" shows what is running, how many jobs wait, and the last imports with their assets and warnings, which open in place.
+- **AC-U41** The Inbox can be used by keyboard alone. When an item leaves, the focus goes on at the next one, and what happened is announced.
 
 ## 12. Free Core & Team Tier
 
