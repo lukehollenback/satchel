@@ -5,6 +5,7 @@ import type { Page } from "playwright-core";
 
 import { openSite, type Site, type SiteOptions } from "../support/browser.ts";
 import { launchBrowser } from "../support/launch-browser.ts";
+import { waitForPacks } from "../support/library-page.ts";
 import { makePng } from "../support/media.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -28,15 +29,6 @@ async function openLibrary(t: TestContext, options: SiteOptions = {}): Promise<S
 const search = (page: Page) => page.getByRole("searchbox");
 const heading = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
 const pathOf = (page: Page): string => page.url().replace(/^http:\/\/[^/]+/, "");
-
-/** Waits until the library shows exactly these packs. */
-async function waitForPacks(page: Page, names: readonly string[]): Promise<void> {
-  const links = page.getByRole("list", { name: "Packs" }).getByRole("link");
-  if (names.length > 0) await links.nth(names.length - 1).waitFor();
-  await links.nth(names.length).waitFor({ state: "detached" });
-  for (const name of names) await links.getByText(name, { exact: true }).waitFor();
-  assert.deepEqual((await links.allTextContents()).sort(), [...names].sort());
-}
 
 async function logIn(page: Page, password: string): Promise<void> {
   await page.getByLabel("Password").fill(password);

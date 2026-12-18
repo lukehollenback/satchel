@@ -99,14 +99,14 @@ export function placeShelves(
 /** A place in the shelves that stays the same when the shelves above it change. */
 export interface Anchor {
   readonly packId: string;
-  /** How far the view begins below the top of that shelf, in pixels. */
+  /** How far the view begins below the top of that shelf, in pixels. Negative between two. */
   readonly offset: number;
 }
 
 /** Null at the very top, where new shelves are to be seen and not scrolled past. */
 export function anchorAt({ places }: ShelfPlaces, top: number): Anchor | null {
   if (top <= 0) return null;
-  const place = places.find((each) => each.top + each.height + SHELF_GAP > top) ?? places.at(-1);
+  const place = places.find((each) => each.top + each.height > top) ?? places.at(-1);
   return place ? { packId: place.shelf.packId, offset: top - place.top } : null;
 }
 

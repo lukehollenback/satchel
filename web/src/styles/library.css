@@ -106,7 +106,8 @@
 .add-tag {
   display: flex;
   gap: 10px;
-  margin-top: 4px;
+  /* Ends where the numbers above it end. */
+  margin: 4px 8px 0 0;
 }
 
 .add-tag input {
@@ -242,11 +243,17 @@
   flex: 0 2 auto;
 }
 
+/* The state of a license is never cut off. Names make room for it. */
 .shelf .license {
-  display: flex;
+  display: contents;
+}
+
+.shelf .license-name {
   flex: 0 3 auto;
-  gap: 16px;
-  min-width: 0;
+}
+
+.shelf .total {
+  flex: none;
 }
 
 .shelf .license-state {
@@ -405,6 +412,12 @@
   .shelf h2,
   .shelf .license {
     grid-column: 1 / -1;
+  }
+
+  .shelf .license {
+    display: flex;
+    gap: 14px;
+    min-width: 0;
   }
 
   .shelf .total {
