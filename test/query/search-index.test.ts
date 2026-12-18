@@ -25,7 +25,7 @@ import {
   withImportLibrary,
 } from "../support/importing.ts";
 import { killWhileOpening } from "../support/killed-process.ts";
-import { openDatabaseFolder, TEST_PERSON } from "../support/library.ts";
+import { openDatabaseFolder } from "../support/library.ts";
 import { confirmShown, editShown, licenseIdOf } from "../support/licenses.ts";
 import { withQueryHook, writtenTable } from "../support/query-hook.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
