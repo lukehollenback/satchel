@@ -8,6 +8,7 @@ import { readBuiltPages } from "../../src/api/pages.ts";
 import { loadConfig } from "../../src/config.ts";
 import type { Context } from "../../src/context.ts";
 import { createContext, openDatabase, openDatabaseForReading } from "../../src/db/database.ts";
+import type { PageReader } from "../../src/licenses/read-page.ts";
 import { type ServeOptions, serveCommand } from "../../src/serve-command.ts";
 import { writeZip, type ZipEntries } from "./archives.ts";
 import { TEST_PERSON } from "./library.ts";
@@ -52,13 +53,15 @@ export interface Serving {
 export interface ServingOptions extends Partial<ServeOptions> {
   /** Where the built pages are. Without it, the browser would get an empty page. */
   readonly pagesDir?: string;
+  /** Stands for the web when the pages of licenses are read. Without it, none is read. */
+  readonly readPage?: PageReader;
 }
 
 /** Starts the command on a new library. It ends in `t.after()`, also when the test times out. */
 export async function startServing(
   t: TestContext,
   env: Record<string, string> = {},
-  { pagesDir, ...options }: ServingOptions = {},
+  { pagesDir, readPage, ...options }: ServingOptions = {},
 ): Promise<Serving> {
   const closing: (() => Promise<unknown>)[] = [];
   const folders = await openFolders(t, async () => {
@@ -74,7 +77,7 @@ export async function startServing(
   const [ctx, reading] = [createContext(db, TEST_PERSON), createContext(readingDb, TEST_PERSON)];
   const [output, signals] = [new Output(), new FakeSignals()];
   const done = serveCommand(
-    { ctx, reading, pages, config, line: output.line, readPage: null },
+    { ctx, reading, pages, config, line: output.line, readPage: readPage ?? null },
     { ...FAST, ...options, signals },
   );
   closing.push(async () => {

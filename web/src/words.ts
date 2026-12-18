@@ -52,6 +52,12 @@ export const TERM_VALUE_LABELS: Readonly<Record<TermValue, string>> = {
 const NUMBERS = new Intl.NumberFormat("en");
 const SIZES = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
 const UNITS = ["KB", "MB", "GB"] as const;
+/** In the time of the person who reads it. */
+const TIMES = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeStyle: "short" });
+
+export function formatTime(iso: string): string {
+  return TIMES.format(new Date(iso));
+}
 
 export function formatNumber(value: number): string {
   return NUMBERS.format(value);
