@@ -689,7 +689,14 @@ The Inbox is the one place for work that only a person can do. There is no other
 | Packs ready for review | All of them together | They are reviewed |
 
 - Items come from the state of the library and are not stored, so one can never be out of date. Only a dismissal is stored, and it ends when the thing it was about changes.
-- Packs ready for review are optional work (§10). They are listed last and do not count.
+- The items are in the order of the table. Packs ready for review are optional work (§10). They are the packs with the status `analyzed`, listed last, and they do not count. Proposals from agents come with milestone 5.
+- **Confirm a license** → counts the packs in which the license is not confirmed everywhere (§7), and names the pack when there is only one.
+- **Choose a license** → a pack is listed when it has no license of its own and at least one of its assets, apart from ignored ones, has none either. Packs that are not imported yet and packs in which everything is ignored are left out. Packs without a vendor are one item together.
+- **Save a license copy** → only for a license that a pack has. While Satchel still waits to read the page, or is reading it, there is nothing for a person to do, so the item appears after that, with the reason that was stored. With `LICENSE_FETCH=false` nothing waits, so it appears at once and without a reason.
+- **Failed import** → shows the reason, and names the folders that its imports left alone because a person may have used them (§5.3).
+- **Sidecar** → one item for each archive, for the first of these that holds: the sidecar changed after it was applied, it cannot be used, or paths in it match no file or could mean several. Only archives that are imported or held have one. An import that is still to come or is tried again reads the sidecar itself, and nothing reads that of an ignored archive.
+- Only a license copy, a failed import and a sidecar can be dismissed, and only by a person. The others stay until they are settled. A dismissal names what the person saw. When that is something else by now, or is settled, the dismissal is refused and nothing is stored. Dismissing the same item twice changes nothing.
+- Reasons and paths can come from an untrusted archive or sidecar. They are passed on as plain text and never as markup.
 
 ### 11.2 Acceptance criteria
 
@@ -701,6 +708,9 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U6** Packs that share an unconfirmed license make one Inbox item, and confirming it there removes the item and the markers of all its packs.
 - **AC-U7** The number in the navigation equals the items in the Inbox that need a person, and is absent when there are none.
 - **AC-U8** A dismissed failure comes back when the same archive fails again after it changed.
+- **AC-U9** Only a person can dismiss an item. A dismissal of something that changed or was settled since the page was opened is refused, and so is one of an item that has to be settled.
+- **AC-U10** A license whose page is still to be read is not in the Inbox. Once the page could not be saved, or when nothing will read it, the Inbox asks for the text.
+- **AC-U11** A pack that is not imported yet, or that was ignored, asks for no license.
 
 ## 12. Free Core & Team Tier
 
