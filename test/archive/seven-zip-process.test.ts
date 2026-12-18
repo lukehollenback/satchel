@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,14 +32,21 @@ function isAlive(pid: number): boolean {
 
 /** The operating system tells nothing when a process ends, so this looks until it is gone. */
 async function waitUntilGone(pid: number): Promise<void> {
-  while (isAlive(pid) && !isZombie(pid)) await delay(10);
+  while (isRunning(pid)) await delay(10);
 }
 
-function isZombie(pid: number): boolean {
-  if (!IS_POSIX) return false;
-  return execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" })
-    .trim()
-    .startsWith("Z");
+/** Alive and not a zombie. A process that ends between the two looks is gone, not an error. */
+function isRunning(pid: number): boolean {
+  if (!isAlive(pid)) return false;
+  if (!IS_POSIX) return true;
+  const result = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
+  if (result.error) throw result.error;
+  // `ps` exits with 1 and prints nothing for a process that does not exist. Anything else is a
+  // failure of `ps`, which must fail the test.
+  if (result.status === 1 && result.stdout.trim() === "" && result.stderr.trim() === "")
+    return false;
+  assert.equal(result.status, 0, `ps failed: ${result.stderr}`);
+  return !result.stdout.trim().startsWith("Z");
 }
 
 /** Runs the holder in a process group of its own, as a terminal would for a program it starts. */
@@ -103,7 +110,7 @@ test("a first Ctrl-C leaves the running 7-Zip alone, and a second one ends it", 
     sendToGroup(holder, "SIGINT");
     assert.equal((await holder.ended).code, 1);
     await waitUntilGone(holder.toolId);
-    assert.equal(isAlive(holder.toolId) && !isZombie(holder.toolId), false);
+    assert.equal(isRunning(holder.toolId), false);
   }),
 );
 
@@ -117,8 +124,18 @@ test(
       if (IS_POSIX)
         assert.equal(ended.signal, "SIGINT", "the program ended in the way a signal does");
       await waitUntilGone(holder.toolId);
-      assert.equal(isAlive(holder.toolId) && !isZombie(holder.toolId), false);
+      assert.equal(isRunning(holder.toolId), false);
     }),
+);
+
+test("closing the terminal ends 7-Zip with Satchel, also when 7-Zip is silent", TEST_TIMEOUT, () =>
+  withHolder("plain", async (holder) => {
+    sendToGroup(holder, "SIGHUP");
+    const ended = await holder.ended;
+    if (IS_POSIX) assert.equal(ended.signal, "SIGHUP", "it ended in the way a signal does");
+    await waitUntilGone(holder.toolId);
+    assert.equal(isRunning(holder.toolId), false);
+  }),
 );
 
 test(
@@ -129,6 +146,6 @@ test(
       const ended = await holder.ended;
       assert.notEqual(ended.code, 0);
       await waitUntilGone(holder.toolId);
-      assert.equal(isAlive(holder.toolId) && !isZombie(holder.toolId), false);
+      assert.equal(isRunning(holder.toolId), false);
     }),
 );

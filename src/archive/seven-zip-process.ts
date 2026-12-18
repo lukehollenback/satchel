@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
+import { constants } from "node:os";
 import { basename, resolve, sep } from "node:path";
 
 import { ArchiveError, shorten } from "./source.ts";
@@ -29,7 +30,11 @@ export interface SevenZipRun {
  */
 const OWN_GROUP = process.platform !== "win32";
 const running = new Set<ChildProcess>();
-const STOPPING_SIGNALS = ["SIGINT", "SIGTERM"] as const;
+/**
+ * Closing the terminal sends SIGHUP and a quit key sends SIGQUIT. Without a handler they end
+ * Satchel without its exit hook, and 7-Zip, no longer in its group, would run on.
+ */
+const STOPPING_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const;
 
 function killTool(child: ChildProcess): void {
   try {
@@ -55,6 +60,9 @@ function watchProcessEnd(): void {
       // With no other handler, the signal's own way of ending the program is restored.
       process.off(signal, onSignal);
       process.kill(process.pid, signal);
+      // The system ignores a signal with the default action that process 1 sends itself, as in a
+      // container without an init, and Satchel would go on without its 7-Zip.
+      process.exit(128 + constants.signals[signal]);
     };
     process.on(signal, onSignal);
   }
