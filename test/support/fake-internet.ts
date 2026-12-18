@@ -9,8 +9,9 @@ import net, { type NetConnectOpts } from "node:net";
 import os, { type NetworkInterfaceInfo } from "node:os";
 
 export interface FakeInternet {
-  /** Every name leads to this address. Without one, a name server is asked that never answers. */
+  /** Every name leads to this address, and each connection seems to have it. */
   readonly address?: string;
+  /** Where a name server of the test is, on loopback. It is then asked for the addresses. */
   readonly nameServerPort?: number;
   /** The port on loopback where the server behind the address is. */
   readonly port?: number;
@@ -27,7 +28,7 @@ const { address, nameServerPort, port, network, log } = JSON.parse(
 dns.Resolver = class extends dns.Resolver {
   constructor(...options: ConstructorParameters<typeof dns.Resolver>) {
     super(...options);
-    if (address === undefined) {
+    if (nameServerPort !== undefined) {
       this.setServers([`127.0.0.1:${nameServerPort}`]);
       return;
     }
