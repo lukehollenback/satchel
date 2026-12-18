@@ -108,6 +108,45 @@ test("AC-A12 a late sidecar that was started 3 times is refused, until it change
     assert.deepEqual([await packName(lib), (await only(lib)).sidecar_error], ["One", null]);
   }));
 
+test("AC-S12 a late sidecar is left for the next scan when the archive is another one by now", () =>
+  withPack(async (lib) => {
+    await writeSidecar(lib, "pack.zip", sidecarJson({ name: "One" }));
+    await scan(lib);
+    // Another archive takes the place of the one that was scanned, and the sidecar may be its own.
+    await writeZip(await lib.inDownloads("pack.zip"), { "other.dat": "other content" });
+    await runJobs(lib);
+    const [job] = await jobStates(lib.ctx);
+    assert.equal(job?.state, "failed");
+    assert.match(job?.error ?? "", /"pack\.zip" changed after it was scanned/);
+    const archive = await only(lib);
+    assert.deepEqual(
+      [await packName(lib), archive.sidecar_sha256, archive.sidecar_error],
+      ["Pack", null, null],
+    );
+
+    // A person who asks gets the same answer.
+    await requestSidecar(lib.ctx, archive.id);
+    await runJobs(lib);
+    assert.deepEqual([await packName(lib), (await jobStates(lib.ctx)).length], ["Pack", 2]);
+
+    await writeZip(await lib.inDownloads("pack.zip"), { "oak.dat": "oak", "elm.dat": "elm" });
+    await scanAndImport(lib);
+    await scanAndImport(lib);
+    assert.equal(await packName(lib), "One", "the next scan finds the archive and applies it");
+  }));
+
+test("AC-S12 applying an unchanged sidecar says that nothing changed", () =>
+  withPack(async (lib) => {
+    await writeSidecar(lib, "pack.zip", sidecarJson());
+    await scan(lib);
+    const { id } = await only(lib);
+    const apply = createImportHandlers(lib.ctx, lib.config)["apply-sidecar"];
+    assert.equal(await apply({ archiveId: id }, { attempts: 1 }), "applied");
+    const before = await only(lib);
+    assert.equal(await apply({ archiveId: id }, { attempts: 1 }), "unchanged");
+    assert.deepEqual(await only(lib), before);
+  }));
+
 test("a changed sidecar waits for a person, who applies it", () =>
   withPack(async (lib) => {
     await writeSidecar(lib, "pack.zip", sidecarJson({ name: "One" }));

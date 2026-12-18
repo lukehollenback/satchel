@@ -153,23 +153,31 @@ function reportingHandlers(
     (type: string, handler: JobHandler): JobHandler =>
     async (payload, start) => {
       const { archiveId } = payload as { archiveId: string };
+      let outcome: unknown;
       try {
-        await handler(payload, start);
+        outcome = await handler(payload, start);
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         say(`Failed → ${archiveId} ${await pathOf(ctx, archiveId)} → ${reason}`);
         throw error;
       }
-      say(await describeFinished(ctx, type, archiveId));
+      say(await describeFinished(ctx, type, archiveId, outcome));
     };
   return Object.fromEntries(
     Object.entries(handlers).map(([type, handler]) => [type, wrap(type, handler)]),
   );
 }
 
-async function describeFinished(ctx: Context, type: string, archiveId: string): Promise<string> {
+async function describeFinished(
+  ctx: Context,
+  type: string,
+  archiveId: string,
+  outcome: unknown,
+): Promise<string> {
   const path = await pathOf(ctx, archiveId);
-  if (type === APPLY_SIDECAR_JOB) return `Sidecar applied → ${path}`;
+  if (type === APPLY_SIDECAR_JOB) {
+    return outcome === "unchanged" ? `Sidecar unchanged → ${path}` : `Sidecar applied → ${path}`;
+  }
   const target = await getImportTarget(ctx, archiveId);
   if (target.state === "held") return `Held as a possible update → ${archiveId} ${path}`;
   const text = await getArchiveReport(ctx, archiveId);

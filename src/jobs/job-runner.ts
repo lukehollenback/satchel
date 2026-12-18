@@ -13,7 +13,8 @@ export interface JobStart {
   readonly attempts: number;
 }
 
-export type JobHandler = (payload: unknown, start: JobStart) => Promise<void>;
+/** What a handler resolves to is for code that wraps it. The runner ignores it. */
+export type JobHandler = (payload: unknown, start: JobStart) => Promise<unknown>;
 
 export interface JobRunnerOptions {
   readonly ctx: Context;

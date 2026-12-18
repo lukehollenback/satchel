@@ -15,6 +15,7 @@ import {
 import { acquireLibraryLock } from "./db/library-lock.ts";
 import {
   createImportHandlers,
+  type ImportHandlers,
   type ImportReport,
   releaseHeldArchive,
 } from "./import/import-archive.ts";
@@ -193,7 +194,11 @@ async function applySidecarCommand(session: Session, ids: readonly string[]): Pr
 /** Runs the queue until it is empty and reports on the archives this run handled. */
 async function runJobs(session: Session): Promise<number> {
   const { ctx, config, line } = session;
-  const handled: HandledArchives = { [IMPORT_JOB]: new Map(), [APPLY_SIDECAR_JOB]: new Map() };
+  const handled: HandledArchives = {
+    [IMPORT_JOB]: new Map(),
+    [APPLY_SIDECAR_JOB]: new Map(),
+    unchanged: new Set(),
+  };
   let isFatal = false;
   const runner = new JobRunner({
     ctx,
@@ -215,27 +220,27 @@ async function runJobs(session: Session): Promise<number> {
   await Promise.allSettled([runner.stop()]);
   if (isFatal) return 1;
   await reportJobs(session, handled);
-  const errors = Object.values(handled).flatMap((archives) => [...archives.values()]);
+  const errors = [...handled[IMPORT_JOB].values(), ...handled[APPLY_SIDECAR_JOB].values()];
   return errors.every((error) => error === null) ? 0 : 1;
 }
 
 /** For each type of job, the archives one run worked on, each once, with the last error or null. */
-type HandledArchives = Record<
-  typeof IMPORT_JOB | typeof APPLY_SIDECAR_JOB,
-  Map<string, string | null>
->;
+type HandledArchives = Record<keyof ImportHandlers, Map<string, string | null>> & {
+  /** Archives whose sidecar was the applied one already. */
+  readonly unchanged: Set<string>;
+};
 
 /** Notes which archives were worked on, since the runner itself only knows jobs. */
 function recordingHandlers(
-  handlers: Readonly<Record<keyof HandledArchives, JobHandler>>,
+  handlers: ImportHandlers,
   handled: HandledArchives,
-): Record<keyof HandledArchives, JobHandler> {
+): Record<keyof ImportHandlers, JobHandler> {
   const record =
-    (type: keyof HandledArchives): JobHandler =>
+    (type: keyof ImportHandlers): JobHandler =>
     async (payload, start) => {
       const { archiveId: id } = payload as { archiveId: string };
       try {
-        await handlers[type](payload, start);
+        if ((await handlers[type](payload, start)) === "unchanged") handled.unchanged.add(id);
         handled[type].set(id, null);
       } catch (error) {
         handled[type].set(id, error instanceof Error ? error.message : String(error));
@@ -252,13 +257,19 @@ async function reportJobs(session: Session, handled: HandledArchives): Promise<v
   const imports = handled[IMPORT_JOB];
   const sidecars = await reportImports(session, imports);
   for (const [id, error] of handled[APPLY_SIDECAR_JOB]) {
+    if (handled.unchanged.has(id)) continue;
     const text = error === null ? await getArchiveReport(ctx, id) : null;
     const report = text === null ? null : (JSON.parse(text) as ImportReport).sidecar;
     if (report) sidecars.set(id, report);
   }
   reportSidecars(session, sidecars, pathOf);
-  const failures = Object.values(handled).flatMap((archives) =>
-    [...archives].filter(([, error]) => error !== null),
+  listUnder(
+    session,
+    "Sidecars that did not change, so nothing was applied",
+    [...handled.unchanged].map((id) => `${id} ${pathOf(id)}`),
+  );
+  const failures = [...imports, ...handled[APPLY_SIDECAR_JOB]].filter(
+    ([, error]) => error !== null,
   );
   listUnder(
     session,

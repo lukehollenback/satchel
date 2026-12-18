@@ -68,3 +68,9 @@ export function matchesRow(row: ArchiveRow, snapshot: ArchiveStats | null): bool
   const recorded = { size: row.size, fileCount: row.file_count, mtimeMs: row.mtime_ms };
   return isSameSnapshot(recorded, snapshot);
 }
+
+/** Looks at the recorded path, and tells whether the recorded archive is still there. */
+export async function isStillRecorded(downloadsDir: string, row: ArchiveRow): Promise<boolean> {
+  const kind = row.kind === "folder" ? "folder" : "archive";
+  return matchesRow(row, await takeSnapshot(downloadsDir, row.path, kind));
+}

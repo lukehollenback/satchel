@@ -14,6 +14,7 @@ import {
 import { applySidecar } from "../sidecar/apply.ts";
 import { type Sidecar, SidecarError } from "../sidecar/schema.ts";
 import { openSidecar, readSidecarFile, type SidecarFile } from "../sidecar/sidecar-file.ts";
+import { isStillRecorded } from "./snapshot.ts";
 
 /**
  * What a scan does about the sidecar of an archive that it knows:
@@ -48,6 +49,9 @@ export function chooseSidecarAction(
   if (row.sidecar_sha256 === null) return "apply";
   return row.sidecar_pending === 1 ? null : "list";
 }
+
+/** What applying a sidecar came to. An unchanged one was applied before. */
+export type SidecarOutcome = "applied" | "unchanged";
 
 /** Does it, and says whether an import was queued. */
 export async function takeSidecarAction(
@@ -86,21 +90,29 @@ async function releaseForSidecar(
  * transaction together with the sidecar's hash, so after a crash the job either starts over or
  * finds that nothing is left to do. A sidecar that was cut off as often as a job may be started is
  * refused, so that no scan queues it again before it changes.
+ *
+ * The sidecar belongs to the archive beside it, so it is only applied while that one still looks
+ * like the recorded archive. Otherwise the next scan finds out what is there now.
  */
 export async function applyLateSidecar(
   ctx: Context,
   config: Config,
   archiveId: string,
   { attempts }: JobStart,
-): Promise<void> {
+): Promise<SidecarOutcome> {
   const importer = withActor(ctx, IMPORTER);
   const target = await getImportTarget(importer, archiveId);
-  if (target.state !== "imported") return;
+  if (target.state !== "imported") return "unchanged";
   const file = await readSidecarFile(config.downloadsDir, target.path);
   if (file === null) throw new SidecarError(`"${target.path}" has no sidecar beside it.`);
   if (file.fingerprint === target.sidecar_sha256) {
     if (target.sidecar_pending === 1) await noteSidecar(importer, archiveId, file.path, false);
-    return;
+    return "unchanged";
+  }
+  if (!(await isStillRecorded(config.downloadsDir, target))) {
+    throw new SidecarError(
+      `The sidecar was not applied, because "${target.path}" changed after it was scanned. The next scan looks at it again.`,
+    );
   }
   if (attempts > MAX_JOB_STARTS) {
     await markSidecarRefused(importer, archiveId, file, INTERRUPTED);
@@ -111,6 +123,7 @@ export async function applyLateSidecar(
     await reportSidecar(tx, archiveId, await applySidecar(tx, archiveId, sidecar));
     await markSidecarApplied(tx, archiveId, file);
   });
+  return "applied";
 }
 
 async function openOrRefuse(ctx: Context, archiveId: string, file: SidecarFile): Promise<Sidecar> {

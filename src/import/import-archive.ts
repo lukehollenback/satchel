@@ -59,11 +59,11 @@ import { applySidecar, type SidecarReport } from "../sidecar/apply.ts";
 import { type Sidecar, SidecarError } from "../sidecar/schema.ts";
 import { openSidecar, readSidecarFile, type SidecarFile } from "../sidecar/sidecar-file.ts";
 import { holdsOnlyMarkedFiles, markerName, removeMarker, writeMarker } from "./import-marker.ts";
-import { applyLateSidecar } from "./late-sidecar.ts";
+import { applyLateSidecar, type SidecarOutcome } from "./late-sidecar.ts";
 import { mapConcurrent } from "./map-concurrent.ts";
 import { limitWarnings, PackFindings } from "./pack-findings.ts";
 import { type ProbedFile, probeFile } from "./probe.ts";
-import { matchesRow, takeSnapshot } from "./snapshot.ts";
+import { isStillRecorded } from "./snapshot.ts";
 
 /** What one import did. It is stored on the archive and shown to the person. */
 export interface ImportReport extends AssetCounts {
@@ -292,7 +292,6 @@ async function runImport(run: ImportRun): Promise<string> {
 
 /** Finds the archive in `downloads/` and makes sure it still looks like what was hashed. */
 async function locateSource({ config, target }: ImportRun): Promise<string> {
-  const kind = target.kind === "folder" ? "folder" : "archive";
   const source = await findOnDisk(config.downloadsDir, target.path);
   if (source === null) {
     throw new ImportError(
@@ -300,7 +299,7 @@ async function locateSource({ config, target }: ImportRun): Promise<string> {
       "source_missing",
     );
   }
-  if (!matchesRow(target, await takeSnapshot(config.downloadsDir, target.path, kind))) {
+  if (!(await isStillRecorded(config.downloadsDir, target))) {
     throw sourceChanged(target);
   }
   return source;
@@ -558,11 +557,14 @@ export async function releaseHeldArchive(
 
 const payloadSchema = z.object({ archiveId: z.string() });
 
+/** The handlers by type of job. That of a sidecar says whether there was anything to apply. */
+export type ImportHandlers = {
+  readonly [IMPORT_JOB]: JobHandler;
+  readonly [APPLY_SIDECAR_JOB]: (payload: unknown, start: JobStart) => Promise<SidecarOutcome>;
+};
+
 /** The job handlers that let a runner import archives and apply late sidecars. */
-export function createImportHandlers(
-  ctx: Context,
-  config: Config,
-): Readonly<Record<typeof IMPORT_JOB | typeof APPLY_SIDECAR_JOB, JobHandler>> {
+export function createImportHandlers(ctx: Context, config: Config): ImportHandlers {
   return {
     [IMPORT_JOB]: async (payload, start) => {
       const { archiveId } = payloadSchema.parse(payload);
@@ -570,7 +572,7 @@ export function createImportHandlers(
     },
     [APPLY_SIDECAR_JOB]: async (payload, start) => {
       const { archiveId } = payloadSchema.parse(payload);
-      await applyLateSidecar(ctx, config, archiveId, start);
+      return applyLateSidecar(ctx, config, archiveId, start);
     },
   };
 }

@@ -142,6 +142,11 @@ test("the command line", { concurrency: true }, async (t) => {
         assert.match(applied.output, /"MIT License" keeps "modification" as "yes"/);
         assert.doesNotMatch((await run("status")).output, /changed/);
 
+        const unchanged = await run("apply-sidecar", id);
+        assert.equal(unchanged.code, 0);
+        assert.match(unchanged.output, /did not change.*nothing was applied:\n.*forest\.zip/);
+        assert.doesNotMatch(unchanged.output, /Sidecars → /);
+
         await write("forest.zip", "nonsense");
         const broken = await run("apply-sidecar", id);
         assert.equal(broken.code, 1);

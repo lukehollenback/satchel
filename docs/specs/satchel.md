@@ -325,6 +325,7 @@ A sidecar whose `archive.sha256` is set and differs from the archive is still ap
 - It is applied automatically once per pack → at import, or when a sidecar first appears for a pack that never had one.
 - A scan notices a sidecar that appeared or changed beside an unchanged archive. One that is still being written waits for the next scan, and so does a new archive beside it.
 - A held archive that gets a valid sidecar is imported, and keeps its flag as a possible update (§5.1).
+- A late sidecar is applied only while the archive beside it looks like the recorded one, in size and time. Otherwise it may belong to another archive, so nothing is applied and the next scan looks again. The same holds for `satchel apply-sidecar`, which also says so when the sidecar is the applied one already.
 - An invalid sidecar is listed with its error, and tried again only after it changes. One whose application was interrupted 3 times (§2) is listed the same way.
 - A late sidecar never moves a pack on disk. Everything it changes is written in one transaction.
 - A sidecar that changes later is listed in the Inbox and by `satchel status`, and a person chooses to apply it, also with `satchel apply-sidecar`. A file Satchel exported itself is recognized and ignored.
@@ -382,6 +383,7 @@ A license named in a sidecar is matched to an existing record by slug, then by e
 - **AC-S9** Exporting sidecars changes nothing in the library, including after a rescan and a restart.
 - **AC-S10** No asset ever holds files that were under different licenses before a sidecar was applied. An entry that asks for it is not applied, and the report names the licenses.
 - **AC-S11** Over generated packs and sidecars, no file gets a higher license state by regrouping, and no file leaves a confirmed license.
+- **AC-S12** A late sidecar is not applied when another archive has taken the place of its own since the scan, and the next scan decides again. Applying an unchanged sidecar says that nothing changed.
 
 ## 7. Licensing
 
