@@ -20,8 +20,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     # 7-Zip's own memory use is not capped by Satchel, so the container is capped instead. A pack
-    # that is too big for it fails with a reason, and the others go on. The tmpfs below counts
-    # against this limit.
+    # that is too big for it fails with a reason, and the others go on.
     mem_limit: 2g
     # An import that is cut off is recovered at the next start, so this only has to be long
     # enough for most imports to finish. After it, Docker ends the process.
@@ -29,7 +28,7 @@ services:
     volumes:
       - ${LIBRARY_PATH:-./library}:/library
       - ${DATA_PATH:-./data}:/data
-    # The only things written to /tmp are archives found inside other archives, one at a time, at
-    # the size of the inner archive. A pack with a larger one fails with "The disk is full."
+    # Archives are unpacked in the library, also those found inside other archives. /tmp only gets
+    # links to the archives that 7-Zip reads, and what SQLite sorts when a list is long.
     tmpfs:
-      - /tmp:size=512m,mode=1777
+      - /tmp:size=64m,mode=1777

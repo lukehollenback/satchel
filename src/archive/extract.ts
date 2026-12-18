@@ -1,6 +1,5 @@
 import { createReadStream } from "node:fs";
 import { type FileHandle, mkdir, mkdtemp, open, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 
 import { ARCHIVE_EXTENSIONS, toSafeRelPath } from "../paths.ts";
@@ -50,12 +49,13 @@ const KEPT_AS_FILE: ReadonlySet<ArchiveErrorReason> = new Set([
 interface Run {
   readonly options: ExtractOptions;
   readonly budget: Budget;
-  readonly scratch: string;
+  /** Holds the nested archives while they are read. */
+  readonly staging: string;
   readonly warnings: string[];
   stagedCount: number;
 }
 
-/** An archive file, and the name people know it by, since a nested one is read from scratch. */
+/** An archive file, and the name people know it by, since a nested one is read from staging. */
 interface ArchiveFile {
   readonly path: string;
   readonly label: string;
@@ -95,7 +95,11 @@ export async function listArchive(
   return listed;
 }
 
-/** Extracts an archive into a destination that must not exist. On failure nothing is left. */
+/**
+ * Extracts an archive into a destination that must not exist. On failure nothing is left. Archives
+ * found inside it are staged in a folder beside the destination, which needs as much room as the
+ * largest of them and is removed at the end.
+ */
 export function extractArchive(
   path: string,
   destination: string,
@@ -130,20 +134,20 @@ async function withDestination(
   work: (run: Run, root: string) => Promise<void>,
 ): Promise<{ readonly warnings: readonly string[] }> {
   const root = resolve(destination);
-  const scratch = await mkdtemp(join(tmpdir(), "satchel-extract-"));
+  await createDestination(root);
   try {
-    await createDestination(root);
+    const staging = await mkdtemp(join(dirname(root), "nested-"));
     const budget = new Budget(options.limits);
-    const run: Run = { options, budget, scratch, warnings: [], stagedCount: 0 };
+    const run: Run = { options, budget, staging, warnings: [], stagedCount: 0 };
     try {
       await work(run, root);
-    } catch (error) {
-      await rm(root, { recursive: true, force: true });
-      throw error;
+    } finally {
+      await rm(staging, { recursive: true, force: true });
     }
     return { warnings: run.warnings };
-  } finally {
-    await rm(scratch, { recursive: true, force: true });
+  } catch (error) {
+    await rm(root, { recursive: true, force: true });
+    throw error;
   }
 }
 
@@ -244,7 +248,7 @@ async function extractNested(
 ): Promise<void> {
   const label = folder.packPath(file.path);
   run.stagedCount += 1;
-  const staged = join(run.scratch, `nested-${run.stagedCount}`);
+  const staged = join(run.staging, String(run.stagedCount));
   try {
     // A failure here is one of the containing archive, so it is not caught below.
     run.budget.startWork();

@@ -82,7 +82,7 @@ export async function assertFails(
   await assert.rejects(work, (error: unknown) => {
     assert.ok(error instanceof ArchiveError, `expected ArchiveError, got ${String(error)}`);
     assert.equal(error.reason, reason, error.message);
-    assert.doesNotMatch(error.message, /\n|satchel-(7z|extract)-|nested-\d|input\.(7z|rar)/);
+    assert.doesNotMatch(error.message, /\n|satchel-7z-|nested-|input\.(7z|rar)/);
     assert.ok(error.message.length <= 300, `message is ${error.message.length} characters`);
     if (message) assert.match(error.message, message);
     return true;

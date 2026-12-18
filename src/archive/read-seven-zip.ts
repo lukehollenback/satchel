@@ -48,6 +48,8 @@ export async function openSevenZip(
 ): Promise<OpenArchive> {
   const { budget, label } = request;
   const type = await detectType(request.path, label);
+  // In the system's temp folder, because the disk of a library may not support links. It holds
+  // nothing but the link.
   const folder = await mkdtemp(join(tmpdir(), "satchel-7z-"));
   try {
     const platform = request.platform ?? process.platform;

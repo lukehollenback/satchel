@@ -35,7 +35,7 @@ import {
 } from "../../src/query/archives.ts";
 import { claimNextJob, requeueInterruptedJobs } from "../../src/query/jobs.ts";
 import { refreshPackStatus } from "../../src/query/packs.ts";
-import { markZipEncrypted, writeZip, type ZipEntries } from "../support/archives.ts";
+import { markZipEncrypted, rawZip, writeZip, type ZipEntries } from "../support/archives.ts";
 import { type FsCall, withFsHook } from "../support/fs-hook.ts";
 import {
   archiveRows,
@@ -407,7 +407,8 @@ async function assertPackAt(
   );
   assert.equal((await fileRows(lib.ctx)).length, 2);
   assert.equal((await assetRows(lib.ctx)).length, 2);
-  assert.deepEqual(await filesUnder(join(lib.config.libraryRoot, ".satchel-tmp")), []);
+  // Empty folders count too, because nothing would ever remove one after the import.
+  assert.deepEqual(await readdir(join(lib.config.libraryRoot, ".satchel-tmp")), []);
 }
 
 /**
@@ -847,7 +848,10 @@ const INTERRUPTED = "The import was interrupted 3 times and was not tried again.
 test("AC-A12 an import that was started 3 times fails, leaves nothing behind, and can be retried", () =>
   withImportLibrary(async (lib) => {
     const id = await leaveMovedFolder(lib);
-    await writeTree(lib.inLibrary(`.satchel-tmp/${id}`), { "a.dat": "half" });
+    await writeTree(lib.inLibrary(`.satchel-tmp/${id}`), {
+      "pack/a.dat": "half",
+      "nested-x/1": "PK",
+    });
     await leaveKilled(lib, "import-archive", 3);
     await scanAndImport(lib);
     assert.deepEqual(await outcomes(lib.ctx), { "pack.zip": `failed: ${INTERRUPTED}` });
@@ -963,8 +967,8 @@ test("AC-A8 an imported archive cannot be marked as failed or held", () =>
   }));
 
 for (const [moment, isMoment] of [
-  // Extraction ends by removing its scratch folder.
-  ["during extraction", (call: FsCall, path: string) => call === "rm" && path.includes("extract")],
+  // Extraction ends by removing its staging folder.
+  ["during extraction", (call: FsCall, path: string) => call === "rm" && path.includes("nested-")],
   ["after hashing", (call: FsCall, path: string) => call === "mkdir" && path.endsWith("unsorted")],
 ] as const) {
   test(`AC-A8 files that vanish ${moment} fail the import instead of shrinking the pack`, () =>
@@ -976,7 +980,7 @@ for (const [moment, isMoment] of [
       const after = async (call: FsCall, path: string): Promise<void> => {
         if (vanished > 0 || !isMoment(call, path)) return;
         vanished += 1;
-        unlinkSync(lib.inLibrary(`.satchel-tmp/${id}/a.dat`));
+        unlinkSync(lib.inLibrary(`.satchel-tmp/${id}/pack/a.dat`));
       };
       await assert.rejects(
         withFsHook({ after }, () => importArchive(lib.ctx, lib.config, id)),
@@ -988,6 +992,38 @@ for (const [moment, isMoment] of [
       await assertOnePack(lib);
     }));
 }
+
+test("AC-I27 nested archives are staged in the import's own folder of the library", () =>
+  withImportLibrary(async (lib) => {
+    await addZip(lib, "pack.zip", {
+      "a.dat": "a",
+      "b.zip": rawZip([{ name: "c.dat", data: "c" }]),
+    });
+    await scan(lib);
+    const { id } = await archiveAt(lib.ctx, "pack.zip");
+    const made: string[] = [];
+    const before = async (call: FsCall, path: string): Promise<void> => {
+      if (call === "mkdtemp") made.push(path);
+    };
+    await withFsHook({ before }, () => importArchive(lib.ctx, lib.config, id));
+    assert.deepEqual(made, [lib.inLibrary(`.satchel-tmp/${id}/nested-`)]);
+    assert.deepEqual(await filesUnder(lib.inLibrary("unsorted/pack")), ["a.dat", "b/c.dat"]);
+    assert.deepEqual(await readdir(lib.inLibrary(".satchel-tmp")), []);
+  }));
+
+test("a temporary folder that cannot be removed does not undo a finished import", () =>
+  withImportLibrary(async (lib) => {
+    await addZip(lib, "pack.zip", { "a.dat": "a", "b.dat": "b" });
+    await scan(lib);
+    const { id } = await archiveAt(lib.ctx, "pack.zip");
+    const before = async (call: FsCall, path: string): Promise<void> => {
+      if (call === "rm" && path.endsWith(`.satchel-tmp/${id}`)) throw new Error("Injected.");
+    };
+    await withFsHook({ before }, () => importArchive(lib.ctx, lib.config, id));
+    assert.deepEqual(await outcomes(lib.ctx), { "pack.zip": "imported" });
+    const [warning] = await warningsOf(lib.ctx, "pack.zip");
+    assert.match(warning ?? "", new RegExp(`"\\.satchel-tmp/${id}" could not be removed`));
+  }));
 
 test("a system error is stored as a plain sentence, and the original stays as the cause", () =>
   withImportLibrary(async (lib) => {
@@ -1024,7 +1060,10 @@ test("AC-I4 a crash during extraction or while replacing the folder is cleaned u
       "a.dat": "half",
       "old/stale.dat": "x",
     });
-    await writeTree(lib.inLibrary(`.satchel-tmp/${id}`), { "a.dat": "ha" });
+    await writeTree(lib.inLibrary(`.satchel-tmp/${id}`), {
+      "pack/a.dat": "ha",
+      "nested-x/1": "PK",
+    });
     await writeTree(lib.inLibrary(".satchel-tmp/other"), { "keep.dat": "x" });
     await runJobs(lib);
     assert.deepEqual(await filesUnder(lib.inLibrary(".satchel-tmp")), ["other/keep.dat"]);

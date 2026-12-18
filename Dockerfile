@@ -57,7 +57,8 @@ COPY --chmod=a+rX --from=dependencies /app/node_modules ./node_modules
 COPY --chmod=a+rX package.json package-lock.json LICENSE ./
 COPY --chmod=a+rX src ./src
 # Open to every user id, so a named volume works for the id that `user:` picks. Mounted folders
-# bring their own owner. With a read-only root file system, only these two and /tmp can be written.
+# bring their own owner. With a read-only root file system, only these two and /tmp can be written,
+# and /tmp can be small, because archives are unpacked in the library.
 RUN mkdir /library /data && chmod 0777 /library /data
 USER node
 ENTRYPOINT ["node", "src/cli.ts"]

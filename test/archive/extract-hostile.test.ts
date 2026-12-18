@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { Worker } from "node:worker_threads";
 import { gzipSync } from "node:zlib";
@@ -18,6 +18,7 @@ import {
   type SevenZipTool,
   writeSevenZip,
 } from "../support/archives.ts";
+import { type FsCall, withFsHook } from "../support/fs-hook.ts";
 import {
   assertFails,
   createWorkspace,
@@ -65,10 +66,11 @@ async function extractRaw(
     assert.equal(await exists(out), false, "a failed extraction must leave no destination");
     throw error;
   } finally {
+    const beside = await readdir(dirname(out));
     assert.deepEqual(
-      (await readdir(workspace.temp)).filter((name) => !name.startsWith("satchel-7za-")),
+      beside.filter((name) => name !== basename(out)),
       [],
-      "scratch folders must be removed",
+      "the staging folder must be removed",
     );
   }
 }
@@ -112,7 +114,7 @@ describe("a nested archive owns its folder", () => {
     assert.deepEqual(Object.keys(files).sort(), ["sets/inner.zip", "x.txt"]);
     assert.equal(warnings.length, 1);
     assert.match(warnings[0] ?? "", /"sets\/inner\.zip"/);
-    assert.doesNotMatch(warnings[0] ?? "", /nested-\d|satchel-/);
+    assert.doesNotMatch(warnings[0] ?? "", /nested-|satchel-/);
   });
 
   test("a folder name freed by a rollback can be used by later files", async () => {
@@ -192,16 +194,24 @@ describe("entries that cannot be opened", () => {
     assert.ok((await openFiles()) <= before, "file descriptors leaked");
   });
 
-  test("a destination is not left behind when the scratch folder cannot be created", async () => {
-    const { archive, out } = await workspace.sandbox();
-    await writeFile(archive, rawZip([{ name: "a.txt", data: "a" }]));
+  test("AC-I27 nested archives do not need the system's temp folder", async () => {
+    const nested = [{ name: "in.zip", data: rawZip([{ name: "a.txt", data: "a" }]) }];
     process.env.TMPDIR = join(workspace.temp, "missing");
     try {
-      await assert.rejects(extractArchive(archive, out, limits(MEGABYTE, 10)), { code: "ENOENT" });
+      const { files } = await extractRaw([{ name: "out.zip", data: rawZip(nested) }]);
+      assert.deepEqual(files, { "out/in/a.txt": "a" });
     } finally {
       process.env.TMPDIR = workspace.temp;
     }
-    assert.equal(await exists(out), false);
+  });
+
+  test("a destination is not left behind when the staging folder cannot be created", async () => {
+    const before = async (call: FsCall): Promise<void> => {
+      if (call === "mkdtemp") throw new Error("Injected failure.");
+    };
+    await withFsHook({ before }, () =>
+      assert.rejects(extractRaw([{ name: "a.txt", data: "a" }]), /Injected/),
+    );
   });
 });
 

@@ -23,7 +23,7 @@ export function raiseStatus(current: PackStatus, wanted: PackStatus): PackStatus
 }
 
 /**
- * Where a pack points until its import reserves a real folder: the folder it is extracted to.
+ * Where a pack points until its import reserves a real folder: the folder its import works in.
  * Every pack needs a unique path from the start, and this one can never be a finished pack's.
  */
 export function unreservedRootPath(archiveId: string): string {

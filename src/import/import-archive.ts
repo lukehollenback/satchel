@@ -115,7 +115,10 @@ interface ImportRun {
   readonly ctx: Context;
   readonly config: Config;
   readonly target: ImportTarget;
+  /** Everything that this import writes before its pack is in place. Gone when it ends. */
   readonly tempFolder: string;
+  /** The folder in it that becomes the pack's. */
+  readonly packFolder: string;
   /** The path reserved for the pack, by this run or by one that crashed. */
   rootPath: string | null;
 }
@@ -128,11 +131,12 @@ interface ImportRun {
  * 1. Remove what an earlier run of this import left behind.
  * 2. Reserve the pack's folder in the database. The pack stays `staged`.
  *    The sidecar is read first, because its names decide the folder.
- * 3. Extract into `.satchel-tmp/<archiveId>`, then hash, probe and plan there.
+ * 3. Extract into `.satchel-tmp/<archiveId>/pack`, then hash, probe and plan there. Archives found
+ *    inside the archive are staged beside `pack`.
  * 4. Put a marker file that lists the pack's files into that folder, and rename the folder to the
  *    reserved path.
  * 5. Write every row, apply the sidecar, and write the report in one transaction.
- * 6. Remove the marker file.
+ * 6. Remove the marker file, and the rest of `.satchel-tmp/<archiveId>`.
  *
  * The rename and the transaction cannot be one step, so the rename comes first: a crash between
  * them leaves a folder without rows, which a later run can recognize and remove. The other order
@@ -167,7 +171,8 @@ export async function importArchive(
     ctx: importer,
     config,
     target,
-    tempFolder: join(config.libraryRoot, TEMP_FOLDER, target.id),
+    tempFolder: tempFolderOf(config, target),
+    packFolder: join(tempFolderOf(config, target), "pack"),
     rootPath: target.rootPath === unreservedRootPath(target.id) ? null : target.rootPath,
   };
   let rootPath: string;
@@ -181,19 +186,36 @@ export async function importArchive(
   await finishImport(importer, config, target, rootPath);
 }
 
-/** Removes the marker of a pack whose rows exist. The import is a success even if that fails. */
+function tempFolderOf(config: Config, target: ImportTarget): string {
+  return join(config.libraryRoot, TEMP_FOLDER, target.id);
+}
+
+/**
+ * Removes the marker of a pack whose rows exist, and the folder it was extracted in. The import is
+ * a success even if that fails.
+ */
 async function finishImport(
   ctx: Context,
   config: Config,
   target: ImportTarget,
   rootPath: string,
 ): Promise<void> {
-  if (await removeMarker(join(config.libraryRoot, rootPath), target.id)) return;
-  await addReportWarning(
-    ctx,
-    target.id,
-    `The file "${markerName(target.id)}" could not be removed from the pack's folder after the import. It does no harm, and later scans remove it.`,
-  );
+  if (!(await removeMarker(join(config.libraryRoot, rootPath), target.id))) {
+    await addReportWarning(
+      ctx,
+      target.id,
+      `The file "${markerName(target.id)}" could not be removed from the pack's folder after the import. It does no harm, and later scans remove it.`,
+    );
+  }
+  try {
+    await removeFolderInside(join(config.libraryRoot, TEMP_FOLDER), tempFolderOf(config, target));
+  } catch {
+    await addReportWarning(
+      ctx,
+      target.id,
+      `The temporary folder "${TEMP_FOLDER}/${target.id}" could not be removed after the import. It does no harm, and you can delete it.`,
+    );
+  }
 }
 
 /** Cleans up after an import that stopped, and records it as held or failed. */
@@ -245,7 +267,7 @@ async function runImport(run: ImportRun): Promise<string> {
   const wantedPath = await chooseFolder(run, found?.sidecar ?? null);
   run.rootPath = await reserveFolder(run, wantedPath);
   const extract = target.kind === "archive" ? extractArchive : copyFolderPack;
-  const extraction = await extract(source, run.tempFolder, extractOptions);
+  const extraction = await extract(source, run.packFolder, extractOptions);
   await assertMarkerNameIsFree(run);
   const extracted = await listExtracted(run);
   assertAllExtracted(extracted, listed, target);
@@ -391,20 +413,20 @@ function keptFolderWarning(folder: string): string {
 }
 
 /** A pack's own file with the marker's name would be overwritten by the marker, and then lost. */
-async function assertMarkerNameIsFree({ target, tempFolder }: ImportRun): Promise<void> {
+async function assertMarkerNameIsFree({ target, packFolder }: ImportRun): Promise<void> {
   const name = markerName(target.id);
-  if (!(await pathExists(join(tempFolder, name)))) return;
+  if (!(await pathExists(join(packFolder, name)))) return;
   throw new ImportError(
     `The pack holds "${name}", a name that Satchel needs for a file of its own. Rename it in the original.`,
   );
 }
 
 /** Every extracted file with its size, ordered by path. */
-async function listExtracted({ target, tempFolder }: ImportRun): Promise<readonly PathAndSize[]> {
+async function listExtracted({ target, packFolder }: ImportRun): Promise<readonly PathAndSize[]> {
   const files: PathAndSize[] = [];
-  for await (const path of walkFiles(tempFolder)) {
+  for await (const path of walkFiles(packFolder)) {
     if (path === markerName(target.id)) continue;
-    files.push({ path, size: (await lstat(join(tempFolder, path))).size });
+    files.push({ path, size: (await lstat(join(packFolder, path))).size });
   }
   return files.sort((a, b) => (a.path < b.path ? -1 : 1));
 }
@@ -443,7 +465,7 @@ async function probeFiles(
   const limit = run.config.jobConcurrency * PROBES_PER_JOB_SLOT;
   const findings = new PackFindings(extracted.map(({ path }) => normalizeRelPath(path)));
   const files = await mapConcurrent(extracted, limit, async ({ path }) =>
-    findings.add(await probeFile(run.tempFolder, path)),
+    findings.add(await probeFile(run.packFolder, path)),
   );
   return { files, warnings: findings.warnings() };
 }
@@ -460,8 +482,8 @@ async function moveIntoPlace(
     const destination = join(run.config.libraryRoot, rootPath);
     await mkdir(dirname(destination), { recursive: true });
     if (!isDeepStrictEqual(await listExtracted(run), extracted)) throw filesChanged();
-    await writeMarker(run.tempFolder, run.target.id, extracted);
-    if (await tryRename(run.tempFolder, destination)) return rootPath;
+    await writeMarker(run.packFolder, run.target.id, extracted);
+    if (await tryRename(run.packFolder, destination)) return rootPath;
     run.rootPath = null;
   }
 }

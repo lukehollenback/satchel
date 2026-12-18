@@ -82,7 +82,7 @@ docker compose logs -f satchel
 
 The container is limited to 2 GB of memory, because 7-Zip can use a lot when it unpacks a big archive. If an archive needs more than that, the system ends Satchel. It starts again and carries on, and after 3 imports of an archive were cut off like this, that archive fails with the reason that it was interrupted 3 times, and the others go on. An archive that was being imported beside it can fail the same way. Raise the memory limit, or set `JOB_CONCURRENCY=1` to find out which one it is, and then use `retry`. The container has a stop time of 10 minutes, so a running import has time to finish when you stop it.
 
-An archive inside another archive is unpacked in a temporary folder first, and the compose file limits that folder to 512 MB, and it counts against the 2 GB. A pack with a bigger archive inside fails with "The disk is full." To allow more, raise `size=512m` on the `tmpfs` line in `compose.yaml`, and the memory limit with it, or mount a folder on a local disk at `/tmp` instead.
+While an archive is imported, Satchel works in the hidden folder `.satchel-tmp` of the library. It needs room there for the unpacked pack, and for an archive inside the archive as well. If an import is cut off, what it left there is removed when the archive is next imported.
 
 ## Commands
 
