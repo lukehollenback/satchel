@@ -350,9 +350,23 @@ function printTotals(
   );
 }
 
+/**
+ * Prints to the standard output until its reader stops reading, as `head` does. The command then
+ * still finishes what it does, because an import must not be cut off by that (AC-A21).
+ */
+function writeWhileRead(): Write {
+  let isRead = true;
+  process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+    // Windows can also report the closed pipe as the end of a file.
+    if (error.code !== "EPIPE" && error.code !== "EOF") throw error;
+    isRead = false;
+  });
+  return (text) => {
+    if (isRead) process.stdout.write(text);
+  };
+}
+
 // True only when this file is the program, through the `satchel` link too, and not an import.
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === import.meta.filename) {
-  process.exitCode = await runCli(process.argv.slice(2), process.env, (text) => {
-    process.stdout.write(text);
-  });
+  process.exitCode = await runCli(process.argv.slice(2), process.env, writeWhileRead());
 }

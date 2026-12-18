@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,6 +44,25 @@ async function withCli(work: (cli: CliLibrary) => Promise<void>): Promise<void> 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+}
+
+/** Runs the program itself with an output that is closed before it prints anything. */
+async function runUnread(
+  root: string,
+  command: string,
+): Promise<{ readonly code: number | null; readonly errors: string }> {
+  const cli = join(import.meta.dirname, "..", "src", "cli.ts");
+  const child = spawn(process.execPath, [cli, command], {
+    env: { ...process.env, LIBRARY_ROOT: root, DATA_DIR: join(root, "data") },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.destroy();
+  let errors = "";
+  child.stderr.setEncoding("utf8").on("data", (text: string) => {
+    errors += text;
+  });
+  const [code] = (await once(child, "close")) as [number | null];
+  return { code, errors };
 }
 
 /** The id the status output prints for a path. */
@@ -323,6 +344,15 @@ test("the command line", { concurrency: true }, async (t) => {
         assert.match(arrived.output, /Sidecars → 1 applied/);
         assert.doesNotMatch(arrived.output, /wait for their archive/);
         assert.doesNotMatch((await run("status")).output, /wait for their archive/);
+      }),
+    ),
+
+    t.test("AC-A21 a command whose output nobody reads does its work and ends quietly", () =>
+      withCli(async ({ root, run }) => {
+        await writeZip(join(root, "downloads", "forest.zip"), { "a.dat": "a" });
+        assert.deepEqual(await runUnread(root, "import"), { code: 0, errors: "" });
+        assert.match((await run("status")).output, /^Archives → imported 1$/m);
+        assert.deepEqual(await runUnread(root, "status"), { code: 0, errors: "" });
       }),
     ),
 
