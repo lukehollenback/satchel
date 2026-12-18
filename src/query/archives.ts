@@ -5,7 +5,7 @@ import { inTransaction } from "../db/database.ts";
 import type { ArchivesTable } from "../db/schema.ts";
 import { isVersionVariant } from "../rules/updates.ts";
 import { enqueueJob } from "./jobs.ts";
-import { createStagedPack, moveRootPath, setPackStatus } from "./packs.ts";
+import { createStagedPack, moveRootPath, setPackStatus, unreservedRootPath } from "./packs.ts";
 
 export const IMPORT_JOB = "import-archive";
 
@@ -41,6 +41,7 @@ const ARCHIVE_COLUMNS = [
   "state",
   "error",
   "failure",
+  "kept_folders",
   "sidecar_path",
   "sidecar_sha256",
   "sidecar_pending",
@@ -256,7 +257,7 @@ async function findPackSharingMostFiles(
 }
 
 export interface ImportOutcome {
-  readonly report: unknown;
+  readonly report: { readonly warnings: readonly string[] };
   readonly possibleUpdateOf: string | null;
 }
 
@@ -435,6 +436,52 @@ export function countArchivesByState(ctx: Context): Promise<StateCount[]> {
     .groupBy("state")
     .orderBy("state")
     .execute();
+}
+
+/**
+ * Gives up the folder reserved for an archive's pack, because something else is in it. The folder
+ * is remembered until the import's report can name it, however many runs that takes.
+ */
+export async function giveUpFolder(
+  ctx: Context,
+  target: ImportTarget,
+  rootPath: string,
+): Promise<void> {
+  await inTransaction(ctx, async (tx) => {
+    const folders = [...(await listKeptFolders(tx, target.id)), rootPath];
+    await tx.db
+      .updateTable("archives")
+      .set({ kept_folders: JSON.stringify(folders), ...touchStamp(tx) })
+      .where("id", "=", target.id)
+      .execute();
+    await moveRootPath(tx, target.packId, unreservedRootPath(target.id));
+  });
+}
+
+/** The folders that imports of this archive gave up, oldest first. */
+export async function listKeptFolders(ctx: Context, id: string): Promise<readonly string[]> {
+  const { kept_folders } = await ctx.db
+    .selectFrom("archives")
+    .select("kept_folders")
+    .where("id", "=", id)
+    .executeTakeFirstOrThrow();
+  return JSON.parse(kept_folders);
+}
+
+/** Adds a warning to the report of an imported archive, unless it is there already. */
+export async function addReportWarning(ctx: Context, id: string, warning: string): Promise<void> {
+  await inTransaction(ctx, async (tx) => {
+    const text = await getArchiveReport(tx, id);
+    if (text === null) throw new Error(`The archive "${id}" has no report.`);
+    const report = JSON.parse(text) as { readonly warnings: readonly string[] };
+    if (report.warnings.includes(warning)) return;
+    const changed = { ...report, warnings: [...report.warnings, warning] };
+    await tx.db
+      .updateTable("archives")
+      .set({ report: JSON.stringify(changed), ...touchStamp(tx) })
+      .where("id", "=", id)
+      .execute();
+  });
 }
 
 /** The stored report of one archive, as JSON text. */

@@ -23,6 +23,7 @@ import { listFilePresence, setFilesMissing } from "../query/assets.ts";
 import { listImportedPacks } from "../query/packs.ts";
 import { derivePackName } from "../rules/naming.ts";
 import { type Candidate, discoverCandidates } from "./discover.ts";
+import { markerName, removeMarker } from "./import-marker.ts";
 import { findOnDisk, isAccessError, pathExists, walkFiles } from "./library-files.ts";
 import { isInFlux, isSameSnapshot, matchesRow, takeSnapshot } from "./snapshot.ts";
 
@@ -207,10 +208,12 @@ function packNameOf(seen: SeenArchive): string {
 
 /**
  * Flags extracted files that are gone and clears the flag on those that returned (AC-D2). A pack
- * that cannot be read keeps its flags, and its folder is returned.
+ * that cannot be read keeps its flags, and its folder is returned. A marker that a finished import
+ * could not remove is removed on the way.
  */
 async function refreshMissingFiles(ctx: Context, config: Config): Promise<string[]> {
   const unreadable: string[] = [];
+  const archivesByPack = Map.groupBy(await listArchives(ctx), (row) => row.pack_id);
   for (const pack of await listImportedPacks(ctx)) {
     let present: ReadonlySet<string>;
     try {
@@ -219,6 +222,11 @@ async function refreshMissingFiles(ctx: Context, config: Config): Promise<string
       if (!isAccessError(error) && !isInFlux(error)) throw error;
       unreadable.push(pack.rootPath);
       continue;
+    }
+    for (const { id } of archivesByPack.get(pack.id) ?? []) {
+      if (present.has(markerName(id))) {
+        await removeMarker(join(config.libraryRoot, pack.rootPath), id);
+      }
     }
     const files = await listFilePresence(ctx, pack.id);
     const gone = files.filter((file) => file.missing === 0 && !present.has(file.path));

@@ -89,6 +89,7 @@ const STATEMENTS: readonly string[] = [
     first_seen_at TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN (${ARCHIVE_STATES})),
     error TEXT, failure TEXT CHECK (failure IN ('source_missing', 'source_changed')),
+    kept_folders TEXT NOT NULL DEFAULT '[]',
     report TEXT, sidecar_path TEXT, sidecar_sha256 TEXT,
     sidecar_pending INTEGER NOT NULL DEFAULT 0 CHECK (sidecar_pending IN (0, 1)),
     pack_id TEXT REFERENCES packs(id), possible_update_of TEXT REFERENCES packs(id)`,

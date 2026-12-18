@@ -44,6 +44,8 @@ export interface ArchivesTable extends Audited {
   error: string | null;
   /** Set when the import failed only because the archive moved or changed. A scan retries those. */
   failure: string | null;
+  /** A JSON list of folders that this import may have made, but that were not its to remove. */
+  kept_folders: Generated<string>;
   report: string | null;
   sidecar_path: string | null;
   sidecar_sha256: string | null;

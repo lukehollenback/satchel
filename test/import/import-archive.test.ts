@@ -1,14 +1,27 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readdirSync, unlinkSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
+import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { hashFolder } from "../../src/archive/hash.ts";
 import { type Config, loadConfig } from "../../src/config.ts";
 import { auditStamp, type Context } from "../../src/context.ts";
 import { createContext, openDatabase } from "../../src/db/database.ts";
 import { importArchive, releaseHeldArchive } from "../../src/import/import-archive.ts";
+import { takeSnapshot } from "../../src/import/snapshot.ts";
 import {
   getImportTarget,
   holdArchive,
@@ -352,21 +365,56 @@ test("an internal error that quotes a path is stored without the folders above t
     assert.equal(error, 'The import stopped unexpectedly: Could not use "unsorted/pack".');
   }));
 
+const PACK_FILES = { "a.dat": "a", "b.dat": "b" };
+const MARKED_FILES = [
+  { path: "a.dat", size: 1 },
+  { path: "b.dat", size: 1 },
+];
+const KEPT_WARNING =
+  'The folder "unsorted/pack" was left alone, because Satchel cannot prove that an unfinished import made everything in it.';
+
+async function warningsOf(ctx: Context, path: string): Promise<readonly string[]> {
+  return JSON.parse((await archiveAt(ctx, path)).report ?? "{}").warnings;
+}
+
 /** The state every recovery test must end in: one pack of two files, and nothing else on disk. */
 async function assertOnePack(lib: Pick<ImportLibrary, "ctx" | "config">): Promise<void> {
-  assert.deepEqual(await outcomes(lib.ctx), { "pack.zip": "imported" });
-  const packs = await packRows(lib.ctx);
-  assert.deepEqual(
-    packs.map((pack) => [pack.root_path, pack.status]),
-    [["unsorted/pack", "imported"]],
-  );
-  assert.equal((await fileRows(lib.ctx)).length, 2);
-  assert.equal((await assetRows(lib.ctx)).length, 2);
+  await assertPackAt(lib, "unsorted/pack");
   assert.deepEqual(await filesUnder(join(lib.config.libraryRoot, "unsorted")), [
     "pack/a.dat",
     "pack/b.dat",
   ]);
+  assert.deepEqual(await warningsOf(lib.ctx, "pack.zip"), []);
+}
+
+async function assertPackAt(
+  lib: Pick<ImportLibrary, "ctx" | "config">,
+  rootPath: string,
+): Promise<void> {
+  assert.deepEqual(await outcomes(lib.ctx), { "pack.zip": "imported" });
+  const packs = await packRows(lib.ctx);
+  assert.deepEqual(
+    packs.map((pack) => [pack.root_path, pack.status]),
+    [[rootPath, "imported"]],
+  );
+  assert.equal((await fileRows(lib.ctx)).length, 2);
+  assert.equal((await assetRows(lib.ctx)).length, 2);
   assert.deepEqual(await filesUnder(join(lib.config.libraryRoot, ".satchel-tmp")), []);
+}
+
+/**
+ * What must be true after a person added `mine.txt` to the pack's folder while its import was
+ * dead. Either the rows were there already, or the folder was left as it was.
+ */
+async function assertAddedFileIsKept(lib: Pick<ImportLibrary, "ctx" | "config">): Promise<void> {
+  const unsorted = join(lib.config.libraryRoot, "unsorted");
+  assert.equal(await readFile(join(unsorted, "pack/mine.txt"), "utf8"), "keep me");
+  const first = ["pack/a.dat", "pack/b.dat", "pack/mine.txt"];
+  const isFinished = (await packRows(lib.ctx))[0]?.root_path === "unsorted/pack";
+  await assertPackAt(lib, isFinished ? "unsorted/pack" : "unsorted/pack-2");
+  const second = isFinished ? [] : ["pack-2/a.dat", "pack-2/b.dat"];
+  assert.deepEqual(await filesUnder(unsorted), [...second, ...first]);
+  assert.deepEqual(await warningsOf(lib.ctx, "pack.zip"), isFinished ? [] : [KEPT_WARNING]);
 }
 
 /** Says where a dying process stopped: after a database statement, or around a disk change. */
@@ -374,17 +422,22 @@ type Step = "statement" | `before ${FsCall}` | `after ${FsCall}`;
 
 /**
  * Imports one archive in processes that each die at the given step, then once more to the end on
- * the same files. Returns the steps the last of the dying processes took.
+ * the same files. After the crash with the index `addAfter`, a person adds a file to the pack's
+ * folder if it is there. Returns the steps of the last dying process, and whether a file was added.
  */
-async function importWithCrashesAt(crashes: readonly number[]): Promise<readonly Step[]> {
+async function importWithCrashesAt(
+  crashes: readonly number[],
+  addAfter = -1,
+): Promise<{ readonly steps: readonly Step[]; readonly isAdded: boolean }> {
   const root = await mkdtemp(join(tmpdir(), "satchel-crash-"));
   const config: Config = loadConfig({ LIBRARY_ROOT: root, DATA_DIR: join(root, "data") });
   const databaseFile = join(root, "test.sqlite");
   let steps: Step[] = [];
+  let isAdded = false;
   try {
     await mkdir(config.downloadsDir);
-    await writeZip(join(config.downloadsDir, "pack.zip"), { "a.dat": "a", "b.dat": "b" });
-    for (const crash of crashes) {
+    await writeZip(join(config.downloadsDir, "pack.zip"), PACK_FILES);
+    for (const [index, crash] of crashes.entries()) {
       steps = [];
       const db = await openDatabase(databaseFile);
       const ctx = createContext(db, TEST_PERSON);
@@ -413,47 +466,233 @@ async function importWithCrashesAt(crashes: readonly number[]): Promise<readonly
       );
       // Closing the connection rolls back an open transaction, as a dead process would.
       await db.destroy();
+      if (index === addAfter && existsSync(join(root, "unsorted/pack"))) {
+        isAdded = true;
+        await writeFile(join(root, "unsorted/pack/mine.txt"), "keep me");
+      }
     }
     const db = await openDatabase(databaseFile);
     try {
       const restarted = { ctx: createContext(db, TEST_PERSON), config };
       await runJobs(restarted);
-      await assertOnePack(restarted);
+      await (isAdded ? assertAddedFileIsKept : assertOnePack)(restarted);
     } finally {
       await db.destroy();
     }
-    return steps;
+    return { steps, isAdded };
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 }
 
+const NO_CRASH = Number.POSITIVE_INFINITY;
+
+/** The step at which a first import has just moved its folder into place. */
+async function findMove(): Promise<number> {
+  return (await importWithCrashesAt([NO_CRASH])).steps.lastIndexOf("after rename") + 1;
+}
+
 test("AC-A4 a crash at any database statement or disk change is recovered by the next run", async () => {
-  const all = await importWithCrashesAt([Number.POSITIVE_INFINITY]);
-  assert.ok(all.includes("after rename") && all.includes("statement"));
-  for (let step = 1; step <= all.length; step += 1) await importWithCrashesAt([step]);
+  const { steps } = await importWithCrashesAt([NO_CRASH]);
+  assert.ok(steps.includes("after rename") && steps.includes("statement"));
+  for (let step = 1; step <= steps.length; step += 1) await importWithCrashesAt([step]);
 });
 
 test("AC-A4 a crash while recovering from a crash after the move is recovered too", async () => {
-  const all = await importWithCrashesAt([Number.POSITIVE_INFINITY]);
-  const moved = all.lastIndexOf("after rename") + 1;
-  const recovery = await importWithCrashesAt([moved, Number.POSITIVE_INFINITY]);
-  for (let step = 1; step <= recovery.length; step += 1) await importWithCrashesAt([moved, step]);
+  const moved = await findMove();
+  const { steps } = await importWithCrashesAt([moved, NO_CRASH]);
+  for (let step = 1; step <= steps.length; step += 1) await importWithCrashesAt([moved, step]);
+});
+
+test("AC-I23 a file a person adds after a crash at any step after the move is kept", async () => {
+  const moved = await findMove();
+  const { steps } = await importWithCrashesAt([NO_CRASH]);
+  for (let step = moved; step <= steps.length; step += 1) {
+    assert.ok((await importWithCrashesAt([step], 0)).isAdded, `step ${step}`);
+  }
+});
+
+test("AC-I23 a file a person added stays when the recovery crashes at any step too", async () => {
+  const moved = await findMove();
+  const { steps } = await importWithCrashesAt([moved, NO_CRASH], 0);
+  for (let step = 1; step <= steps.length; step += 1) await importWithCrashesAt([moved, step], 0);
+});
+
+test("AC-I23 a file a person adds after a crash at any step of a recovery is kept", async () => {
+  const moved = await findMove();
+  const { steps } = await importWithCrashesAt([moved, NO_CRASH]);
+  let added = 0;
+  for (let step = 1; step <= steps.length; step += 1) {
+    if ((await importWithCrashesAt([moved, step], 1)).isAdded) added += 1;
+  }
+  assert.ok(added > 2 && added < steps.length, `${added} of ${steps.length}`);
 });
 
 /** A crash between the move and the rows: the folder is complete and marked, without any rows. */
 async function leaveMovedFolder(lib: ImportLibrary): Promise<string> {
-  await addZip(lib, "pack.zip", { "a.dat": "a", "b.dat": "b" });
+  await addZip(lib, "pack.zip", PACK_FILES);
   await scan(lib);
   const { id } = await archiveAt(lib.ctx, "pack.zip");
   await lib.ctx.db.updateTable("packs").set({ root_path: "unsorted/pack" }).execute();
   await writeTree(lib.inLibrary("unsorted/pack"), {
-    [`.satchel-import-${id}`]: "",
-    "a.dat": "a",
-    "b.dat": "b",
+    [`.satchel-import-${id}`]: JSON.stringify(MARKED_FILES),
+    ...PACK_FILES,
   });
   return id;
 }
+
+/** Each is a moved folder that is no longer, or cannot be shown to be, only the import's work. */
+const CHANGED_FOLDERS: Readonly<
+  Record<string, (folder: string, marker: string) => Promise<unknown>>
+> = {
+  "an added file": (folder) => writeFile(join(folder, "mine.txt"), "x"),
+  "an added file in a new folder": (folder) => writeTree(folder, { "my/own.txt": "x" }),
+  "an added empty folder": (folder) => mkdir(join(folder, "mine")),
+  "an added link": (folder) => symlink("a.dat", join(folder, "link")),
+  "a listed file of another size": (folder) => writeFile(join(folder, "a.dat"), "longer"),
+  "a listed file replaced by a link": async (folder) => {
+    await rm(join(folder, "a.dat"));
+    await symlink("b.dat", join(folder, "a.dat"));
+  },
+  "an empty marker": (_, marker) => writeFile(marker, ""),
+  "a marker cut short": (_, marker) => truncate(marker, 20),
+  "a marker of another shape": (_, marker) => writeFile(marker, '{"files":[]}'),
+  "a marker with a wrong entry": (_, marker) =>
+    writeFile(marker, JSON.stringify([...MARKED_FILES, { path: 1, size: "1" }])),
+};
+
+for (const [name, change] of Object.entries(CHANGED_FOLDERS)) {
+  test(`AC-I23 a moved folder with ${name} is kept, without its marker`, () =>
+    withImportLibrary(async (lib) => {
+      const id = await leaveMovedFolder(lib);
+      const folder = lib.inLibrary("unsorted/pack");
+      const marker = join(folder, `.satchel-import-${id}`);
+      await change(folder, marker);
+      const before = (await readdir(folder, { recursive: true })).sort();
+      await importArchive(lib.ctx, lib.config, id);
+      assert.deepEqual(
+        (await readdir(folder, { recursive: true })).sort(),
+        before.filter((path) => path !== `.satchel-import-${id}`),
+      );
+      await assertPackAt(lib, "unsorted/pack-2");
+      assert.deepEqual(await warningsOf(lib.ctx, "pack.zip"), [KEPT_WARNING]);
+    }));
+}
+
+test("AC-I23 a link named like the marker proves nothing, and is kept with its folder", () =>
+  withImportLibrary(async (lib) => {
+    const id = await leaveMovedFolder(lib);
+    const marker = lib.inLibrary(`unsorted/pack/.satchel-import-${id}`);
+    await rename(marker, lib.inLibrary("list.json"));
+    await symlink(lib.inLibrary("list.json"), marker);
+    await importArchive(lib.ctx, lib.config, id);
+    assert.equal((await filesUnder(lib.inLibrary("unsorted/pack"))).length, 3);
+    assert.ok((await lstat(marker)).isSymbolicLink());
+    await assertPackAt(lib, "unsorted/pack-2");
+  }));
+
+test("AC-I23 a link to a moved folder that a person put at its path is kept", () =>
+  withImportLibrary(async (lib) => {
+    const id = await leaveMovedFolder(lib);
+    await rename(lib.inLibrary("unsorted/pack"), lib.inLibrary("elsewhere"));
+    await symlink(lib.inLibrary("elsewhere"), lib.inLibrary("unsorted/pack"));
+    await importArchive(lib.ctx, lib.config, id);
+    assert.ok((await lstat(lib.inLibrary("unsorted/pack"))).isSymbolicLink());
+    assert.equal(await readFile(lib.inLibrary("elsewhere/a.dat"), "utf8"), "a");
+    await assertPackAt(lib, "unsorted/pack-2");
+  }));
+
+test("AC-I4 a moved folder that lost a listed file is still removed", () =>
+  withImportLibrary(async (lib) => {
+    const id = await leaveMovedFolder(lib);
+    await rm(lib.inLibrary("unsorted/pack/a.dat"));
+    await importArchive(lib.ctx, lib.config, id);
+    await assertOnePack(lib);
+  }));
+
+test("AC-I23 the report names a kept folder after imports that were held or failed", () =>
+  withImportLibrary(async (lib) => {
+    const id = await leaveMovedFolder(lib);
+    await writeFile(lib.inLibrary("unsorted/pack/mine.txt"), "keep me");
+    const source = await lib.inDownloads("pack.zip");
+    const aside = await lib.inDownloads("aside.tmp");
+    await rename(source, aside);
+    await assert.rejects(importArchive(lib.ctx, lib.config, id), /no longer in the downloads/);
+    await rename(aside, source);
+    await importArchive(lib.ctx, lib.config, id);
+    await assertAddedFileIsKept(lib);
+  }));
+
+test("AC-I23 a file added while the rows are written is kept when that write fails", () =>
+  withImportLibrary(async (lib) => {
+    await addZip(lib, "pack.zip", PACK_FILES);
+    await scan(lib);
+    const { id } = await archiveAt(lib.ctx, "pack.zip");
+    const broken = withQueryHook(lib.ctx, {
+      before: (node) => {
+        if (writtenTable(node) !== "files") return;
+        writeFileSync(lib.inLibrary("unsorted/pack/mine.txt"), "keep me");
+        throw new Error("Injected database failure.");
+      },
+    });
+    await assert.rejects(importArchive(broken, lib.config, id), /Injected/);
+    assert.equal((await packRows(lib.ctx))[0]?.root_path, `.satchel-tmp/${id}`);
+    await importArchive(lib.ctx, lib.config, id);
+    await assertAddedFileIsKept(lib);
+  }));
+
+test("a pack that holds a file named like its own marker fails with a clear reason", () =>
+  withImportLibrary(async (lib) => {
+    const folder = await lib.inDownloads("pack");
+    await writeTree(folder, PACK_FILES);
+    await scan(lib);
+    const { id } = await archiveAt(lib.ctx, "pack");
+    await writeTree(folder, { [`.satchel-import-${id}`]: "x" });
+    // The id is only known after the first scan, so the row is pointed at the new content.
+    const { sha256 } = await hashFolder(folder);
+    const seen = await takeSnapshot(lib.config.downloadsDir, "pack", "folder");
+    assert.ok(seen);
+    await lib.ctx.db
+      .updateTable("archives")
+      .set({ sha256, size: seen.size, file_count: seen.fileCount, mtime_ms: seen.mtimeMs })
+      .execute();
+    await assert.rejects(
+      importArchive(lib.ctx, lib.config, id),
+      /holds "\.satchel-import-\w+", a name that Satchel needs/,
+    );
+    assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), []);
+  }));
+
+test("a marker that cannot be removed leaves a warning, and a later job or scan removes it", () =>
+  withImportLibrary(async (lib) => {
+    for (const cleanUp of ["job", "scan"]) {
+      const path = `${cleanUp}.zip`;
+      await addZip(lib, path, { [`${cleanUp}.dat`]: cleanUp });
+      await scan(lib);
+      const { id } = await archiveAt(lib.ctx, path);
+      const marker = lib.inLibrary(`unsorted/${cleanUp}/.satchel-import-${id}`);
+      const before = async (call: FsCall, target: string): Promise<void> => {
+        if (call === "rm" && target === marker) {
+          throw Object.assign(new Error("EPERM: rm"), { code: "EPERM" });
+        }
+      };
+      const blocked = () => withFsHook({ before }, () => importArchive(lib.ctx, lib.config, id));
+      await blocked();
+      await blocked();
+      const archive = await archiveAt(lib.ctx, path);
+      assert.deepEqual([archive.state, archive.error], ["imported", null]);
+      const warnings = await warningsOf(lib.ctx, path);
+      assert.equal(warnings.length, 1, "a second failure adds no second warning");
+      assert.match(warnings[0] ?? "", /\.satchel-import-\w+" could not be removed/);
+      assert.ok(existsSync(marker));
+
+      await withFsHook({ before }, () => scan(lib));
+      assert.ok(existsSync(marker), "a scan goes on when it cannot remove the marker either");
+      if (cleanUp === "job") await importArchive(lib.ctx, lib.config, id);
+      else await scan(lib);
+      assert.deepEqual(await filesUnder(lib.inLibrary(`unsorted/${cleanUp}`)), [`${cleanUp}.dat`]);
+    }
+  }));
 
 test("AC-I4 a moved folder does not stay behind when its archive is gone at the rerun", () =>
   withImportLibrary(async (lib) => {
@@ -491,6 +730,7 @@ test("AC-I23 a person's folder at the reserved path of a crashed import is never
       "pack/.satchel-import-someone-else",
       "pack/mine.txt",
     ]);
+    assert.deepEqual(await warningsOf(lib.ctx, "pack.zip"), [KEPT_WARNING]);
     assert.equal((await packRows(lib.ctx))[0]?.root_path, "unsorted/pack-2");
   }));
 
@@ -622,7 +862,10 @@ test("AC-I4 a crash during extraction or while replacing the folder is cleaned u
     const { id } = await archiveAt(lib.ctx, "pack.zip");
     await lib.ctx.db.updateTable("packs").set({ root_path: "unsorted/pack" }).execute();
     await writeTree(lib.inLibrary("unsorted/pack"), {
-      [`.satchel-import-${id}`]: "",
+      [`.satchel-import-${id}`]: JSON.stringify([
+        { path: "a.dat", size: 4 },
+        { path: "old/stale.dat", size: 1 },
+      ]),
       "a.dat": "half",
       "old/stale.dat": "x",
     });

@@ -1,4 +1,4 @@
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -19,9 +19,11 @@ import { inTransaction } from "../db/database.ts";
 import type { JobHandler } from "../jobs/job-runner.ts";
 import { ARCHIVE_EXTENSIONS, slugify } from "../paths.ts";
 import {
+  addReportWarning,
   assertImportIsCurrent,
   findPossibleUpdate,
   getImportTarget,
+  giveUpFolder,
   holdArchive,
   IMPORT_JOB,
   type ImportFailure,
@@ -29,6 +31,7 @@ import {
   ignoreHeldArchive,
   importHeldArchive,
   isUnfinished,
+  listKeptFolders,
   markArchiveFailed,
   markArchiveImported,
   type PathAndSize,
@@ -41,6 +44,7 @@ import {
   unreservedRootPath,
 } from "../query/packs.ts";
 import { isLicenseFile } from "../rules/evidence.ts";
+import { holdsOnlyMarkedFiles, markerName, removeMarker, writeMarker } from "./import-marker.ts";
 import { findOnDisk, pathExists, removeFolderInside, walkFiles } from "./library-files.ts";
 import { mapConcurrent } from "./map-concurrent.ts";
 import { type AssetDraft, planAssets } from "./plan-assets.ts";
@@ -99,8 +103,8 @@ interface ImportRun {
  * 1. Remove what an earlier run of this import left behind.
  * 2. Reserve the pack's folder in the database. The pack stays `staged`.
  * 3. Extract into `.satchel-tmp/<archiveId>`, then hash, probe and plan there.
- * 4. Put the empty file `.satchel-import-<archiveId>` into that folder, and rename the folder to
- *    the reserved path.
+ * 4. Put a marker file that lists the pack's files into that folder, and rename the folder to the
+ *    reserved path.
  * 5. Write every row, the report and the final status in one transaction.
  * 6. Remove the marker file.
  *
@@ -109,10 +113,11 @@ interface ImportRun {
  * would leave an imported pack without files.
  *
  * A reservation alone does not prove whose folder is at the path, because a person may have put
- * something there since. Only the marker proves that Satchel made it, so a folder without one is
- * never removed, and the pack takes the next free name. The marker is there before the folder has
- * its final name, and goes only after the rows exist. A folder is moved back to `.satchel-tmp`
- * before it is deleted, so a crash halfway never leaves a part of it without its marker.
+ * something there since, or added files to the pack. A folder is removed only when its marker
+ * lists everything in it. Any other folder is left alone, the pack takes the next free name, and
+ * the report says so. The marker is there before the folder has its final name, and goes only
+ * after the rows exist. A folder is moved back to `.satchel-tmp` before it is deleted, so a crash
+ * halfway never leaves a part of it behind.
  */
 export async function importArchive(
   ctx: Context,
@@ -122,7 +127,7 @@ export async function importArchive(
   const importer = withActor(ctx, IMPORTER);
   const target = await getImportTarget(importer, archiveId);
   // The job of a finished import runs again when it crashed after the transaction.
-  if (target.state === "imported") return removeMarker(config, target.rootPath, target.id);
+  if (target.state === "imported") return finishImport(importer, config, target, target.rootPath);
   // Held and ignored archives wait for a person.
   if (!isUnfinished(target)) return;
   if (target.packStatus !== "staged") {
@@ -142,7 +147,22 @@ export async function importArchive(
     await endImport(run, error);
     return;
   }
-  await removeMarker(config, rootPath, target.id);
+  await finishImport(importer, config, target, rootPath);
+}
+
+/** Removes the marker of a pack whose rows exist. The import is a success even if that fails. */
+async function finishImport(
+  ctx: Context,
+  config: Config,
+  target: ImportTarget,
+  rootPath: string,
+): Promise<void> {
+  if (await removeMarker(join(config.libraryRoot, rootPath), target.id)) return;
+  await addReportWarning(
+    ctx,
+    target.id,
+    `The file "${markerName(target.id)}" could not be removed from the pack's folder after the import. It does no harm, and later scans remove it.`,
+  );
 }
 
 /** Cleans up after an import that stopped, and records it as held or failed. */
@@ -189,14 +209,15 @@ async function runImport(run: ImportRun): Promise<string> {
   run.rootPath = await reserveFolder(run);
   const extract = target.kind === "archive" ? extractArchive : copyFolderPack;
   const extraction = await extract(source, run.tempFolder, extractOptions);
-  const paths = await listExtracted(run);
-  assertAllExtracted(paths, listed, target);
-  const { files, warnings } = await probeFiles(run, paths);
+  await assertMarkerNameIsFree(run);
+  const extracted = await listExtracted(run);
+  assertAllExtracted(extracted, listed, target);
+  const { files, warnings } = await probeFiles(run, extracted);
   // What was extracted must be what was hashed, or the archive would be known by a wrong hash.
   await assertSourceUnchanged(run, source);
 
   const drafts = planAssets(files, target.packName);
-  const rootPath = await moveIntoPlace(run, paths);
+  const rootPath = await moveIntoPlace(run, extracted);
 
   await inTransaction(ctx, async (tx) => {
     await assertImportIsCurrent(tx, target, rootPath);
@@ -206,7 +227,11 @@ async function runImport(run: ImportRun): Promise<string> {
     const fileIds = await insertPackContents(tx, target.packId, drafts.map(toNewAsset), files);
     await insertEvidence(tx, target.packId, collectEvidence(files, fileIds));
     await refreshPackStatus(tx, target.packId);
-    const report = createReport(files, drafts, [...extraction.warnings, ...warnings]);
+    const report = createReport(files, drafts, [
+      ...(await listKeptFolders(tx, target.id)).map(keptFolderWarning),
+      ...extraction.warnings,
+      ...warnings,
+    ]);
     await markArchiveImported(tx, target.id, { report, possibleUpdateOf });
     await tx.events.record(tx, {
       type: "pack.imported",
@@ -278,11 +303,27 @@ function collectionFolder(slug: string | null): string {
   return folder === DOWNLOADS_FOLDER ? `${folder}-2` : folder;
 }
 
-async function listExtracted(run: ImportRun): Promise<readonly string[]> {
-  const marker = markerName(run.target.id);
-  const paths: string[] = [];
-  for await (const path of walkFiles(run.tempFolder)) if (path !== marker) paths.push(path);
-  return paths.sort();
+function keptFolderWarning(folder: string): string {
+  return `The folder "${folder}" was left alone, because Satchel cannot prove that an unfinished import made everything in it.`;
+}
+
+/** A pack's own file with the marker's name would be overwritten by the marker, and then lost. */
+async function assertMarkerNameIsFree({ target, tempFolder }: ImportRun): Promise<void> {
+  const name = markerName(target.id);
+  if (!(await pathExists(join(tempFolder, name)))) return;
+  throw new ImportError(
+    `The pack holds "${name}", a name that Satchel needs for a file of its own. Rename it in the original.`,
+  );
+}
+
+/** Every extracted file with its size, ordered by path. */
+async function listExtracted({ target, tempFolder }: ImportRun): Promise<readonly PathAndSize[]> {
+  const files: PathAndSize[] = [];
+  for await (const path of walkFiles(tempFolder)) {
+    if (path === markerName(target.id)) continue;
+    files.push({ path, size: (await lstat(join(tempFolder, path))).size });
+  }
+  return files.sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
 /**
@@ -290,13 +331,15 @@ async function listExtracted(run: ImportRun): Promise<readonly string[]> {
  * file and gives at least one, so with one of those the count is only a lower bound.
  */
 function assertAllExtracted(
-  paths: readonly string[],
+  extracted: readonly PathAndSize[],
   listed: readonly PathAndSize[] | null,
   target: ImportTarget,
 ): void {
   const expected = listed?.length ?? target.file_count;
   const isExact = listed?.every((file) => !isArchivePath(file.path)) ?? false;
-  if (paths.length < expected || (isExact && paths.length !== expected)) throw filesChanged();
+  if (extracted.length < expected || (isExact && extracted.length !== expected)) {
+    throw filesChanged();
+  }
 }
 
 function isArchivePath(path: string): boolean {
@@ -309,13 +352,15 @@ function filesChanged(): ImportError {
 
 async function probeFiles(
   run: ImportRun,
-  paths: readonly string[],
+  extracted: readonly PathAndSize[],
 ): Promise<{
   readonly files: readonly ProbedFile[];
   readonly warnings: readonly string[];
 }> {
   const limit = run.config.jobConcurrency * PROBES_PER_JOB_SLOT;
-  const results = await mapConcurrent(paths, limit, (path) => probeFile(run.tempFolder, path));
+  const results = await mapConcurrent(extracted, limit, ({ path }) =>
+    probeFile(run.tempFolder, path),
+  );
   return {
     files: results.map((result) => result.file),
     warnings: results.flatMap((result) => result.warning ?? []),
@@ -323,14 +368,14 @@ async function probeFiles(
 }
 
 /** Marks the extracted folder and renames it to the reserved path, or to the next free one. */
-async function moveIntoPlace(run: ImportRun, hashed: readonly string[]): Promise<string> {
+async function moveIntoPlace(run: ImportRun, extracted: readonly PathAndSize[]): Promise<string> {
   for (;;) {
     const rootPath = run.rootPath ?? (await reserveFolder(run));
     run.rootPath = rootPath;
     const destination = join(run.config.libraryRoot, rootPath);
     await mkdir(dirname(destination), { recursive: true });
-    if (!isDeepStrictEqual(await listExtracted(run), hashed)) throw filesChanged();
-    await writeFile(join(run.tempFolder, markerName(run.target.id)), "");
+    if (!isDeepStrictEqual(await listExtracted(run), extracted)) throw filesChanged();
+    await writeMarker(run.tempFolder, run.target.id, extracted);
     if (await tryRename(run.tempFolder, destination)) return rootPath;
     run.rootPath = null;
   }
@@ -349,30 +394,28 @@ async function tryRename(from: string, to: string): Promise<boolean> {
   }
 }
 
-/** The file that proves a folder at a pack's path was put there by this archive's import. */
-function markerName(archiveId: string): string {
-  return `.satchel-import-${archiveId}`;
-}
-
-async function removeMarker(config: Config, rootPath: string, archiveId: string): Promise<void> {
-  try {
-    await rm(join(config.libraryRoot, rootPath, markerName(archiveId)), { force: true });
-  } catch (cause) {
-    throw new Error("The pack was imported, but its marker file could not be removed.", { cause });
-  }
-}
-
-/** Removes what this archive's import left on disk, in this run or in one that crashed. */
+/**
+ * Removes what this archive's import left on disk, in this run or in one that crashed. A folder
+ * at the reserved path that may hold anything else is given up instead, without its marker.
+ */
 async function discardFolders(run: ImportRun): Promise<void> {
-  const { config, target, tempFolder, rootPath } = run;
+  const { ctx, config, target, tempFolder, rootPath } = run;
   const tempRoot = join(config.libraryRoot, TEMP_FOLDER);
   await removeFolderInside(tempRoot, tempFolder);
   if (rootPath === null) return;
   const folder = join(config.libraryRoot, rootPath);
-  if (!(await pathExists(join(folder, markerName(target.id))))) return;
-  await mkdir(tempRoot, { recursive: true });
-  await rename(folder, tempFolder);
-  await removeFolderInside(tempRoot, tempFolder);
+  if (!(await pathExists(folder))) return;
+  if (await holdsOnlyMarkedFiles(folder, target.id)) {
+    await mkdir(tempRoot, { recursive: true });
+    await rename(folder, tempFolder);
+    await removeFolderInside(tempRoot, tempFolder);
+    return;
+  }
+  // In this order, a crash in between leaves a reserved folder without a marker, which the next
+  // run gives up as well.
+  await removeMarker(folder, target.id);
+  await giveUpFolder(ctx, target, rootPath);
+  run.rootPath = null;
 }
 
 /** A sentence for the person. It never names a path outside the library or the archive. */
