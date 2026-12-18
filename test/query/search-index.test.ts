@@ -26,7 +26,7 @@ import {
 } from "../support/importing.ts";
 import { killWhileOpening } from "../support/killed-process.ts";
 import { openDatabaseFolder } from "../support/library.ts";
-import { confirmShown, editShown, licenseIdOf } from "../support/licenses.ts";
+import { confirmShown, editShown, licenseIdOf, PAGES_ALLOWED } from "../support/licenses.ts";
 import { withQueryHook, writtenTable } from "../support/query-hook.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
@@ -139,7 +139,7 @@ test("AC-Q8 the index equals a rebuild after licenses are assigned, confirmed an
         if (writtenTable(node) === "assets_fts") texts += 1;
       },
     });
-    await assignLicense(counting, given, mit);
+    await assignLicense(counting, given, mit, PAGES_ALLOWED);
     const assigned = await assertEqualsRebuild(ctx, "after an assignment");
     assert.notDeepEqual(assigned, imported);
 
@@ -158,7 +158,7 @@ test("AC-Q8 the index equals a rebuild after licenses are assigned, confirmed an
     await createLicense(counting, { name: "Example License" });
     assert.deepEqual(await assertEqualsRebuild(ctx, "after an edit"), confirmed);
 
-    await assignLicense(counting, given.slice(0, 2), mit);
+    await assignLicense(counting, given.slice(0, 2), mit, PAGES_ALLOWED);
     const dropped = await assertEqualsRebuild(ctx, "after a dropped confirmation");
     assert.notDeepEqual(dropped, confirmed);
     assert.equal(texts, 0);

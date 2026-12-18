@@ -25,7 +25,15 @@ import {
   withImportLibrary,
 } from "../support/importing.ts";
 import { openDatabaseFolder, openTestLibrary } from "../support/library.ts";
-import { addPack, confirmShown, insertCopy, licenseIdOf, propose } from "../support/licenses.ts";
+import {
+  addPack,
+  confirmShown,
+  editShown,
+  insertCopy,
+  licenseIdOf,
+  PAGES_ALLOWED,
+  propose,
+} from "../support/licenses.ts";
 import { recordStatements, withQueryHook } from "../support/query-hook.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
@@ -140,7 +148,7 @@ test("a license to confirm leaves when its pack gets another one, which then has
   withContext(async (ctx) => {
     const packId = await addPack(ctx, "Forest");
     await propose(ctx, packId, await licenseIdOf(ctx, "mit"));
-    await assignLicense(ctx, [packId], await licenseIdOf(ctx, "cc0-1.0"));
+    await assignLicense(ctx, [packId], await licenseIdOf(ctx, "cc0-1.0"), PAGES_ALLOWED);
     assert.equal((await onlyItem(ctx, "confirm-license")).license.slug, "cc0-1.0");
   }));
 
@@ -174,11 +182,11 @@ test("packs without a license are one item for each vendor, until each has one",
     assert.equal(new Set(items.map((item) => item.key)).size, 3);
     assert.ok(items.every((item) => item.needsPerson && !item.canDismiss));
 
-    await assignLicense(ctx, [two, alone, other], mit);
+    await assignLicense(ctx, [two, alone, other], mit, PAGES_ALLOWED);
     assert.deepEqual((await onlyItem(ctx, "choose-license")).packs, [
       { id: ten, name: "Icons 10" },
     ]);
-    await assignLicense(ctx, [ten], mit);
+    await assignLicense(ctx, [ten], mit, PAGES_ALLOWED);
     assert.deepEqual(await itemsOf(ctx, "choose-license"), []);
   }));
 
@@ -281,6 +289,23 @@ test("AC-U15 a dismissed license copy comes back only for another address or ano
       .where("id", "=", licenseId)
       .execute();
     assert.equal((await onlyItem(ctx, "license-copy")).url, "https://example.com/other");
+  }));
+
+test("AC-U15 a dismissed license copy stays dismissed when new terms make a local copy", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    await propose(ctx, await addPack(ctx, "Forest"), mit);
+    await failAttempt(ctx, mit, "The page answered 403.", "refused");
+    await dismiss(ctx, "license-copy");
+    const count = await countInbox(ctx);
+    const local = await editShown(ctx, mit, { ai_training: { value: "no" } });
+    assert.notEqual(local, mit);
+    assert.deepEqual(await itemsOf(ctx, "license-copy"), []);
+    assert.equal(await countInbox(ctx), count);
+
+    // It is a dismissal of what was seen, so another kind of failure ends it here as well.
+    await failAttempt(ctx, local, "The page took too long.", "failed");
+    assert.equal((await onlyItem(ctx, "license-copy")).licenseId, local);
   }));
 
 test("AC-U12 a held archive shows how much is the same, until it is imported or ignored", () =>

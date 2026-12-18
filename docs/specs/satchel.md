@@ -524,7 +524,7 @@ A web page can change or vanish, and an archive often holds only a link to its l
 - Satchel does not look for changes on its own. "Check for Changes" on the license page takes a new copy, and shows the difference when there is one. A new copy changes neither terms nor confirmations.
 - The license page says when the page was last visited and how that ended: a new copy was saved, the text was the same as the newest copy, the site refused, or the visit failed, the last two with the reason. It says so also when the license has a copy, and while a visit waits or runs it says that instead. Only the last visit is kept.
 - Confirming a license records which copy was the newest at that time. A license without a copy can be confirmed, and the page says that there is none.
-- With `LICENSE_FETCH=false` nothing is fetched, and the Inbox asks for the text instead. Nothing is stored about it either, so the pages are read once it is turned on. Asking for a page by hand is refused, and the message names the setting.
+- With `LICENSE_FETCH=false` nothing is fetched and no visit is queued, and the Inbox asks for the text instead. Nothing is stored about it either, so the pages are read once it is turned on. Asking for a page by hand is refused, and the message names the setting.
 - A person can paste a text of at most 1 MiB for any license, with the address that it came from.
 
 ### 7.2 Acceptance criteria
@@ -556,7 +556,7 @@ A web page can change or vanish, and an archive often holds only a link to its l
 - **AC-L25** However many license pages are slow, a new archive is imported as soon as without them. `satchel import` prints the results of the archives before it waits for pages, waits for at most 2 minutes, ends without an error when pages are slow or refuse, and says how many licenses need a person.
 - **AC-L26** Copies in a sidecar keep their date and address. One dated in the future gets the time of the import. They change neither a curated license nor one that has a copy.
 - **AC-L27** Only a person can add a text by hand or ask for a page again. A request that comes while the page is being read leads to one more visit. An empty text and one over 1 MiB are refused.
-- **AC-L28** With `LICENSE_FETCH=false` no page is read, a request for one is refused, and the licenses without a text still count as needing a person.
+- **AC-L28** With `LICENSE_FETCH=false` no page is read, no visit waits for one, a request for one is refused, and the licenses without a text still count as needing a person.
 - **AC-L29** A page that failed is tried again at a start more than a day later. One that refused is only read again when a person asks.
 - **AC-L30** The license page shows the last visit to the page with its time and result, whichever of the four it was, and whether a visit waits or runs. Each result, and the end of each visit, gives another `libraryVersion`.
 
@@ -736,7 +736,7 @@ The Inbox is the one place for work that only a person can do. There is no other
 | Proposals from agents | Pack | Each is accepted or rejected |
 | Packs ready for review | All of them together | They are reviewed |
 
-- Items come from the state of the library and are not stored, so one can never be out of date. All of them are read from one moment of the library. Only a dismissal is stored, and it is for one occurrence. A failed import that fails again is a new one, also with the same content and reason, because it failed only after a person, a scan or another file asked for it. So is a sidecar that is listed, refused or applied again, also when its content was dismissed before. A scan that finds nothing new ends no dismissal. That of a license copy lasts until the address changes, or until the page is refused instead of failing or the reverse, because Satchel may try a page again by itself.
+- Items come from the state of the library and are not stored, so one can never be out of date. All of them are read from one moment of the library. Only a dismissal is stored, and it is for one occurrence. A failed import that fails again is a new one, also with the same content and reason, because it failed only after a person, a scan or another file asked for it. So is a sidecar that is listed, refused or applied again, also when its content was dismissed before. A scan that finds nothing new ends no dismissal. That of a license copy lasts until the address changes, or until the page is refused instead of failing or the reverse, because Satchel may try a page again by itself. When new terms give a curated license a local copy (§7), the dismissal holds for that one too, because its address and its last visit are the same.
 - The items are in the order of the table. Packs ready for review are optional work (§10). They are the packs with the status `analyzed`, listed last, and they do not count. Proposals from agents come with milestone 5.
 - A pack in which everything is ignored asks for nothing about its license. None is to be confirmed, chosen or saved for it, and it is not in the number of packs. A problem with its sidecar stays in the Inbox.
 - **Confirm a license** → counts the packs in which the license is not confirmed everywhere (§7), and names the pack when there is only one. This is the number to show. The license in the item has numbers of its own, for the catalog, and they include ignored packs.

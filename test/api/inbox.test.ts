@@ -15,13 +15,14 @@ import { createLicenseCopyHandler } from "../../src/licenses/copy-job.ts";
 import { PageFailedError, PageRefusedError } from "../../src/licenses/read-page.ts";
 import { claimNextJob, failJob, finishJob } from "../../src/query/jobs.ts";
 import { createLicense } from "../../src/query/license-admin.ts";
+import { LICENSE_COPY_JOB } from "../../src/query/license-copy-jobs.ts";
 import { setPackStatus } from "../../src/query/packs.ts";
 import { assertRefused, openTestApi, type TestApi } from "../support/api.ts";
 import { writeZip } from "../support/archives.ts";
 import { runJobs, scanAndImport } from "../support/importing.ts";
-import { fakeReader } from "../support/license-copies.ts";
+import { fakeReader, jobRows } from "../support/license-copies.ts";
 import { addPack, licenseIdOf, propose } from "../support/licenses.ts";
-import { writeSidecar } from "../support/sidecars.ts";
+import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
 const itemsOf = async (api: TestApi) => (await api.read("/inbox", inboxSchema)).items;
 const countOf = async (api: TestApi) => (await api.read("/activity", activitySchema)).inbox;
@@ -228,4 +229,50 @@ test("AC-L30 a page that saw the result also hears that the visit ended", async 
     assert.equal(after.isPending, false);
     assert.notEqual(after.version, seen.version);
   }
+});
+
+test("AC-L28 AC-U10 nothing waits for a page when none may be read", async (t) => {
+  const api = await openTestApi(t, { env: { LICENSE_FETCH: "false" } });
+  const { ctx } = api;
+  const jobs = () => jobRows(ctx, LICENSE_COPY_JOB);
+  const missing = async () =>
+    (await itemsOf(api)).filter((item) => item.type === "license-copy").map((item) => item.name);
+  const mit = await licenseIdOf(ctx, "mit");
+  const packIds = [await addPack(ctx, "Forest")];
+  assert.equal((await api.post("/packs/license", { packIds, licenseId: mit })).status, 204);
+  assert.deepEqual([await jobs(), await missing()], [[], ["MIT License"]], "A license is given.");
+
+  const { revision } = await api.read(`/licenses/${mit}`, licenseDetailsSchema);
+  const terms = { revision, terms: { attribution_required: { value: "no" } } };
+  assert.equal((await api.post(`/licenses/${mit}/terms`, terms, "PATCH")).status, 200);
+  assert.deepEqual([await jobs(), await missing()], [[], ["MIT License (local copy)"]], "Terms.");
+
+  const lib = { inDownloads: async (path: string) => join(api.config.downloadsDir, path) };
+  await writeZip(await lib.inDownloads("a.zip"), { "a.dat": "a" });
+  const license = { name: "Another License", url: "https://example.com/license" };
+  await writeSidecar(lib, "a.zip", sidecarJson({ license }));
+  await scanAndImport(api);
+  assert.deepEqual(await jobs(), [], "A sidecar.");
+  assert.ok((await missing()).includes("Another License"));
+});
+
+test("AC-L30 AC-U10 an item that comes with the end of a visit is another version", async (t) => {
+  const api = await openTestApi(t);
+  const { ctx } = api;
+  const id = await licenseIdOf(ctx, "mit");
+  await propose(ctx, await addPack(ctx, "Forest"), id);
+  const version = async () => (await api.read("/activity", activitySchema)).libraryVersion;
+  const reasons = async () =>
+    (await itemsOf(api)).flatMap((item) => (item.type === "license-copy" ? [item.reason] : []));
+  await api.post(`/licenses/${id}/check`);
+  const job = (await claimNextJob(ctx)) ?? assert.fail("Nothing waits.");
+  const { readPage } = fakeReader(() => new PageRefusedError("It says no."));
+  await createLicenseCopyHandler(ctx, readPage)(job.payload, { attempts: 1 });
+
+  // The result is stored, but the job still runs, so the list has no item yet.
+  const before = await version();
+  assert.deepEqual(await reasons(), []);
+  await finishJob(ctx, job.id);
+  assert.notEqual(await version(), before);
+  assert.deepEqual(await reasons(), ["It says no."]);
 });

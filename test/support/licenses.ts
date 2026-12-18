@@ -113,6 +113,9 @@ export async function confirmShown(
   return confirmLicense(ctx, await shownNow(ctx, licenseId, packIds));
 }
 
+/** For what can queue a visit to a page. Nothing is read without a runner. */
+export const PAGES_ALLOWED = { licenseFetch: true };
+
 /** Saves terms of a license right after the page was opened. */
 export async function editShown(
   ctx: Context,
@@ -120,7 +123,7 @@ export async function editShown(
   terms: LicenseTermChanges,
 ): Promise<string> {
   const { revision } = await getLicense(ctx, licenseId);
-  return editLicenseTerms(ctx, { licenseId, revision, terms });
+  return editLicenseTerms(ctx, { licenseId, revision, terms }, PAGES_ALLOWED);
 }
 
 export interface TestCopy {

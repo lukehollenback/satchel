@@ -310,7 +310,7 @@ async function runImport(run: ImportRun): Promise<string> {
     await insertEvidence(tx, target.packId, collectEvidence(files, fileIds));
     await refreshPackStatus(tx, target.packId);
     const sidecar = found?.sidecar
-      ? await applySidecar(tx, target.id, found.sidecar, licenseFiles)
+      ? await applySidecar(tx, target.id, found.sidecar, config, licenseFiles)
       : null;
     // A sidecar indexes the pack when it is applied, and a large pack must not be indexed twice.
     if (sidecar === null) await refreshPackSearch(tx, target.packId);

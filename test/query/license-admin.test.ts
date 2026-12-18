@@ -38,6 +38,7 @@ import {
   editShown,
   insertCopy,
   licenseIdOf,
+  PAGES_ALLOWED,
   propose,
   shownNow,
 } from "../support/licenses.ts";
@@ -122,10 +123,14 @@ test("AC-L4 only a person can create, edit, assign or confirm a license", () =>
       const refused = { message: /^Only a human can .*, but the actor is (agent|importer):/ };
       await assert.rejects(createLicense(other, { name: "Example License" }), refused);
       await assert.rejects(
-        editLicenseTerms(other, { ...request, terms: { ai_training: { value: "yes" } } }),
+        editLicenseTerms(
+          other,
+          { ...request, terms: { ai_training: { value: "yes" } } },
+          PAGES_ALLOWED,
+        ),
         refused,
       );
-      await assert.rejects(assignLicense(other, [packId], mit), refused);
+      await assert.rejects(assignLicense(other, [packId], mit, PAGES_ALLOWED), refused);
       await assert.rejects(confirmLicense(other, request), refused);
     }
     assert.deepEqual(await contentOf(ctx), before);
@@ -262,7 +267,7 @@ test("AC-L18 a confirmation is refused when a pack changed its license meanwhile
     await propose(ctx, kept, mit);
     await propose(ctx, changed, mit);
     const request = await shownNow(ctx, mit, [kept, changed]);
-    await assignLicense(ctx, [changed], cc0);
+    await assignLicense(ctx, [changed], cc0, PAGES_ALLOWED);
     await assertRefused(ctx, request, /^(?!.*"Kept").*"MIT License".*"Changed"/);
     const packs = request.packs.slice(0, 1).map(({ revision }) => ({ packId: none, revision }));
     await assertRefused(ctx, { ...request, packs }, /"Never Had One"/);
@@ -288,7 +293,7 @@ test("AC-L18 a pack that lost the license is refused, also when some of its asse
     for (const id of [kept, changed]) await propose(ctx, id, mit);
     await propose(ctx, changed, mit, ["Oak"]);
     const request = await shownNow(ctx, mit, [kept, changed]);
-    await assignLicense(ctx, [changed], await licenseIdOf(ctx, "cc0-1.0"));
+    await assignLicense(ctx, [changed], await licenseIdOf(ctx, "cc0-1.0"), PAGES_ALLOWED);
     await assertRefused(ctx, request, /^(?!.*"Kept").*"Changed"/);
     // The page shows it differently now, and then the person can confirm the asset.
     assert.deepEqual(await confirmShown(ctx, mit, [kept, changed]), { confirmed: 2 });
@@ -301,7 +306,7 @@ test("AC-L18 a pack shown with the license on single assets is refused when it i
     await propose(ctx, packId, await licenseIdOf(ctx, "cc0-1.0"));
     await propose(ctx, packId, mit, ["Oak"]);
     const request = await shownNow(ctx, mit, [packId]);
-    await assignLicense(ctx, [packId], mit);
+    await assignLicense(ctx, [packId], mit, PAGES_ALLOWED);
     await assertRefused(ctx, request, /"Forest"/);
     // One pack that is given in two ways was shown in only one of them.
     const now = await shownNow(ctx, mit, [packId]);
@@ -378,7 +383,7 @@ test("AC-L22 a pack that is not imported yet is neither given a license nor conf
       return true;
     };
     const before = await contentOf(ctx);
-    await assert.rejects(assignLicense(ctx, [imported, staged], mit), isRefused);
+    await assert.rejects(assignLicense(ctx, [imported, staged], mit, PAGES_ALLOWED), isRefused);
     assert.deepEqual(await contentOf(ctx), before);
 
     await propose(ctx, staged, mit);
@@ -400,7 +405,7 @@ test("AC-L5 more packs than fit in one statement are each given and confirmed on
     const left = await addPack(ctx, "Left");
     await propose(ctx, left, mit);
     // The second mention of the first pack is in the second batch.
-    await assignLicense(ctx, [...ids, first], mit);
+    await assignLicense(ctx, [...ids, first], mit, PAGES_ALLOWED);
     assert.equal((await eventsOf(ctx, "license.assigned")).length, 501);
     await propose(ctx, first, mit, ["Oak"]);
     assert.deepEqual(await confirmShown(ctx, mit, [...ids, first]), { confirmed: 501 });
@@ -509,7 +514,7 @@ test("AC-L19 giving packs another license makes it proposed and leaves their ass
     await propose(ctx, forest, mit, ["Oak"]);
     await confirmShown(ctx, mit, [forest]);
 
-    await assignLicense(ctx, [forest, plain], cc0);
+    await assignLicense(ctx, [forest, plain], cc0, PAGES_ALLOWED);
     for (const id of [forest, plain]) {
       const pack = await packOf(ctx, id);
       assert.deepEqual(
@@ -536,14 +541,14 @@ test("AC-L19 giving packs another license makes it proposed and leaves their ass
     ]);
 
     const before = await contentOf(ctx);
-    await assignLicense(ctx, [forest, plain], cc0);
+    await assignLicense(ctx, [forest, plain], cc0, PAGES_ALLOWED);
     assert.deepEqual(await contentOf(ctx), before, "The same again writes nothing.");
     await assert.rejects(
-      assignLicense(ctx, [other, "nowhere"], cc0),
+      assignLicense(ctx, [other, "nowhere"], cc0, PAGES_ALLOWED),
       new NotFoundError("pack", "nowhere"),
     );
     await assert.rejects(
-      assignLicense(ctx, [other], "nothing"),
+      assignLicense(ctx, [other], "nothing", PAGES_ALLOWED),
       new NotFoundError("license", "nothing"),
     );
     assert.deepEqual(await contentOf(ctx), before);
@@ -557,7 +562,7 @@ test("AC-L19 giving a pack its own license again drops a confirmation, and recor
     await propose(ctx, confirmed, mit);
     await propose(ctx, proposed, mit);
     await confirmShown(ctx, mit, [confirmed]);
-    await assignLicense(ctx, [confirmed, proposed], mit);
+    await assignLicense(ctx, [confirmed, proposed], mit, PAGES_ALLOWED);
     assert.equal((await packOf(ctx, confirmed)).license_state, "proposed");
     assert.equal(await licenseOrigin(ctx, proposed), "human:tester");
   }));
@@ -681,7 +686,7 @@ test("AC-L6 every local copy has a name of its own, and sidecars still find the 
 /** Saves terms from a page that is out of date, which must change nothing. */
 async function assertEditRefused(ctx: Context, request: LicenseEdit) {
   const before = await contentOf(ctx);
-  await assert.rejects(editLicenseTerms(ctx, request), (error) => {
+  await assert.rejects(editLicenseTerms(ctx, request, PAGES_ALLOWED), (error) => {
     assert.ok(error instanceof LicenseConflictError);
     assert.match(error.message, /changed since the page was opened.*nothing was saved/);
     return true;
@@ -696,7 +701,11 @@ test("AC-L21 AC-L6 a second edit from an old page of a curated license is refuse
     await propose(ctx, packId, licenseId);
     const { revision } = await getLicense(ctx, licenseId);
     const page = { licenseId, revision };
-    const local = await editLicenseTerms(ctx, { ...page, terms: { ai_training: { value: "no" } } });
+    const local = await editLicenseTerms(
+      ctx,
+      { ...page, terms: { ai_training: { value: "no" } } },
+      PAGES_ALLOWED,
+    );
     await assertEditRefused(ctx, { ...page, terms: { seat_limited: { value: "yes" } } });
     assert.equal((await packOf(ctx, packId)).license_id, local);
     assert.equal((await listLicenses(ctx)).length, 6);
@@ -786,7 +795,7 @@ test("saving the same terms writes nothing, also for a curated license", () =>
     }
     assert.deepEqual(await contentOf(ctx), before);
     await assert.rejects(
-      editLicenseTerms(ctx, { licenseId: "nothing", revision: "", terms: {} }),
+      editLicenseTerms(ctx, { licenseId: "nothing", revision: "", terms: {} }, PAGES_ALLOWED),
       new NotFoundError("license", "nothing"),
     );
   }));
@@ -1188,7 +1197,7 @@ test("AC-L9 the address of a license in a sidecar only mentions the license", ()
     const apply = (name: string, url?: string) => {
       const license = { name: "MIT License", ...(url && { url }) };
       const sidecar = parseSidecar(JSON.stringify(sidecarJson({ name, license })));
-      return applySidecar(ctx, archives.get(`${name}.zip`) ?? "", sidecar);
+      return applySidecar(ctx, archives.get(`${name}.zip`) ?? "", sidecar, PAGES_ALLOWED);
     };
     await apply("Another Address", own);
     await apply("Alone");
@@ -1340,7 +1349,7 @@ test("AC-S11 a late sidecar leaves a license that was confirmed or chosen here",
       text: "One.",
       takenAt: "2026-05-01T00:00:00.000Z",
     });
-    await assignLicense(ctx, [confirmed, chosen], mit);
+    await assignLicense(ctx, [confirmed, chosen], mit, PAGES_ALLOWED);
     await confirmShown(ctx, mit, [confirmed]);
 
     const license = { name: "CC0 1.0" };
@@ -1422,7 +1431,7 @@ test("AC-S11 an asset that a regrouping makes takes over the copy its license wa
     await confirmShown(ctx, mit, [pack?.id ?? ""]);
     const archive = await ctx.db.selectFrom("archives").select("id").executeTakeFirstOrThrow();
     const split = sidecarJson({}, [{ name: "Alone", files: ["d.dat"], standalone: true }]);
-    await applySidecar(ctx, archive.id, parseSidecar(JSON.stringify(split)));
+    await applySidecar(ctx, archive.id, parseSidecar(JSON.stringify(split)), PAGES_ALLOWED);
     const assets = await assetRows(ctx);
     assert.deepEqual(
       assets.map((row) => [row.name, row.license_id, row.license_state, row.confirmed_copy_id]),

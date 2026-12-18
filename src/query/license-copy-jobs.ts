@@ -1,5 +1,6 @@
 import { sql } from "kysely";
 
+import type { Config } from "../config.ts";
 import { auditStamp, type Context } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import { enqueueJob, renewJob } from "./jobs.ts";
@@ -7,6 +8,9 @@ import { enqueueJob, renewJob } from "./jobs.ts";
 export const LICENSE_COPY_JOB = "save-license-copy";
 /** The dedupe key of that job is this and the id of the license. */
 export const LICENSE_COPY_KEY = "license-copy:";
+
+/** Whether pages may be read at all. When they may not, nothing is queued (AC-L28). */
+export type PageReading = Pick<Config, "licenseFetch">;
 
 /** The payload of the job that saves the web page of a license (spec §7.1). */
 export interface LicenseCopyRequest {
@@ -40,6 +44,15 @@ export async function enqueueLicenseCopies(ctx: Context, scope: LicenseScope = {
       .execute();
     for (const { id } of rows) await enqueueVisit(tx, { licenseId: id, isRequested: false });
   });
+}
+
+/** Does it for licenses that packs just got, when pages may be read. */
+export async function enqueueNewLicenseCopies(
+  ctx: Context,
+  scope: LicenseScope,
+  { licenseFetch }: PageReading,
+): Promise<void> {
+  if (licenseFetch) await enqueueLicenseCopies(ctx, scope);
 }
 
 /**
