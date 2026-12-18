@@ -76,17 +76,18 @@ export async function listPackAssets(ctx: Context, packId: string): Promise<read
     .where("pack_id", "=", packId)
     .execute();
   const rows = await ctx.db
-    .selectFrom("assets")
-    .innerJoin("provenance", (join) =>
-      join.onRef("provenance.entity_id", "=", "assets.id").on("provenance.entity", "=", "asset"),
+    .selectFrom("provenance")
+    .select(["entity_id as id", "field", "source", "accepted_at"])
+    .where("entity", "=", "asset")
+    // As a join, this would start from the provenance of every asset in the library.
+    .where("entity_id", "in", (eb) =>
+      eb.selectFrom("assets").select("assets.id").where("pack_id", "=", packId),
     )
-    .select(["assets.id", "provenance.field", "provenance.source", "provenance.accepted_at"])
-    .where("assets.pack_id", "=", packId)
     .where((eb) =>
       eb.or([
-        eb("provenance.source", "!=", IMPORTER.source),
-        eb("provenance.actor", "!=", IMPORTER.name),
-        eb("provenance.accepted_at", "is not", null),
+        eb("source", "!=", IMPORTER.source),
+        eb("actor", "!=", IMPORTER.name),
+        eb("accepted_at", "is not", null),
       ]),
     )
     .execute();
