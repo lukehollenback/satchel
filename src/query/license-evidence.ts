@@ -70,6 +70,7 @@ function judgePack(
     if (url === null || !owners) continue;
     if (!owners.has(licenseId)) return "different";
     evidence = "mentioned";
+    if (hasWords(url, known.fragments.get(licenseId))) continue;
     const size = Buffer.byteLength(url) + MAX_BYTES_AROUND_ADDRESS;
     pointerSizes.set(fileId, Math.max(size, pointerSizes.get(fileId) ?? 0));
   }
@@ -77,17 +78,26 @@ function judgePack(
     if (kind !== "license_file") continue;
     const owners = known.byContent.get(sha256 ?? "");
     // Any other text in the file can have terms of its own, even a short one (AC-L23).
-    const isPointer = size !== null && size <= (pointerSizes.get(fileId) ?? 0);
+    const pointerSize = pointerSizes.get(fileId);
+    const isPointer = size !== null && pointerSize !== undefined && size <= pointerSize;
     if (!(owners ? owners.has(licenseId) : isPointer)) return "different";
     evidence = "same";
   }
   return evidence;
 }
 
+/** Whether an address has parts that lead nowhere else and can say something, such as `#no-ai`. */
+function hasWords(url: string, ownFragment: string | undefined): boolean {
+  const { username, password, hash } = new URL(url);
+  return username !== "" || password !== "" || (hash !== "" && hash !== ownFragment);
+}
+
 /** Which licenses have an address or a text. Several can, such as a license and its local copy. */
 interface KnownLicenses {
   readonly byAddress: ReadonlyMap<string, ReadonlySet<string>>;
   readonly byContent: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The part after `#` in the own address of each license that has an address. */
+  readonly fragments: ReadonlyMap<string, string>;
 }
 
 async function loadKnownLicenses({ db }: Context): Promise<KnownLicenses> {
@@ -112,6 +122,9 @@ async function loadKnownLicenses({ db }: Context): Promise<KnownLicenses> {
         [sha256, id],
         [fileSha256, id],
       ]),
+    ),
+    fragments: new Map(
+      licenses.flatMap(({ id, url }) => (url === null ? [] : [[id, URL.parse(url)?.hash ?? ""]])),
     ),
   };
 }

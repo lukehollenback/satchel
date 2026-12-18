@@ -153,6 +153,13 @@ export async function insertEvidence(
 
 /** Keeps the address that a sidecar gives for the pack's license, instead of an earlier one. */
 export async function setSidecarEvidence(ctx: Context, packId: string, url: string): Promise<void> {
+  const current = await ctx.db
+    .selectFrom("license_evidence")
+    .select("url")
+    .where("pack_id", "=", packId)
+    .where("file_id", "is", null)
+    .executeTakeFirst();
+  if (current?.url === url) return;
   await ctx.db
     .deleteFrom("license_evidence")
     .where("pack_id", "=", packId)
