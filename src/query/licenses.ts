@@ -142,7 +142,7 @@ export async function insertLicense(
     ));
   await ctx.db
     .insertInto("licenses")
-    .values({ ...license, id, slug, url: license.url ?? null, is_curated: 0, ...stamp })
+    .values({ ...license, id, slug, url: license.url || null, is_curated: 0, ...stamp })
     .execute();
   await ctx.db
     .insertInto("license_terms")
