@@ -20,6 +20,9 @@ test("AC-Q1 names split on _ - . digits and camel case", () => {
 test("words that are already apart get no joined form", () => {
   assert.equal(searchWords("Stone Wall 2"), "stone wall 2");
   assert.equal(searchWords("  \"*' -- "), "");
+  // The marks that follow an emoji or stand alone are no word.
+  assert.equal(searchWords("Heart \u2764\ufe0f"), "heart");
+  assert.equal(searchWords("\u2764\ufe0f \u0301"), "");
 });
 
 test("composed, decomposed and full-width letters give the same words", () => {

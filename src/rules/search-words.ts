@@ -9,13 +9,15 @@ export interface WordRun {
 
 // A dot ends a run, so that a file's extension is a word of its own.
 const RUN_SEPARATORS = /[\s/\\.]+/;
+/** Marks alone are no word. An invisible one follows many emoji, and FTS5 finds nothing in it. */
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 
 /** Splits text the way AC-Q1 says. Names are indexed, and queries are read, by this one rule. */
 export function wordRuns(text: string): readonly WordRun[] {
   return text
     .normalize("NFKC")
     .split(RUN_SEPARATORS)
-    .map(splitWords)
+    .map((run) => splitWords(run).filter((word) => LETTER_OR_DIGIT.test(word)))
     .filter((words) => words.length > 0)
     .map((words) => ({ words, joined: words.length > 1 ? words.join("") : null }));
 }
