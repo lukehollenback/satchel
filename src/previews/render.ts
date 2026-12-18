@@ -246,14 +246,14 @@ function copyPixels(from: PixelArea, to: PixelArea, { width, height }: Size): vo
   }
 }
 
-/** The frames in the first data that can be read and that lie inside the sheet, or none. */
+/** The frames in the first data that has several, all of them inside the sheet, or none. */
 function chooseFrames(sheet: Size, data: readonly Buffer[]): readonly SheetFrame[] {
   const isInside = (frame: SheetFrame): boolean =>
     frame.x + frame.width <= sheet.width && frame.y + frame.height <= sheet.height;
   if (sheet.width * sheet.height > MAX_PLAYED_PIXELS) return [];
   for (const file of data) {
     const frames = parseFrameData(file);
-    if (frames?.every(isInside)) return frames;
+    if (frames && frames.length > 1 && frames.every(isInside)) return frames;
   }
   return [];
 }

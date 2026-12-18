@@ -253,9 +253,14 @@ test("a sheet with frame data plays, and one without is a still", async () => {
   // A skeleton and the frames of another image are no frame data of this one.
   const skeleton = json({ skeleton: { hash: "x" }, bones: [{ name: "root" }] });
   const elsewhere = json({ frames: [box(0), box(9)] });
-  const files = [await halves(), skeleton, elsewhere, data, json({ frames: [box(0), box(0)] })];
+  // Data with one frame or none has nothing to play, and does not hide what comes after it.
+  const none = [json({ frames: [] }), json({ frames: {} }), json({ frames: [box(0)] })];
+  const others = [skeleton, elsewhere, ...none];
+  const files = [await halves(), ...others, data, json({ frames: [box(0), box(0)] })];
   const played = await draw("sheet", files, { isPixelArt: true });
   assert.deepEqual(played.delays, [300, 100]);
+  const still = await draw("sheet", [await halves(), json({ frames: [box(0)] })]);
+  assert.deepEqual([...sizeOf(still), ...still.delays], [16, 8]);
 });
 
 test("AC-Q11 a sheet that is too large to be unpacked with its frames is a still", async () => {
