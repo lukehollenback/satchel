@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,6 +9,7 @@ import { sql } from "kysely";
 import { runCli } from "../src/cli.ts";
 import { openDatabase } from "../src/db/database.ts";
 import { acquireLibraryLock } from "../src/db/library-lock.ts";
+import { allowReading, CAN_DENY_READING, denyReading } from "./support/access.ts";
 import { markZipEncrypted, writeZip } from "./support/archives.ts";
 import { sidecarJson } from "./support/sidecars.ts";
 
@@ -267,15 +268,14 @@ test("the command line", { concurrency: true }, async (t) => {
             output,
             /^Loose files, not imported:\n {2}early\.txt\n {2}set\/readme\.txt$/m,
           );
-          // Permissions do not stop Windows or root.
-          if (process.getuid?.() !== 0 && process.platform !== "win32") {
-            await chmod(at("locked"), 0);
+          if (CAN_DENY_READING) {
+            denyReading(at("locked"));
             const locked = await run("status");
             assert.match(locked.output, /could not be read in downloads:\n {2}locked$/m);
           }
         } finally {
           lock.release();
-          await chmod(at("locked"), 0o755);
+          allowReading(at("locked"));
         }
         assert.deepEqual(await readFile(database), before);
 
@@ -373,8 +373,10 @@ test("text from an archive cannot control the terminal", () =>
     const name = "evil\u001b]0;title\u0007\u202e";
     await writeZip(join(root, "downloads", "bad.zip"), { [`${name}.dat`]: "x" });
     await markZipEncrypted(join(root, "downloads", "bad.zip"));
-    await writeFile(join(root, "downloads", `${name}.txt`), "loose");
-    await writeFile(join(root, "downloads", `${name}.zip`), "not a zip");
+    // Windows allows no control characters in a file name, only the one that reverses text.
+    const onDisk = process.platform === "win32" ? "evil\u202e" : name;
+    await writeFile(join(root, "downloads", `${onDisk}.txt`), "loose");
+    await writeFile(join(root, "downloads", `${onDisk}.zip`), "not a zip");
     for (const command of ["import", "status"]) {
       const { output } = await run(command);
       assert.match(output, /evil.*\.dat" is password protected/);

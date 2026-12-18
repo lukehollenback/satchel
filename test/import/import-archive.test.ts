@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import {
-  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -35,6 +34,7 @@ import {
 } from "../../src/query/archives.ts";
 import { claimNextJob, requeueInterruptedJobs } from "../../src/query/jobs.ts";
 import { refreshPackStatus } from "../../src/query/packs.ts";
+import { allowReading, CAN_DENY_READING, denyReading } from "../support/access.ts";
 import { markZipEncrypted, rawZip, writeZip, type ZipEntries } from "../support/archives.ts";
 import { type FsCall, withFsHook } from "../support/fs-hook.ts";
 import {
@@ -370,7 +370,9 @@ test("an internal error that quotes a path is stored without the folders above t
     });
     await assert.rejects(importArchive(broken, lib.config, id));
     const { error } = await archiveAt(lib.ctx, "pack.zip");
-    assert.equal(error, 'The import stopped unexpectedly: Could not use "unsorted/pack".');
+    // The rest of the path is as the system writes it.
+    const rest = join("unsorted", "pack");
+    assert.equal(error, `The import stopped unexpectedly: Could not use "${rest}".`);
   }));
 
 const PACK_FILES = { "a.dat": "a", "b.dat": "b" };
@@ -605,16 +607,15 @@ for (const [name, path] of [
       await mkdir(lib.inLibrary("unsorted/pack/sub"));
       const marked = [...MARKED_FILES, { path: "sub/c.dat", size: 1 }];
       await writeFile(lib.inLibrary(`unsorted/pack/.satchel-import-${id}`), JSON.stringify(marked));
-      // Permissions do not stop Windows or root.
-      if (process.getuid?.() === 0 || process.platform === "win32") return;
-      await chmod(lib.inLibrary(path(id)), 0);
+      if (!CAN_DENY_READING) return;
+      denyReading(lib.inLibrary(path(id)));
       try {
         await importArchive(lib.ctx, lib.config, id);
         await assertPackAt(lib, "unsorted/pack-2");
         assert.deepEqual(await warningsOf(lib.ctx, "pack.zip"), [KEPT_WARNING]);
         assert.equal(await readFile(lib.inLibrary("unsorted/pack/a.dat"), "utf8"), "a");
       } finally {
-        if (name === "subfolder") await chmod(lib.inLibrary(path(id)), 0o755);
+        if (name === "subfolder") allowReading(lib.inLibrary(path(id)));
       }
     }));
 }
@@ -1011,7 +1012,7 @@ test("a temporary folder that cannot be removed does not undo a finished import"
     await scan(lib);
     const { id } = await archiveAt(lib.ctx, "pack.zip");
     const before = async (call: FsCall, path: string): Promise<void> => {
-      if (call === "rm" && path.endsWith(`.satchel-tmp/${id}`)) throw new Error("Injected.");
+      if (call === "rm" && path.endsWith(join(".satchel-tmp", id))) throw new Error("Injected.");
     };
     await withFsHook({ before }, () => importArchive(lib.ctx, lib.config, id));
     assert.deepEqual(await outcomes(lib.ctx), { "pack.zip": "imported" });

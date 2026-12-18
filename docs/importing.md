@@ -53,7 +53,7 @@ LIBRARY_ROOT=~/satchel/library DATA_DIR=~/satchel/data node src/cli.ts watch
 
 Nothing installs a `satchel` command. Where this page says `satchel <command>`, run `node src/cli.ts <command>` with the same two settings.
 
-Stop it with Ctrl-C. It finishes the imports that are running, and then ends. Press Ctrl-C a second time to stop at once. That is safe, because an import that was cut off is finished the next time you start.
+Stop it with Ctrl-C. It finishes the imports that are running, and then ends. Press Ctrl-C a second time to stop at once. That is safe, because an import that was cut off is finished the next time you start. On Windows, closing the window or ending the process in the Task Manager also stops it at once.
 
 To import once and stop, use `import` in place of `watch`.
 
