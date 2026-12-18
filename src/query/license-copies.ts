@@ -15,6 +15,25 @@ export interface LicenseCopyView {
   readonly takenBy: string;
 }
 
+/**
+ * The id of the newest copy of each license that has one, or of this license. It reads no texts,
+ * and puts the copies in the same order as `listLicenseCopies`.
+ */
+export async function listNewestCopyIds(
+  ctx: Context,
+  licenseId?: string,
+): Promise<ReadonlyMap<string, string>> {
+  const rows = await ctx.db
+    .selectFrom("license_copies")
+    .select(["license_id", "id"])
+    .$if(licenseId !== undefined, (query) => query.where("license_id", "=", licenseId ?? ""))
+    .orderBy("taken_at")
+    .orderBy("id")
+    .execute();
+  // The last one of each license stays.
+  return new Map(rows.map((row) => [row.license_id, row.id]));
+}
+
 /** The saved copies of a license, the newest first. */
 export async function listLicenseCopies(
   ctx: Context,

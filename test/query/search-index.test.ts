@@ -12,12 +12,7 @@ import { sql } from "kysely";
 import type { Context } from "../../src/context.ts";
 import { createContext, inTransaction, openDatabase } from "../../src/db/database.ts";
 import { insertPackContents } from "../../src/query/assets.ts";
-import {
-  assignLicense,
-  confirmLicense,
-  createLicense,
-  editLicenseTerms,
-} from "../../src/query/license-admin.ts";
+import { assignLicense, createLicense, editLicenseTerms } from "../../src/query/license-admin.ts";
 import { createStagedPack } from "../../src/query/packs.ts";
 import { rebuildSearch, refreshPackSearch } from "../../src/query/search-index.ts";
 import { replaceTags } from "../../src/query/tags.ts";
@@ -35,7 +30,7 @@ import {
   withImportLibrary,
 } from "../support/importing.ts";
 import { TEST_PERSON } from "../support/library.ts";
-import { licenseIdOf } from "../support/licenses.ts";
+import { confirmShown, licenseIdOf } from "../support/licenses.ts";
 import { withQueryHook, writtenTable } from "../support/query-hook.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
@@ -152,7 +147,7 @@ test("AC-Q8 the index equals a rebuild after licenses are assigned, confirmed an
     const assigned = await assertEqualsRebuild(ctx, "after an assignment");
     assert.notDeepEqual(assigned, imported);
 
-    await confirmLicense(counting, mit, given);
+    await confirmShown(counting, mit, given);
     const confirmed = await assertEqualsRebuild(ctx, "after a confirmation");
     assert.ok(given.every((id) => statesOf(confirmed, id).has("confirmed")));
     const others = packIds.slice(6);

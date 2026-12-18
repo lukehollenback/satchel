@@ -8,6 +8,7 @@ import {
   createLicense,
   editLicenseTerms,
   getLicense,
+  type LicenseConfirmation,
   LicenseConflictError,
   listLicenses,
 } from "../../src/query/license-admin.ts";
@@ -25,7 +26,14 @@ import {
   withImportLibrary,
 } from "../support/importing.ts";
 import { openTestLibrary } from "../support/library.ts";
-import { addPack, insertCopy, licenseIdOf, propose } from "../support/licenses.ts";
+import {
+  addPack,
+  confirmShown,
+  insertCopy,
+  licenseIdOf,
+  propose,
+  shownNow,
+} from "../support/licenses.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
 async function withContext(run: (ctx: Context) => Promise<void>): Promise<void> {
@@ -100,6 +108,7 @@ test("AC-L4 only a person can create, edit, assign or confirm a license", () =>
     const mit = await licenseIdOf(ctx, "mit");
     const packId = await addPack(ctx, "Forest");
     await propose(ctx, packId, mit);
+    const request = await shownNow(ctx, mit, [packId]);
     const before = await contentOf(ctx);
     for (const actor of [{ source: "agent", name: "indexer" } as const, IMPORTER]) {
       const other = withActor(ctx, actor);
@@ -110,7 +119,7 @@ test("AC-L4 only a person can create, edit, assign or confirm a license", () =>
         refused,
       );
       await assert.rejects(assignLicense(other, [packId], mit), refused);
-      await assert.rejects(confirmLicense(other, mit, [packId]), refused);
+      await assert.rejects(confirmLicense(other, request), refused);
     }
     assert.deepEqual(await contentOf(ctx), before);
   }));
@@ -126,7 +135,7 @@ test("AC-L5 only the given packs are confirmed, with one event for each", () =>
     }
     const [one = "", two = "", three = ""] = ids;
     // A pack that is given twice is still one pack.
-    assert.deepEqual(await confirmLicense(ctx, mit, [one, three, one]), { confirmed: 2 });
+    assert.deepEqual(await confirmShown(ctx, mit, [one, three, one]), { confirmed: 2 });
     const states = await Promise.all(ids.map(async (id) => (await packOf(ctx, id)).license_state));
     assert.deepEqual(states, ["confirmed", "proposed", "confirmed"]);
     assert.equal(await licenseOrigin(ctx, two), "agent:indexer");
@@ -137,7 +146,7 @@ test("AC-L5 only the given packs are confirmed, with one event for each", () =>
       { entity: "pack", id: one, actor: "tester", payload },
       { entity: "pack", id: three, actor: "tester", payload },
     ]);
-    assert.deepEqual(await confirmLicense(ctx, mit, []), { confirmed: 0 });
+    assert.deepEqual(await confirmShown(ctx, mit, []), { confirmed: 0 });
   }));
 
 test("AC-L5 a confirmation covers the same license on single assets, and no other license", () =>
@@ -154,7 +163,7 @@ test("AC-L5 a confirmation covers the same license on single assets, and no othe
     const untouched = await addPack(ctx, "Untouched", ["Same"]);
     await propose(ctx, untouched, mit, ["Same"]);
 
-    assert.deepEqual(await confirmLicense(ctx, mit, [mixed, onlyAssets]), { confirmed: 2 });
+    assert.deepEqual(await confirmShown(ctx, mit, [mixed, onlyAssets]), { confirmed: 2 });
     assert.equal((await packOf(ctx, mixed)).license_state, "confirmed");
     assert.deepEqual(await overridesOf(ctx, mixed), {
       Inherits: null,
@@ -192,7 +201,7 @@ test("confirming records the newest copy and the person", () =>
     const other = await licenseIdOf(ctx, "cc0-1.0");
     await insertCopy(ctx, other, { text: "Other.", takenAt: "2026-06-01T00:00:00.000Z" });
 
-    await confirmLicense(ctx, mit, [packId]);
+    await confirmShown(ctx, mit, [packId]);
     const pack = await packOf(ctx, packId);
     const oak = (await assetRows(ctx)).find((asset) => asset.name === "Oak");
     assert.deepEqual([pack.confirmed_copy_id, oak?.confirmed_copy_id], [newest, newest]);
@@ -202,13 +211,13 @@ test("confirming records the newest copy and the person", () =>
 
     // The same again writes nothing, but a newer copy is recorded.
     const before = await contentOf(ctx);
-    assert.deepEqual(await confirmLicense(ctx, mit, [packId]), { confirmed: 0 });
+    assert.deepEqual(await confirmShown(ctx, mit, [packId]), { confirmed: 0 });
     assert.deepEqual(await contentOf(ctx), before);
     const newer = await insertCopy(ctx, mit, {
       text: "Three.",
       takenAt: "2026-07-01T00:00:00.000Z",
     });
-    assert.deepEqual(await confirmLicense(ctx, mit, [packId]), { confirmed: 1 });
+    assert.deepEqual(await confirmShown(ctx, mit, [packId]), { confirmed: 1 });
     assert.equal((await packOf(ctx, packId)).confirmed_copy_id, newer);
   }));
 
@@ -218,11 +227,23 @@ test("confirming again records the person when nobody was recorded", () =>
     const packId = await addPack(ctx, "Forest", ["Oak"]);
     await propose(ctx, packId, mit, "pack", "confirmed");
     await propose(ctx, packId, mit, ["Oak"], "confirmed");
-    assert.deepEqual(await confirmLicense(ctx, mit, [packId]), { confirmed: 1 });
+    assert.deepEqual(await confirmShown(ctx, mit, [packId]), { confirmed: 1 });
     const [oak] = await assetRows(ctx);
     assert.equal(await licenseOrigin(ctx, packId), "human:tester");
     assert.equal(await licenseOrigin(ctx, oak?.id ?? ""), "human:tester");
   }));
+
+/** Refuses the request, for a reason that matches, without any change. */
+async function assertRefused(ctx: Context, request: LicenseConfirmation, reason: RegExp) {
+  const before = await contentOf(ctx);
+  await assert.rejects(confirmLicense(ctx, request), (error) => {
+    assert.ok(error instanceof LicenseConflictError);
+    assert.match(error.message, reason);
+    assert.match(error.message, /nothing was confirmed/);
+    return true;
+  });
+  assert.deepEqual(await contentOf(ctx), before);
+}
 
 test("AC-L18 a confirmation is refused when a pack changed its license meanwhile", () =>
   withContext(async (ctx) => {
@@ -233,18 +254,53 @@ test("AC-L18 a confirmation is refused when a pack changed its license meanwhile
     const none = await addPack(ctx, "Never Had One");
     await propose(ctx, kept, mit);
     await propose(ctx, changed, mit);
+    const request = await shownNow(ctx, mit, [kept, changed]);
     await assignLicense(ctx, [changed], cc0);
+    await assertRefused(ctx, request, /^(?!.*"Kept").*"MIT License".*"Changed"/);
+    for (const isPackLicense of [true, false]) {
+      const packs = [{ packId: none, isPackLicense }];
+      await assertRefused(ctx, { ...request, packs }, /"Never Had One"/);
+    }
+
     const before = await contentOf(ctx);
-    await assert.rejects(confirmLicense(ctx, mit, [kept, changed]), (error) => {
-      assert.ok(error instanceof LicenseConflictError);
-      assert.match(error.message, /"MIT License".*"Changed".*nothing was confirmed/);
-      assert.doesNotMatch(error.message, /"Kept"/);
-      return true;
-    });
-    await assert.rejects(confirmLicense(ctx, mit, [none]), /"Never Had One"/);
-    await assert.rejects(confirmLicense(ctx, mit, [kept, "nowhere"]), /pack "nowhere" does not/);
-    await assert.rejects(confirmLicense(ctx, "nothing", [kept]), /license "nothing" does not/);
+    const nowhere = [...request.packs.slice(0, 1), { packId: "nowhere", isPackLicense: true }];
+    await assert.rejects(
+      confirmLicense(ctx, { ...request, packs: nowhere }),
+      /pack "nowhere" does not exist/,
+    );
+    await assert.rejects(
+      confirmLicense(ctx, { ...request, licenseId: "nothing" }),
+      /license "nothing" does not exist/,
+    );
     assert.deepEqual(await contentOf(ctx), before);
+  }));
+
+test("AC-L18 a pack that lost the license is refused, also when some of its assets still have it", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const kept = await addPack(ctx, "Kept");
+    const changed = await addPack(ctx, "Changed", ["Oak", "Elm"]);
+    for (const id of [kept, changed]) await propose(ctx, id, mit);
+    await propose(ctx, changed, mit, ["Oak"]);
+    const request = await shownNow(ctx, mit, [kept, changed]);
+    await assignLicense(ctx, [changed], await licenseIdOf(ctx, "cc0-1.0"));
+    await assertRefused(ctx, request, /^(?!.*"Kept").*"Changed"/);
+    // The page shows it differently now, and then the person can confirm the asset.
+    assert.deepEqual(await confirmShown(ctx, mit, [kept, changed]), { confirmed: 2 });
+  }));
+
+test("AC-L18 a pack shown with the license on single assets is refused when it is the pack's now", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const packId = await addPack(ctx, "Forest", ["Oak", "Elm"]);
+    await propose(ctx, packId, await licenseIdOf(ctx, "cc0-1.0"));
+    await propose(ctx, packId, mit, ["Oak"]);
+    const request = await shownNow(ctx, mit, [packId]);
+    await assignLicense(ctx, [packId], mit);
+    await assertRefused(ctx, request, /"Forest"/);
+    // One pack that is given in two ways was shown in only one of them.
+    const twice = [true, false].map((isPackLicense) => ({ packId, isPackLicense }));
+    await assertRefused(ctx, { ...request, packs: twice }, /"Forest"/);
   }));
 
 test("AC-L18 a confirmation is refused when its license became a local copy meanwhile", () =>
@@ -252,9 +308,66 @@ test("AC-L18 a confirmation is refused when its license became a local copy mean
     const mit = await licenseIdOf(ctx, "mit");
     const packId = await addPack(ctx, "Forest");
     await propose(ctx, packId, mit);
+    const request = await shownNow(ctx, mit, [packId]);
     await editLicenseTerms(ctx, mit, { ai_training: { value: "no" } });
-    await assert.rejects(confirmLicense(ctx, mit, [packId]), /"Forest"/);
-    assert.equal((await packOf(ctx, packId)).license_state, "proposed");
+    await assertRefused(ctx, request, /"Forest"/);
+  }));
+
+test("AC-L18 a confirmation is refused when the license changed since the page was opened", () =>
+  withContext(async (ctx) => {
+    const { licenseId } = await ensureLicense(ctx, {
+      name: "Example License",
+      url: "https://example.com/license",
+      terms: { commercial_use: { value: "yes", source_quote: "Use it." } },
+    });
+    const packId = await addPack(ctx, "Forest");
+    await propose(ctx, packId, licenseId);
+    const setTerm = (values: { note?: string; source_text?: string }) =>
+      ctx.db
+        .updateTable("license_terms")
+        .set(values)
+        .where("license_id", "=", licenseId)
+        .where("term_key", "=", "commercial_use")
+        .execute();
+    const setLicense = (values: { name?: string; url?: string }) =>
+      ctx.db.updateTable("licenses").set(values).where("id", "=", licenseId).execute();
+    const takenAt = "2026-05-01T00:00:00.000Z";
+    const changes: Record<string, () => Promise<unknown>> = {
+      "a value": () => editLicenseTerms(ctx, licenseId, { ai_training: { value: "no" } }),
+      "a note": () => setTerm({ note: "With credit." }),
+      "a source": () => setTerm({ source_text: "Use it with credit." }),
+      "the name": () => setLicense({ name: "Example License 2" }),
+      "the address": () => setLicense({ url: "https://example.com/license-2" }),
+      "the first copy": () => insertCopy(ctx, licenseId, { text: "One.", takenAt }),
+      "a copy of the same time": () => insertCopy(ctx, licenseId, { text: "Two.", takenAt }),
+    };
+    const revisions = new Set<string>();
+    for (const [what, change] of Object.entries(changes)) {
+      const request = await shownNow(ctx, licenseId, [packId]);
+      revisions.add(request.revision);
+      await change();
+      await assertRefused(ctx, request, /"Example License( 2)?" changed since the page was opened/);
+      assert.notEqual((await getLicense(ctx, licenseId)).revision, request.revision, what);
+    }
+    assert.equal(revisions.size, Object.keys(changes).length);
+    assert.deepEqual(await confirmShown(ctx, licenseId, [packId]), { confirmed: 1 });
+  }));
+
+test("the revision of a license depends on nothing else than what its page shows about it", () =>
+  withContext(async (ctx) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    await insertCopy(ctx, mit, { text: "New.", takenAt: "2026-05-01T00:00:00.000Z" });
+    const { revision } = await getLicense(ctx, mit);
+    await insertCopy(ctx, mit, { text: "Old.", takenAt: "2025-05-01T00:00:00.000Z" });
+    const packId = await addPack(ctx, "Forest");
+    await propose(ctx, packId, mit);
+    await confirmShown(ctx, mit, [packId]);
+    const other = await licenseIdOf(ctx, "cc0-1.0");
+    await insertCopy(ctx, other, { text: "Other.", takenAt: "2026-06-01T00:00:00.000Z" });
+    assert.equal((await getLicense(ctx, mit)).revision, revision);
+    const licenses = await listLicenses(ctx);
+    assert.equal(licenses.find((license) => license.id === mit)?.revision, revision);
+    assert.equal(new Set(licenses.map((license) => license.revision)).size, licenses.length);
   }));
 
 test("AC-L19 giving packs another license makes it proposed and leaves their assets alone", () =>
@@ -268,7 +381,7 @@ test("AC-L19 giving packs another license makes it proposed and leaves their ass
     await propose(ctx, other, mit);
     await propose(ctx, forest, mit);
     await propose(ctx, forest, mit, ["Oak"]);
-    await confirmLicense(ctx, mit, [forest]);
+    await confirmShown(ctx, mit, [forest]);
 
     await assignLicense(ctx, [forest, plain], cc0);
     for (const id of [forest, plain]) {
@@ -311,7 +424,7 @@ test("AC-L19 giving a pack its own license again drops a confirmation, and recor
     const proposed = await addPack(ctx, "Proposed");
     await propose(ctx, confirmed, mit);
     await propose(ctx, proposed, mit);
-    await confirmLicense(ctx, mit, [confirmed]);
+    await confirmShown(ctx, mit, [confirmed]);
     await assignLicense(ctx, [confirmed, proposed], mit);
     assert.equal((await packOf(ctx, confirmed)).license_state, "proposed");
     assert.equal(await licenseOrigin(ctx, proposed), "human:tester");
@@ -326,7 +439,7 @@ test("AC-L6 editing a curated license leaves it unchanged and moves its packs to
     await propose(ctx, confirmed, mit);
     await propose(ctx, confirmed, mit, ["Oak"]);
     await propose(ctx, confirmed, cc0, ["Elm"]);
-    await confirmLicense(ctx, mit, [confirmed]);
+    await confirmShown(ctx, mit, [confirmed]);
     await insertCopy(ctx, mit, { text: "Two.", takenAt: "2026-05-01T00:00:00.000Z" });
     const proposed = await addPack(ctx, "Proposed");
     await propose(ctx, proposed, mit);
@@ -386,8 +499,8 @@ test("AC-L6 editing a curated license leaves it unchanged and moves its packs to
           copiedFrom: mit,
           terms: {
             ai_training: {
-              from: { value: "unknown", note: null },
-              to: { value: "no", note: "Asked the author." },
+              from: { value: "unknown", note: null, sourceText: null },
+              to: { value: "no", note: "Asked the author.", sourceText: null },
             },
           },
         },
@@ -442,17 +555,17 @@ test("a local license is edited in place, and only in the given terms", () =>
     });
     const packId = await addPack(ctx, "Forest");
     await propose(ctx, packId, licenseId);
-    await confirmLicense(ctx, licenseId, [packId]);
+    await confirmShown(ctx, licenseId, [packId]);
     const edited = await editLicenseTerms(ctx, licenseId, {
-      commercial_use: { value: "no" },
+      commercial_use: { value: "yes", note: "With a credit line." },
       modification: { value: "yes", note: "" },
       ai_training: { value: "no", note: "Asked the author." },
       seat_limited: { value: "unknown" },
     });
     assert.equal(edited, licenseId);
     assert.deepEqual(await termOf(ctx, licenseId, "commercial_use"), {
-      value: "no",
-      note: "With credit.",
+      value: "yes",
+      note: "With a credit line.",
       sourceText: "Use it.",
     });
     assert.equal((await termOf(ctx, licenseId, "modification")).note, null);
@@ -467,6 +580,24 @@ test("a local license is edited in place, and only in the given terms", () =>
       "modification",
       "ai_training",
     ]);
+  }));
+
+test("a changed value loses the quote that supported the old one, and the event keeps it", () =>
+  withContext(async (ctx) => {
+    const { licenseId } = await ensureLicense(ctx, {
+      name: "Example License",
+      terms: {
+        commercial_use: { value: "yes", note: "With credit.", source_quote: "Use it." },
+        modification: { value: "yes", source_quote: "Change it." },
+      },
+    });
+    await editLicenseTerms(ctx, licenseId, { commercial_use: { value: "no" } });
+    const to = { value: "no", note: "With credit.", sourceText: null };
+    assert.deepEqual(await termOf(ctx, licenseId, "commercial_use"), to);
+    assert.equal((await termOf(ctx, licenseId, "modification")).sourceText, "Change it.");
+    const from = { value: "yes", note: "With credit.", sourceText: "Use it." };
+    const [event] = await eventsOf(ctx, "license.edited");
+    assert.deepEqual(event?.payload.terms, { commercial_use: { from, to } });
   }));
 
 test("saving the same terms writes nothing, also for a curated license", () =>
@@ -578,7 +709,7 @@ test("the catalog counts a pack as confirmed only when all of it is, and says wh
     await addPack(ctx, "Without");
     await propose(ctx, ten, mit);
     await propose(ctx, two, mit);
-    await confirmLicense(ctx, mit, [ten, two]);
+    await confirmShown(ctx, mit, [ten, two]);
     // A regrouping by a sidecar can leave one asset of a confirmed pack to be confirmed again.
     await propose(ctx, two, mit, ["Oak", "Elm"]);
     await propose(ctx, single, cc0);
@@ -743,6 +874,29 @@ test("AC-L9 a license file belongs to the license with a copy of the same conten
     });
   }));
 
+test("AC-L20 a pack with another text than the copies of its license is told apart", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    const saved = "Use it in any game.";
+    const { licenseId } = await ensureLicense(ctx, { name: "Example License" });
+    for (const source of ["web_page", "person"] as const) {
+      const text = source === "web_page" ? saved : "Use it in any game, and credit us.";
+      await insertCopy(ctx, licenseId, { text, takenAt: "2026-05-01T00:00:00.000Z", source });
+    }
+    const evidence = await evidenceFor(lib, "Example License", {
+      "Same Text": { "License.txt": saved },
+      "Same As The Other Copy": { "License.txt": "Use it in any game, and credit us." },
+      "Another Text": { "License.txt": "Use it in one game." },
+      "Same And Another Text": { "License.txt": saved, "docs/EULA.txt": "Use it in one game." },
+    });
+    assert.deepEqual(evidence, {
+      "Same Text": "same",
+      "Same As The Other Copy": "same",
+      "Another Text": "different",
+      "Same And Another Text": "different",
+    });
+  }));
+
 test("AC-L9 the evidence of packs stays the same when their license becomes a local copy", () =>
   withImportLibrary(async (lib) => {
     const { ctx } = lib;
@@ -780,7 +934,7 @@ test("AC-S11 a late sidecar leaves a license that was confirmed or chosen here",
       takenAt: "2026-05-01T00:00:00.000Z",
     });
     await assignLicense(ctx, [confirmed, chosen], mit);
-    await confirmLicense(ctx, mit, [confirmed]);
+    await confirmShown(ctx, mit, [confirmed]);
 
     const license = { name: "CC0 1.0" };
     const entries = [
@@ -822,7 +976,7 @@ test("AC-S11 a regrouping keeps the person and the copy of a confirmed license, 
     // An agent proposed them first, and must not be named once a person confirmed them.
     await propose(ctx, packId, mit);
     await propose(ctx, packId, mit, ["A", "B", "C"]);
-    await confirmLicense(ctx, mit, [packId]);
+    await confirmShown(ctx, mit, [packId]);
     await propose(ctx, packId, mit, ["C"]);
 
     const entries = [
@@ -858,7 +1012,7 @@ test("AC-S11 an asset that a regrouping makes takes over the copy its license wa
       text: "One.",
       takenAt: "2026-05-01T00:00:00.000Z",
     });
-    await confirmLicense(ctx, mit, [pack?.id ?? ""]);
+    await confirmShown(ctx, mit, [pack?.id ?? ""]);
     const archive = await ctx.db.selectFrom("archives").select("id").executeTakeFirstOrThrow();
     const split = sidecarJson({}, [{ name: "Alone", files: ["d.dat"], standalone: true }]);
     await applySidecar(ctx, archive.id, parseSidecar(JSON.stringify(split)));

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { sql } from "kysely";
 
 import { assertHuman, auditStamp, type Context, touchStamp } from "../context.ts";
@@ -11,7 +13,7 @@ import {
 import { naturalSortKey } from "../rules/search-words.ts";
 import { inChunks } from "./chunks.ts";
 import { recordProvenance } from "./fields.ts";
-import { type LicenseCopyView, listLicenseCopies } from "./license-copies.ts";
+import { type LicenseCopyView, listLicenseCopies, listNewestCopyIds } from "./license-copies.ts";
 import { compareEvidence, type LicenseEvidence } from "./license-evidence.ts";
 import {
   findLicenseByName,
@@ -50,6 +52,11 @@ export interface LicenseSummary {
   /** Packs that have it, also when only some of their assets do. */
   readonly packs: { readonly confirmed: number; readonly proposed: number };
   readonly hasCopy: boolean;
+  /**
+   * Changes with everything that a page shows about the license itself, and with nothing else: its
+   * name, address, terms and newest copy. A confirmation names the one that the person saw.
+   */
+  readonly revision: string;
   /** All ten, in the order of the spec. */
   readonly terms: readonly LicenseTermView[];
 }
@@ -77,16 +84,11 @@ export async function listLicenses(ctx: Context): Promise<readonly LicenseSummar
   const licenses = await ctx.db.selectFrom("licenses").selectAll().execute();
   const terms = Map.groupBy(await listTerms(ctx), (row) => row.license_id);
   const uses = Map.groupBy(await listUses(ctx), (use) => use.licenseId);
-  const copies = await ctx.db
-    .selectFrom("license_copies")
-    .select("license_id")
-    .distinct()
-    .execute();
-  const withCopy = new Set(copies.map((row) => row.license_id));
+  const copyIds = await listNewestCopyIds(ctx);
   return sortByName(
     licenses.map((license) => {
       const { id } = license;
-      return toSummary(license, terms.get(id) ?? [], uses.get(id) ?? [], withCopy.has(id));
+      return toSummary(license, terms.get(id) ?? [], uses.get(id) ?? [], copyIds.get(id) ?? null);
     }),
   );
 }
@@ -99,7 +101,7 @@ export async function getLicense(ctx: Context, id: string): Promise<LicenseDetai
   const packIds = uses.map((use) => use.packId);
   const evidence = await compareEvidence(ctx, id, packIds);
   return {
-    ...toSummary(license, await listTerms(ctx, id), uses, copies.length > 0),
+    ...toSummary(license, await listTerms(ctx, id), uses, copies[0]?.id ?? null),
     uses: sortByName(uses).map(({ licenseId, ...use }) => ({
       ...use,
       evidence: evidence.get(use.packId) ?? "none",
@@ -161,11 +163,18 @@ export async function editLicenseTerms(
   assertHuman(ctx, "edit the terms of a license");
   return inTransaction(ctx, async (tx) => {
     const license = await getLicenseRow(tx, id);
-    const changes = toTermViews(await listTerms(tx, id)).flatMap(({ key, value, note }) => {
+    const changes = toTermViews(await listTerms(tx, id)).flatMap((term) => {
+      const { key, value, note, sourceText } = term;
       const given = terms[key];
       if (!given) return [];
-      const to = { value: given.value, note: given.note === undefined ? note : given.note || null };
-      return to.value === value && to.note === note ? [] : [{ key, from: { value, note }, to }];
+      const to = {
+        value: given.value,
+        note: given.note === undefined ? note : given.note || null,
+        // The quote supported the old value, and beside another one it could contradict it.
+        sourceText: given.value === value ? sourceText : null,
+      };
+      if (to.value === value && to.note === note) return [];
+      return [{ key, from: { value, note, sourceText }, to }];
     });
     if (changes.length === 0) return id;
 
@@ -173,7 +182,12 @@ export async function editLicenseTerms(
     for (const { key, to } of changes) {
       await tx.db
         .updateTable("license_terms")
-        .set({ ...to, ...touchStamp(tx) })
+        .set({
+          value: to.value,
+          note: to.note,
+          source_text: to.sourceText,
+          ...touchStamp(tx),
+        })
         .where("license_id", "=", holderId)
         .where("term_key", "=", key)
         .execute();
@@ -223,27 +237,34 @@ export async function assignLicense(
   });
 }
 
+/** What a person confirms, as the page showed it to them. */
+export interface LicenseConfirmation {
+  readonly licenseId: string;
+  readonly revision: string;
+  readonly packs: readonly Pick<LicenseUse, "packId" | "isPackLicense">[];
+}
+
 /**
  * Confirms a license for these packs and no others, with the assets in them that have it
- * themselves. It is refused as a whole when one of the packs does not have the license any more,
- * because the person saw something else then. Returns how many packs changed.
+ * themselves. It is refused as a whole when the license changed, or when one of the packs has it in
+ * another way, because the person saw something else then. Returns how many packs changed.
  */
 export async function confirmLicense(
   ctx: Context,
-  licenseId: string,
-  packIds: readonly string[],
+  { licenseId, revision, packs: shown }: LicenseConfirmation,
 ): Promise<{ readonly confirmed: number }> {
   assertHuman(ctx, "confirm a license");
   return inTransaction(ctx, async (tx) => {
     const license = await getLicenseRow(tx, licenseId);
+    const copyId = (await listNewestCopyIds(tx, licenseId)).get(licenseId) ?? null;
+    if (revisionOf(license, toTermViews(await listTerms(tx, licenseId)), copyId) !== revision) {
+      throw new LicenseConflictError(
+        `The license "${license.name}" changed since the page was opened, so nothing was confirmed. Look at it again.`,
+      );
+    }
     const uses = new Map((await listUses(tx, licenseId)).map((use) => [use.packId, use]));
-    const ids = [...new Set(packIds)];
-    await assertNoneLost(
-      tx,
-      license.name,
-      ids.filter((id) => !uses.has(id)),
-    );
-    const copyId = (await listLicenseCopies(tx, licenseId))[0]?.id ?? null;
+    await assertAsShown(tx, license.name, shown, uses);
+    const ids = [...new Set(shown.map((pack) => pack.packId))];
     const packs = await confirmRows(tx, "pack", licenseId, ids, copyId);
     const assets = await confirmRows(tx, "asset", licenseId, ids, copyId);
     const changed = new Set([...packs, ...assets]);
@@ -267,16 +288,22 @@ export async function confirmLicense(
   });
 }
 
-async function assertNoneLost(
+/** Refuses packs that have the license in another way than the person saw, or not at all. */
+async function assertAsShown(
   ctx: Context,
   licenseName: string,
-  packIds: readonly string[],
+  shown: LicenseConfirmation["packs"],
+  uses: ReadonlyMap<string, UseRow>,
 ): Promise<void> {
-  if (packIds.length === 0) return;
+  const changed = shown.filter(
+    ({ packId, isPackLicense }) => uses.get(packId)?.isPackLicense !== isPackLicense,
+  );
+  if (changed.length === 0) return;
+  const packIds = [...new Set(changed.map((pack) => pack.packId))];
   const names = (await listPackLicenses(ctx, packIds)).map((pack) => `"${pack.name}"`);
   const more = names.length > MAX_PACKS_NAMED ? ` and ${names.length - MAX_PACKS_NAMED} more` : "";
   throw new LicenseConflictError(
-    `These packs do not have the license "${licenseName}" any more: ${names.slice(0, MAX_PACKS_NAMED).join(", ")}${more}. So nothing was confirmed.`,
+    `These packs no longer have the license "${licenseName}" as the page showed it: ${names.slice(0, MAX_PACKS_NAMED).join(", ")}${more}. So nothing was confirmed.`,
   );
 }
 
@@ -441,9 +468,10 @@ function toSummary(
   { id, slug, name, url, is_curated }: LicenseRecord,
   terms: readonly TermRow[],
   uses: readonly UseRow[],
-  hasCopy: boolean,
+  newestCopyId: string | null,
 ): LicenseSummary {
   const confirmed = uses.filter((use) => use.state === "confirmed").length;
+  const views = toTermViews(terms);
   return {
     id,
     slug,
@@ -451,9 +479,26 @@ function toSummary(
     url,
     isCurated: is_curated === 1,
     packs: { confirmed, proposed: uses.length - confirmed },
-    hasCopy,
-    terms: toTermViews(terms),
+    hasCopy: newestCopyId !== null,
+    revision: revisionOf({ name, url }, views, newestCopyId),
+    terms: views,
   };
+}
+
+function revisionOf(
+  { name, url }: Pick<LicenseRecord, "name" | "url">,
+  terms: readonly LicenseTermView[],
+  newestCopyId: string | null,
+): string {
+  const statements = terms.map(({ key, value, note, sourceText }) => [
+    key,
+    value,
+    note,
+    sourceText,
+  ]);
+  return createHash("sha256")
+    .update(JSON.stringify([name, url, statements, newestCopyId]))
+    .digest("hex");
 }
 
 function sortByName<T extends { readonly name: string }>(items: readonly T[]): readonly T[] {

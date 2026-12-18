@@ -3,6 +3,11 @@ import { createHash } from "node:crypto";
 import { auditStamp, type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { insertPackContents } from "../../src/query/assets.ts";
 import { recordProvenance } from "../../src/query/fields.ts";
+import {
+  confirmLicense,
+  getLicense,
+  type LicenseConfirmation,
+} from "../../src/query/license-admin.ts";
 import { type LicenseState, setAssetLicense, setPackLicense } from "../../src/query/licenses.ts";
 import { createStagedPack } from "../../src/query/packs.ts";
 import { refreshPackSearch } from "../../src/query/search-index.ts";
@@ -79,6 +84,30 @@ function assetsNamed({ db }: Context, packId: string, names: readonly string[]) 
     .where("pack_id", "=", packId)
     .where("name", "in", names)
     .execute();
+}
+
+/** What a page sends that shows the license now, when a person selects these packs on it. */
+export async function shownNow(
+  ctx: Context,
+  licenseId: string,
+  packIds: readonly string[],
+): Promise<LicenseConfirmation> {
+  const { revision, uses } = await getLicense(ctx, licenseId);
+  const packs = packIds.map((packId) => {
+    const use = uses.find((candidate) => candidate.packId === packId);
+    if (!use) throw new Error(`The pack "${packId}" is not shown with the license.`);
+    return { packId, isPackLicense: use.isPackLicense };
+  });
+  return { licenseId, revision, packs };
+}
+
+/** Confirms a license for packs right after the page was opened. */
+export async function confirmShown(
+  ctx: Context,
+  licenseId: string,
+  packIds: readonly string[],
+): Promise<{ readonly confirmed: number }> {
+  return confirmLicense(ctx, await shownNow(ctx, licenseId, packIds));
 }
 
 export interface TestCopy {
