@@ -348,6 +348,8 @@ test("archives and packs that cannot be read are reported, and everything else g
       await lib.inDownloads("art/deep"),
       await lib.inDownloads("lost+found"),
     ];
+    // Permissions do not stop Windows or root.
+    if (process.getuid?.() === 0 || process.platform === "win32") return;
     for (const path of locked) await chmod(path, 0);
     try {
       const result = await scanAndImport(lib);

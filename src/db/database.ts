@@ -97,9 +97,10 @@ export function createContext(db: Kysely<DatabaseSchema>, actor: Actor): Context
 }
 
 /**
- * Runs `work` in a transaction that holds the write lock from its start, and hands it a context whose `db` is that transaction. The single
- * synchronous connection cannot start a second transaction, so a context already inside one is
- * joined instead: the outermost call commits or rolls back for all of them.
+ * Runs `work` in a transaction that holds the write lock from its start, and hands it a context
+ * whose `db` is that transaction. The single synchronous connection cannot start a second
+ * transaction, so a context already inside one is joined instead: the outermost call commits or
+ * rolls back for all of them.
  */
 export async function inTransaction<T>(
   ctx: Context,

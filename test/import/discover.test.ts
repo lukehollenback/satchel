@@ -189,6 +189,8 @@ test("a missing downloads folder is an error that says what to check", async () 
 });
 
 test("a folder that cannot be read is reported and does not hide the others", async () => {
+  // Permissions do not stop Windows or root.
+  if (process.getuid?.() === 0 || process.platform === "win32") return;
   const root = await mkdtemp(join(tmpdir(), "satchel-discover-"));
   const locked = ["lost+found", "bundle/locked", "art/locked"].map((path) => join(root, path));
   try {
