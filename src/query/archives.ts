@@ -515,7 +515,12 @@ export async function listKeptFolders(ctx: Context, id: string): Promise<readonl
     .select("kept_folders")
     .where("id", "=", id)
     .executeTakeFirstOrThrow();
-  return JSON.parse(kept_folders);
+  return parseKeptFolders(kept_folders);
+}
+
+/** Reads the column `kept_folders`. A folder can be in it more than once. */
+export function parseKeptFolders(json: string): readonly string[] {
+  return JSON.parse(json);
 }
 
 /** Adds a warning to the report of an imported archive, unless it is there already. */

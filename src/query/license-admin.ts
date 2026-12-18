@@ -8,7 +8,7 @@ import {
   type LicenseTermKey,
   type LicenseTermValue,
 } from "../rules/license-terms.ts";
-import { naturalSortKey } from "../rules/search-words.ts";
+import { sortNaturally } from "../rules/search-words.ts";
 import { inChunks } from "./chunks.ts";
 import { NotFoundError } from "./errors.ts";
 import { recordProvenance } from "./fields.ts";
@@ -68,11 +68,12 @@ export async function listLicenses(ctx: Context): Promise<readonly LicenseSummar
   const terms = Map.groupBy(await listTerms(ctx), (row) => row.license_id);
   const uses = Map.groupBy(await listUses(ctx), (use) => use.licenseId);
   const copyIds = await listNewestCopyIds(ctx);
-  return sortByName(
+  return sortNaturally(
     licenses.map((license) => {
       const { id } = license;
       return toSummary(license, terms.get(id) ?? [], uses.get(id) ?? [], copyIds.get(id) ?? null);
     }),
+    (license) => license.name,
   );
 }
 
@@ -83,7 +84,7 @@ export async function getLicense(ctx: Context, id: string): Promise<LicenseDetai
   const { summary, uses } = await readLicense(ctx, id, copies[0]?.id ?? null);
   return {
     ...summary,
-    uses: sortByName(await describeUses(ctx, id, uses)),
+    uses: sortNaturally(await describeUses(ctx, id, uses), (use) => use.name),
     copies,
   };
 }
@@ -493,11 +494,4 @@ function toSummary(
     revision: revisionOf([name, url, statements, newestCopyId, hasPacks]),
     terms: views,
   };
-}
-
-function sortByName<T extends { readonly name: string }>(items: readonly T[]): readonly T[] {
-  return items
-    .map((item) => ({ item, key: naturalSortKey(item.name) }))
-    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
-    .map(({ item }) => item);
 }
