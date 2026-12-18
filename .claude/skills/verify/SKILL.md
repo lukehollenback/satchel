@@ -57,7 +57,8 @@ This checks the types of `web/`, builds it and runs `test/browser/` in a real br
 
 - `openSite` in `test/support/browser.ts` runs `serve` with the built pages and a library of its own, and `site.open("/inbox")` opens a page. A test fails by itself when a page writes an error to the console or asks another host for something. An answer such as 401 is an error in the console too, so a test that causes one names it in `expected`.
 - The clock of a page goes on as usual, and `page.clock.fastForward(5000)` moves it. Use that for the activity, which a page asks for every 5 seconds, and never wait for it.
-- The tests do not know `document`. Use locators, or give `page.evaluate` a text.
+- All pages of one `site.open` share one clock. So moving it also makes a second tab ask for the activity.
+- The tests do not know `document`. Use locators, or give `page.evaluate` a text. `page.waitForFunction` does not work with a text, because the policy of the pages forbids it.
 - What needs no browser is in `test/web/`, and belongs to `npm run check`.
 
 ## Run it by hand

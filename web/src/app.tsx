@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-import type { Address } from "./address.ts";
+import { type Address, nameOfPage } from "./address.ts";
 import { Header } from "./header.tsx";
 import { InboxPage } from "./inbox/inbox-page.tsx";
 import { LibraryPage } from "./library/library-page.tsx";
@@ -16,7 +16,7 @@ import { SettingsPage } from "./settings-page.tsx";
 export function App() {
   const address = useAddress();
   useRecovery();
-  useFocusOnPage(`${address.page} ${address.id ?? ""}`);
+  useFocusOnPage(nameOfPage(address));
   return (
     <>
       <Header address={address} />
