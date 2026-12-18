@@ -43,28 +43,49 @@ export async function enqueueJob(
   });
 }
 
-/** Moves the oldest queued job to running and counts the attempt. Null when nothing is queued. */
+/**
+ * Moves the oldest queued job to running and counts the attempt. Null when nothing is queued. A job
+ * whose stored payload cannot be decoded is failed in the same transaction and skipped, so one
+ * corrupt row cannot block the queue.
+ */
 export async function claimNextJob(ctx: Context): Promise<JobRow | null> {
   return inTransaction(ctx, async (tx) => {
-    // Ids are monotonic ULIDs, so id order is enqueue order even within one millisecond.
-    const next = await tx.db
-      .selectFrom("jobs")
-      .select(["id", "type", "payload", "attempts"])
-      .where("state", "=", "queued")
-      .orderBy("id")
-      .limit(1)
-      .executeTakeFirst();
-    if (!next) {
-      return null;
+    for (;;) {
+      // Ids are monotonic ULIDs, so id order is enqueue order even within one millisecond.
+      const next = await tx.db
+        .selectFrom("jobs")
+        .select(["id", "type", "payload", "attempts"])
+        .where("state", "=", "queued")
+        .orderBy("id")
+        .limit(1)
+        .executeTakeFirst();
+      if (!next) {
+        return null;
+      }
+      const attempts = next.attempts + 1;
+      let payload: unknown = null;
+      try {
+        payload = next.payload === null ? null : JSON.parse(next.payload);
+      } catch {
+        await tx.db
+          .updateTable("jobs")
+          .set({
+            state: "failed",
+            attempts,
+            error: `The payload of job "${next.id}" is not valid JSON.`,
+            ...touch(tx),
+          })
+          .where("id", "=", next.id)
+          .execute();
+        continue;
+      }
+      await tx.db
+        .updateTable("jobs")
+        .set({ state: "running", attempts, ...touch(tx) })
+        .where("id", "=", next.id)
+        .execute();
+      return { id: next.id, type: next.type, payload, attempts };
     }
-    const attempts = next.attempts + 1;
-    await tx.db
-      .updateTable("jobs")
-      .set({ state: "running", attempts, ...touch(tx) })
-      .where("id", "=", next.id)
-      .execute();
-    const payload: unknown = next.payload === null ? null : JSON.parse(next.payload);
-    return { id: next.id, type: next.type, payload, attempts };
   });
 }
 

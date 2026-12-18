@@ -15,22 +15,34 @@ export interface JobRunnerOptions {
   readonly concurrency: number;
 }
 
+interface IdleWaiter {
+  readonly resolve: () => void;
+  readonly reject: (error: unknown) => void;
+}
+
 /**
  * Runs queued jobs in-process, at most `concurrency` at a time. It never polls: when the queue is
  * empty or the workers are full it sleeps until `wake()`, which callers invoke after enqueueing
  * and which the runner invokes itself whenever a handler finishes.
+ *
+ * A handler that throws only fails its own job. A database error in the runner's own bookkeeping
+ * is fatal: the runner records the first one, claims nothing more, and rejects `idle()` and
+ * `stop()` with it, after letting running handlers settle.
  */
 export class JobRunner {
   readonly #ctx: Context;
   readonly #handlers: Readonly<Record<string, JobHandler>>;
   readonly #concurrency: number;
   readonly #running = new Set<Promise<void>>();
-  #idleWaiters: (() => void)[] = [];
+  #idleWaiters: IdleWaiter[] = [];
   #loop: Promise<void> | null = null;
+  #stopping: Promise<void> | null = null;
   #sleeper: (() => void) | null = null;
+  #fatal: { readonly error: unknown } | null = null;
   // Set by wake(), cleared at the start of each pass. A wake that lands while a pass is still
   // reading the queue is therefore seen before the loop goes to sleep, never lost.
   #woken = false;
+  #started = false;
   #stopped = false;
 
   constructor(options: JobRunnerOptions) {
@@ -41,11 +53,19 @@ export class JobRunner {
 
   /** Requeues jobs a crash left running, then starts processing in the background. */
   async start(): Promise<void> {
-    if (this.#loop) {
-      throw new Error("The job runner is already started.");
+    if (this.#started || this.#stopped) {
+      throw new Error("The job runner can only be started once, and not after it was stopped.");
     }
-    await requeueInterruptedJobs(this.#ctx);
-    this.#loop = this.#run();
+    this.#started = true;
+    try {
+      await requeueInterruptedJobs(this.#ctx);
+    } catch (error) {
+      this.#recordFatal(error);
+      throw error;
+    }
+    if (!this.#stopped) {
+      this.#loop = this.#run();
+    }
   }
 
   /** Tells the runner the queue may have changed. Cheap and safe to call at any time. */
@@ -56,55 +76,85 @@ export class JobRunner {
     sleeper?.();
   }
 
-  /** Resolves when the queue is empty and no handler is running, including after a stop. */
+  /**
+   * Resolves when the queue is empty and no handler is running, and after a stop. Rejects with the
+   * fatal error if the runner hit one.
+   */
   async idle(): Promise<void> {
+    if (!this.#started) {
+      throw new Error("The job runner has not been started.");
+    }
+    if (this.#fatal) {
+      throw this.#fatal.error;
+    }
     if (this.#stopped) {
       return;
     }
-    const resolved = new Promise<void>((resolve) => this.#idleWaiters.push(resolve));
+    const settled = new Promise<void>((resolve, reject) =>
+      this.#idleWaiters.push({ resolve, reject }),
+    );
     // Forces a fresh look at the queue, so work enqueued without a wake() still counts.
     this.wake();
-    await resolved;
+    await settled;
   }
 
-  /** Claims nothing further and waits for handlers already running. */
-  async stop(): Promise<void> {
+  /**
+   * Claims nothing further and waits for handlers already running. A claim already in flight still
+   * completes, and its job runs before this resolves. Rejects with the fatal error, if any, once
+   * everything has settled. Calling it again returns the same result.
+   */
+  stop(): Promise<void> {
+    this.#stopping ??= this.#stop();
+    return this.#stopping;
+  }
+
+  async #stop(): Promise<void> {
     this.#stopped = true;
-    this.#releaseIdleWaiters();
+    this.#settleIdleWaiters();
     this.wake();
     await this.#loop;
+    // Launched work never rejects, so this waits for every handler without stopping early.
     await Promise.all(this.#running);
+    if (this.#fatal) {
+      throw this.#fatal.error;
+    }
   }
 
   async #run(): Promise<void> {
-    while (!this.#stopped) {
-      this.#woken = false;
-      let drained = false;
-      while (!this.#stopped && this.#running.size < this.#concurrency) {
-        const job = await claimNextJob(this.#ctx);
-        if (!job) {
-          drained = true;
-          break;
+    try {
+      while (!this.#stopped) {
+        this.#woken = false;
+        let drained = false;
+        while (!this.#stopped && this.#running.size < this.#concurrency) {
+          const job = await claimNextJob(this.#ctx);
+          if (!job) {
+            drained = true;
+            break;
+          }
+          this.#launch(job);
         }
-        this.#launch(job);
+        if (this.#woken) {
+          continue;
+        }
+        if (drained && this.#running.size === 0) {
+          this.#settleIdleWaiters();
+        }
+        await new Promise<void>((resolve) => {
+          this.#sleeper = resolve;
+        });
       }
-      if (this.#woken) {
-        continue;
-      }
-      if (drained && this.#running.size === 0) {
-        this.#releaseIdleWaiters();
-      }
-      await new Promise<void>((resolve) => {
-        this.#sleeper = resolve;
-      });
+    } catch (error) {
+      this.#recordFatal(error);
     }
   }
 
   #launch(job: JobRow): void {
-    const work = this.#execute(job).finally(() => {
-      this.#running.delete(work);
-      this.wake();
-    });
+    const work = this.#execute(job)
+      .catch((error: unknown) => this.#recordFatal(error))
+      .finally(() => {
+        this.#running.delete(work);
+        this.wake();
+      });
     this.#running.add(work);
   }
 
@@ -123,11 +173,23 @@ export class JobRunner {
     await finishJob(this.#ctx, job.id);
   }
 
-  #releaseIdleWaiters(): void {
+  /** Keeps the first fatal error, stops claiming, and fails everything waiting on `idle()`. */
+  #recordFatal(error: unknown): void {
+    this.#fatal ??= { error };
+    this.#stopped = true;
+    this.#settleIdleWaiters();
+    this.wake();
+  }
+
+  #settleIdleWaiters(): void {
     const waiters = this.#idleWaiters;
     this.#idleWaiters = [];
-    for (const resolve of waiters) {
-      resolve();
+    for (const waiter of waiters) {
+      if (this.#fatal) {
+        waiter.reject(this.#fatal.error);
+      } else {
+        waiter.resolve();
+      }
     }
   }
 }

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { Kysely } from "kysely";
+
 import type { Context } from "../../src/context.ts";
+import type { DatabaseSchema } from "../../src/db/schema.ts";
 import { type JobHandler, JobRunner } from "../../src/jobs/job-runner.ts";
 import { claimNextJob, enqueueJob, finishJob, retryJob } from "../../src/query/jobs.ts";
 import { openTestLibrary } from "../support/library.ts";
@@ -192,7 +195,6 @@ test("idle resolves only after a job enqueued by a handler has finished", () =>
       handlers: {
         parent: async () => {
           await enqueueJob(ctx, "child", null, "child");
-          runner.wake();
           order.push("parent");
         },
         child: async () => void order.push("child"),
@@ -285,4 +287,173 @@ test("stop waits for the running handler and claims nothing more", () =>
     await stopping;
     assert.equal((await jobRow(ctx, first)).state, "done");
     assert.equal((await jobRow(ctx, second)).state, "queued");
+  }));
+
+const now = new Date().toISOString();
+const STAMP = { created_at: now, created_by: "x", updated_at: now, updated_by: "x" };
+
+/**
+ * A context on the same connection whose queries of the given kind throw once armed. Tests use it
+ * to inject database failures without a hook in production code.
+ */
+function breakable(ctx: Context): {
+  readonly ctx: Context;
+  readonly arm: (kind: "SelectQueryNode" | "UpdateQueryNode") => void;
+} {
+  let armed: string | null = null;
+  const db: Kysely<DatabaseSchema> = ctx.db.withPlugin({
+    transformQuery(args) {
+      if (args.node.kind === armed) {
+        throw new Error("Injected database failure.");
+      }
+      return args.node;
+    },
+    async transformResult(args) {
+      return args.result;
+    },
+  });
+  return {
+    ctx: { ...ctx, db },
+    arm: (kind) => {
+      armed = kind;
+    },
+  };
+}
+
+test("a job with a corrupt payload is failed and the queue moves on", () =>
+  withLibrary(async (ctx) => {
+    const bad = ctx.newId();
+    await ctx.db
+      .insertInto("jobs")
+      .values({ id: bad, type: "work", payload: "{not json", dedupe_key: "bad", ...STAMP })
+      .execute();
+    const good = await enqueueJob(ctx, "work", null, "good");
+    let runs = 0;
+    await runToIdle(ctx, {
+      work: async () => {
+        runs += 1;
+      },
+    });
+    assert.equal(runs, 1);
+    const failed = await jobRow(ctx, bad);
+    assert.equal(failed.state, "failed");
+    assert.match(failed.error ?? "", /payload/);
+    assert.equal((await jobRow(ctx, good)).state, "done");
+  }));
+
+test("a database error during a claim rejects idle and stop with that error", () =>
+  withLibrary(async (ctx) => {
+    const flaky = breakable(ctx);
+    const pending = deferred();
+    const runner = new JobRunner({
+      ctx: flaky.ctx,
+      concurrency: 1,
+      handlers: {
+        work: async () => {
+          flaky.arm("SelectQueryNode");
+          await pending.promise;
+        },
+      },
+    });
+    await enqueueJob(ctx, "work", null, "work");
+    await runner.start();
+    const waiting = runner.idle();
+    const outcome = assert.rejects(waiting, /Injected database failure/);
+    pending.resolve();
+    await outcome;
+    await assert.rejects(runner.idle(), /Injected database failure/);
+    await assert.rejects(runner.stop(), /Injected database failure/);
+  }));
+
+test("a failure while finishing a job is fatal, and stop waits for other handlers first", () =>
+  withLibrary(async (ctx) => {
+    const flaky = breakable(ctx);
+    const gate = deferred();
+    const slowEntered = deferred();
+    const runner = new JobRunner({
+      ctx: flaky.ctx,
+      concurrency: 2,
+      handlers: {
+        slow: async () => {
+          slowEntered.resolve();
+          await gate.promise;
+        },
+        doomed: async () => {
+          flaky.arm("UpdateQueryNode");
+        },
+      },
+    });
+    await enqueueJob(ctx, "slow", null, "slow");
+    await runner.start();
+    await slowEntered.promise;
+    const waiting = assert.rejects(runner.idle(), /Injected database failure/);
+    await enqueueJob(ctx, "doomed", null, "doomed");
+    runner.wake();
+    await waiting;
+
+    let settled = false;
+    const stopping = assert.rejects(runner.stop(), /Injected database failure/).then(() => {
+      settled = true;
+    });
+    for (let turn = 0; turn < 5; turn += 1) {
+      await Promise.resolve();
+    }
+    assert.equal(settled, false);
+    gate.resolve();
+    await stopping;
+  }));
+
+test("a failure while failing a job is fatal too", () =>
+  withLibrary(async (ctx) => {
+    const flaky = breakable(ctx);
+    const runner = new JobRunner({
+      ctx: flaky.ctx,
+      concurrency: 1,
+      handlers: {
+        work: async () => {
+          flaky.arm("UpdateQueryNode");
+          throw new Error("Handler failed.");
+        },
+      },
+    });
+    await enqueueJob(ctx, "work", null, "work");
+    await runner.start();
+    await assert.rejects(runner.idle(), /Injected database failure/);
+    await assert.rejects(runner.stop(), /Injected database failure/);
+  }));
+
+test("a handler that throws synchronously or rejects with a non-Error fails only its job", () =>
+  withLibrary(async (ctx) => {
+    const sync = await enqueueJob(ctx, "sync", null, "sync");
+    const odd = await enqueueJob(ctx, "odd", null, "odd");
+    await runToIdle(ctx, {
+      sync: (() => {
+        throw new Error("Thrown at once.");
+      }) as JobHandler,
+      odd: () => Promise.reject("just a string"),
+    });
+    assert.equal((await jobRow(ctx, sync)).error, "Thrown at once.");
+    const row = await jobRow(ctx, odd);
+    assert.equal(row.state, "failed");
+    assert.equal(row.error, "just a string");
+  }));
+
+test("the runner lifecycle is strict", () =>
+  withLibrary(async (ctx) => {
+    const options = { ctx, handlers: {}, concurrency: 1 };
+
+    const early = new JobRunner(options);
+    await assert.rejects(early.idle(), /not been started/);
+    await early.stop();
+    await assert.rejects(early.start(), /once/);
+
+    const twice = new JobRunner(options);
+    const first = twice.start();
+    await assert.rejects(twice.start(), /once/);
+    await first;
+    const stopping = twice.stop();
+    assert.equal(twice.stop(), stopping);
+    await stopping;
+    await assert.rejects(twice.start(), /once/);
+    await twice.idle();
   }));
