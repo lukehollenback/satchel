@@ -74,10 +74,10 @@ export function addLibraryRoutes(api: Hono, { reading, writing, previews }: Rout
   api.post("/assets/:id/merge", async (c) => {
     const assetId = readId(c);
     const merge = await readBody(c, mergeAssetsRequestSchema);
-    const { dropped } = await mergeAssets(writing, { assetId, ...merge });
+    const { dropped, ...rest } = await mergeAssets(writing, { assetId, ...merge });
     const shown = dropped.slice(0, DROPPED_SHOWN);
     const moreDropped = dropped.length - shown.length;
-    return c.json({ dropped: shown, moreDropped } satisfies Merged);
+    return c.json({ dropped: shown, moreDropped, ...rest } satisfies Merged);
   });
 }
 

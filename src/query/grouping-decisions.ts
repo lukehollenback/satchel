@@ -58,6 +58,10 @@ export interface DroppedValue {
 
 export interface MergeResult {
   readonly dropped: readonly DroppedValue[];
+  /** A person had reviewed some of the files, and the asset does not count as reviewed now. */
+  readonly needsReview: boolean;
+  /** A person had confirmed the license for some of the files, and it is not confirmed now. */
+  readonly needsConfirmation: boolean;
 }
 
 /**
@@ -161,8 +165,8 @@ export async function mergeAssets(
     await writeDerived(importer, asset, { mainId: merged.mainId, ...kind });
     const texts = await inheritTexts(tx, origins);
     const derived = lowestStatus(origins.map((origin) => origin.status));
-    await carryStatus(importer, heir, { current: asset.status, derived });
-    await carryLicense(importer, heir, asset, {
+    const needsReview = await carryStatus(importer, heir, { current: asset.status, derived });
+    const needsConfirmation = await carryLicense(importer, heir, asset, {
       id: packId,
       license: await getPackLicense(tx, packId),
     });
@@ -171,15 +175,19 @@ export async function mergeAssets(
     await removeAssets(tx, otherIds);
     await finish(tx, packId, [asset.id]);
 
-    const dropped = listDropped(origins, { name: asset.name, kind: asset.kind, ...kind, ...texts });
+    const result: MergeResult = {
+      dropped: listDropped(origins, { name: asset.name, kind: asset.kind, ...kind, ...texts }),
+      needsReview,
+      needsConfirmation,
+    };
     const absorbed = others.map((other) => ({ id: other.asset.id, name: other.asset.name }));
     await tx.events.record(tx, {
       type: "asset.merged",
       entity: "asset",
       entityId: asset.id,
-      payload: { absorbed, dropped },
+      payload: { absorbed, ...result },
     });
-    return { dropped };
+    return result;
   });
 }
 
@@ -413,13 +421,18 @@ function listDropped(
   origins: readonly PackAsset[],
   merged: Texts & { readonly name: string; readonly kind: string },
 ): readonly DroppedValue[] {
-  return origins.flatMap((origin) =>
-    (["name", "kind", ...TEXT_FIELDS] as const).flatMap((field) => {
+  // An asset is only ignored when all of its parts were. Reviews are told on their own.
+  const isIgnored = origins.every((origin) => origin.status === "ignored");
+  return origins.flatMap((origin) => {
+    const values = (["name", "kind", ...TEXT_FIELDS] as const).flatMap((field) => {
       const value = origin[field];
       if (value === null || value === merged[field] || !isDecided(origin, field)) return [];
       return [{ assetName: origin.name, field, value }];
-    }),
-  );
+    });
+    const wasIgnored = origin.status === "ignored" && isDecided(origin, "status");
+    if (isIgnored || !wasIgnored) return values;
+    return [...values, { assetName: origin.name, field: "status", value: "ignored" }];
+  });
 }
 
 /** What every decision ends with. The marks keep later sidecars away from the files (AC-S16). */

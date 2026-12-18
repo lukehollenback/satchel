@@ -296,7 +296,12 @@ test("AC-I35 a merge loses neither tags nor what a person decided, and tells wha
       { id: d, name: "Agent D" },
     ];
     assert.deepEqual(events, [
-      { type: "asset.merged", id: a, by: "human", payload: { absorbed, dropped: expected } },
+      {
+        type: "asset.merged",
+        id: a,
+        by: "human",
+        payload: { absorbed, dropped: expected, needsReview: false, needsConfirmation: false },
+      },
     ]);
     // Nothing of the assets that are gone is left behind.
     for (const id of [b, c, d]) {
@@ -316,6 +321,34 @@ test("AC-I35 a merge loses neither tags nor what a person decided, and tells wha
     }
     assert.equal((await countFacets(ctx, {})).total, 1);
   }));
+
+test("AC-I35 a merge says when it takes back a review, a confirmation or an ignored status", async () => {
+  for (const isTargetDecided of [true, false]) {
+    await withPack(await images("a.png", "b.png", "c.png"), async ({ ctx }) => {
+      const ids = await idsByName(ctx);
+      const [a = "", b = "", c = ""] = [ids.A, ids.B, ids.C];
+      const decided = isTargetDecided ? a : b;
+      const { packId } = await getAsset(ctx, a);
+      const mit = await licenseIdOf(ctx, "mit");
+      await propose(ctx, packId, mit);
+      await setAssetLicense(ctx, decided, mit, "confirmed");
+      await setAssetStatus(ctx, [decided], "reviewed");
+      const both = { needsReview: true, needsConfirmation: true };
+      assert.deepEqual(await mergeShown(ctx, a, [b]), { dropped: [], ...both });
+      const [event] = (await eventsOf(ctx)).slice(-1);
+      assert.deepEqual(event?.payload, { absorbed: [{ id: b, name: "B" }], dropped: [], ...both });
+      const { status, license } = await getAsset(ctx, a);
+      assert.deepEqual([status, license?.state], ["imported", "proposed"]);
+
+      await setAssetStatus(ctx, [c], "ignored");
+      assert.deepEqual(await mergeShown(ctx, a, [c]), {
+        dropped: [{ assetName: "C", field: "status", value: "ignored" }],
+        needsReview: false,
+        needsConfirmation: false,
+      });
+    });
+  }
+});
 
 test("a value that a person decided about stays on the asset that keeps its id", async () =>
   withPack(await images("a.png", "b.png"), async ({ ctx }) => {

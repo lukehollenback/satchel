@@ -385,7 +385,12 @@ test("AC-I33 AC-I37 a page splits and merges, and an asset that is gone says so 
   const merged = await api.post(`/assets/${id}/merge`, merge);
   assert.equal(merged.status, 200);
   const dropped = [{ assetName: "Middle Step", field: "name", value: "Middle Step" }];
-  assert.deepEqual(mergedSchema.parse(await merged.json()), { dropped, moreDropped: 0 });
+  assert.deepEqual(mergedSchema.parse(await merged.json()), {
+    dropped,
+    moreDropped: 0,
+    needsReview: false,
+    needsConfirmation: false,
+  });
   assert.equal((await cards()).length, 2);
   assert.notEqual((await api.read("/activity", activitySchema)).libraryVersion, libraryVersion);
 

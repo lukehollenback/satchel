@@ -270,11 +270,13 @@ test("AC-S16 an entry changes no asset that a person grouped, and claims none of
   );
   const byPerson = [["b.dat", "a.dat"], ["e.dat"]];
   const result = matchEntries(sidecar, ["a.dat", "b.dat", "c.dat", "d.dat", "e.dat"], {
-    licenseAt: () => null,
+    // It is kept out for the person's group also when its files are under different licenses.
+    licenseAt: (path) => (path === "c.dat" || path === "d.dat" ? "other" : null),
     groupByPersonAt: (path) => byPerson.find((group) => group.includes(path)) ?? null,
   });
   const filesOf = (list: typeof result.groups) => list.map((entry) => entry.files);
   assert.deepEqual(filesOf(result.kept), [["a.dat", "c.dat"], ["b.dat"]]);
+  assert.deepEqual(result.refused, []);
   assert.deepEqual(filesOf(result.wholeAssets), [["a.dat", "b.dat"], ["e.dat"]]);
   assert.deepEqual(filesOf(result.groups), [["c.dat", "d.dat"]]);
   assert.deepEqual(result.ignored, ["a.dat", "b.dat"]);

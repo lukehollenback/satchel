@@ -410,6 +410,10 @@ export const mergedSchema = z.strictObject({
   /** The first 50 values of a person that the merged asset does not have. */
   dropped: z.array(z.strictObject({ assetName: text, field: text, value: text })).readonly(),
   moreDropped: count,
+  /** The merge took back a person's review of some of the files. */
+  needsReview: z.boolean(),
+  /** The merge took back a person's confirmation of the license for some of the files. */
+  needsConfirmation: z.boolean(),
 });
 export type Merged = z.infer<typeof mergedSchema>;
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Context } from "../../src/context.ts";
+import type { MergeResult } from "../../src/query/grouping-decisions.ts";
 import { applySidecar } from "../../src/sidecar/apply.ts";
 import { parseSidecar } from "../../src/sidecar/schema.ts";
 import { writeZip } from "../support/archives.ts";
@@ -143,8 +144,10 @@ test("AC-S10 AC-S11 no sidecar raises a license state or moves a file to another
     assert.ok(Math.min(...Object.values(counts)) > 20, JSON.stringify(counts));
   }));
 
-/** Splits a random asset of the pack, or merges some. False when that was refused. */
-async function decide(ctx: Context, packId: string, random: () => number): Promise<boolean> {
+type Decision = "split" | "refused" | MergeResult;
+
+/** Splits a random asset of the pack, or merges some, which can be refused. */
+async function decide(ctx: Context, packId: string, random: () => number): Promise<Decision> {
   const rows = await ctx.db
     .selectFrom("files")
     .select(["asset_id", "rel_path"])
@@ -160,16 +163,15 @@ async function decide(ctx: Context, packId: string, random: () => number): Promi
       id,
       part.map((file) => file.rel_path),
     );
-    return true;
+    return "split";
   }
   const others = [pick(random, groups)[0], pick(random, groups)[0]].filter((other) => other !== id);
-  if (others.length === 0) return false;
+  if (others.length === 0) return "refused";
   try {
-    await mergeShown(ctx, id, [...new Set(others)]);
-    return true;
+    return await mergeShown(ctx, id, [...new Set(others)]);
   } catch (error) {
     assert.match(String(error), /different licenses/);
-    return false;
+    return "refused";
   }
 }
 
@@ -199,7 +201,8 @@ test("AC-S10 AC-S11 AC-S16 splits and merges raise no license state, and sidecar
       await assignLicenses(ctx, packId, random);
       for (let round = 0; round < 3; round += 1) {
         const before = await effectiveLicenses(ctx, packId);
-        const isDone = await decide(ctx, packId, random);
+        const decision = await decide(ctx, packId, random);
+        const isDone = decision !== "refused";
         counts[isDone ? "decided" : "refused"] += 1;
         const after = await effectiveLicenses(ctx, packId);
         for (const [path, was] of before) {
@@ -211,6 +214,12 @@ test("AC-S10 AC-S11 AC-S16 splits and merges raise no license state, and sidecar
           if (is.state !== was.state) counts.lowered += 1;
           if (isDone && is.state === "confirmed") counts.confirmed += 1;
         }
+        // Only a merge takes back a confirmation, and it says so (AC-I35).
+        const isTakenBack = [...before].some(
+          ([path, was]) => was.state === "confirmed" && after.get(path)?.state !== "confirmed",
+        );
+        const isTold = typeof decision === "object" && decision.needsConfirmation;
+        assert.equal(isTold, isTakenBack, `Seed ${seed}, round ${round}`);
       }
 
       const [groups, before] = [await personGroups(packId), await effectiveLicenses(ctx, packId)];
@@ -226,6 +235,130 @@ test("AC-S10 AC-S11 AC-S16 splits and merges raise no license state, and sidecar
       }
     }
     assert.ok(Math.min(...Object.values(counts)) > 20, JSON.stringify(counts));
+  }));
+
+/** From the strictest to the most permissive. */
+const TERMS = ["House Terms", ...LICENSES];
+
+interface PlacedFile {
+  readonly asset: string;
+  readonly isGroupedByPerson: boolean;
+  readonly license: string | null;
+  /** A person confirmed the license that applies, or a record of a person stands behind it. */
+  readonly isHeld: boolean;
+}
+
+/** Where each file is and which license applies to it, by the name of the license. */
+async function placedFiles(ctx: Context, packId: string): Promise<ReadonlyMap<string, PlacedFile>> {
+  const rows = await ctx.db
+    .selectFrom("files")
+    .innerJoin("assets", "assets.id", "files.asset_id")
+    .select(["files.rel_path as path", "assets.id as asset", "assets.license_id as own"])
+    .select("assets.grouped_by")
+    .where("files.pack_id", "=", packId)
+    .execute();
+  const licenses = await ctx.db.selectFrom("licenses").select(["id", "name"]).execute();
+  const names = new Map(licenses.map(({ id, name }) => [id, name]));
+  const records = await ctx.db
+    .selectFrom("provenance")
+    .select("entity_id")
+    .where("field", "=", "license")
+    .where((eb) => eb.or([eb("source", "=", "human"), eb("accepted_at", "is not", null)]))
+    .execute();
+  const decided = new Set(records.map((record) => record.entity_id));
+  const pack = await ctx.db
+    .selectFrom("packs")
+    .select("license_id")
+    .where("id", "=", packId)
+    .executeTakeFirstOrThrow();
+  const effective = await effectiveLicenses(ctx, packId);
+  return new Map(
+    rows.map(({ path, asset, own, grouped_by }) => [
+      path,
+      {
+        asset,
+        isGroupedByPerson: grouped_by !== null,
+        license: names.get(own ?? pack.license_id ?? "") ?? null,
+        isHeld: effective.get(path)?.state === "confirmed" || decided.has(own ? asset : packId),
+      },
+    ]),
+  );
+}
+
+test("AC-S16 the license of an entry reaches its files in any order, or the report says why not", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    for (let n = 0; n < 40; n += 1) {
+      const word = wordFor(n);
+      await writeZip(await lib.inDownloads(`${word}.zip`), await generatedPack(word));
+    }
+    await scanAndImport(lib);
+    const archives = await archiveRows(ctx);
+    const counts = { given: 0, stricter: 0, held: 0, mixed: 0, earlier: 0 };
+    for (let seed = 0; seed < archives.length * 8; seed += 1) {
+      const archive = archives[seed % archives.length];
+      const packId = archive?.pack_id ?? "";
+      const random = seededRandom(9000 + seed);
+      await assignLicenses(ctx, packId, random);
+      const paths = [...(await placedFiles(ctx, packId)).keys()].sort();
+      const content = generatedSidecar(random, paths, TERMS);
+      const entries = content.assets as readonly {
+        readonly files: readonly string[];
+        readonly standalone?: boolean;
+        readonly license?: { readonly name: string };
+      }[];
+      // Splits and merges come before, between and after the applications of the same sidecar.
+      for (let round = 0; round < 3; round += 1) {
+        if (random() < 0.7) await decide(ctx, packId, random);
+        const before = await placedFiles(ctx, packId);
+        const sidecar = parseSidecar(JSON.stringify(content));
+        const { warnings } = await applySidecar(ctx, archive?.id ?? "", sidecar, PAGES_ALLOWED);
+        const after = await placedFiles(ctx, packId);
+        const membersOf = (places: typeof after, path: string) =>
+          [...places].filter(([, file]) => file.asset === places.get(path)?.asset);
+        for (const [index, entry] of entries.entries()) {
+          const { files, license } = entry;
+          const members = new Set(files);
+          const isGroup = members.size > 1 || entry.standalone === true;
+          const isKeptOut = [...members].some((path) => {
+            if (!before.get(path)?.isGroupedByPerson) return false;
+            const all = membersOf(before, path);
+            return all.length !== members.size || all.some(([other]) => !members.has(other));
+          });
+          if (!isGroup || !isKeptOut || !license) continue;
+          const label = `The entry "${files[0]}" was not applied`;
+          const told = warnings.filter(
+            (warning) => warning.startsWith(label) && warning.includes(`"${license.name}"`),
+          );
+          const context = `Seed ${seed}, round ${round}, entry ${index}: ${JSON.stringify({ content, warnings })}`;
+          assert.ok(told.length > 0, context);
+          for (const path of members) {
+            const is = after.get(path);
+            const was = before.get(path)?.license ?? "";
+            if (is?.license === license.name) {
+              counts.given += 1;
+              if (TERMS.indexOf(was) > TERMS.indexOf(license.name)) counts.stricter += 1;
+              continue;
+            }
+            const isTold = (reason: RegExp) => told.some((warning) => reason.test(warning));
+            const isEarlier = entries
+              .slice(0, index)
+              .some((other) => other.license?.name === is?.license && other.files.includes(path));
+            if (is?.isHeld) {
+              counts.held += 1;
+              assert.ok(isTold(/a person chose or confirmed another one/), context);
+            } else if (membersOf(after, path).some(([other]) => !members.has(other))) {
+              counts.mixed += 1;
+              assert.ok(isTold(/also has files that are not in the entry/), context);
+            } else {
+              counts.earlier += 1;
+              assert.ok(isEarlier && isTold(/an earlier entry gives them another one/), context);
+            }
+          }
+        }
+      }
+    }
+    assert.ok(Math.min(...Object.values(counts)) > 10, JSON.stringify(counts));
   }));
 
 test("AC-S2 generated sidecars give the same library late as from the start", async () => {

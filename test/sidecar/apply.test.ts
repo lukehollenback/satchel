@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { withActor } from "../../src/context.ts";
 import type { ImportReport } from "../../src/import/import-archive.ts";
 import { acceptFields, recordProvenance, writeFields } from "../../src/query/fields.ts";
+import { setAssetLicense } from "../../src/query/licenses.ts";
 import { setAssetStatus } from "../../src/query/regroup.ts";
 import { replaceTags } from "../../src/query/tags.ts";
 import { applySidecar } from "../../src/sidecar/apply.ts";
@@ -21,7 +22,7 @@ import {
   scanAndImport,
   withImportLibrary,
 } from "../support/importing.ts";
-import { PAGES_ALLOWED } from "../support/licenses.ts";
+import { licenseIdOf, PAGES_ALLOWED } from "../support/licenses.ts";
 import { makeGlb, makePng } from "../support/media.ts";
 import { withQueryHook, writtenTable } from "../support/query-hook.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
@@ -713,6 +714,125 @@ test("AC-S16 a late sidecar leaves the files of what a person split or merged", 
     assert.deepEqual(said.get(A), ["A", "A pair."]);
     assert.deepEqual(said.get(pose), ["Pose", "A pose."]);
     assert.equal(said.get(walk)?.[1], "It walks.");
+  }));
+
+/** The license that applies to each file, by its name, and its state. */
+async function fileLicenses({ ctx }: ImportLibrary): Promise<Record<string, string>> {
+  const rows = await ctx.db
+    .selectFrom("files")
+    .innerJoin("assets", "assets.id", "files.asset_id")
+    .innerJoin("packs", "packs.id", "files.pack_id")
+    .leftJoin("licenses as own", "own.id", "assets.license_id")
+    .leftJoin("licenses as shared", "shared.id", "packs.license_id")
+    .select(["rel_path", "own.name as own", "shared.name as shared", "assets.license_state"])
+    .orderBy("rel_path")
+    .execute();
+  return Object.fromEntries(
+    rows.map((row) => [
+      row.rel_path,
+      row.own === null ? (row.shared ?? "none") : `${row.own}, ${row.license_state}`,
+    ]),
+  );
+}
+
+const HOUSE = { license: { name: "House Terms" } };
+const FRAMES = ["Walk_00.png", "Walk_01.png", "Walk_02.png"];
+
+/** Imports three frames, takes the last one off, and gives the ids of the two parts. */
+async function splitWalk(lib: ImportLibrary): Promise<{ rest: string; last: string }> {
+  await importPack(lib, { ...(await frames(3)), ...dats("a", "b") });
+  const rest = (await assetRows(lib.ctx)).find((row) => row.kind === "animation")?.id ?? "";
+  return { rest, last: await splitShown(lib.ctx, rest, ["Walk_02.png"], "Last") };
+}
+
+test("AC-S16 the license of an entry reaches its files also after a person split their asset", () =>
+  withImportLibrary(async (lib) => {
+    await splitWalk(lib);
+    const pack = { license: { name: "CC0 1.0" } };
+    const sidecar = sidecarJson(pack, [{ files: FRAMES, name: "Walk", ...HOUSE }]);
+    const given = {
+      "Walk_00.png": "House Terms, proposed",
+      "Walk_01.png": "House Terms, proposed",
+      "Walk_02.png": "House Terms, proposed",
+      "a.dat": "CC0 1.0",
+      "b.dat": "CC0 1.0",
+    };
+    // The same sidecar changes nothing the second time.
+    for (let round = 0; round < 2; round += 1) {
+      const { warnings } = await applyTo(lib, sidecar);
+      assert.deepEqual(await fileLicenses(lib), given);
+      assert.deepEqual(warnings, [
+        'The entry "Walk_00.png" was not applied, because a person split or merged the asset of one of its files. Its license "House Terms" applies to all of its files.',
+      ]);
+    }
+  }));
+
+test("AC-S16 a license that a person chose stays, and the entry's still reaches the other files", () =>
+  withImportLibrary(async (lib) => {
+    const { last } = await splitWalk(lib);
+    await setAssetLicense(lib.ctx, last, await licenseIdOf(lib.ctx, "mit"), "confirmed");
+    const pack = { license: { name: "CC0 1.0" } };
+    const { warnings } = await applyTo(lib, sidecarJson(pack, [{ files: FRAMES, ...HOUSE }]));
+    const licenses = await fileLicenses(lib);
+    assert.deepEqual(
+      FRAMES.map((path) => licenses[path]),
+      ["House Terms, proposed", "House Terms, proposed", "MIT License, confirmed"],
+    );
+    assert.equal(warnings.length, 1);
+    assert.match(
+      warnings[0] ?? "",
+      /Its license "House Terms" was not given to "Walk_02.png", because a person chose or confirmed another one\.$/,
+    );
+  }));
+
+test("AC-S16 an asset with other files keeps its license, and the warning names the entry's", () =>
+  withImportLibrary(async (lib) => {
+    await splitWalk(lib);
+    const pack = { license: { name: "CC0 1.0" } };
+    const files = ["Walk_00.png", "Walk_02.png", "a.dat"];
+    const { warnings } = await applyTo(lib, sidecarJson(pack, [{ files, ...HOUSE }]));
+    assert.deepEqual(await fileLicenses(lib), {
+      "Walk_00.png": "CC0 1.0",
+      "Walk_01.png": "CC0 1.0",
+      "Walk_02.png": "House Terms, proposed",
+      "a.dat": "House Terms, proposed",
+      "b.dat": "CC0 1.0",
+    });
+    assert.equal(warnings.length, 1);
+    assert.match(
+      warnings[0] ?? "",
+      /Its license "House Terms" was not given to "Walk_00.png", because an asset keeps its license when it also has files that are not in the entry\.$/,
+    );
+    // Nothing is missing when the asset is under the same license anyway.
+    const same = sidecarJson(pack, [{ files: ["Walk_00.png", "b.dat"], ...pack }]);
+    assert.match((await applyTo(lib, same)).warnings[0] ?? "", /"CC0 1.0" applies to all/);
+  }));
+
+test("AC-S16 the first group that gives a file a license wins, and a description comes last", () =>
+  withImportLibrary(async (lib) => {
+    await splitWalk(lib);
+    const other = { license: { name: "Other Terms" } };
+    const entries = [
+      { files: ["Walk_02.png"], name: "Pose", ...other },
+      { files: FRAMES, ...HOUSE },
+      { files: ["Walk_01.png", "Walk_00.png"], ...other },
+    ];
+    const { warnings } = await applyTo(lib, sidecarJson({}, entries));
+    const licenses = await fileLicenses(lib);
+    assert.deepEqual(
+      new Set(FRAMES.map((path) => licenses[path])),
+      new Set(["House Terms, proposed"]),
+    );
+    for (const label of ["Walk_01.png", "Walk_02.png"]) {
+      const left = `The license of the entry "${label}" was left out, because the entry "Walk_00.png" gives its files another one.`;
+      assert.ok(warnings.includes(left), warnings.join("\n"));
+    }
+    const { warnings: turned } = await applyTo(lib, sidecarJson({}, [...entries].reverse()));
+    assert.equal((await fileLicenses(lib))["Walk_00.png"], "Other Terms, proposed");
+    assert.match(
+      turned.find((warning) => warning.startsWith('The entry "Walk_00.png"')) ?? "",
+      /was not given to "Walk_00.png" and 1 more, because an earlier entry gives them another one\./,
+    );
   }));
 
 test("AC-S4 an entry's license does not replace the confirmed license of its pack", () =>

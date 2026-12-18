@@ -195,7 +195,7 @@ export interface MatchedSidecar {
   readonly refused: readonly MatchedEntry[];
   /** Entries for exactly the files of an asset that a person split or merged. They describe it. */
   readonly wholeAssets: readonly MatchedEntry[];
-  /** Entries that would change which files such an asset has (AC-S16). */
+  /** Entries that would change which files such an asset has. Only their license applies (AC-S16). */
   readonly kept: readonly MatchedEntry[];
   /** The first path of each entry that is refused or kept out, or lost its file to another one. */
   readonly ignored: readonly string[];
@@ -231,24 +231,24 @@ export function matchEntries(
     return files.length === 0 ? [] : [{ asset, files, primary }];
   });
 
-  const refused = entries.filter((entry) => new Set(entry.files.map(licenseAt)).size > 1);
-  const refusals = new Set(refused);
-  const grouped = new Set<string>();
-  const wholeAssets: MatchedEntry[] = [];
   const kept: MatchedEntry[] = [];
-  const groups = entries.filter((entry) => {
-    if (!isGroup(entry) || refusals.has(entry)) return false;
+  const refused: MatchedEntry[] = [];
+  const wholeAssets: MatchedEntry[] = [];
+  const groups: MatchedEntry[] = [];
+  const grouped = new Set<string>();
+  for (const entry of entries) {
+    if (!isGroup(entry)) continue;
     const byPerson = findGroupByPerson(entry, groupByPersonAt);
     if (byPerson !== null && !hasSameFiles(entry.files, byPerson)) {
+      // Before the licenses are compared, because its own license still reaches its files.
       kept.push(entry);
-      return false;
+    } else if (new Set(entry.files.map(licenseAt)).size > 1) {
+      refused.push(entry);
+    } else if (!entry.files.some((file) => grouped.has(file))) {
+      for (const file of entry.files) grouped.add(file);
+      (byPerson === null ? groups : wholeAssets).push(entry);
     }
-    if (entry.files.some((file) => grouped.has(file))) return false;
-    for (const file of entry.files) grouped.add(file);
-    if (byPerson === null) return true;
-    wholeAssets.push(entry);
-    return false;
-  });
+  }
   const descriptions = new Map<string, MatchedEntry>();
   for (const entry of entries) {
     const [file] = entry.files;
@@ -278,7 +278,8 @@ function hasSameFiles(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((file) => others.has(file));
 }
 
-function isGroup(entry: MatchedEntry): boolean {
+/** True for an entry whose files are to be an asset of their own. Any other only describes one. */
+export function isGroup(entry: MatchedEntry): boolean {
   return entry.files.length > 1 || entry.asset.standalone === true;
 }
 
