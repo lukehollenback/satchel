@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import sharp from "sharp";
+
 import { describeError, isCrash } from "../../src/previews/render-outcome.ts";
 
 const ended = (code: number | null, signal: NodeJS.Signals | null = null) => ({ code, signal });
@@ -35,6 +37,12 @@ test("AC-Q12 a machine without memory or with a disk error says nothing about th
   const lackOfMemory = new RangeError("Array buffer allocation failed");
   for (const error of [
     new Error("VipsImage: out of memory --- size == 381MB"),
+    new Error("VipsImage: out of memory -- size == 381MB"),
+    new Error("Input buffer has corrupt header: pngload_buffer: out of memory"),
+    new Error("gifload_buffer: Out of memory"),
+    new Error("heif: Memory allocation error: Unspecified"),
+    new Error("std::bad_alloc"),
+    Object.assign(new Error("insufficient memory"), { code: "Z_MEM_ERROR" }),
     new Error("jpegload_buffer: Insufficient memory (case 4)\nVipsJpeg: premature end"),
     new Error("vips__file_open\nvips_tracked: out of memory"),
     Object.assign(new Error("Failed to allocate memory"), { code: "ERR_MEMORY_ALLOCATION_FAILED" }),
@@ -50,6 +58,29 @@ test("AC-Q12 a machine without memory or with a disk error says nothing about th
     new Error("heif: Memory allocation error: Security limit exceeded"),
     Object.assign(new RangeError("The value is out of range"), { code: "ERR_OUT_OF_RANGE" }),
   ]) {
+    assert.equal(describeError(error).type, "failed", error.message);
+  }
+});
+
+test("AC-Q12 the words of a file do not make its failure one of the machine", async () => {
+  const svg = (name: string) =>
+    Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:q="${name}" width="9" height="9"/>`);
+  for (const words of [
+    "no memory",
+    "out of memory",
+    // This one puts a whole line of its own into the message.
+    "a&#10;vips_tracked: out of memory&#10;b",
+    "&#10;Array buffer allocation failed",
+  ]) {
+    const error = await sharp(svg(words))
+      .png()
+      .toBuffer()
+      .then(
+        () => assert.fail("It was drawn."),
+        (cause: Error) => cause,
+      );
+    // It is quoted, or this would test nothing.
+    assert.match(error.message, /memory|allocation/);
     assert.equal(describeError(error).type, "failed", error.message);
   }
 });

@@ -13,11 +13,22 @@ export interface Ending {
 
 const MAX_REASON = 300;
 
-/** The many ways in which the libraries below sharp, zlib and Node say that memory ran out. */
-const NO_MEMORY =
-  /(out of|insufficient|not enough|no) memory|memory allocation|allocation failed|(cannot|unable to|failed to) allocate/i;
-/** Some use the same words for a file that asks for more than they allow. */
-const OWN_LIMIT = /\blimit\b/i;
+/** The codes with which Node and zlib say that memory ran out. Those of the system start with E. */
+const NO_MEMORY_CODES: ReadonlySet<string> = new Set([
+  "ERR_MEMORY_ALLOCATION_FAILED",
+  "Z_MEM_ERROR",
+]);
+
+/**
+ * What the libraries say when memory ran out and there is no code. A message can quote the file,
+ * even with line breaks, so it has to match from its start, where only names of libraries and their
+ * functions stand. libheif uses its words also for its own limits, and then adds which one.
+ */
+const NO_MEMORY_MESSAGES: readonly RegExp[] = [
+  /^Array buffer allocation failed$/,
+  /^(?:Input buffer has corrupt header: )?std::bad_alloc$/,
+  /^(?:Input buffer has corrupt header: )?(?:\w+\n)*(?:\w+: ){1,2}(?:(?:out of|insufficient|not enough) memory(?: ---? size == \d+MB| \(case \d+\)| \(TIFF structure\))?|memory allocation error(?:: unspecified)?)(?:\n|$)/i,
+];
 
 /** Tells whose fault an error of a drawing is, because only that of the file is remembered. */
 export function describeError(error: unknown): RenderProblem {
@@ -32,8 +43,9 @@ function isFaultOfMachine(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const { code } = error as NodeJS.ErrnoException;
   // Only an error of the system has such a code. Those of Node have underscores.
-  if (typeof code === "string" && /^E[A-Z]+$/.test(code)) return true;
-  if (NO_MEMORY.test(error.message) && !OWN_LIMIT.test(error.message)) return true;
+  if (typeof code === "string" && (/^E[A-Z]+$/.test(code) || NO_MEMORY_CODES.has(code)))
+    return true;
+  if (NO_MEMORY_MESSAGES.some((pattern) => pattern.test(error.message))) return true;
   return isFaultOfMachine(error.cause);
 }
 
