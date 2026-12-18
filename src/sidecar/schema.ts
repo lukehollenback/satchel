@@ -1,0 +1,197 @@
+import { z } from "zod";
+
+import { shorten } from "../archive/source.ts";
+import { ASSET_KINDS } from "../rules/kinds.ts";
+import { LICENSE_TERMS, type LicenseTermKey } from "../rules/license-terms.ts";
+
+// Anyone can write a sidecar (spec §6.4), so every string and list has a limit. They leave room
+// for packs far larger than any seen, and keep a hostile file from filling the memory.
+const MAX_ASSETS = 100_000;
+const MAX_FILES_PER_ASSET = 100_000;
+/** File paths and tags of all assets together. */
+const MAX_LISTED = 500_000;
+const MAX_TAGS = 100;
+const MAX_LABEL = 300;
+const MAX_PROSE = 10_000;
+const MAX_URL = 2048;
+/** Longer than any extracted path, because another tool may have kept wrapper folders. */
+const MAX_PATH = 2048;
+const MAX_PROBLEMS_SHOWN = 5;
+
+const INVALID_URL = "Expected an http or https address.";
+
+/** A sidecar that cannot be used. The message names each field and what is wrong with it. */
+export class SidecarError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "SidecarError";
+  }
+}
+
+/** Text for people. Half of a character pair, which JSON allows, would not survive storage. */
+const text = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .overwrite((value) => value.toWellFormed().trim());
+const label = text(MAX_LABEL).min(1);
+const url = z
+  .string()
+  .max(MAX_URL)
+  .regex(/^https?:\/\/[^\s\p{Cc}]+$/u, { error: INVALID_URL, abort: true })
+  .refine((value) => URL.canParse(value), INVALID_URL);
+const path = z.string().min(1).max(MAX_PATH);
+const tags = z.array(label).max(MAX_TAGS);
+const status = z.enum(["imported", "analyzed", "reviewed", "ignored"]);
+
+const provenanceSchema = z.strictObject({
+  source: z.enum(["human", "agent", "importer"]),
+  actor: label,
+  confidence: z.number().min(0).max(1).nullish(),
+  accepted: z.boolean().nullish(),
+});
+
+const termSchema = z.strictObject({
+  value: z.enum(["yes", "no", "unknown"]),
+  note: text(MAX_PROSE).nullish(),
+  source_quote: text(MAX_PROSE).nullish(),
+});
+
+const optionalTerm = termSchema.optional();
+const termsSchema = z.strictObject(
+  Object.fromEntries(LICENSE_TERMS.map(({ key }) => [key, optionalTerm])) as Record<
+    LicenseTermKey,
+    typeof optionalTerm
+  >,
+);
+
+const licenseSchema = z.strictObject({
+  slug: z
+    .string()
+    .max(100)
+    .regex(/^[a-z0-9]+([.-][a-z0-9]+)*$/, "Expected lowercase words joined by - or a dot.")
+    .nullish(),
+  name: label,
+  url: url.nullish(),
+  state: z.enum(["unknown", "proposed", "confirmed"]).nullish(),
+  terms: termsSchema.nullish(),
+});
+
+const entitlementSchema = z.strictObject({
+  store: text(MAX_LABEL).nullish(),
+  account: text(MAX_LABEL).nullish(),
+  order_ref: text(MAX_LABEL).nullish(),
+  purchased_at: text(MAX_LABEL).nullish(),
+  seats: z.int().min(1).nullish(),
+  receipt: text(MAX_URL).nullish(),
+  notes: text(MAX_PROSE).nullish(),
+});
+
+const packSchema = z.strictObject({
+  name: label,
+  description: text(MAX_PROSE).nullish(),
+  vendor: text(MAX_LABEL).nullish(),
+  collection: text(MAX_LABEL).nullish(),
+  source_url: url.nullish(),
+  version: text(MAX_LABEL).nullish(),
+  status: status.nullish(),
+  tags: tags.nullish(),
+  license: licenseSchema.nullish(),
+  entitlement: entitlementSchema.nullish(),
+});
+
+const assetSchema = z
+  .strictObject({
+    files: z.array(path).min(1).max(MAX_FILES_PER_ASSET),
+    primary_file: path.nullish(),
+    standalone: z.boolean().nullish(),
+    name: text(MAX_LABEL).nullish(),
+    kind: z.enum(ASSET_KINDS).nullish(),
+    description: text(MAX_PROSE).nullish(),
+    style: text(MAX_LABEL).nullish(),
+    status: status.nullish(),
+    tags: tags.nullish(),
+    license: licenseSchema.nullish(),
+    provenance: provenanceSchema.nullish(),
+  })
+  .refine((asset) => asset.primary_file == null || asset.files.includes(asset.primary_file), {
+    path: ["primary_file"],
+    error: "Expected one of the entry's files.",
+  });
+
+const schema = z.strictObject({
+  format: z.literal("satchel-sidecar"),
+  version: z.literal(1),
+  archive: z.strictObject({
+    name: z.string().min(1).max(MAX_PATH),
+    sha256: z
+      .string()
+      .regex(/^[0-9a-fA-F]{64}$/, "Expected 64 hexadecimal digits.")
+      .nullish(),
+  }),
+  provenance: provenanceSchema.nullish(),
+  pack: packSchema,
+  assets: z.array(assetSchema).max(MAX_ASSETS).nullish(),
+});
+
+/** The sidecar format (spec §6). Unknown keys are refused, so a misspelled field is noticed. */
+export type Sidecar = z.infer<typeof schema>;
+export type SidecarPack = Sidecar["pack"];
+export type SidecarAsset = NonNullable<Sidecar["assets"]>[number];
+export type SidecarLicense = NonNullable<SidecarPack["license"]>;
+export type SidecarEntitlement = NonNullable<SidecarPack["entitlement"]>;
+export type SidecarProvenance = NonNullable<Sidecar["provenance"]>;
+
+export const sidecarSchema: z.ZodType<Sidecar> = schema;
+
+/** What `docs/sidecar.schema.json` holds. */
+export function sidecarJsonSchema(): unknown {
+  return z.toJSONSchema(sidecarSchema);
+}
+
+/** Reads the text of a sidecar. Whoever reads the file must limit its size first. */
+export function parseSidecar(text: string): Sidecar {
+  let content: unknown;
+  try {
+    content = JSON.parse(text);
+  } catch (cause) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    throw new SidecarError(`The sidecar is not valid JSON. ${reason}.`, { cause });
+  }
+  // The schema limits each list, but reports every bad item, and many lists can add up.
+  if (countListed(content) > MAX_LISTED) {
+    throw new SidecarError(
+      `The sidecar is not valid. assets → Too many file paths and tags, over ${MAX_LISTED}.`,
+    );
+  }
+  const result = sidecarSchema.safeParse(content);
+  if (result.success) return result.data;
+  throw new SidecarError(`The sidecar is not valid. ${describeIssues(result.error.issues)}`);
+}
+
+function countListed(content: unknown): number {
+  const assets = (content as { assets?: unknown } | null)?.assets;
+  if (!Array.isArray(assets)) return 0;
+  let count = 0;
+  for (const asset of assets) {
+    for (const list of [asset?.files, asset?.tags]) if (Array.isArray(list)) count += list.length;
+  }
+  return count;
+}
+
+function describeIssues(issues: readonly z.core.$ZodIssue[]): string {
+  const shown = issues.slice(0, MAX_PROBLEMS_SHOWN).map((issue) => {
+    const field = issue.path.reduce<string>(
+      (path, key) => (typeof key === "number" ? `${path}[${key}]` : `${path}.${String(key)}`),
+      "",
+    );
+    // Only an unknown key repeats text from the file, which can be of any length.
+    const reason =
+      issue.code === "unrecognized_keys"
+        ? `Unknown field "${shorten(issue.keys[0] ?? "")}".`
+        : `${issue.message.replace(/\.$/, "")}.`;
+    return field === "" ? reason : `${field.replace(/^\./, "")} → ${reason}`;
+  });
+  const hidden = issues.length - shown.length;
+  return [...shown, ...(hidden > 0 ? [`There are ${hidden} more problems.`] : [])].join(" ");
+}

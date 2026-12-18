@@ -1,9 +1,5 @@
 import { auditStamp, type Context } from "../context.ts";
-
-interface TermSeed {
-  readonly key: string;
-  readonly question: string;
-}
+import { LICENSE_TERMS } from "../rules/license-terms.ts";
 
 interface LicenseSeed {
   readonly slug: string;
@@ -14,25 +10,6 @@ interface LicenseSeed {
   readonly no: readonly string[];
   readonly notes?: Readonly<Record<string, string>>;
 }
-
-const TERMS: readonly TermSeed[] = [
-  { key: "commercial_use", question: "Can it ship in a commercial product?" },
-  { key: "modification", question: "Can it be modified?" },
-  { key: "attribution_required", question: "Must the creator be credited?" },
-  {
-    key: "redistribute_source",
-    question: "Can the raw files be redistributed, for example in a public repo?",
-  },
-  { key: "resale_as_asset", question: "Can it be resold inside another asset pack or template?" },
-  { key: "ai_training", question: "Can it be used to train AI models?" },
-  {
-    key: "ai_generation_input",
-    question: "Can it be used as input or reference for AI generation?",
-  },
-  { key: "engine_restricted", question: "Is use limited to particular engines?" },
-  { key: "seat_limited", question: "Is the license per seat?" },
-  { key: "project_limited", question: "Is it limited to a number of projects?" },
-];
 
 const CC_BY_YES = [
   "commercial_use",
@@ -103,7 +80,7 @@ const OWNER_ROLE = "owner";
 
 /** Seeds reference data. Safe to run on every start: existing rows are left alone. */
 export async function seedDatabase(ctx: Context): Promise<void> {
-  for (const term of TERMS) {
+  for (const term of LICENSE_TERMS) {
     await ctx.db
       .insertInto("term_definitions")
       .values({ id: ctx.newId(), ...term, ...auditStamp(ctx) })
@@ -130,7 +107,7 @@ export async function seedDatabase(ctx: Context): Promise<void> {
       .select("id")
       .where("slug", "=", license.slug)
       .executeTakeFirstOrThrow();
-    for (const term of TERMS) {
+    for (const term of LICENSE_TERMS) {
       const value = license.yes.includes(term.key)
         ? "yes"
         : license.no.includes(term.key)

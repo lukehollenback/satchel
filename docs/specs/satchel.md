@@ -288,12 +288,16 @@ A sidecar sits beside its archive as `<archive filename>.satchel.json`, or is up
 }
 ```
 
-Only `format`, `version`, `archive.name` and `pack.name` are required. Files a sidecar does not mention go through normal grouping, and an asset it does not describe keeps what the importer derived. An exported sidecar also carries entitlements, per-field provenance and group membership, so a round trip loses nothing.
+Only `format`, `version`, `archive.name` and `pack.name` are required. An asset entry also needs `files`, and may have `primary_file`, `standalone`, `style`, `status` and `license`. A pack may have an `entitlement`, and a license a `slug`. A value that is null, empty or absent says nothing. Files a sidecar does not mention go through normal grouping, and an asset it does not describe keeps what the importer derived. An exported sidecar also carries entitlements, per-field provenance and group membership, so a round trip loses nothing.
+
+A sidecar is untrusted input. A file over 32 MiB, or one that is not a regular file, such as a symbolic link, is refused unread. So is one with more than 100,000 assets or 500,000 paths and tags, with a string over its limit, with an unknown field, or with an address that is not `http` or `https`. Nothing in a sidecar is used as a path on disk. File paths are only compared with the pack's own, and the names of the pack and its collection become folder names as plain lowercase words.
 
 ### 6.1 Entries and groups
 
 - An entry with several files is a group → those files become that asset.
 - An entry with one file describes whichever asset that file ends up in. It does not break up an animation. When several such entries land on one asset, the one for its first file applies and the rest are reported.
+- An entry with several files of which the pack has only one is treated as an entry with one file.
+- A file belongs to the first group that names it. A later entry that claims a file of that group is reported and not applied.
 - An entry with `"standalone": true` makes its file an asset of its own. Export writes this where the automatic rules would otherwise group the file.
 
 ### 6.2 Matching files
