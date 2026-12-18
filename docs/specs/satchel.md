@@ -858,6 +858,17 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U62** For how long a job has been running stays true while the page is open, also when nothing else changes.
 - **AC-U63** A choice of a license that is cancelled before the packs get it changes no pack. Once the request is on its way, "Cancel" does nothing, and an error is still told.
 - **AC-U64** Two clicks at once on an action of the Inbox send it once.
+- **AC-U80** Archives, sidecars and whole folders can be dropped anywhere on the Inbox or chosen with a button. A folder arrives with its structure and all of its files, however many there are, and a sidecar that comes with its archive is applied.
+- **AC-U81** Names that cannot be taken are told before the first byte is sent, each with its reason. A name that is changed is told with the new one.
+- **AC-U82** At most two files are sent at a time. One that fails leaves the others running and can be sent again without them, and nothing is added while a file is missing.
+- **AC-U83** An upload goes on while other pages of Satchel are shown. A reload or leaving Satchel asks first while it is not finished, and closing the page drops it on the server.
+- **AC-U84** "Log Out" cancels an upload without asking, and nothing of it is on the page afterwards.
+- **AC-U85** When the session ends or Satchel cannot be reached during an upload, what has arrived stays. The person can go on with the missing files without choosing anything again, and nothing is sent before they do.
+- **AC-U86** A folder that cannot be read is named and nothing of the drop is uploaded. Empty folders that are left out are told. A file that cannot be read any more is told as such, and not as a server that is gone.
+- **AC-U87** An upload that the server does not have any more can be started over without choosing anything again.
+- **AC-U88** An upload of more than 20 files shows the total, the files that are being sent and those that failed, and no line for each of the others.
+- **AC-U89** What is dropped while an upload runs waits for it and then goes on by itself.
+- **AC-U90** An upload that the server refuses as a whole, such as one with too many files, shows the sentence of the server.
 
 ### 11.3 Uploads
 
@@ -875,6 +886,16 @@ An upload is a list of files that arrive together: archives, folders and sidecar
 - **Free names** → a name in `downloads/` is taken once, for a folder too. An upload never adds to a folder that is there, because that could not happen all at once and could change a pack. All names are checked when the upload is announced and again when it is committed. The error has a list of at most 50 names, each with the reason, and the number of the others.
 - **Limits** → all files together have at most `EXTRACT_MAX_BYTES`. An upload has at most 50,000 files, and the list of them has to fit into a request of 2 MiB. At most 50 uploads are open at a time.
 - **While it arrives** → files are written to `.satchel-tmp/uploads/<id>/`, where no scan looks. An upload that gets nothing for an hour is dropped. Uploads do not outlive the process: a stop drops them, and so does the next start.
+
+**On the page.** The Inbox takes files that are dropped anywhere on it, or chosen with "Choose Files" or "Choose Folder". What is chosen together is one upload.
+
+- **Folders** → are read to the end before anything is announced, and every file in them is sent, also what an operating system put there. The import knows that as junk. When the browser cannot read a folder, nothing of the drop is uploaded and the page names the folder, because a part of it would become a pack to which nothing can be added. Empty folders cannot be sent, and the page says how many were left out. "Choose Folder" gives a page only the files that the browser could read, and not what it left out. Dropping the folder tells it.
+- **Names** → are checked by the server before the first byte is sent. When it refuses, the page lists each name with the reason, and nothing was sent. When it changes a name, the page says into what. A change that nobody can see, as that of the Unicode form, is not told.
+- **Sending** → two files at a time, without a limit for how long one takes. Each has its progress, and so has the whole. Of more than 20 files, only those that are being sent and the first 20 that failed have a line. A file that fails leaves the others running and can be sent again without them. Nothing is added while a file is missing. When all have arrived, they are added at once and by themselves.
+- **Waiting for the person** → when Satchel cannot be reached, the session ended or 5 files failed in a row, no further file is started. What has arrived stays, and "Go On" sends what is missing, without choosing anything again. Nothing goes on by itself after a login (§11). When the server does not have the upload any more, for example after a restart, "Start Over" announces the same files anew.
+- **Several uploads** → what is dropped while an upload runs is an upload of its own and waits until the one before it ended or needs a decision about its files. While the one before it waits for a login or for Satchel, the next one waits too.
+- **Other pages** → the upload goes on while the person looks at other pages of Satchel. How it ended is told on the Inbox. Leaving Satchel or a reload asks first, as long as an upload is not finished. Closing the page drops it on the server, as well as the browser allows. If that does not arrive, the server drops it after an hour.
+- **Cancel** → ends the upload and drops it on the server. While the files are being added it does nothing, because that cannot be taken back. "Log Out" cancels every upload without asking.
 
 **Commit.** A commit first does everything that can fail for want of space, and only then gives names. Nothing in `downloads/` is visible before all of it is on its disk.
 
