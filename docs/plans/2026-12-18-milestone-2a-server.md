@@ -116,7 +116,7 @@ export function countFacets(ctx, filter): Promise<{ total; packs; kinds; license
 ```ts
 export interface LicenseTermView { key; label; question; value: "yes" | "no" | "unknown"; note: string | null; sourceText: string | null }
 export interface LicenseSummary { id; slug; name; url; isCurated; packs: { confirmed; proposed }; hasCopy: boolean; revision: string; terms: readonly LicenseTermView[] }
-export interface LicenseUse { packId; name; state; isPackLicense: boolean; evidence: "same" | "different" | "none"; assetOverrides: number; revision: string }
+export interface LicenseUse { packId; name; state; isPackLicense: boolean; evidence: "same" | "mentioned" | "different" | "none"; assetOverrides: number; revision: string }
 export function listLicenses(ctx): Promise<readonly LicenseSummary[]>;
 export function getLicense(ctx, id): Promise<LicenseSummary & { uses: readonly LicenseUse[]; copies: readonly LicenseCopyView[] }>;
 export function createLicense(ctx, input: { name; url?; terms? }): Promise<string>;
@@ -129,6 +129,7 @@ export function confirmLicense(ctx, { licenseId, revision, packs: readonly { pac
 - The `revision` of a license is a hash of what the page shows about it: name, address, all ten terms with notes and sources, the id of the newest copy, and for a curated license whether any pack has it. `editLicenseTerms` refuses another one too (AC-L21).
 - The `revision` of a use is a hash of `isPackLicense`, the sorted ids of the assets that have the license themselves, and `evidence`. `isPackLicense` is false when only single assets have the license.
 - `LicenseConflictError` → 409, and `NotFoundError` for an unknown license or pack → 404. Packs with the status `staged` are a conflict (AC-L22).
+- Only a pack with the evidence `same` may be preselected for a confirmation (AC-L9).
 - A changed term in a curated license makes a local copy and moves its packs there (AC-L6).
 - Saving the same values writes nothing.
 
