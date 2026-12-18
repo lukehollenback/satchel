@@ -1,0 +1,67 @@
+---
+name: verify
+description: How to build, test and check a change to Satchel on this machine, including running the watcher by hand and what cannot be checked without Docker or Windows. Use before claiming that a change works.
+---
+
+# Verifying a change
+
+## Build
+
+There is no build. Node.js 24 runs the `.ts` files as they are, so the code must use erasable syntax only (no `enum`, no parameter properties) and relative imports end in `.ts`.
+
+```bash
+npm ci
+```
+
+Dependencies are exact versions. Never add or upgrade one without a ruling.
+
+## Check
+
+```bash
+npm run check
+```
+
+This runs `npm run lint` (Biome), `npm run typecheck` (`tsc --noEmit`) and `npm test`, in that order, and all three must pass with no warnings before a commit. `npm run format` fixes what Biome can. Biome skips `docs/` and `.claude/`, and reads `.gitignore`.
+
+To run one test file, or one test by name:
+
+```bash
+node --test test/watcher.test.ts
+node --test --test-name-pattern 'AC-A10' test/watch-command.test.ts
+```
+
+Gotchas the tests show:
+
+- Every acceptance criterion has a test whose name starts with its id, for example `AC-A10`. A new criterion in `docs/specs/satchel.md` needs one.
+- Tests make their own temp folders and remove them, and use no network. Several wait for the 2 second settle time of the scan, so the CLI tests share one wait (`concurrency: true`). Do not add fixed delays. Wait on a promise, and make a time an option that the test sets small.
+- `test/support/workspace.ts` points `TMPDIR` into a folder of the test, to check what extraction leaves in the system's temp folder. That variable is the one `os.tmpdir()` reads on macOS and Linux only.
+- 7z tests copy the binary of the `7zip-bin` package to a temp folder and make it executable (`prepareSevenZip`). The real tool is `7zz` through `SEVENZIP_PATH`.
+- `test/watch-command.test.ts` ends one test by calling `process.emit("SIGINT")`, which only runs the listeners of the watch command and does not stop the test process.
+- Watcher tests use the real file system events, with a 10 second timeout per test.
+- `npm run sidecar-schema` rewrites `docs/sidecar.schema.json`, and a test fails when it is out of date.
+
+## Run it by hand
+
+Use a new temp library, never a real one. Only one process may change a library at a time, so a stuck run shows as "Another Satchel process is using this library."
+
+```bash
+S=$(mktemp -d)
+mkdir -p "$S/library/downloads" "$S/data"
+LIBRARY_ROOT="$S/library" DATA_DIR="$S/data" node src/cli.ts watch &
+WATCH=$!
+```
+
+Start `node` itself, not `npm run`, so that the signal reaches it. Copy a zip into `$S/library/downloads/`, then its `.satchel.json` sidecar, and look at the lines the watcher prints. For a stop in the middle of an import, use an archive of a few hundred megabytes stored without compression (`zip -0`). Then:
+
+```bash
+kill -INT $WATCH   # or -TERM. The watcher finishes the running import, then exits 0.
+wait $WATCH; echo $?
+```
+
+While it runs, `import` must be refused with exit 1, and `status` must work. A second signal during a stop exits at once with 1, and the next start finishes the interrupted import. Afterwards check that no `node` process of yours is left (`ps aux | grep "cli.ts"`), and remove `$S`.
+
+## What this machine cannot check
+
+- **Docker** → `Dockerfile`, `compose.example.yaml` and the `image` job in `.github/workflows/check.yml` need a Docker engine. With one, `docker build -t satchel:local .` and then the same `docker run` options as the job, with a user id such as 12345, a read-only root file system and a `tmpfs` on `/tmp`. Every pin in the `Dockerfile` and the workflow has a comment naming its source. When one is upgraded, check the base image's digest on the registry and each 7-Zip asset's `digest` on its release page.
+- **Windows** → the suite was written on macOS and has not been seen to pass on Windows. The first runs of the `test` job on `windows-2025` show what fails. Fix the cause, never skip a test.
+- **Other CPUs** → the image has not been built for `linux/arm64`.

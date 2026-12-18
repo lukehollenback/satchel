@@ -19,6 +19,9 @@ coverage/
 .env*
 !.env.example
 
+# A person's own copy of compose.example.yaml.
+/compose.yaml
+
 # Runtime data → the SQLite file, caches, logs and any local library.
 /data/
 /library/

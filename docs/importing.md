@@ -1,0 +1,165 @@
+---
+description: How to get archives into Satchel, run it with Node or Docker, and read what it tells you. For the person who runs it.
+---
+
+# Importing
+
+This page is for the person who runs Satchel. It shows how to get your archives in, how to read what Satchel tells you, and what to do when something needs you. For the exact rules → see [the spec](specs/satchel.md), sections 4 to 6.
+
+## Where files go
+
+Everything you want in the library goes into one folder, `downloads/`, inside your library folder (the `LIBRARY_ROOT`).
+
+```
+<LIBRARY_ROOT>/
+  downloads/
+    forest-tiles.zip
+    forest-tiles.zip.satchel.json     optional, see "Bringing a library in"
+    sounds/
+      footsteps.7z
+```
+
+- Put in `.zip`, `.7z` and `.rar` files, or folders. Subfolders are fine.
+- One archive is one pack. A folder is one pack too, unless it only holds archives. Then it only sorts them, and each archive inside is its own pack.
+- A file that is still being copied is picked up when it stops growing. Hidden files, `.part`, `.crdownload` and `.tmp` files are skipped.
+- A loose file at the top of `downloads/`, such as a text file, is not imported. Satchel lists it so you can see it was left out.
+- `.7z` and `.rar` files need the 7-Zip program. The Docker image has it. With Node, set `SEVENZIP_PATH` to the official `7zz` program. The one that comes with Debian cannot read rar.
+
+## What happens to your originals
+
+Nothing. They stay in `downloads/` with their own names, and Satchel never moves, renames or deletes them. Satchel unpacks a copy into its own folders, `<LIBRARY_ROOT>/<collection>/<pack>/`, and packs with no collection go under `unsorted/`. So a library takes about twice the space of its archives.
+
+## Running it
+
+You can run Satchel with Node or with Docker. Either way, `watch` is the command to leave running. It imports what is in `downloads/` when it starts, and then everything that arrives. It prints one line for each archive that is imported, held or failed, and nothing else.
+
+### With Node
+
+You need Node.js 24.
+
+```bash
+npm ci
+```
+
+```bash
+LIBRARY_ROOT=/path/to/library DATA_DIR=/path/to/data node src/cli.ts watch
+```
+
+Stop it with Ctrl-C. It finishes the imports that are running, and then ends. Press Ctrl-C a second time to stop at once. That is safe, because an import that was cut off is finished the next time you start.
+
+To import once and stop, use `import` in place of `watch`.
+
+### With Docker
+
+Copy `compose.example.yaml` to `compose.yaml`. Create two folders yourself, one for the library and one for Satchel's data. Put your own numeric user and group id in a `.env` file next to it (run `id` to see them), and the folders' paths if they are not `./library` and `./data`.
+
+```
+PUID=1000
+PGID=1000
+LIBRARY_PATH=/mnt/storage/library
+DATA_PATH=/srv/satchel
+```
+
+```bash
+docker compose up -d
+```
+
+```bash
+docker compose logs -f satchel
+```
+
+The container is limited to 2 GB of memory, because 7-Zip can use a lot when it unpacks a big archive. An archive that is too big for that fails with a reason, and the others go on. The container has a stop time of 10 minutes, so a running import has time to finish when you stop it.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `watch` | Keeps importing what arrives, until you stop it. |
+| `import` | Imports what is new once, then ends. |
+| `status` | Shows counts, and the archives that are held or failed. |
+| `held import <id…>` | Imports archives that were held, as packs of their own. |
+| `held ignore <id…>` | Leaves held archives out. |
+| `retry <id…>` | Tries failed archives again. |
+| `apply-sidecar <id…>` | Applies a sidecar that changed after its pack was imported. |
+
+Only one program at a time may change a library. While `watch` runs, every command except `status` stops with a message that another process is using the library. To use one of them, stop the watcher first, run the command, and start the watcher again. `status` works at any time, also while `watch` runs.
+
+With Docker, that looks like this:
+
+```bash
+docker compose stop satchel
+docker compose run --rm satchel retry 01JABCDEFGHJKMNPQRSTVWXYZ0
+docker compose start satchel
+```
+
+and for `status` alone:
+
+```bash
+docker compose run --rm satchel status
+```
+
+## Bringing a library in
+
+If another tool has described your packs, it can write a sidecar for each one. A sidecar is a small JSON file with a pack's name, tags, license and the groups of its files. Copy each sidecar into `downloads/` beside its archive, named like the archive with `.satchel.json` added: `forest-tiles.zip` has `forest-tiles.zip.satchel.json`. A folder pack has its sidecar beside the folder.
+
+- Copy the sidecars in before the archives, or together with them, and the packs are imported with their data already in place. A pack with a collection in its sidecar is unpacked into that collection's folder.
+- A sidecar that arrives later is applied to the pack the first time. After that, if the sidecar changes, Satchel lists it, and you apply the change with `apply-sidecar`.
+- A sidecar that cannot be used is listed with the reason, and is tried again after you change it.
+- A sidecar cannot give itself a person's approval. A license it calls confirmed is kept as proposed, until you confirm it.
+
+How to write one → [the spec, section 6](specs/satchel.md), and the [JSON Schema](sidecar.schema.json), which an editor can use to check your file as you write.
+
+## What Satchel tells you
+
+### Imported
+
+The archive was unpacked and its files were cataloged. `watch` prints `Imported → forest-tiles.zip (24 files, 6 assets)`. Nothing for you to do.
+
+### Held
+
+Satchel thinks the archive may be a newer version of a pack you already have: it has the same name, or a name that differs by a version or a date, or most of its files have the same names and sizes. It waits for you, because it cannot know whether you want both. `status` lists held archives with their ids.
+
+- Want both? `satchel held import <id>`. The archive becomes a pack of its own.
+- Want only the one you have? `satchel held ignore <id>`. The archive stays in `downloads/`, and Satchel stops asking.
+
+Several ids work in one command. Giving a held archive its own sidecar also imports it.
+
+### Failed
+
+The import stopped, and the message after the arrow says why. Common reasons: the file is not a real archive, it is empty, it needs a password, it is bigger than a limit (`EXTRACT_MAX_BYTES` and `EXTRACT_MAX_FILES`), or the disk is full. Nothing half-finished is left behind. A failed archive is not tried again by itself.
+
+- If you fixed the cause, for example freed disk space, run `satchel retry <id>`.
+- If the archive itself is broken, copy a good one into `downloads/`. A new file with different content at the same path is imported by itself.
+- If it failed only because the file was missing or changed during the import, Satchel tries again by itself when it finds the file.
+
+### Ignored
+
+The word appears in two places, and in both of them nothing is lost.
+
+- **Files** → inside a pack, files that are not assets, such as `Thumbs.db`, shortcut files and notes like a readme, are cataloged but hidden from search. Junk that macOS leaves in archives, like `__MACOSX`, is not unpacked at all. The count appears in the import summary.
+- **Archives** → an archive that you chose to leave out with `held ignore`.
+
+### Scan failed
+
+`watch` could not look at `downloads/`, for example because the disk is not mounted yet or the folder is missing. Nothing was changed. It tries again on its own, at least every minute, and carries on as soon as the folder is back. Check that the folder exists and is mounted, and that `LIBRARY_ROOT` is right.
+
+## Settings
+
+Satchel is set up with environment variables. The full list, with defaults → [the spec, section 2.2](specs/satchel.md). Today these do something: `LIBRARY_ROOT` (required), `DATA_DIR`, `JOB_CONCURRENCY`, `EXTRACT_MAX_BYTES`, `EXTRACT_MAX_FILES` and `SEVENZIP_PATH`. The others in that table are for parts that do not exist yet.
+
+Two rules matter more than the rest:
+
+- **Always use a library with the same `DATA_DIR`.** The database in it knows which archives were imported and where their files are. With a fresh `DATA_DIR`, Satchel has forgotten everything and imports it all again as new packs beside the old ones. With one `DATA_DIR` for two libraries, Satchel believes that the files of the other library are missing. The lock that keeps two programs apart is in `DATA_DIR` too, so two different folders for one library are not protected from each other.
+- **Keep `DATA_DIR` on a local disk**, never on a network share. SQLite cannot lock files reliably over a network, and a broken lock can damage the database. The library itself can be on a network drive.
+
+On a network drive, the system may not report new files. Satchel therefore scans everything again every 10 minutes. If you want new files noticed sooner, set `CHOKIDAR_USEPOLLING=1`, which is a setting of the file watching library it uses. It checks the folder over and over, and costs some processor time.
+
+On Linux, a very large folder pack can run into the limit of watched folders, with the error `ENOSPC`. Raise `fs.inotify.max_user_watches`, or keep very large folders out of `downloads/` as archives.
+
+## Backing up
+
+1. Stop Satchel (`docker compose stop satchel`, or Ctrl-C).
+2. Copy the whole `DATA_DIR` folder, which holds the database and its side files, and the whole library folder, including `downloads/`.
+3. Start Satchel again.
+
+Do not copy the database while Satchel runs, because the copy can be missing the latest changes, and it can be broken. Keep the `DATA_DIR` copy and the library copy from the same moment, and restore them together. Export of a library as sidecars is planned and does not exist yet.

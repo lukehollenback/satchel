@@ -2,11 +2,41 @@
 
 A self-hosted game asset library. People browse it in a web UI, agents use it over MCP, and license and AI-training terms are part of the data model.
 
-> **Status** → early development. Milestone 1 (import) is in progress, and there is no web UI or MCP endpoint yet.
+> **Status** → early development. Milestone 1 (import) is in progress. There is no web UI or MCP endpoint yet.
+
+## What works today
+
+Satchel imports game asset archives from a folder and keeps a catalog of them in SQLite, from the command line.
+
+- Copy `.zip`, `.7z` and `.rar` files or folders into `<LIBRARY_ROOT>/downloads/`, and `satchel watch` imports them. Your originals are never changed.
+- Packs are unpacked, cataloged and grouped into assets with a name and a kind.
+- A possible newer version of a pack is held for you to decide.
+- A sidecar (`<archive>.satchel.json`) carries a pack's metadata, and can arrive with its archive or later.
+- It runs with Node or in a container.
+
+→ [Importing](docs/importing.md) explains how to use it.
+
+## What does not exist yet
+
+- A web UI, an HTTP API and an MCP endpoint. Nothing listens on a port, and the container publishes none.
+- Previews, search, and confirming licenses.
+- Export of a library, and restoring one.
+- Upload through a browser. Archives arrive by copying them in.
+
+## Running it
+
+With Node 24:
+
+```bash
+LIBRARY_ROOT=/path/to/library DATA_DIR=/path/to/data node src/cli.ts watch
+```
+
+With Docker, copy [`compose.example.yaml`](compose.example.yaml) to `compose.yaml`, follow the comments in it, and run `docker compose up -d`. The image and the compose file have not been run by their author yet, so expect to fix a first mistake.
 
 ## Documentation
 
 - [Spec](docs/specs/satchel.md) → what Satchel does, with numbered acceptance criteria.
+- [Importing](docs/importing.md) → for the person who runs Satchel.
 - [Rules](docs/RULES.md) → how changes are made in this repo.
 
 ## Development
@@ -20,6 +50,8 @@ npm ci
 ```bash
 npm run check
 ```
+
+[`.claude/skills/verify/SKILL.md`](.claude/skills/verify/SKILL.md) tells how to check a change by hand.
 
 ## License
 
