@@ -143,12 +143,19 @@ test(
     const site = await openSite(t);
     await addPack(site.ctx, "First", plain(100));
     await addPack(site.ctx, "Second", plain(100));
+    for (let n = 3; n <= 9; n += 1) await addPack(site.ctx, `Third ${n}`, plain(40));
     const page = await site.open("/", { viewport: PHONE });
-    await waitForPacks(page, ["First", "Second"]);
+    await packNames(page).nth(1).waitFor();
     const idsOf = (name: string) => attributesOf(cellsIn(shelfOf(page, name)), "data-asset");
     const first = await idsOf("First");
     await shelfOf(page, "First").getByRole("link", { name: "First", exact: true }).focus();
     await page.keyboard.press("Tab");
+    assert.equal(await focused(page), first[0]);
+    // The whole shelf is one stop.
+    const content = () => page.evaluate("document.activeElement.textContent");
+    await page.keyboard.press("Tab");
+    assert.equal(await content(), "Show All 100");
+    await page.keyboard.press("Shift+Tab");
     assert.equal(await focused(page), first[0]);
 
     // Along each row and down at its end. The last two places belong to "Show All".
@@ -171,9 +178,18 @@ test(
     assert.ok(y > (await topOfView(page)) && y + height <= PHONE.height, "It can be seen.");
     await page.keyboard.press("ArrowUp");
     assert.ok(first.includes(await focused(page)));
-    // The whole shelf is one stop, and the next one is what follows the cells.
+    // Far below what was in the page at the start, the focus can still be seen.
+    for (let n = 0; n < 20; n += 1) {
+      await page.keyboard.press("ArrowDown");
+      const box = await boxOf(page.locator("[data-asset]:focus"));
+      assert.ok(box.y > (await topOfView(page)) && box.y + box.height <= PHONE.height, `step ${n}`);
+    }
+    // Tab comes back to the cell that was left.
+    const last = await focused(page);
     await page.keyboard.press("Tab");
-    assert.equal(await page.evaluate("document.activeElement.textContent"), "Show All 100");
+    assert.equal(await content(), "Show All 40");
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await focused(page), last);
   },
 );
 
@@ -278,6 +294,8 @@ test("AC-U27 clearing search and filters shows all again", TEST_TIMEOUT, async (
   await waitForPacks(page, ["Castle", "Jewels"]);
   await search(page).fill("gem");
   await waitForPacks(page, ["Jewels"]);
+  await choice("Sprites 0").waitFor();
+  assert.ok(await choice("Sprites 0").isDisabled());
   await page.getByRole("button", { name: "Clear Search and Filters" }).click();
   await waitForPacks(page, ["Castle", "Jewels"]);
   assert.equal(await search(page).inputValue(), "");

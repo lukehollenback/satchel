@@ -72,13 +72,6 @@ export function Shelves(props: ShelvesProps) {
   );
   const { places, height } = placed;
 
-  // Another search is another list, which begins at its top.
-  useLayoutEffect(() => {
-    if (list.current === null || anchor.current !== null) return;
-    mainOf(list.current).scrollTop = 0;
-    look();
-  }, [look]);
-
   // Whatever changes around it, the shelf that a person looks at stays where it is (AC-U26).
   useLayoutEffect(() => {
     const element = list.current;

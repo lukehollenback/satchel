@@ -61,9 +61,8 @@ export function useRead<T>(
   });
 }
 
-/** A part of a list, with what tells how old it is and which list it belongs to. */
+/** A part of a list, with what tells which list it belongs to. */
 export type PartOf<T> = T & {
-  readonly readAt: number;
   /** The parameters that the list was asked for with. */
   readonly list: string;
 };
@@ -83,7 +82,7 @@ export function useReadParts<T extends { readonly nextCursor: string | null }>(
       const asked = new URLSearchParams(params);
       if (pageParam !== null) asked.set("cursor", pageParam);
       const part = await readJson<T>(path, asked, signal);
-      return { ...part, readAt: Date.now(), list };
+      return { ...part, list };
     },
     initialPageParam: null as string | null,
     getNextPageParam: ({ nextCursor }) => nextCursor,
