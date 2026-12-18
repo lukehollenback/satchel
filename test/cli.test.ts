@@ -15,11 +15,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { sql } from "kysely";
+import Database from "better-sqlite3";
+import { Kysely, SqliteDialect, sql } from "kysely";
+import { Migrator } from "kysely/migration";
 
 import { runCli } from "../src/cli.ts";
 import { openDatabase } from "../src/db/database.ts";
 import { acquireLibraryLock } from "../src/db/library-lock.ts";
+import { initialMigration } from "../src/db/migrations/0001-initial.ts";
+import type { DatabaseSchema } from "../src/db/schema.ts";
 import { allowReading, CAN_DENY_READING, denyReading } from "./support/access.ts";
 import { markZipEncrypted, writeZip } from "./support/archives.ts";
 import { sidecarJson } from "./support/sidecars.ts";
@@ -251,7 +255,7 @@ test("the command line", { concurrency: true }, async (t) => {
           await writeZip(at("new/forest.zip"), { "b.dat": "b" });
           const { output } = await run("import");
           const held =
-            /^Held as possible updates:\n {2}\S+ new\/forest\.zip → may update "Forest"$/m;
+            /^Held as possible updates:\n {2}\S+ new\/forest\.zip → may update "Forest", 0 of 1 files are the same$/m;
           assert.match(output, held);
           assert.match(output, /satchel held import <id>.*satchel held ignore <id>/);
           assert.match((await run("status")).output, held);
@@ -439,6 +443,30 @@ test("AC-A1 a missing LIBRARY_ROOT is named and exits 1", async () => {
   assert.equal(code, 1);
   assert.match(output, /LIBRARY_ROOT/);
 });
+
+test("AC-A10 status says that a library of an older version has to be updated first", () =>
+  withCli(async ({ root, run }) => {
+    await mkdir(join(root, "data"));
+    const file = join(root, "data", "satchel.sqlite");
+    const older = new Kysely<DatabaseSchema>({
+      dialect: new SqliteDialect({ database: new Database(file) }),
+    });
+    const migrator = new Migrator({
+      db: older,
+      provider: { getMigrations: async () => ({ "0001-initial": initialMigration }) },
+    });
+    const { error } = await migrator.migrateToLatest();
+    await older.destroy();
+    assert.equal(error, undefined);
+    const before = await readFile(file);
+    const { code, output } = await run("status");
+    assert.equal(code, 1);
+    assert.match(output, /^.*older version of Satchel.*satchel import.*\n$/);
+    assert.deepEqual(await readFile(file), before);
+
+    assert.equal((await run("import")).code, 0);
+    assert.equal((await run("status")).code, 0);
+  }));
 
 test("AC-A10 a library from a newer version is refused with a sentence that says so", () =>
   withCli(async ({ root, run }) => {

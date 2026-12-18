@@ -81,6 +81,25 @@ export async function listArchive(
   const budget = new Budget(options.limits);
   const archive = await openArchive(file, options, budget, createEntryCheck(budget, entries));
   await archive.close();
+  return listEntries(entries, file.label, budget);
+}
+
+/** The same for a folder pack. */
+export async function listFolderPack(
+  source: string,
+  options: ExtractOptions,
+): Promise<readonly ArchiveEntry[]> {
+  const entries: SourceEntry[] = [];
+  const budget = new Budget(options.limits);
+  await walkFolder(source, createEntryCheck(budget, entries));
+  return listEntries(entries, basename(source), budget);
+}
+
+async function listEntries(
+  entries: readonly SourceEntry[],
+  label: string,
+  budget: Budget,
+): Promise<readonly ArchiveEntry[]> {
   // Counted as extracting them would be, because the names of deep folders fill the memory too.
   const claim = async (): Promise<true> => {
     budget.startWork();
@@ -88,7 +107,7 @@ export async function listArchive(
   };
   const names = new PackNames(claim);
   const listed: ArchiveEntry[] = [];
-  for (const { entry, path } of planFiles(entries, file.label)) {
+  for (const { entry, path } of planFiles(entries, label)) {
     const name = await names.claimFile(path, claim);
     listed.push({ path: name.path, size: entry.size });
   }

@@ -32,6 +32,14 @@ const STATEMENTS: readonly string[] = [
   "ALTER TABLE assets ADD COLUMN confirmed_copy_id TEXT REFERENCES license_copies(id)",
   "ALTER TABLE assets ADD COLUMN grouped_by TEXT CHECK (grouped_by IN ('human'))",
 
+  // Only a held archive has the numbers, and only a listed sidecar its content (spec §5.1, §6.3).
+  "ALTER TABLE archives ADD COLUMN held_files INTEGER",
+  "ALTER TABLE archives ADD COLUMN held_same_files INTEGER",
+  "ALTER TABLE archives ADD COLUMN sidecar_listed TEXT",
+  // They tell one occurrence in the Inbox from the next one with the same content (spec §11.1).
+  "ALTER TABLE archives ADD COLUMN sidecar_noted_at TEXT",
+  "ALTER TABLE archives ADD COLUMN failed_at TEXT",
+
   // The unique index starts with the asset, so finding the assets of a tag would read every row.
   "CREATE INDEX asset_tags_tag_id ON asset_tags (tag_id, asset_id)",
 

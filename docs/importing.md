@@ -110,7 +110,7 @@ If the port is taken, Satchel says so and stops without importing anything. Choo
 
 In the examples, `satchel <command>` stands for `node src/cli.ts <command>` with Node, and for `docker compose run --rm satchel <command>` with Docker.
 
-Only one program at a time may change a library. While `serve` or `watch` runs, every command except `status` stops with a message that another process is using the library. To use one of them, stop Satchel first, run the command, and start it again. `status` works at any time.
+Only one program at a time may change a library. While `serve` or `watch` runs, every command except `status` stops with a message that another process is using the library. To use one of them, stop Satchel first, run the command, and start it again. `status` works at any time. Only after an update of Satchel it may ask you to run `serve`, `import` or `watch` once first, because that brings the library up to date.
 
 With Docker, that looks like this:
 
@@ -147,7 +147,7 @@ An import can have warnings, for example about an image that is damaged or an ar
 
 ### Held
 
-Satchel thinks the archive may be a newer version of a pack you already have: it has the same name, or a name that differs by a version or a date, or most of its files have the same names and sizes. It waits for you, because it cannot know whether you want both. `status` lists held archives with their ids, and each with the pack that it may update.
+Satchel thinks the archive may be a newer version of a pack you already have: it has the same name, or a name that differs by a version or a date, or most of its files have the same names and sizes. It waits for you, because it cannot know whether you want both. `status` lists held archives with their ids, and each with the pack that it may update and how many of its files are the same there.
 
 - Want both? `satchel held import <id>`. The archive becomes a pack of its own.
 - Want only the one you have? `satchel held ignore <id>`. The archive stays in `downloads/`, and Satchel stops asking. If you change your mind, `status` still lists it, and `held import <id>` imports it.

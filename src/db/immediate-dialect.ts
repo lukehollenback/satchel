@@ -10,11 +10,12 @@ import {
   SqliteDialect,
   type SqliteDialectConfig,
   SqliteDriver,
+  type TransactionSettings,
 } from "kysely";
 
 /**
- * Kysely's SQLite dialect, except that every transaction takes the write lock when it begins, and
- * that migrations run in a transaction.
+ * Kysely's SQLite dialect, except that every transaction takes the write lock when it begins unless
+ * it is said to be read only, and that migrations run in a transaction.
  *
  * Kysely starts one with a plain BEGIN, which takes the write lock at the first write. If another
  * process wrote after this transaction's first read, SQLite then refuses the write at once, since
@@ -92,7 +93,11 @@ class ImmediateSqliteDriver extends SqliteDriver {
     return this.#connection;
   }
 
-  override async beginTransaction(connection: DatabaseConnection): Promise<void> {
-    await connection.executeQuery(CompiledQuery.raw("begin immediate"));
+  override async beginTransaction(
+    connection: DatabaseConnection,
+    { accessMode }: TransactionSettings = {},
+  ): Promise<void> {
+    const begin = accessMode === "read only" ? "begin" : "begin immediate";
+    await connection.executeQuery(CompiledQuery.raw(begin));
   }
 }

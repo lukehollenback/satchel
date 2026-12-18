@@ -45,6 +45,8 @@ export async function markSidecarApplied(
       sidecar_path: path,
       sidecar_sha256: fingerprint,
       sidecar_pending: 0,
+      sidecar_listed: null,
+      sidecar_noted_at: ctx.now().toISOString(),
       sidecar_refused: null,
       sidecar_error: null,
       ...touchStamp(ctx),
@@ -65,6 +67,8 @@ export async function markSidecarRefused(
     .set({
       sidecar_path: path,
       sidecar_pending: 0,
+      sidecar_listed: null,
+      sidecar_noted_at: ctx.now().toISOString(),
       sidecar_refused: fingerprint,
       sidecar_error: error,
       ...touchStamp(ctx),
@@ -73,18 +77,24 @@ export async function markSidecarRefused(
     .execute();
 }
 
-/** Lists a changed sidecar for a person, or drops what was listed. An earlier refusal is over. */
+/**
+ * Lists a changed sidecar for a person by its fingerprint, or drops what was listed when that is
+ * null. An earlier refusal is over.
+ */
 export async function noteSidecar(
   ctx: Context,
   archiveId: string,
   path: string | null,
-  isPending: boolean,
+  listed: string | null,
 ): Promise<void> {
   await ctx.db
     .updateTable("archives")
     .set({
       sidecar_path: path,
-      sidecar_pending: isPending ? 1 : 0,
+      sidecar_pending: listed === null ? 0 : 1,
+      sidecar_listed: listed,
+      // Dropping is not news. It also happens when the archive only moved.
+      ...(listed === null ? {} : { sidecar_noted_at: ctx.now().toISOString() }),
       sidecar_refused: null,
       sidecar_error: null,
       ...touchStamp(ctx),

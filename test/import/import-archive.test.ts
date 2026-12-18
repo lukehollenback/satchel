@@ -245,6 +245,78 @@ test("AC-I2 an archive that shares most files with a pack is held, whatever its 
     assert.equal((await filesUnder(lib.inLibrary("unsorted/fortress"))).length, 0);
   }));
 
+test("AC-U12 a held archive remembers how many of its files the pack has, until it is settled", () =>
+  withImportLibrary(async (lib) => {
+    const numbersOf = async (path: string) => {
+      const { state, held_same_files, held_files } = await archiveAt(lib.ctx, path);
+      return [state, held_same_files, held_files];
+    };
+    await addZip(lib, "forest_v1.zip", { "a.dat": "a", "b.dat": "bb", "c.dat": "ccc" });
+    await addZip(lib, "castle.zip", numbered(10, String));
+    await scanAndImport(lib);
+    assert.deepEqual(await numbersOf("forest_v1.zip"), ["imported", null, null]);
+
+    // The name alone matches here, and the contents in the second one.
+    await addZip(lib, "forest_v2.zip", { "a.dat": "a", "b.dat": "other", "d.dat": "d" });
+    await addZip(lib, "fortress.zip", { ...numbered(9, String), "art/new.dat": "new" });
+    await writeTree(await lib.inDownloads("forest_v3"), { "b.dat": "bb", "c.dat": "ccc" });
+    await scanAndImport(lib);
+    assert.deepEqual(await numbersOf("forest_v2.zip"), ["held", 1, 3]);
+    assert.deepEqual(await numbersOf("fortress.zip"), ["held", 9, 10]);
+    assert.deepEqual(await numbersOf("forest_v3"), ["held", 2, 2]);
+
+    await releaseHeldArchive(lib.ctx, (await archiveAt(lib.ctx, "fortress.zip")).id, "import");
+    await releaseHeldArchive(lib.ctx, (await archiveAt(lib.ctx, "forest_v2.zip")).id, "ignore");
+    await addZip(lib, "forest_v3.zip", { "z.dat": "z" });
+    await scanAndImport(lib);
+    assert.deepEqual(await numbersOf("fortress.zip"), ["imported", null, null]);
+    assert.deepEqual(await numbersOf("forest_v2.zip"), ["ignored", null, null]);
+    assert.deepEqual(await numbersOf("forest_v3.zip"), ["held", 0, 1]);
+
+    await addZip(lib, "forest_v3.zip", { "a.dat": "a", "z.dat": "other" });
+    await scan(lib);
+    assert.deepEqual(await numbersOf("forest_v3.zip"), ["queued", null, null]);
+  }));
+
+for (const { by, first, second, files } of [
+  // Only the names match here, and only the files in the second one.
+  { by: "name", first: "castle_v1", second: "castle_v2", files: { "x.dat": "x", "y.dat": "yy" } },
+  { by: "content", first: "castle", second: "fortress", files: { "a.dat": "a", "b.dat": "bb" } },
+]) {
+  test(`AC-I31 a folder that matches by ${by} and was renamed inside after its scan is not held under its old hash`, () =>
+    withImportLibrary(async (lib) => {
+      await writeTree(await lib.inDownloads(first), { "a.dat": "a", "b.dat": "bb" });
+      await scanAndImport(lib);
+      const content = { ...files, "own.dat": "own" };
+      const folder = await lib.inDownloads(second);
+      await writeTree(folder, content);
+      await scan(lib);
+      const scanned = await archiveAt(lib.ctx, second);
+      // Size, count and times all stay the same. Only the hash can tell.
+      await rename(join(folder, "own.dat"), join(folder, "new.dat"));
+      await runJobs(lib);
+      const failed = await archiveAt(lib.ctx, second);
+      assert.deepEqual([failed.state, failed.failure], ["failed", "source_changed"]);
+
+      await scanAndImport(lib);
+      const held = await archiveAt(lib.ctx, second);
+      assert.deepEqual([held.id, held.state], [scanned.id, "held"]);
+      assert.equal(held.sha256, (await hashFolder(folder)).sha256);
+      await releaseHeldArchive(lib.ctx, held.id, "ignore");
+
+      // The content that was scanned first is nobody's now, so it is a pack of its own.
+      await writeTree(await lib.inDownloads("tower"), content);
+      await scanAndImport(lib);
+      const tower = await archiveAt(lib.ctx, "tower");
+      assert.equal(tower.sha256, scanned.sha256);
+      if (tower.state === "held") {
+        await releaseHeldArchive(lib.ctx, tower.id, "import");
+        await runJobs(lib);
+      }
+      assert.equal((await archiveAt(lib.ctx, "tower")).state, "imported");
+    }));
+}
+
 test("AC-I2 overlap is found inside nested archives and folder packs too", () =>
   withImportLibrary(async (lib) => {
     const inner = join(lib.config.libraryRoot, "inner.zip");
@@ -962,7 +1034,8 @@ test("AC-A8 an imported archive cannot be marked as failed or held", () =>
     const target = await getImportTarget(lib.ctx, id);
     const failure = { message: "No.", reason: null };
     await assert.rejects(markArchiveFailed(lib.ctx, target, failure, "x"), /already imported/);
-    await assert.rejects(holdArchive(lib.ctx, target, target.packId, "x"), /already imported/);
+    const update = { packId: target.packId, sameFiles: 1, files: 1 };
+    await assert.rejects(holdArchive(lib.ctx, target, update, "x"), /already imported/);
     assert.deepEqual(await outcomes(lib.ctx), { "pack.zip": "imported" });
     assert.equal((await packRows(lib.ctx))[0]?.root_path, "unsorted/pack");
   }));

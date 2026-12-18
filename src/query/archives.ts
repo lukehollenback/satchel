@@ -50,14 +50,19 @@ const ARCHIVE_COLUMNS = [
   "state",
   "error",
   "failure",
+  "failed_at",
   "kept_folders",
   "sidecar_path",
   "sidecar_sha256",
   "sidecar_pending",
+  "sidecar_listed",
+  "sidecar_noted_at",
   "sidecar_refused",
   "sidecar_error",
   "pack_id",
   "possible_update_of",
+  "held_files",
+  "held_same_files",
   "created_at",
   "created_by",
   "updated_at",
@@ -162,9 +167,8 @@ export async function replaceArchiveContent(
         ...seenColumns(seen),
         kind: seen.kind,
         state: "queued",
-        error: null,
-        failure: null,
         possible_update_of: null,
+        ...NO_VERDICT,
         ...touchStamp(tx),
       })
       .where("id", "=", id)
@@ -230,6 +234,24 @@ export interface PathAndSize {
   readonly size: number;
 }
 
+/** The pack that an archive may be a new version of, and how much of the archive is the same. */
+export interface PossibleUpdate {
+  readonly packId: string;
+  /** Files of the archive that the pack has too, with the same path and size. */
+  readonly sameFiles: number;
+  /** All files of the archive. */
+  readonly files: number;
+}
+
+/** What an archive has that is neither failed nor held. */
+const NO_VERDICT = {
+  error: null,
+  failure: null,
+  failed_at: null,
+  held_files: null,
+  held_same_files: null,
+} as const;
+
 /**
  * The imported pack an archive may be a new version of, or null (spec §5.1). It matches on the
  * filename first, then on more than half of both file lists having the same path and size.
@@ -238,7 +260,7 @@ export async function findPossibleUpdate(
   ctx: Context,
   archivePath: string,
   files: readonly PathAndSize[],
-): Promise<string | null> {
+): Promise<PossibleUpdate | null> {
   const imported = await ctx.db
     .selectFrom("archives")
     .select(["path", "pack_id"])
@@ -246,35 +268,42 @@ export async function findPossibleUpdate(
     .orderBy("id", "desc")
     .execute();
   const sameName = imported.find((other) => isVersionVariant(other.path, archivePath));
-  return sameName?.pack_id ?? (await findPackSharingMostFiles(ctx, files));
+  const overlaps = await listOverlaps(ctx, files);
+  if (sameName?.pack_id) {
+    const { pack_id: packId } = sameName;
+    const sameFiles = overlaps.find((overlap) => overlap.pack_id === packId)?.shared ?? 0;
+    return { packId, sameFiles, files: files.length };
+  }
+  for (const { pack_id: packId, shared } of overlaps) {
+    if (shared * 2 <= files.length) break;
+    const { total } = await ctx.db
+      .selectFrom("files")
+      .select((eb) => eb.fn.countAll<number>().as("total"))
+      .where("pack_id", "=", packId)
+      .executeTakeFirstOrThrow();
+    if (shared * 2 > total) return { packId, sameFiles: shared, files: files.length };
+  }
+  return null;
 }
 
-async function findPackSharingMostFiles(
+/** How many of these files each pack has, the most first. Packs that have none are left out. */
+async function listOverlaps(
   ctx: Context,
   files: readonly PathAndSize[],
-): Promise<string | null> {
-  if (files.length === 0) return null;
+): Promise<readonly { readonly pack_id: string; readonly shared: number }[]> {
+  if (files.length === 0) return [];
   // The list travels as one JSON value, and CROSS JOIN keeps it on the outside, so each entry is a
   // lookup in the (rel_path, size) index however many files the library holds.
   const list = JSON.stringify(files.map((file) => [file.path, file.size]));
-  const overlaps = await sql<{ pack_id: string; shared: number }>`
+  const { rows } = await sql<{ pack_id: string; shared: number }>`
     SELECT files.pack_id, count(*) AS shared
     FROM json_each(${list}) AS entry
     CROSS JOIN files
       ON files.rel_path = entry.value ->> 0 AND files.size = entry.value ->> 1
     GROUP BY files.pack_id
-    HAVING count(*) * 2 > ${files.length}
     ORDER BY shared DESC, files.pack_id DESC
   `.execute(ctx.db);
-  for (const { pack_id, shared } of overlaps.rows) {
-    const { total } = await ctx.db
-      .selectFrom("files")
-      .select((eb) => eb.fn.countAll<number>().as("total"))
-      .where("pack_id", "=", pack_id)
-      .executeTakeFirstOrThrow();
-    if (shared * 2 > total) return pack_id;
-  }
-  return null;
+  return rows;
 }
 
 export interface ImportOutcome {
@@ -291,8 +320,7 @@ export async function markArchiveImported(
     .updateTable("archives")
     .set({
       state: "imported",
-      error: null,
-      failure: null,
+      ...NO_VERDICT,
       report: JSON.stringify(outcome.report),
       possible_update_of: outcome.possibleUpdateOf,
       ...touchStamp(ctx),
@@ -341,9 +369,11 @@ export async function markArchiveFailed(
 ): Promise<void> {
   await inTransaction(ctx, async (tx) => {
     await endUnfinished(tx, target, {
+      ...NO_VERDICT,
       state: "failed",
       error: failure.message,
       failure: failure.reason,
+      failed_at: tx.now().toISOString(),
     });
     await moveRootPath(tx, target.packId, rootPath);
     await tx.events.record(tx, {
@@ -359,15 +389,16 @@ export async function markArchiveFailed(
 export async function holdArchive(
   ctx: Context,
   target: ImportTarget,
-  possibleUpdateOf: string,
+  { packId: possibleUpdateOf, sameFiles, files }: PossibleUpdate,
   rootPath: string,
 ): Promise<void> {
   await inTransaction(ctx, async (tx) => {
     await endUnfinished(tx, target, {
+      ...NO_VERDICT,
       state: "held",
-      error: null,
-      failure: null,
       possible_update_of: possibleUpdateOf,
+      held_files: files,
+      held_same_files: sameFiles,
     });
     await moveRootPath(tx, target.packId, rootPath);
     await tx.events.record(tx, {
@@ -383,12 +414,10 @@ export async function holdArchive(
 async function endUnfinished(
   ctx: Context,
   target: ImportTarget,
-  values: {
-    readonly state: ArchiveState;
-    readonly error: string | null;
-    readonly failure: ImportFailure["reason"];
-    readonly possible_update_of?: string;
-  },
+  values: { readonly state: ArchiveState; readonly possible_update_of?: string } & Pick<
+    ArchiveRow,
+    keyof typeof NO_VERDICT
+  >,
 ): Promise<void> {
   const current = await getImportTarget(ctx, target.id);
   if (!isUnfinished(current)) {
@@ -421,7 +450,7 @@ async function changeState(
 ): Promise<void> {
   const result = await ctx.db
     .updateTable("archives")
-    .set({ state: to, error: null, failure: null, ...touchStamp(ctx) })
+    .set({ state: to, ...NO_VERDICT, ...touchStamp(ctx) })
     .where("id", "=", id)
     .where("state", "in", from)
     .executeTakeFirst();
@@ -499,7 +528,12 @@ export async function listKeptFolders(ctx: Context, id: string): Promise<readonl
     .select("kept_folders")
     .where("id", "=", id)
     .executeTakeFirstOrThrow();
-  return JSON.parse(kept_folders);
+  return parseKeptFolders(kept_folders);
+}
+
+/** Reads the column `kept_folders`. A folder can be in it more than once. */
+export function parseKeptFolders(json: string): readonly string[] {
+  return JSON.parse(json);
 }
 
 /** Adds a warning to the report of an imported archive, unless it is there already. */
