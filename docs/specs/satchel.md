@@ -447,6 +447,8 @@ A web page can change or vanish, and an archive often holds only a link to its l
 - Satchel asks for a page openly, as itself. It sends no cookies, runs no scripts and does not try to get past a site that refuses. Then the Inbox asks a person to open the page and paste the text.
 - The address can come from an untrusted file. So only `http` and `https` are followed, only to public addresses, which is checked for the address that is really connected to and again after each redirect. A page is at most 2 MiB and 15 seconds.
 - A copy is shown as plain text, never as a page.
+- Every license page has the same "Copy" section, with two fields. "Source" links to the address or names the file in the pack. "Copy" shows the whole text with the date and way it was saved, and older copies can be chosen. Without a copy the same field takes the pasted text.
+- A license without a copy is marked "Copy missing" wherever its state is shown, in the same way as "Not confirmed". The mark says what a person can do about it.
 - Satchel does not look for changes on its own. "Check for Changes" on the license page takes a new copy, and shows the difference when there is one. A new copy changes neither terms nor confirmations.
 - Confirming a license records which copy was the newest at that time. A license without a copy can be confirmed, and the page says that there is none.
 - With `LICENSE_FETCH=false` nothing is fetched, and the Inbox asks for the text instead.
@@ -469,6 +471,7 @@ A web page can change or vanish, and an archive often holds only a link to its l
 - **AC-L14** A license file that holds only an address is not stored as a copy.
 - **AC-L15** Markup and scripts in a copy are shown as text.
 - **AC-L16** Every term of a license is shown as Yes, No or Not stated, with its note.
+- **AC-L17** The license page shows the whole text of the newest copy and its source. Without a copy it shows "Copy missing" and takes the text in the same place.
 
 ## 8. Search & Previews
 
