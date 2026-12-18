@@ -1,7 +1,9 @@
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { extname, join } from "node:path";
-import { isAccessError } from "../library-files.ts";
+
+import { foldCase } from "../archive/pack-names.ts";
+import { isAccessError, pathExists } from "../library-files.ts";
 import { ARCHIVE_EXTENSIONS, foldersAbove, normalizeRelPath, SIDECAR_SUFFIX } from "../paths.ts";
 import type { ArchiveKind } from "../query/archives.ts";
 import { compareText } from "../rules/path-parts.ts";
@@ -97,9 +99,16 @@ async function listOrganizer(
   const prefix = storedPath === "" ? "" : `${storedPath}/`;
   for (const entry of entries) {
     const path = `${prefix}${normalizeRelPath(entry.name)}`;
-    const sidecarPath = sidecarOf(entry.name, prefix, names);
     if (!entry.isDirectory() && !isArchive(entry)) {
       (isWaiting(entry, names) ? waitingSidecars : looseFiles).push(path);
+      continue;
+    }
+    let sidecarPath: string | null;
+    try {
+      sidecarPath = await findSidecar(folder, entry, prefix, names);
+    } catch (error) {
+      if (!isAccessError(error)) throw error;
+      unreadable.push(path);
       continue;
     }
     const inside = entry.isDirectory()
@@ -207,7 +216,7 @@ function lookInside(folder: string, storedPath: string): Promise<Inside> {
         if (isWaiting(entry, names)) waitingSidecars.push(path);
         continue;
       }
-      const sidecarPath = sidecarOf(entry.name, `${storedPath}/`, names);
+      const sidecarPath = await findSidecar(folder, entry, `${storedPath}/`, names);
       if (isArchive(entry)) {
         candidates.push({ path, kind: "archive", sidecarPath });
       } else if (sidecarPath !== null) {
@@ -263,7 +272,37 @@ function isWaiting(entry: Dirent, names: ReadonlySet<string>): boolean {
   return isSidecar(entry) && !names.has(entry.name.slice(0, -SIDECAR_SUFFIX.length));
 }
 
-function sidecarOf(name: string, folder: string, names: ReadonlySet<string>): string | null {
-  const sidecar = `${name}${SIDECAR_SUFFIX}`;
-  return names.has(sidecar) ? `${folder}${normalizeRelPath(sidecar)}` : null;
+/**
+ * The stored path of the sidecar of an archive or folder, or null. A listing can have a folder and
+ * not the sidecar that was put there before it, and the folder would be split into packs for good
+ * (AC-U51). So the disk is asked too. An archive is one pack either way, and gets its sidecar later.
+ */
+async function findSidecar(
+  folder: string,
+  entry: Dirent,
+  prefix: string,
+  names: ReadonlySet<string>,
+): Promise<string | null> {
+  const sidecar = `${entry.name}${SIDECAR_SUFFIX}`;
+  const isThere =
+    names.has(sidecar) ||
+    (entry.isDirectory() && (await isOnlyOnDisk(join(folder, sidecar), sidecar, names)));
+  return isThere ? `${prefix}${normalizeRelPath(sidecar)}` : null;
+}
+
+async function isOnlyOnDisk(
+  path: string,
+  name: string,
+  listed: ReadonlySet<string>,
+): Promise<boolean> {
+  try {
+    if (!(await pathExists(path))) return false;
+  } catch (error) {
+    // The folder has so long a name that no sidecar can have it.
+    if ((error as NodeJS.ErrnoException).code === "ENAMETOOLONG") return false;
+    throw error;
+  }
+  // Many disks also find a name by another spelling. If that was listed, it is another file's.
+  const key = foldCase(name);
+  return ![...listed].some((other) => foldCase(other) === key);
 }

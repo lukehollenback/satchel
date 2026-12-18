@@ -22,6 +22,8 @@ export interface FsHook {
   readonly after?: (call: FsCall, path: string) => Promise<void>;
   /** Opening a file changes nothing, so it is no step of its own. */
   readonly beforeOpen?: (path: string) => Promise<void>;
+  /** After a folder was listed, and before the caller gets the list. */
+  readonly afterList?: (path: string) => Promise<void>;
 }
 
 /**
@@ -44,6 +46,11 @@ export async function withFsHook<T>(hook: FsHook, work: () => Promise<T>): Promi
     const original = target[call] as AnyCall;
     target[call] = (...args) => hooked(call, String(args[0]), () => original(...args))();
   }
+  target.readdir = async (...args) => {
+    const entries = await originals.readdir(...(args as Parameters<typeof fs.readdir>));
+    await hook.afterList?.(String(args[0]));
+    return entries;
+  };
   const handles: FileHandle[] = [];
   target.open = async (...args) => {
     await hook.beforeOpen?.(String(args[0]));

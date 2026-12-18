@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { discoverCandidates, type RecordedPaths } from "../../src/import/discover.ts";
 import { allowReading, CAN_DENY_READING, denyReading } from "../support/access.ts";
+import { withFsHook } from "../support/fs-hook.ts";
 import { writeTree } from "../support/importing.ts";
 
 const NOTHING: RecordedPaths = { archives: [], folders: [] };
@@ -41,6 +42,34 @@ test("AC-I11 a folder that holds only archives gives one pack per archive", asyn
     "archive bundle/b.7Z",
     "archive bundle/more/c.rar",
   ]);
+});
+
+test("AC-U51 a sidecar that the listing of its folder missed still makes the folder one pack", async () => {
+  for (const above of ["", "bundle/"]) {
+    const root = await mkdtemp(join(tmpdir(), "satchel-discover-"));
+    try {
+      await writeTree(root, { [`${above}set/a.zip`]: "x", [`${above}set/b.zip`]: "x" });
+      const afterList = async (path: string): Promise<void> => {
+        // It is there as soon as the list is made, and before anything is decided.
+        if (path === dirname(join(root, `${above}set`)))
+          await writeFile(`${join(path, "set")}.satchel.json`, "x");
+      };
+      const { candidates } = await withFsHook({ afterList }, () =>
+        discoverCandidates(root, NOTHING),
+      );
+      const path = `${above}set`;
+      assert.deepEqual(candidates, [{ path, kind: "folder", sidecarPath: `${path}.satchel.json` }]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("AC-U51 only a sidecar with the very name of a folder belongs to it", async () => {
+  assert.deepEqual(await found(["Set/a.zip", "set.satchel.json"]), ["archive Set/a.zip"]);
+  // With the ending of a sidecar, this name is longer than a disk allows.
+  const long = "a".repeat(245);
+  assert.deepEqual(await found([`${long}/a.zip`]), [`archive ${long}/a.zip`]);
 });
 
 test("AC-I11 a folder with loose images in it is one pack", async () => {

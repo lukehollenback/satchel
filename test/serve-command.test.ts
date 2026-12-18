@@ -5,7 +5,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { type ClientRequest, type IncomingMessage, request, type Server } from "node:http";
 import { type AddressInfo, connect, createServer } from "node:net";
 import { join } from "node:path";
-import { json } from "node:stream/consumers";
+import { json, text } from "node:stream/consumers";
 import { test } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 
@@ -127,15 +127,16 @@ async function startUpload(
   address: string,
   path: string,
   size: number,
+  login: Readonly<Record<string, string>> = {},
 ): Promise<{ readonly id: string; readonly sending: ClientRequest }> {
   const body = JSON.stringify({ files: [{ path, size }] });
   const opened = await fetch(`${address}/api/v1/uploads`, {
     method: "POST",
-    headers: JSON_TYPE,
+    headers: { ...JSON_TYPE, ...login },
     body,
   });
   const { id } = openedUploadSchema.parse(await opened.json());
-  const headers = { ...JSON_TYPE, "content-type": "application/octet-stream" };
+  const headers = { ...JSON_TYPE, ...login, "content-type": "application/octet-stream" };
   const url = `${address}/api/v1/uploads/${id}/files?path=${encodeURIComponent(path)}`;
   const sending = request(url, { method: "PUT", headers: { ...headers, "content-length": size } });
   return { id, sending };
@@ -228,18 +229,53 @@ test("a commit is scanned where the system tells of no change", TEST_TIMEOUT, as
   await output.waitFor(/^Imported → a\.zip/);
 });
 
-test("a request may take as long as it needs, but not its headers", TEST_TIMEOUT, async (t) => {
-  const servers = new Set<Server>();
-  const onRequest = (message: unknown): void => {
-    servers.add((message as { server: Server }).server);
-  };
-  subscribe("http.server.request.start", onRequest);
-  t.after(() => void unsubscribe("http.server.request.start", onRequest));
-  const { output } = await startServing(t);
-  await fetch(await addressOf(output));
-  const [server] = servers;
-  assert.deepEqual([server?.requestTimeout, server?.headersTimeout], [0, 60_000]);
+test("AC-U50 only a file may take long to arrive", TEST_TIMEOUT, async (t) => {
+  const { output } = await startServing(t, { UI_PASSWORD: "correct horse" }, { arrivalMs: 1000 });
+  const address = await addressOf(output);
+  const { hostname, port } = new URL(address);
+  const credentials = { method: "POST", headers: JSON_TYPE, body: '{"password":"correct horse"}' };
+  const loggedIn = await fetch(`${address}/api/v1/login`, credentials);
+  const cookie = loggedIn.headers.get("set-cookie")?.split(";")[0] ?? "";
+  const data = Buffer.from("archive");
+  const { sending } = await startUpload(address, "a.zip", data.length, { cookie });
+  const answer = once(sending, "response");
+  sending.write(data.subarray(0, 4));
+
+  // Both start after the file did, so the file has taken longer when they are ended.
+  const bodies = ["Content-Length: 100\r\n\r\n{", "Transfer-Encoding: chunked\r\n\r\n1\r\n{\r\n"];
+  const ended = bodies.map(async (body) => {
+    const socket = connect(Number(port), hostname);
+    t.after(() => void socket.destroy());
+    const head =
+      "POST /api/v1/login HTTP/1.1\r\nHost: localhost\r\nSec-Fetch-Site: same-origin\r\n";
+    socket.write(`${head}Content-Type: application/json\r\n${body}`);
+    return text(socket);
+  });
+  for (const said of await Promise.all(ended)) assert.match(said, /^HTTP\/1\.1 408 /);
+
+  sending.end(data.subarray(4));
+  const [response] = (await answer) as [IncomingMessage];
+  response.resume();
+  assert.equal(response.statusCode, 204);
+  assert.equal(output.matching(/^Request failed/).length, 0, "It is no fault of Satchel.");
 });
+
+test(
+  "a request may take as long as it needs for Node, but not its headers",
+  TEST_TIMEOUT,
+  async (t) => {
+    const servers = new Set<Server>();
+    const onRequest = (message: unknown): void => {
+      servers.add((message as { server: Server }).server);
+    };
+    subscribe("http.server.request.start", onRequest);
+    t.after(() => void unsubscribe("http.server.request.start", onRequest));
+    const { output } = await startServing(t);
+    await fetch(await addressOf(output));
+    const [server] = servers;
+    assert.deepEqual([server?.requestTimeout, server?.headersTimeout], [0, 60_000]);
+  },
+);
 
 test("an unexpected error is printed with its cause", TEST_TIMEOUT, async (t) => {
   const { ctx, output } = await startServing(t);

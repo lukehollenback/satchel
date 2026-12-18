@@ -19,6 +19,8 @@ import { sidecarJson, writeSidecar } from "./support/sidecars.ts";
 import { FakeSignals, Output } from "./support/watching.ts";
 
 const TEST_TIMEOUT = { timeout: 10_000 };
+/** For an import of a thousand files. Each one is flushed, which takes a busy disk many seconds. */
+const MANY_FILES_TIMEOUT = { timeout: 60_000 };
 /**
  * Short, so a test never waits for the real times, which are seconds and minutes. The debounce is
  * also the time of the second scan after startup, which finds what arrived while the system
@@ -123,7 +125,7 @@ test("the watch command", { concurrency: true }, async (t) => {
     }),
   );
 
-  await t.test("AC-A15 AC-I24 an import says how many warnings it had", TEST_TIMEOUT, (t) =>
+  await t.test("AC-A15 AC-I24 an import says how many warnings it had", MANY_FILES_TIMEOUT, (t) =>
     withWatch(t, async ({ lib, output }) => {
       await arrive(lib, "models.zip", { "a.gltf": "not a model", "b.gltf": "nor this" });
       await output.waitFor(

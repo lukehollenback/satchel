@@ -100,9 +100,9 @@ export async function forgetReady(downloadsDir: string, ready: string): Promise<
 }
 
 /**
- * Gives everything in the hidden folder its name in `downloads/`, sidecars first, so no scan finds
- * an archive without the sidecar that came with it (AC-U44). All names are given or none. It can be
- * repeated after it was cut off.
+ * Gives everything in the hidden folder its name in `downloads/`, sidecars first, so whoever finds
+ * an archive or folder finds its sidecar on the disk too (AC-U44). One listing can still miss it
+ * (AC-U51). All names are given or none. It can be repeated after it was cut off.
  */
 export async function giveNames(
   downloadsDir: string,
@@ -220,7 +220,10 @@ async function listHiddenFolders(
   }
 }
 
-/** Each archive or folder goes with its sidecar, and one whose name is taken holds up no other. */
+/**
+ * Each archive or folder goes with its sidecar, and one whose name is taken holds up no other. A
+ * sidecar that was renamed before the kill is not in the hidden folder any more, so it stays (§11.3).
+ */
 async function finishUpload(
   downloadsDir: string,
   ready: string,

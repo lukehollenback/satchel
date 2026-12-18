@@ -78,7 +78,7 @@ export function createApp(options: ApiOptions): Hono {
       throw new RequestFailure(413, "too_large", "The request has more than 2 MiB.");
     },
   });
-  app.use((c, next) => (isFileOfUpload(c) ? next() : limitBody(c, next)));
+  app.use((c, next) => (isFileOfUpload(c.req) ? next() : limitBody(c, next)));
 
   const api = app.basePath(API);
   addSessionRoutes(api, sessions);

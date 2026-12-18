@@ -164,6 +164,26 @@ test("AC-U45 a name that was taken before the next start is not overwritten", as
   assert.match(lines.join("\n"), /not added.* → a\.zip, forest$/m);
 });
 
+test("AC-U45 a sidecar is taken back when its archive cannot be added any more", async (t) => {
+  const lib = await openUploadLibrary(t);
+  const upload = await sendAll(lib.store, PACKS);
+  let stopped = false;
+  const after = async (call: string, path: string): Promise<void> => {
+    if (call === "link" && path.endsWith("a.zip.satchel.json")) stopped = true;
+  };
+  const before = async (): Promise<void> => {
+    if (stopped) throw new Error("The process is dead.");
+  };
+  await assert.rejects(withFsHook({ before, after }, () => lib.store.commit(upload)));
+  const { downloadsDir } = lib.config;
+  assert.ok((await readdir(downloadsDir)).includes("a.zip.satchel.json"));
+  await writeFile(join(downloadsDir, "a.zip"), "from a person");
+
+  await finishUploads(lib.config, () => {});
+  const { "a.zip.satchel.json": _, ...others } = PACKS;
+  assert.deepEqual(await lib.downloads(), { ...others, "a.zip": "from a person" });
+});
+
 test("AC-U49 leftovers are gone after a restart, and what is not Satchel's stays", async (t) => {
   const lib = await openUploadLibrary(t);
   const { downloadsDir, libraryRoot } = lib.config;

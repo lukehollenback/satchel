@@ -1,4 +1,4 @@
-import type { Hono, Context as RequestContext } from "hono";
+import type { Hono } from "hono";
 
 import type { RouteOptions } from "../app.ts";
 import {
@@ -14,9 +14,18 @@ import { readBody, readId, readQuery } from "../requests.ts";
 
 const FILE_ROUTE = /\/uploads\/[^/]+\/files$/;
 
-/** Whether a request sends a file, which counts its bytes itself and may be larger than others. */
-export function isFileOfUpload(c: RequestContext): boolean {
-  return c.req.method === "PUT" && FILE_ROUTE.test(c.req.path);
+/**
+ * Whether a request sends a file. The store counts the bytes of one and ends it when nothing comes,
+ * so it may be larger and take longer than other requests.
+ */
+export function isFileOfUpload({
+  method,
+  path,
+}: {
+  readonly method: string;
+  readonly path: string;
+}): boolean {
+  return method === "PUT" && FILE_ROUTE.test(path);
 }
 
 export function addUploadRoutes(api: Hono, { uploads }: RouteOptions): void {

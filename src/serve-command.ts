@@ -8,6 +8,7 @@ import { getRequestListener, type HttpBindings, RequestError } from "@hono/node-
 
 import { answerMalformed, createApp } from "./api/app.ts";
 import type { Pages } from "./api/pages.ts";
+import { isFileOfUpload } from "./api/routes/uploads.ts";
 import { ensureSigningSecret } from "./api/signing-secret.ts";
 import type { Config } from "./config.ts";
 import type { Context } from "./context.ts";
@@ -25,9 +26,12 @@ import {
 const PREVIEW_FOLDER = "previews";
 /** How long requests that are running may take to finish after a stop. */
 const GRACE_MS = 5000;
+/** How long a request may take to arrive, unless it is a file of an upload. */
+const ARRIVAL_MS = 60_000;
+const LATE_ANSWER = "HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n";
 /**
- * Node ends a request that has not arrived after 5 minutes, which is too soon for a large upload.
- * The headers still have a limit. An upload that gets nothing is ended by its store.
+ * Node has one limit for all requests, which would be too short for a large upload. So it only
+ * limits the headers, and `limitArrival` the rest. An upload that gets nothing is ended by its store.
  */
 const SERVER_TIMEOUTS = { requestTimeout: 0, headersTimeout: 60_000 } as const;
 
@@ -40,6 +44,8 @@ export interface ServeSession extends WatchSession {
 
 export interface ServeOptions extends Omit<WatchOptions, "companion"> {
   readonly graceMs?: number;
+  /** How long a request other than a file may take to arrive. */
+  readonly arrivalMs?: number;
 }
 
 /**
@@ -49,14 +55,14 @@ export interface ServeOptions extends Omit<WatchOptions, "companion"> {
 export async function serveCommand(session: ServeSession, options: ServeOptions): Promise<number> {
   const { config } = session;
   const signingSecret = config.signingSecret ?? (await ensureSigningSecret(config.dataDir));
-  const companion = createServerCompanion(session, signingSecret, options.graceMs ?? GRACE_MS);
+  const companion = createServerCompanion(session, signingSecret, options);
   return watchCommand(session, { ...options, companion });
 }
 
 function createServerCompanion(
   { ctx, reading, pages, config, line }: ServeSession,
   signingSecret: string,
-  graceMs: number,
+  { graceMs = GRACE_MS, arrivalMs = ARRIVAL_MS }: ServeOptions,
 ): Companion {
   const say = (text: string): void => line(toPrintable(text));
   const reportError = (request: string, error: unknown): void => {
@@ -90,7 +96,12 @@ function createServerCompanion(
   const answering = new Set<Promise<Response>>();
   const listener = getRequestListener(
     (request, env) => {
-      const answer = Promise.resolve(app.fetch(request, env as HttpBindings));
+      const bindings = env as HttpBindings;
+      const { pathname } = new URL(request.url);
+      if (!isFileOfUpload({ method: request.method, path: pathname })) {
+        limitArrival(bindings, arrivalMs);
+      }
+      const answer = Promise.resolve(app.fetch(request, bindings));
       answering.add(answer);
       const forget = (): void => void answering.delete(answer);
       answer.then(forget, forget);
@@ -141,6 +152,18 @@ function createServerCompanion(
       await uploads.close();
     },
   };
+}
+
+/** Ends a request that is not there in time, as Node does it, whatever is waiting for the rest. */
+function limitArrival({ incoming, outgoing }: HttpBindings, arrivalMs: number): void {
+  const timer = globalThis.setTimeout(() => {
+    if (incoming.complete) return;
+    const { socket } = incoming;
+    // It can be answered already, when the answer did not need the rest.
+    if (!outgoing.headersSent) socket.write(LATE_ANSWER);
+    socket.destroySoon();
+  }, arrivalMs);
+  incoming.once("close", () => clearTimeout(timer));
 }
 
 /** Says where the server is, and who can use it. */
