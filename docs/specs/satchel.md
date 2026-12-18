@@ -353,7 +353,7 @@ A sidecar whose `archive.sha256` is set and differs from the archive is still ap
 **Licenses and groups.** The license of an asset is its own, or else its pack's, together with the state (§7). The pack's license from the sidecar is applied first.
 
 1. Files under different licenses are never put into one asset, neither by an entry nor by the automatic rules. Such an entry is not applied. It is listed as ignored, with a warning that names the licenses, and other entries can still use its files.
-2. Files under the same license may be grouped. The group takes the lowest state among them, and its asset stores the license when any of them had one of its own. A license that a person chose or confirmed stays protected at the lower state, whatever its provenance says, and the report asks for a new confirmation.
+2. Files under the same license may be grouped. The group takes the lowest state among them, and its asset stores the license when any of them had one of its own. A license that a person chose or confirmed stays protected at the lower state, whatever its provenance says, and the report asks for a new confirmation. A license that stays confirmed keeps the record of the copy it was confirmed with.
 3. No license at all, own or the pack's, is different from any license.
 4. No regrouping raises the license state of any file, or moves a file to another license.
 
@@ -427,6 +427,25 @@ The UI shows the values as Yes, No and Not stated, never as a blank, each with i
 
 **Bulk confirmation.** A person can select a license and confirm it for every pack that has it proposed, by sidecar or by an agent. It shows the pack count, the terms, the saved copy and the evidence. It can narrow the list to packs whose license file is identical, and it lists packs with no license evidence separately and unselected.
 
+**Which packs have a license.** A pack has a license when it is the pack's own or when one of its assets has it as an override. Such a pack counts as confirmed only when every one of these is confirmed, and otherwise as proposed. The list says when only single assets have it. Confirming covers the pack's own license and the overrides with the same license, and never another license in the same pack. A pack that no longer has the license stops the whole confirmation, and the error names it. Confirming again changes nothing, unless there is a newer copy or no person is recorded yet.
+
+**Assigning.** A person can give packs another license. Its state is then `proposed`, also when the pack had the same license confirmed, and the person is recorded, so no sidecar replaces it. Overrides of single assets and the entitlement stay, because the entitlement says which license was bought.
+
+**Editing.** Only the given terms change. The note stays when none is given, and an empty one removes it. The quoted source stays. Saving the same values writes nothing and makes no local copy.
+
+- The local copy of a curated license takes over its details, terms and saved copies, and is called "… (local copy)", with a number when that name is taken. Packs, asset overrides, entitlements and evidence of the curated license move to it with their states. A confirmation then points to the same text as before.
+- A new license needs a name that no sidecar would already match (§6.4), because the two could not be told apart.
+
+**Evidence.** A pack's evidence is each of its license files and each web address in its files that is the address of a license in the catalog, or of a saved copy of one. Any other address, such as a store page, says nothing about a license. Addresses are the same when they differ only in `http` or `https`, `www.`, the case of the host, the part after `#` or a slash at the end.
+
+| Evidence | When |
+| --- | --- |
+| `same` | There is some, and every piece of it belongs to this license |
+| `different` | Any piece belongs to another license, or is a license file that cannot be tied to this one |
+| `none` | There is none |
+
+An address belongs to the license that has it. A license file belongs to the license with a saved copy of the same content. Without one, it belongs to the license whose address it holds, if it has at most 1,000 bytes. A longer file has terms of its own and may name the address only in passing, so it cannot be tied to the license. These rules read no text, so they are a help for the person and no proof. In doubt they say `different`, also when a short license file repeats an address that another file of the pack already names, because the import stores each address once.
+
 **Seeds.**
 
 - Licenses → CC0 1.0, CC BY 4.0, CC BY-SA 4.0, OFL 1.1 and MIT. AI terms are `unknown` except for CC0.
@@ -476,6 +495,8 @@ A web page can change or vanish, and an archive often holds only a link to its l
 - **AC-L15** Markup and scripts in a copy are shown as text.
 - **AC-L16** Every term of a license is shown as Yes, No or Not stated, with its note.
 - **AC-L17** The license page shows the whole text of the newest copy and its source. Without a copy it shows "Copy missing" and takes the text in the same place.
+- **AC-L18** When one of the chosen packs no longer has the license, nothing is confirmed and the error names the pack.
+- **AC-L19** Giving packs another license makes it `proposed` and leaves the overrides of their assets as they are. A sidecar does not replace it.
 
 ## 8. Search & Previews
 
@@ -487,7 +508,7 @@ Full-text search covers asset name, description, tags, pack and collection names
 - **Order of shelves** → without a query by the pack's name, and with one by the best match in the pack. Numbers in names sort in natural order, so "Pack 2" comes before "Pack 12". A query with more than 100,000 matches keeps the order of names, because a word that so many assets have does not say which is better.
 - **Order in a pack** → the best match first, or by name without a query. The assets on a shelf are the first ones of that list.
 - **Facets** → each list of choices is counted without its own filter, so a person sees what another choice would give.
-- **Index** → it changes in the same transaction as the library, once for each pack that changed. When a newer Satchel indexes differently, it builds the index again at its start.
+- **Index** → it changes in the same transaction as the library, once for each pack that changed. A change of licenses alone writes only the license states. When a newer Satchel indexes differently, it builds the index again at its start.
 - **Preview file** → the preview of an asset is made from its primary file if that is a PNG, JPEG, WebP, GIF, SVG, TIFF or AVIF image or a font, otherwise from its first such image by path, otherwise from its first font. An asset without one has no preview.
 - **Pixel art** → an image whose larger side is at most 128 px, and every asset whose style or tags say "pixel art".
 
