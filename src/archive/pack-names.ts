@@ -107,6 +107,6 @@ function pathPrefix(folder: Folder): string {
  * The form in which names are compared. Going through both cases makes `ß` equal to `ss`, and all
  * forms of sigma equal, as case-insensitive disks do.
  */
-function foldCase(name: string): string {
+export function foldCase(name: string): string {
   return name.normalize("NFD").toLowerCase().toUpperCase().normalize("NFC");
 }

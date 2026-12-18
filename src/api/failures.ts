@@ -6,28 +6,39 @@ import { InvalidInputError, NotFoundError } from "../query/errors.ts";
 import { GroupingConflictError } from "../query/grouping-decisions.ts";
 import { InboxConflictError } from "../query/inbox.ts";
 import { LicenseConflictError } from "../query/license-admin.ts";
-import type { ErrorCode } from "./contract.ts";
+import {
+  DiskFullError,
+  NamesRefusedError,
+  UploadConflictError,
+  UploadNotFoundError,
+  UploadTooLargeError,
+} from "../uploads/errors.ts";
+import type { ApiError, ErrorCode } from "./contract.ts";
 
-export type FailureStatus = 400 | 401 | 403 | 404 | 409 | 410 | 413 | 415 | 416 | 421 | 422 | 429;
+export type FailureStatus =
+  400 | 401 | 403 | 404 | 409 | 410 | 413 | 415 | 416 | 421 | 422 | 429 | 507;
 
 /** A request that is answered with an error. The message is a sentence for the person who asked. */
 export class RequestFailure extends Error {
   readonly status: FailureStatus;
   readonly code: ErrorCode;
   readonly headers: Readonly<Record<string, string>>;
+  /** Names of an upload that cannot be taken. */
+  readonly names: ApiError["error"]["names"];
 
   constructor(
     status: FailureStatus,
     code: ErrorCode,
     message: string,
     headers: Readonly<Record<string, string>> = {},
-    options?: ErrorOptions,
+    options: ErrorOptions & { readonly names?: ApiError["error"]["names"] } = {},
   ) {
     super(message, options);
     this.name = "RequestFailure";
     this.status = status;
     this.code = code;
     this.headers = headers;
+    this.names = options.names;
   }
 }
 
@@ -44,11 +55,20 @@ const KNOWN: readonly (readonly [ErrorClass, FailureStatus, ErrorCode])[] = [
   [ArchiveStateError, 409, "conflict"],
   [FileChangedError, 410, "file_gone"],
   [CaptureRefusedError, 422, "capture_refused"],
+  [UploadNotFoundError, 404, "not_found"],
+  [UploadConflictError, 409, "conflict"],
+  [UploadTooLargeError, 413, "too_large"],
+  [DiskFullError, 507, "disk_full"],
 ];
 
 /** How to answer an error that a person can do something about, or null for any other. */
 export function toFailure(error: unknown): RequestFailure | null {
   if (error instanceof RequestFailure) return error;
+  if (error instanceof NamesRefusedError) {
+    const { message, items, more } = error;
+    const names = { items, more };
+    return new RequestFailure(409, "names_refused", message, {}, { names, cause: error });
+  }
   for (const [type, status, code] of KNOWN) {
     if (error instanceof type) {
       return new RequestFailure(status, code, error.message, {}, { cause: error });

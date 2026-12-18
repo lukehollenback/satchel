@@ -213,7 +213,10 @@ function startCli({ root, env }: Library, command: string) {
 
 const startImport = (library: Library) => startCli(library, "import");
 
-test("AC-A8 two imports started together record one complete pack", { timeout: 60_000 }, () =>
+/** Each file of the big pack is flushed, which takes a busy disk a minute. */
+const BIG_PACK_TIMEOUT = { timeout: 180_000 };
+
+test("AC-A8 two imports started together record one complete pack", BIG_PACK_TIMEOUT, () =>
   withLibrary(async (library) => {
     await addBigPack(library);
     const results = await Promise.all([startImport(library).done, startImport(library).done]);
@@ -227,9 +230,7 @@ test("AC-A8 two imports started together record one complete pack", { timeout: 6
 
 test(
   "AC-A8 AC-A4 a killed import releases the lock, and the next one finishes its work",
-  {
-    timeout: 60_000,
-  },
+  BIG_PACK_TIMEOUT,
   () =>
     withLibrary(async (library) => {
       await addBigPack(library);

@@ -94,6 +94,29 @@ function idOf(output: string, path: string): string {
 // Each import waits two seconds for new files to settle, so these tests share the wait.
 test("the command line", { concurrency: true }, async (t) => {
   await Promise.all([
+    t.test("AC-U53 import first finishes an upload that was cut off", () =>
+      withCli(async ({ root, run }) => {
+        const id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        const ready = join(root, "downloads", `.satchel-upload-${id}`);
+        await mkdir(ready);
+        await writeZip(join(ready, "forest.zip"), { "a.dat": "a" });
+        const name = "Great Forest";
+        const sidecar = JSON.stringify(sidecarJson({ name }));
+        await writeFile(join(ready, "forest.zip.satchel.json"), sidecar);
+        await mkdir(join(root, ".satchel-tmp", "uploads", id), { recursive: true });
+
+        await run("status");
+        assert.equal((await readdir(ready)).length, 2, "Status changes nothing.");
+        const { code, output } = await run("import");
+        assert.equal(code, 0, output);
+        assert.match(output, /cut off while it was added, and is complete now → forest\.zip/);
+        assert.match(output, /1 imported/);
+        assert.ok((await readdir(join(root, "unsorted"))).includes("great-forest"));
+        const names = await readdir(join(root, "downloads"));
+        assert.deepEqual(names.sort(), ["forest.zip", "forest.zip.satchel.json", "more", "new"]);
+        assert.deepEqual(await readdir(join(root, ".satchel-tmp")), []);
+      }),
+    ),
     t.test("AC-I9 AC-D3 import, status, held and retry work through a whole library", () =>
       withCli(async ({ root, run }) => {
         const at = (path: string) => join(root, "downloads", path);

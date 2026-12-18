@@ -49,7 +49,8 @@ export function checkPathSize(path: string): void {
   throw new ArchiveError("unsafe_path", `The path "${shorten(path)}" ${problem}`);
 }
 
-function pathSizeProblem(path: string): string | null {
+/** Completes a sentence that starts with the path, or gives null for a path that disks can hold. */
+export function pathSizeProblem(path: string): string | null {
   // The length comes first, so that the other checks only ever see a short path.
   if (path.length > MAX_PATH_CHARACTERS) {
     return `is longer than ${MAX_PATH_CHARACTERS.toLocaleString("en-US")} characters.`;
@@ -62,7 +63,8 @@ function pathSizeProblem(path: string): string | null {
   return null;
 }
 
-function isUnsafePath(path: string): boolean {
+/** Whether a path could lead out of the folder that it belongs in. */
+export function isUnsafePath(path: string): boolean {
   const normalized = normalizeRelPath(path);
   return (
     normalized.startsWith("/") ||

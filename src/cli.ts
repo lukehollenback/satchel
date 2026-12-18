@@ -54,6 +54,7 @@ import { APPLY_SIDECAR_JOB, requestSidecar } from "./query/sidecars.ts";
 import { serveCommand } from "./serve-command.ts";
 import type { SidecarReport } from "./sidecar/apply.ts";
 import { archiveStatusCommand, type StatusSession, statusCommand } from "./status-command.ts";
+import { finishUploads } from "./uploads/arrival.ts";
 import { watchCommand } from "./watch-command.ts";
 
 const SETTLE_MS = 2000;
@@ -132,6 +133,7 @@ function changing(run: (session: Session) => Promise<number>): Command {
     const lock = acquireLibraryLock(config.dataDir);
     try {
       await removeSevenZipLeftovers([config.downloadsDir, join(config.libraryRoot, TEMP_FOLDER)]);
+      await finishUploads(config, line);
       const db = await openDatabase(join(config.dataDir, DATABASE_FILE), {
         onIndexBuild: () =>
           line("Building the search index for this version. A large library takes a while."),
