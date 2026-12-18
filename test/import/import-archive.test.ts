@@ -48,6 +48,7 @@ import {
 import { TEST_PERSON } from "../support/library.ts";
 import { makeGlb, makePng, makeWav } from "../support/media.ts";
 import { withQueryHook, writtenTable } from "../support/query-hook.ts";
+import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
 async function addZip(lib: ImportLibrary, path: string, entries: ZipEntries): Promise<void> {
   await writeZip(await lib.inDownloads(path), entries);
@@ -276,7 +277,7 @@ test("AC-I2 an archive with its own sidecar is imported without waiting, and sti
     await addZip(lib, "forest.zip", { "a.dat": "a" });
     await scanAndImport(lib);
     await addZip(lib, "new/forest.zip", { "b.dat": "b" });
-    await writeFile(await lib.inDownloads("new/forest.zip.satchel.json"), "{}");
+    await writeSidecar(lib, "new/forest.zip", sidecarJson());
     await scanAndImport(lib);
     const second = await archiveAt(lib.ctx, "new/forest.zip");
     assert.equal(second.state, "imported");

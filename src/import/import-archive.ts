@@ -88,18 +88,24 @@ class ImportError extends Error {
 /** Stops an import until a person decides about a possible update of `packId`. */
 class NeedsDecision extends Error {
   readonly packId: string;
+  /** A sidecar that cannot be used, and so cannot speak for the archive. */
+  readonly refused: RefusedSidecar | null;
 
-  constructor(packId: string) {
+  constructor(packId: string, refused: RefusedSidecar | null) {
     super("The archive may be a new version of a pack in the library.");
     this.packId = packId;
+    this.refused = refused;
   }
 }
 
 /** The sidecar that an import found, with its metadata or the reason why it cannot be used. */
-type FoundSidecar = { readonly file: SidecarFile } & (
-  | { readonly sidecar: Sidecar }
-  | { readonly sidecar: null; readonly problem: string }
-);
+type FoundSidecar = { readonly file: SidecarFile; readonly sidecar: Sidecar } | RefusedSidecar;
+
+interface RefusedSidecar {
+  readonly file: SidecarFile;
+  readonly sidecar: null;
+  readonly problem: string;
+}
 
 /** One run of the import job. */
 interface ImportRun {
@@ -198,7 +204,11 @@ async function endImport(run: ImportRun, error: unknown): Promise<void> {
   // A folder that could not be removed stays reserved, so the next run looks there again.
   const rootPath = (cleanupProblem && run.rootPath) ?? unreservedRootPath(target.id);
   if (error instanceof NeedsDecision && cleanupProblem === null) {
-    return holdArchive(ctx, target, error.packId, rootPath);
+    const { packId, refused } = error;
+    return inTransaction(ctx, async (tx) => {
+      await holdArchive(tx, target, packId, rootPath);
+      if (refused) await markSidecarRefused(tx, target.id, refused.file, refused.problem);
+    });
   }
   const message = [describeError(error, config), cleanupProblem].filter(Boolean).join(" ");
   const reason = error instanceof ImportError ? error.reason : null;
@@ -322,7 +332,7 @@ async function checkForUpdate(
   files: readonly PathAndSize[],
 ): Promise<string | null> {
   const packId = await findPossibleUpdate(ctx, target.path, files);
-  if (packId !== null && found === null) throw new NeedsDecision(packId);
+  if (packId !== null && !found?.sidecar) throw new NeedsDecision(packId, found);
   return packId;
 }
 

@@ -180,6 +180,33 @@ test("AC-I2 a held archive is imported once a sidecar speaks for it", () =>
     assert.deepEqual(await filesUnder(lib.inLibrary("unsorted/forest-tiles")), ["b.dat"]);
   }));
 
+test("AC-I2 a sidecar that cannot be used neither stops a hold nor ends one", () =>
+  withImportLibrary(async (lib) => {
+    await writeZip(await lib.inDownloads("forest_v1.zip"), { "a.dat": "a" });
+    await scanAndImport(lib);
+    await writeZip(await lib.inDownloads("forest_v2.zip"), { "b.dat": "b" });
+    await writeSidecar(lib, "forest_v2.zip", "{}");
+    const second = async () => (await archiveRows(lib.ctx))[1];
+    await scanAndImport(lib);
+    assert.equal((await second())?.state, "held");
+    assert.match((await second())?.sidecar_error ?? "", /format → /);
+    const held = await second();
+    assert.equal((await scanAndImport(lib)).queued, 0);
+    assert.deepEqual(await second(), held, "It is not tried again.");
+
+    const path = await writeSidecar(lib, "forest_v2.zip", "{ broken");
+    assert.equal((await scanAndImport(lib)).queued, 0);
+    assert.deepEqual([(await second())?.state, await jobStates(lib.ctx)], ["held", []]);
+    assert.match((await second())?.sidecar_error ?? "", /not valid JSON/);
+    await rm(path);
+    await scan(lib);
+    assert.equal((await second())?.sidecar_error, null);
+
+    await writeSidecar(lib, "forest_v2.zip", sidecarJson());
+    await scanAndImport(lib);
+    assert.equal((await second())?.state, "imported");
+  }));
+
 test("AC-I7 a sidecar that is still being written is left for the next scan", () =>
   withPack(async (lib) => {
     const path = await writeSidecar(lib, "pack.zip", '{ "format":');

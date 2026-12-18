@@ -32,7 +32,7 @@ import { isInFlux, isSameSnapshot, matchesRow, takeSnapshot } from "./snapshot.t
 export interface ScanResult {
   /**
    * New archives, new content for a failed or held one, failures worth trying again, and held
-   * ones that got a sidecar.
+   * ones that got a usable sidecar.
    */
   readonly queued: number;
   readonly known: number;
@@ -131,8 +131,8 @@ export async function scanDownloads(
       unsettled.push(sidecarPath ?? path);
       continue;
     }
-    await takeSidecarAction(importer, id, sidecarPath, action);
-    if (action === "release") outcomes.set(path, "queued");
+    const isQueued = await takeSidecarAction(importer, config, { id, path, sidecarPath }, action);
+    if (isQueued) outcomes.set(path, "queued");
   }
 
   const count = (outcome: Outcome): number =>

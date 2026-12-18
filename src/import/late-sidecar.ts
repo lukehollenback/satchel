@@ -16,7 +16,7 @@ import { openSidecar, readSidecarFile, type SidecarFile } from "../sidecar/sidec
 /**
  * What a scan does about the sidecar of an archive that it knows:
  *
- * - `release` imports a held archive, because its sidecar speaks for it (spec §5.1).
+ * - `release` imports a held archive if its sidecar can be used, and so speaks for it (spec §5.1).
  * - `apply` queues the first sidecar of an imported pack.
  * - `list` shows a person that an applied sidecar changed.
  * - `clear` drops what was listed, because the sidecar is gone or is the applied one again.
@@ -29,7 +29,10 @@ export function chooseSidecarAction(
   sidecarPath: string | null,
   fingerprint: string | null,
 ): SidecarAction | null {
-  if (row.state === "held") return fingerprint === null ? null : "release";
+  if (row.state === "held") {
+    if (fingerprint === row.sidecar_refused) return null;
+    return fingerprint === null ? "clear" : "release";
+  }
   // An import that is still to come looks for the sidecar itself.
   if (row.state !== "imported") return null;
   if (fingerprint === null || fingerprint === row.sidecar_sha256) {
@@ -42,15 +45,36 @@ export function chooseSidecarAction(
   return row.sidecar_pending === 1 ? null : "list";
 }
 
+/** Does it, and says whether an import was queued. */
 export async function takeSidecarAction(
   ctx: Context,
-  archiveId: string,
-  sidecarPath: string | null,
+  config: Config,
+  archive: { readonly id: string; readonly path: string; readonly sidecarPath: string | null },
   action: SidecarAction,
-): Promise<void> {
-  if (action === "release") await importHeldArchive(ctx, archiveId);
-  else if (action === "apply") await enqueueSidecar(ctx, archiveId);
-  else await noteSidecar(ctx, archiveId, sidecarPath, action === "list");
+): Promise<boolean> {
+  if (action === "release") return releaseForSidecar(ctx, config, archive.id, archive.path);
+  if (action === "apply") await enqueueSidecar(ctx, archive.id);
+  else await noteSidecar(ctx, archive.id, archive.sidecarPath, action === "list");
+  return false;
+}
+
+async function releaseForSidecar(
+  ctx: Context,
+  config: Config,
+  archiveId: string,
+  archivePath: string,
+): Promise<boolean> {
+  const file = await readSidecarFile(config.downloadsDir, archivePath);
+  if (file === null) return false;
+  try {
+    await openOrRefuse(ctx, archiveId, file);
+  } catch (error) {
+    // The reason is recorded, and the archive still waits for a person.
+    if (error instanceof SidecarError) return false;
+    throw error;
+  }
+  await importHeldArchive(ctx, archiveId);
+  return true;
 }
 
 /**

@@ -178,7 +178,7 @@ Archives and folders arrive in `downloads/` by web upload or by copying them in.
 
 **What cannot be read.** A folder or archive that the disk refuses to read is reported, and everything else goes on. A folder is left out as a whole when an unreadable subfolder hides whether it is one pack or several. An imported pack that cannot be read keeps its `missing` flags. When `LIBRARY_ROOT` itself is absent the scan fails, so an unmounted disk never flags a whole library as missing.
 
-**Possible updates.** An archive with a new hash is a possible update when an existing pack's archive has the same filename, or a filename that differs only by a version or date, or when more than half of their files have the same path and size. Paths alone are not enough, because numbered icon packs often share every path. A plain number such as `vol1` and `vol2` is not a version. A person chooses to import it as a separate pack or to ignore it, for one or many at a time. Replacing a pack's files in place is not in v1. An archive with its own sidecar is imported without waiting, and is still flagged.
+**Possible updates.** An archive with a new hash is a possible update when an existing pack's archive has the same filename, or a filename that differs only by a version or date, or when more than half of their files have the same path and size. Paths alone are not enough, because numbered icon packs often share every path. A plain number such as `vol1` and `vol2` is not a version. A person chooses to import it as a separate pack or to ignore it, for one or many at a time. Replacing a pack's files in place is not in v1. An archive with its own sidecar is imported without waiting, and is still flagged. Only a sidecar that can be used speaks for its archive → with an invalid one the archive waits like any other, and the sidecar is listed with its error.
 
 ### 5.2 Status flow
 
@@ -225,7 +225,7 @@ Both have `importer` provenance, so agents and sidecars can replace them.
 ### 5.6 Acceptance criteria
 
 - **AC-I1** An archive with an unknown hash is imported. The same archive renamed, moved or copied again creates no second pack.
-- **AC-I2** An archive whose name or file list closely matches an existing pack but whose hash differs is flagged as a possible update. It waits for a person unless it has its own sidecar.
+- **AC-I2** An archive whose name or file list closely matches an existing pack but whose hash differs is flagged as a possible update. It waits for a person unless it has its own valid sidecar.
 - **AC-I3** An archive with a traversal path, a link entry, or over a limit fails with a specific reason, leaves no extracted files, and can be retried.
 - **AC-I4** Extraction interrupted halfway leaves no partial pack folder.
 - **AC-I5** `Walk_00.png` to `Walk_23.png` of one size become one `animation` asset with 24 ordered files. `icon1.png` to `icon48.png` in `Icons/` stay 48 assets.
@@ -311,7 +311,7 @@ A sidecar whose `archive.sha256` is set and differs from the archive is still ap
 
 - It is applied automatically once per pack → at import, or when a sidecar first appears for a pack that never had one.
 - A scan notices a sidecar that appeared or changed beside an unchanged archive. One that is still being written waits for the next scan, and so does a new archive beside it.
-- A held archive that gets a sidecar is imported, and keeps its flag as a possible update (§5.1).
+- A held archive that gets a valid sidecar is imported, and keeps its flag as a possible update (§5.1).
 - An invalid sidecar is listed with its error, and tried again only after it changes.
 - A late sidecar never moves a pack on disk. Everything it changes is written in one transaction.
 - A sidecar that changes later is listed in the Inbox and by `satchel status`, and a person chooses to apply it, also with `satchel apply-sidecar`. A file Satchel exported itself is recognized and ignored.
