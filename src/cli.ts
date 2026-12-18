@@ -9,6 +9,7 @@ import {
   cutShort,
   describeContents,
   describeHeld,
+  describeMissingCopy,
   listUnder,
   type PrintLine,
   printSidecarReports,
@@ -36,8 +37,15 @@ import {
 import { countWarnings } from "./import/pack-findings.ts";
 import { scanDownloads } from "./import/scan.ts";
 import { type JobHandler, JobRunner } from "./jobs/job-runner.ts";
+import { createLicenseCopyHandler, PAGES_ASIDE } from "./licenses/copy-job.ts";
+import { createPageReader, type PageReader } from "./licenses/read-page.ts";
 import { toPrintable } from "./printable.ts";
 import { IMPORT_JOB, listArchives, retryFailedArchive } from "./query/archives.ts";
+import {
+  enqueueLicenseCopies,
+  LICENSE_COPY_JOB,
+  listMissingCopies,
+} from "./query/license-copy-jobs.ts";
 import { TEMP_FOLDER } from "./query/packs.ts";
 import { APPLY_SIDECAR_JOB, requestSidecar } from "./query/sidecars.ts";
 import type { SidecarReport } from "./sidecar/apply.ts";
@@ -68,16 +76,24 @@ interface Session {
   readonly ctx: Context;
   readonly config: Config;
   readonly line: PrintLine;
+  /** Null when no page of a license may be read. */
+  readonly readPage: PageReader | null;
+}
+
+export interface CliOptions {
+  /** Replaces the reader of web pages, for tests. */
+  readonly readPage?: PageReader;
 }
 
 /** Runs a command and resolves to its exit code. */
-type Command = (config: Config, line: PrintLine) => Promise<number>;
+type Command = (config: Config, line: PrintLine, options: CliOptions) => Promise<number>;
 
 /** Runs one command. Exits 0 on success, 1 when something failed, and 2 on a wrong command. */
 export async function runCli(
   argv: readonly string[],
   env: Record<string, string | undefined>,
   write: Write,
+  options: CliOptions = {},
 ): Promise<number> {
   const command = parseCommand(argv);
   if (command === null) {
@@ -87,7 +103,7 @@ export async function runCli(
   // Much of what is printed came out of an archive, so every line passes through here.
   const line: PrintLine = (text) => write(`${toPrintable(text)}\n`);
   try {
-    return await command(loadConfig(env), line);
+    return await command(loadConfig(env), line, options);
   } catch (error) {
     line(error instanceof Error ? error.message : String(error));
     return 1;
@@ -96,7 +112,7 @@ export async function runCli(
 
 /** A command that changes the library, so it needs the library to itself (spec §2). */
 function changing(run: (session: Session) => Promise<number>): Command {
-  return async (config, line) => {
+  return async (config, line, options) => {
     await mkdir(config.dataDir, { recursive: true });
     // The lock comes before the database, so a command that is refused changes nothing at all.
     const lock = acquireLibraryLock(config.dataDir);
@@ -104,7 +120,8 @@ function changing(run: (session: Session) => Promise<number>): Command {
       await removeSevenZipLeftovers([config.downloadsDir, join(config.libraryRoot, TEMP_FOLDER)]);
       const db = await openDatabase(join(config.dataDir, DATABASE_FILE));
       try {
-        return await run({ ctx: createContext(db, OWNER), config, line });
+        const readPage = config.licenseFetch ? (options.readPage ?? createPageReader()) : null;
+        return await run({ ctx: createContext(db, OWNER), config, line, readPage });
       } finally {
         await db.destroy();
       }
@@ -218,19 +235,36 @@ async function applySidecarCommand(session: Session, ids: readonly string[]): Pr
   return runJobs(session);
 }
 
-/** Runs the queue until it is empty and reports on the archives this run handled. */
+/**
+ * Runs the queue until it is empty, with the pages of licenses that still wait, and reports on the
+ * archives this run handled. A page that refuses or fails is no error (AC-L25).
+ */
 async function runJobs(session: Session): Promise<number> {
-  const { ctx, config, line } = session;
+  const { ctx, config, line, readPage } = session;
   const handled: HandledArchives = {
     [IMPORT_JOB]: new Map(),
     [APPLY_SIDECAR_JOB]: new Map(),
     unchanged: new Set(),
   };
+  const copyErrors = new Set<string>();
+  const copyLicense = createLicenseCopyHandler(ctx, readPage);
+  if (readPage !== null) await enqueueLicenseCopies(ctx);
   let isFatal = false;
   const runner = new JobRunner({
     ctx,
     concurrency: config.jobConcurrency,
-    handlers: recordingHandlers(createImportHandlers(ctx, config), handled),
+    handlers: {
+      ...recordingHandlers(createImportHandlers(ctx, config), handled),
+      [LICENSE_COPY_JOB]: async (payload, start) => {
+        try {
+          await copyLicense(payload, start);
+        } catch (error) {
+          copyErrors.add(error instanceof Error ? error.message : String(error));
+          throw error;
+        }
+      },
+    },
+    aside: PAGES_ASIDE,
     onFatal: (error) => {
       isFatal = true;
       line(`The job runner stopped: ${error.message}`);
@@ -247,8 +281,22 @@ async function runJobs(session: Session): Promise<number> {
   await Promise.allSettled([runner.stop()]);
   if (isFatal) return 1;
   await reportJobs(session, handled);
+  listUnder(line, "License texts that could not be saved", [...copyErrors]);
+  await reportMissingCopies(session);
   const errors = [...handled[IMPORT_JOB].values(), ...handled[APPLY_SIDECAR_JOB].values()];
-  return errors.every((error) => error === null) ? 0 : 1;
+  return copyErrors.size === 0 && errors.every((error) => error === null) ? 0 : 1;
+}
+
+/** Names the licenses whose text only a person can add. */
+async function reportMissingCopies({ ctx, line }: Session): Promise<void> {
+  const missing = await listMissingCopies(ctx);
+  listUnder(
+    line,
+    missing.length === 1
+      ? "1 license needs a person, because Satchel has no copy of its text"
+      : `${missing.length} licenses need a person, because Satchel has no copy of their text`,
+    cutShort(missing.map(describeMissingCopy), MAX_ITEMS_SHOWN),
+  );
 }
 
 /** For each type of job, the archives one run worked on, each once, with the last error or null. */

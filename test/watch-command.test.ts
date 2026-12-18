@@ -105,7 +105,7 @@ async function withWatch(
   const output = new Output();
   const signals = new FakeSignals();
   const done = watchCommand(
-    { ctx: lib.ctx, config: lib.config, line: output.line },
+    { ctx: lib.ctx, config: lib.config, line: output.line, readPage: null },
     { ...FAST, signals, ...setup.options?.(lib) },
   );
   let finished = false;
@@ -286,7 +286,7 @@ test("the watch command", { concurrency: true }, async (t) => {
       const output = new Output();
       const signals = new FakeSignals();
       const done = watchCommand(
-        { ctx: lib.ctx, config: lib.config, line: output.line },
+        { ctx: lib.ctx, config: lib.config, line: output.line, readPage: null },
         { ...FAST, signals },
       );
       t.after(async () => {
@@ -456,7 +456,7 @@ test(
   TEST_TIMEOUT,
   async (t) => {
     const root = await mkdtemp(join(tmpdir(), "satchel-watch-"));
-    const env = { LIBRARY_ROOT: root, DATA_DIR: join(root, "data") };
+    const env = { LIBRARY_ROOT: root, DATA_DIR: join(root, "data"), LICENSE_FETCH: "false" };
     const run = async (...argv: string[]) => {
       const output = new Output();
       const code = await runCli(argv, env, (text) => output.line(text.trimEnd()));
