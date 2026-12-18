@@ -1,4 +1,4 @@
-import { toSafeRelPath } from "../paths.ts";
+import { normalizeRelPath, toSafeRelPath } from "../paths.ts";
 import type { Sidecar, SidecarAsset } from "./schema.ts";
 
 export interface PathMatch {
@@ -19,19 +19,22 @@ interface Finding {
  * Finds the file that each sidecar path means (spec §6.2). A path that is spelled like a file wins,
  * and that file is then taken. Otherwise the name may have been changed by extraction, or one path
  * may end with the other, which covers wrapper folders that another tool kept or dropped. Case is
- * ignored last. Whatever could mean more than one file is never settled by guessing (AC-S5).
+ * ignored last. Whatever could mean more than one file is never settled by guessing (AC-S5), and
+ * not by elimination either: a taken file still counts as a candidate, but cannot be matched.
  */
 export function matchSidecarPaths(
   sidecarPaths: readonly string[],
   filePaths: readonly string[],
 ): PathMatch {
-  // Two spellings with other separators are one path, so they cannot compete for a file.
-  const spellings = new Map([...new Set(sidecarPaths)].map((path) => [path, toSpelling(path)]));
+  // Two spellings with other separators or Unicode forms are one path, and do not compete.
+  const spellings = new Map(
+    [...new Set(sidecarPaths)].map((path) => [path, normalizeRelPath(path)]),
+  );
   const stored = new Set(filePaths);
   const exact = new Set([...spellings.values()].filter((spelling) => stored.has(spelling)));
   const loose = findLoosely(
     new Set([...spellings.values()].filter((spelling) => !exact.has(spelling))),
-    filePaths.filter((file) => !exact.has(file)),
+    filePaths,
   );
   const isRenamed = findRenamed(filePaths);
   const claims = Map.groupBy(
@@ -46,7 +49,7 @@ export function matchSidecarPaths(
     const finding = loose.get(spelling);
     if (exact.has(spelling)) {
       matched.set(original, spelling);
-    } else if (finding === undefined) {
+    } else if (finding === undefined || (finding.isOnly && exact.has(finding.file))) {
       unmatched.push(original);
     } else if (
       finding.isOnly &&
@@ -59,11 +62,6 @@ export function matchSidecarPaths(
     }
   }
   return { matched, unmatched, ambiguous };
-}
-
-/** A path as it is written, whatever separators it has. */
-function toSpelling(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^(\.\/)+/, "");
 }
 
 /** Finds the files for paths that are not spelled like any file. */

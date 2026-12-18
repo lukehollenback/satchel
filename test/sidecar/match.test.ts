@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { toSafeRelPath } from "../../src/paths.ts";
 import { matchEntries, matchSidecarPaths } from "../../src/sidecar/match.ts";
 import { parseSidecar } from "../../src/sidecar/schema.ts";
+import { pick, seededRandom } from "../support/generated-packs.ts";
 import { sidecarJson } from "../support/sidecars.ts";
 
 function match(sidecarPaths: readonly string[], filePaths: readonly string[]) {
@@ -89,6 +91,57 @@ test("AC-S5 a file that one path names exactly is not there for a looser path", 
     ambiguous: [],
   });
   assert.deepEqual(match(["a\\oak.dat", "a/oak.dat"], ["a/oak.dat"]).unmatched, []);
+});
+
+test("AC-S5 an exact path settles nothing for another path by elimination", () => {
+  assert.deepEqual(match(["Hero/idle.dat", "idle.dat"], ["Hero/idle.dat", "Villain/idle.dat"]), {
+    matched: { "Hero/idle.dat": "Hero/idle.dat" },
+    unmatched: [],
+    ambiguous: ["idle.dat"],
+  });
+  assert.deepEqual(match(["Wrap/a/A/oak.png", "a/A/oak.png"], ["a/A/oak.png", "Oak.png"]), {
+    matched: { "a/A/oak.png": "a/A/oak.png" },
+    unmatched: ["Wrap/a/A/oak.png"],
+    ambiguous: [],
+  });
+});
+
+test("AC-S5 composed and decomposed spellings are one path", () => {
+  const [composed, decomposed] = ["Caf\u00e9.png", "Cafe\u0301.png"];
+  assert.deepEqual(match([composed, decomposed], [composed, `sub/${composed}`]), {
+    matched: { [composed]: composed, [decomposed]: composed },
+    unmatched: [],
+    ambiguous: [],
+  });
+  // It is the name on disk, so a renamed twin does not make it unclear.
+  const twins = [composed, "caf\u00e9~2.png"];
+  assert.deepEqual(match([decomposed], twins), found(decomposed, composed));
+});
+
+test("AC-S5 adding an exact path never makes another path match a file it did not match", () => {
+  const names = ["a", "A", "b", "a~2", "caf\u00e9", "cafe\u0301", "x?", "x_"];
+  let matches = 0;
+  let displaced = 0;
+  for (let seed = 0; seed < 5000; seed += 1) {
+    const random = seededRandom(seed);
+    const path = () =>
+      Array.from({ length: 1 + Math.floor(random() * 3) }, () => pick(random, names)).join("/");
+    const list = (length: number) => [...new Set(Array.from({ length }, path))];
+    const files = [...new Set(list(6).map(toSafeRelPath))];
+    const paths = list(4);
+    const added = pick(random, files);
+    const before = matchSidecarPaths(paths, files).matched;
+    const after = matchSidecarPaths([...paths, added], files).matched;
+    assert.equal(after.get(added), added);
+    for (const other of paths) {
+      const context = JSON.stringify({ seed, files, paths, added, other });
+      const file = after.get(other);
+      if (file !== undefined && other !== added) assert.equal(file, before.get(other), context);
+      if (before.has(other)) matches += 1;
+      if (before.has(other) && file === undefined) displaced += 1;
+    }
+  }
+  assert.ok(matches > 1000 && displaced > 100, `Too few cases: ${matches} and ${displaced}.`);
 });
 
 test("AC-S5 two looser paths that reach one file are both ambiguous", () => {

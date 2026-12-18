@@ -303,7 +303,7 @@ A sidecar is untrusted input. A file over 32 MiB, or one that is not a regular f
 
 ### 6.2 Matching files
 
-A sidecar path is compared with the extracted files after Unicode and separator normalization. A path spelled like a file wins, and that file is then not available to any other path. Otherwise Satchel accepts a single file whose path ends with the sidecar path, or the reverse, which covers wrapper folders that another tool kept or dropped. Case is ignored only when that still leaves a single match. Anything ambiguous or absent is reported and never guessed. Two cases are ambiguous even with a single candidate:
+A sidecar path is compared with the extracted files after Unicode and separator normalization. A path spelled like a file wins, and no other path can then match that file. Two spellings that are equal after the normalization are one path. Otherwise Satchel accepts a single file whose path ends with the sidecar path, or the reverse, which covers wrapper folders that another tool kept or dropped. Case is ignored only when that still leaves a single match. Anything ambiguous or absent is reported and never guessed, also not by elimination → a path that could mean several files stays ambiguous when other paths name some of them exactly, and a path whose only candidate is named exactly by another one is unmatched. Two cases are ambiguous even with a single candidate:
 
 - Two different paths reach the same file, and neither is spelled like it.
 - The path differs from the file in case or characters, and the file has a twin with a `~2` suffix or higher, which extraction gives to names that collide (§5.2). `hero.png` could then mean `Hero.png` or `hero~2.png`.
