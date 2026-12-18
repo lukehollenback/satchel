@@ -29,8 +29,9 @@ export async function openDatabase(file: string): Promise<Kysely<DatabaseSchema>
   const sqlite = new Database(file, { timeout: BUSY_TIMEOUT_MS });
   sqlite.pragma("foreign_keys = ON");
   if (file !== ":memory:") sqlite.pragma("journal_mode = WAL");
-  // A commit is flushed when it returns (spec §2). WAL alone leaves the last ones to a power loss.
+  // A commit is on the disk when it returns (spec §2). macOS needs the second one for that.
   sqlite.pragma("synchronous = FULL");
+  sqlite.pragma("fullfsync = ON");
   const db = createKysely(sqlite);
   try {
     await assertNotNewer(db);
