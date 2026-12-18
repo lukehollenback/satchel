@@ -27,12 +27,12 @@ To run one test file, or one test by name:
 
 ```bash
 node --test test/watcher.test.ts
-node --test --test-name-pattern 'AC-A10' test/watch-command.test.ts
+node --test --test-name-pattern 'AC-A11' test/watch-command.test.ts
 ```
 
 Gotchas the tests show:
 
-- Every acceptance criterion has a test whose name starts with its id, for example `AC-A10`. A new criterion in `docs/specs/satchel.md` needs one.
+- Every acceptance criterion has a test whose name starts with its id, for example `AC-A11`. A new criterion in `docs/specs/satchel.md` needs one.
 - Tests make their own temp folders and remove them, and use no network. Several wait for the 2 second settle time of the scan, so the CLI tests share one wait (`concurrency: true`). Do not add fixed delays. Wait on a promise, and make a time an option that the test sets small.
 - `test/support/workspace.ts` points `TMPDIR` into a folder of the test, to check what extraction leaves in the system's temp folder. That variable is the one `os.tmpdir()` reads on macOS and Linux only.
 - 7z tests copy the binary of the `7zip-bin` package to a temp folder and make it executable (`prepareSevenZip`). The real tool is `7zz` through `SEVENZIP_PATH`.
