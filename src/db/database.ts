@@ -143,3 +143,18 @@ export async function inTransaction<T>(
   }
   return ctx.db.transaction().execute((transaction) => work({ ...ctx, db: transaction }));
 }
+
+/**
+ * Runs `read` so that all of its statements see one moment of the database, whatever other
+ * processes commit meanwhile. It takes no write lock, so it waits for nobody and nobody for it.
+ * `read` must not write. A context that is already in a transaction is joined.
+ */
+export async function inSnapshot<T>(ctx: Context, read: (ctx: Context) => Promise<T>): Promise<T> {
+  if (ctx.db.isTransaction) {
+    return read(ctx);
+  }
+  return ctx.db
+    .transaction()
+    .setAccessMode("read only")
+    .execute((transaction) => read({ ...ctx, db: transaction }));
+}

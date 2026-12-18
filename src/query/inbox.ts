@@ -1,7 +1,7 @@
 import { type Expression, sql } from "kysely";
 
 import { assertHuman, auditStamp, type Context, touchStamp } from "../context.ts";
-import { inTransaction } from "../db/database.ts";
+import { inSnapshot, inTransaction } from "../db/database.ts";
 import { sortNaturally } from "../rules/search-words.ts";
 import { parseKeptFolders } from "./archives.ts";
 import { type LicenseSummary, listLicenses } from "./license-admin.ts";
@@ -91,9 +91,13 @@ export class InboxConflictError extends Error {
   }
 }
 
-/** Everything that waits for a person, without what was dismissed, in the order of spec §11.1. */
-export async function listInbox(ctx: Context): Promise<readonly InboxItem[]> {
-  return leaveOutDismissed(ctx, await listAllItems(ctx));
+/**
+ * Everything that waits for a person, without what was dismissed, in the order of spec §11.1. It is
+ * read from one moment of the library, so that nothing moves from a later part to an earlier one
+ * and is missed (AC-U14).
+ */
+export function listInbox(ctx: Context): Promise<readonly InboxItem[]> {
+  return inSnapshot(ctx, async (tx) => leaveOutDismissed(tx, await listAllItems(tx)));
 }
 
 /**
@@ -101,11 +105,13 @@ export async function listInbox(ctx: Context): Promise<readonly InboxItem[]> {
  * licenses, and the answer is kept until something in the database changes.
  */
 export function countInbox(ctx: Context): Promise<number> {
-  return remember(ctx, "inbox-count", async () => {
-    const uses = await listUses(ctx);
-    const others = await leaveOutDismissed(ctx, await listOtherItems(ctx, uses));
-    return groupUnconfirmed(uses).size + others.filter((item) => item.needsPerson).length;
-  });
+  return remember(ctx, "inbox-count", () =>
+    inSnapshot(ctx, async (tx) => {
+      const uses = await listWantedUses(tx);
+      const others = await leaveOutDismissed(tx, await listOtherItems(tx, uses));
+      return groupUnconfirmed(uses).size + others.filter((item) => item.needsPerson).length;
+    }),
+  );
 }
 
 /**
@@ -167,7 +173,7 @@ async function leaveOutDismissed(
 }
 
 async function listAllItems(ctx: Context): Promise<readonly InboxItem[]> {
-  const uses = await listUses(ctx);
+  const uses = await listWantedUses(ctx);
   return [...(await findLicensesToConfirm(ctx, uses)), ...(await listOtherItems(ctx, uses))];
 }
 
@@ -184,6 +190,17 @@ async function listOtherItems(
     ...(await findSidecarProblems(ctx)),
     ...(await findPacksToReview(ctx)),
   ];
+}
+
+/** Which packs have which license, without those that were set aside as a whole (AC-U11). */
+async function listWantedUses(ctx: Context): Promise<readonly StoredUse[]> {
+  const rows = await ctx.db
+    .selectFrom("packs")
+    .select("id")
+    .where("status", "=", "ignored")
+    .execute();
+  const ignored = new Set(rows.map((row) => row.id));
+  return (await listUses(ctx)).filter((use) => !ignored.has(use.packId));
 }
 
 /** The packs in which a license is not confirmed everywhere, by the id of the license. */

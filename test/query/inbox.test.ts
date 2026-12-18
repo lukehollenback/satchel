@@ -3,6 +3,7 @@ import { mkdir, rename } from "node:fs/promises";
 import { test } from "node:test";
 
 import { auditStamp, type Context, IMPORTER, withActor } from "../../src/context.ts";
+import { inTransaction } from "../../src/db/database.ts";
 import { ignoreHeldArchive, retryFailedArchive } from "../../src/query/archives.ts";
 import {
   countInbox,
@@ -26,7 +27,7 @@ import {
 } from "../support/importing.ts";
 import { openDatabaseFolder, openTestLibrary } from "../support/library.ts";
 import { addPack, confirmShown, insertCopy, licenseIdOf, propose } from "../support/licenses.ts";
-import { recordStatements } from "../support/query-hook.ts";
+import { recordStatements, withQueryHook } from "../support/query-hook.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
 async function withContext(run: (ctx: Context) => Promise<void>): Promise<void> {
@@ -200,6 +201,21 @@ test("AC-U11 a pack that is not imported yet, or that was ignored, asks for no l
     const ignored = await addPack(ctx, "Ignored");
     await setPackStatus(ctx, ignored, "ignored");
     assert.deepEqual(await itemsOf(ctx, "choose-license"), []);
+  }));
+
+test("AC-U11 an ignored pack asks for no confirmation and no copy, and is not counted", () =>
+  withContext(async (ctx) => {
+    const { licenseId, packId } = await packWithAddress(ctx);
+    const other = await addPack(ctx, "Castle");
+    await propose(ctx, other, licenseId);
+    await setPackStatus(ctx, packId, "ignored");
+    const item = await onlyItem(ctx, "confirm-license");
+    assert.deepEqual([item.packs, item.onlyPack], [1, "Castle"]);
+    assert.equal((await itemsOf(ctx, "license-copy")).length, 1, "The other pack has it.");
+
+    await setPackStatus(ctx, other, "ignored");
+    assert.deepEqual(await listInbox(ctx), []);
+    assert.equal(await countInbox(ctx), 0);
   }));
 
 test("a license copy is asked for with its address and reason, until there is one", () =>
@@ -594,4 +610,37 @@ test("the count reads no license texts, and nothing again while the library stay
     assert.equal(await countInbox(hooked), 1);
   });
   assert.equal(reads("inbox_dismissals"), 2);
+});
+
+test("AC-U14 a change that commits between two statements hides no work", async (t) => {
+  const folder = await openDatabaseFolder(t);
+  const [ctx, other] = [await folder.open(), await folder.open()];
+  const licenseId = await createLicense(ctx, { name: "Example License" });
+  const reads = {
+    listInbox: async (hooked: Context) => (await listInbox(hooked)).length,
+    countInbox,
+  };
+  for (const [name, read] of Object.entries(reads)) {
+    let step = 0;
+    for (let wasChanged = true; wasChanged; ) {
+      step += 1;
+      wasChanged = false;
+      // One commit each, because every commit waits for the disk.
+      const packId = await inTransaction(ctx, (tx) => addPack(tx, `${name} ${step}`));
+      let statements = 0;
+      // The pack needs a license before the change and a confirmation after it: always one thing.
+      // The other connection would have to wait if the read held the write lock.
+      const hooked = withQueryHook(ctx, {
+        after: async () => {
+          statements += 1;
+          if (statements !== step) return;
+          wasChanged = true;
+          await inTransaction(other, (tx) => propose(tx, packId, licenseId));
+        },
+      });
+      assert.equal(await read(hooked), 1, `${name} with a change after statement ${step}.`);
+      await inTransaction(ctx, (tx) => propose(tx, packId, licenseId, "pack", "confirmed"));
+    }
+    assert.ok(step > 5, "Each statement had its turn.");
+  }
 });
