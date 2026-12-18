@@ -119,7 +119,8 @@ test("AC-L24 a sidecar that arrives late gives the same copy, from the file as i
     }
     const folderOf = async (name: string) =>
       lib.inLibrary((await packRows(ctx)).find((row) => row.name === name)?.root_path ?? "");
-    await writeFile(join(await folderOf("Changed"), "License.txt"), "Something of my own.....");
+    // As long as before, so only its content tells that it changed.
+    await writeFile(join(await folderOf("Changed"), "License.txt"), "My terms for Changed.");
     await rm(join(await folderOf("Gone"), "License.txt"));
     for (const name of ["Changed", "Gone", "Kept"]) {
       const license = { name: `License of ${name}` };

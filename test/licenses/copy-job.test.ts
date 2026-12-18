@@ -123,10 +123,12 @@ test("AC-L12 when a page refuses or fails, the import succeeds and a person is a
       })),
     );
     // Nobody asks such a site again, whatever else is imported.
+    const { length: jobs } = await jobRows(lib.ctx, LICENSE_COPY_JOB);
     await addArchive(lib, "Another", { name: "License a", url: "https://example.com/a" });
     await enqueueLicenseCopies(lib.ctx);
     await scanAndImport(lib, readPage);
     assert.equal(asked.length, 3);
+    assert.equal((await jobRows(lib.ctx, LICENSE_COPY_JOB)).length, jobs);
   }));
 
 test("AC-L13 a later copy leaves the earlier ones, the terms and the confirmations", () =>
@@ -257,6 +259,22 @@ test("the local copy of a license is read in its place, and a refusal holds for 
     assert.equal(refused.asked.length, 2, "the site refused this address already");
     const missing = (await listMissingCopies(ctx)).find((row) => row.licenseId === second);
     assert.equal(missing?.reason, "No.");
+  }));
+
+test("a text that a person adds while the page is read stays the newest", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    const { licenseId } = await addUsedLicense(ctx);
+    const { readPage } = fakeReader();
+    await enqueueLicenseCopies(ctx);
+    await runJobs(lib, async (url, signal) => {
+      await savePersonCopy(ctx, { licenseId, text: "Pasted." });
+      return readPage(url, signal);
+    });
+    assert.deepEqual(
+      (await copyRows(ctx)).map((row) => row.text),
+      ["Pasted."],
+    );
   }));
 
 test("AC-L27 only a person can ask for a page again, and only when there is one to read", () =>
