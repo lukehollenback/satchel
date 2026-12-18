@@ -1,0 +1,59 @@
+.header {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.header .mark {
+  font-weight: 700;
+  font-size: 21px;
+  letter-spacing: -0.02em;
+  margin-right: 6px;
+}
+
+.header nav {
+  display: flex;
+  gap: 18px;
+}
+
+.header nav a {
+  color: var(--quiet);
+  text-decoration: none;
+  padding-bottom: 2px;
+}
+
+.header nav a:hover {
+  color: var(--ink);
+}
+
+.header nav a[aria-current] {
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 2px 0 var(--act);
+}
+
+.header .search {
+  flex: 1;
+  min-width: 120px;
+  max-width: 620px;
+}
+
+.header .theme {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .header {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .header .search {
+    order: 1;
+    flex-basis: 100%;
+    max-width: none;
+  }
+}

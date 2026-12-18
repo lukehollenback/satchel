@@ -17,7 +17,7 @@ export function isBlank(text: string): boolean {
  * Decodes as UTF-8 or the given encoding, unless a byte order mark says UTF-16, which Windows
  * editors still write.
  */
-export function decodeText(bytes: Buffer, encoding = "utf-8"): string {
+export function decodeText(bytes: Uint8Array, encoding = "utf-8"): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
   return new TextDecoder(encoding).decode(bytes);

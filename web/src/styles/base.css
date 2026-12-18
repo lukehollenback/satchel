@@ -1,0 +1,253 @@
+/* Elements, and the few classes that every page shares. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: 15px / 1.45 var(--sans);
+  overflow: hidden;
+}
+
+/* The header and the notices stay, and each page scrolls below them. */
+#root {
+  display: grid;
+  grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
+  height: 100dvh;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+input:not([type="checkbox"], [type="radio"], [type="range"]),
+textarea {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+}
+
+::placeholder {
+  color: var(--quiet);
+  opacity: 1;
+}
+
+a {
+  color: var(--act);
+}
+
+h1,
+h2,
+h3,
+p {
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  font-size: 28px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  margin: 0 0 4px;
+}
+
+h2 {
+  font-size: 18px;
+  margin: 32px 0 4px;
+}
+
+h3 {
+  font-size: 16px;
+  margin: 0;
+}
+
+p {
+  margin: 4px 0;
+}
+
+:focus-visible {
+  outline: 3px solid var(--act);
+  outline-offset: 1px;
+}
+
+/* It gets the focus only to say where the keyboard goes on. */
+main:focus {
+  outline: none;
+}
+
+.page {
+  overflow: auto;
+  padding: 26px 24px 60px;
+}
+
+.page > * {
+  max-width: 860px;
+  margin-inline: auto;
+}
+
+.back {
+  display: block;
+  margin-bottom: 8px;
+  text-decoration: none;
+}
+
+.back:hover {
+  text-decoration: underline;
+}
+
+.act {
+  background: var(--act);
+  color: var(--act-ink);
+  font-weight: 600;
+  border-radius: var(--radius);
+  padding: 8px 14px;
+}
+
+.plain {
+  color: var(--act);
+  font-weight: 600;
+}
+
+.plain:hover {
+  text-decoration: underline;
+}
+
+.quiet {
+  color: var(--quiet);
+}
+
+.good {
+  color: var(--ok);
+}
+
+.bad {
+  color: var(--no);
+}
+
+/* The corner is the one that marks a cell, so both say the same. */
+.warn {
+  color: var(--warn);
+}
+
+.warn::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 7px;
+  background: var(--warn-fill);
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+
+.license-state {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+}
+
+/* One thing on each line. */
+.lines {
+  list-style: none;
+  padding: 0;
+  margin-block: 14px 0;
+}
+
+.lines > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.lines > li > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* An answer that comes at once shows no word about waiting. */
+.loading {
+  animation: appear 0s 400ms backwards;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+}
+
+.notices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  padding: 0 20px;
+  background: var(--raised);
+}
+
+.notices:has(p:not(:empty)) {
+  padding-block: 7px;
+  border-bottom: 1px solid var(--line);
+}
+
+.notices p {
+  margin: 0;
+}
+
+.login {
+  width: min(380px, calc(100vw - 32px));
+  padding: 24px;
+  background: var(--raised);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.login::backdrop {
+  background: rgb(15 19 30 / 55%);
+}
+
+.login h2 {
+  margin: 0 0 4px;
+  font-size: 23px;
+}
+
+.login label {
+  display: block;
+  margin: 18px 0 4px;
+  font-weight: 600;
+}
+
+.login input {
+  width: 100%;
+  background: var(--ground);
+}
+
+.login .act {
+  margin-top: 14px;
+}

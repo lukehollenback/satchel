@@ -1,0 +1,106 @@
+import type { z } from "zod";
+
+import type { facetsQuerySchema } from "../../src/api/contract.ts";
+import { ID_PATTERN } from "../../src/rules/ids.ts";
+import { type Page, readPagePath, writePagePath } from "../../src/rules/page-paths.ts";
+import { KIND_LABELS, LICENSE_STATE_LABELS, STATUS_LABELS } from "./words.ts";
+
+export type { Page };
+
+type FilterFields = Omit<z.output<typeof facetsQuerySchema>, "packId" | "tagMode">;
+
+/** What the library or a pack is narrowed to, under the names that the API has. */
+export type LibraryFilter = {
+  readonly [Name in keyof FilterFields]?: Readonly<NonNullable<FilterFields[Name]>>;
+} & {
+  /** Without it, an asset needs all of the tags. */
+  readonly tagMode?: "any";
+};
+
+export interface Address {
+  readonly page: Page;
+  /** Of the pack or the license. */
+  readonly id?: string;
+  /** The asset that is open beside the library or a pack. */
+  readonly asset?: string;
+  /** Empty on every page but the library and a pack. */
+  readonly filter: LibraryFilter;
+}
+
+// The server refuses more than these.
+const MAX_QUERY = 300;
+const MAX_TAG = 300;
+const MAX_TAGS = 20;
+
+/** Reads an address that anybody may have written. What is not known is left out (spec §11). */
+export function readAddress(url: URL): Address {
+  const path = readPagePath(url.pathname);
+  if (path === null) return { page: "library", filter: {} };
+  if (path.page !== "library" && path.page !== "pack") return { ...path, filter: {} };
+  const asset = readId(url.searchParams, "asset");
+  return {
+    ...path,
+    ...(asset === undefined ? {} : { asset }),
+    filter: readFilter(url.searchParams),
+  };
+}
+
+/** The shortest form, which `readAddress` reads back to the same. */
+export function writeAddress({ page, id, asset, filter }: Address): string {
+  const path = writePagePath(id === undefined ? { page } : { page, id });
+  const params = filterParams(filter);
+  if (asset !== undefined) params.append("asset", asset);
+  return params.size === 0 ? path : `${path}?${params}`;
+}
+
+/** The filter as the API and an address have it. */
+export function filterParams(filter: LibraryFilter): URLSearchParams {
+  const params = new URLSearchParams();
+  if (filter.query) params.append("query", filter.query);
+  for (const name of [
+    "kind",
+    "collectionId",
+    "tag",
+    "tagMode",
+    "licenseState",
+    "status",
+  ] as const) {
+    for (const value of [filter[name] ?? []].flat()) params.append(name, value);
+  }
+  return params;
+}
+
+function readFilter(params: URLSearchParams): LibraryFilter {
+  const query = params.get("query")?.slice(0, MAX_QUERY);
+  const kind = readChoices(params, "kind", KIND_LABELS);
+  const collectionId = readId(params, "collectionId");
+  const tag = [...new Set(params.getAll("tag"))]
+    .filter((value) => value !== "" && value.length <= MAX_TAG)
+    .slice(0, MAX_TAGS);
+  const licenseState = readChoices(params, "licenseState", LICENSE_STATE_LABELS);
+  const status = readChoices(params, "status", STATUS_LABELS);
+  return {
+    ...(query ? { query } : {}),
+    ...(kind.length > 0 ? { kind } : {}),
+    ...(collectionId === undefined ? {} : { collectionId }),
+    ...(tag.length > 0 ? { tag } : {}),
+    ...(params.get("tagMode") === "any" ? { tagMode: "any" } : {}),
+    ...(licenseState.length > 0 ? { licenseState } : {}),
+    ...(status.length > 0 ? { status } : {}),
+  };
+}
+
+function readId(params: URLSearchParams, name: string): string | undefined {
+  const value = params.get(name);
+  return value !== null && ID_PATTERN.test(value) ? value : undefined;
+}
+
+/** The values that are among the labels, each once. */
+function readChoices<T extends string>(
+  params: URLSearchParams,
+  name: string,
+  labels: Readonly<Record<T, string>>,
+): readonly T[] {
+  const isChoice = (value: string): value is T => Object.hasOwn(labels, value);
+  return [...new Set(params.getAll(name))].filter(isChoice);
+}
