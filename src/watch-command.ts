@@ -63,6 +63,8 @@ export interface Companion {
 export interface CompanionHooks {
   /** Tells the runner that there is a new job. */
   readonly wake: () => void;
+  /** Has `downloads/` scanned soon, because something arrived in it. */
+  readonly scan: () => void;
   /** Ends the command with an error, because half of it must not look like all of it. */
   readonly fail: (error: Error) => void;
 }
@@ -100,13 +102,16 @@ export async function watchCommand(session: WatchSession, options: WatchOptions)
   const unreadablePacks = new Findings();
   const looseFiles = new Findings();
   const waitingSidecars = new Findings();
+  const { debounceMs = DEBOUNCE_MS } = options;
+  let hasScanned = false;
   const watcher: DownloadsWatcher = new DownloadsWatcher({
     downloadsDir: config.downloadsDir,
-    debounceMs: options.debounceMs ?? DEBOUNCE_MS,
+    debounceMs,
     ...(options.rescanMs === undefined ? {} : { rescanMs: options.rescanMs }),
     ...(options.retryMs === undefined ? {} : { retryMs: options.retryMs }),
     ...(options.watchFolder === undefined ? {} : { watchFolder: options.watchFolder }),
     onChange: async ({ signal, isFull }) => {
+      hasScanned = true;
       const scan = await scanDownloads(ctx, config, {
         settleMs: options.settleMs,
         signal,
@@ -154,6 +159,10 @@ export async function watchCommand(session: WatchSession, options: WatchOptions)
   try {
     await options.companion?.start({
       wake: () => runner.wake(),
+      scan: () => {
+        // The first scan is still to come otherwise. It finds everything, and may not run twice.
+        if (hasScanned) watcher.request(debounceMs);
+      },
       fail: (error) => {
         fatal ??= error;
         say(error.message);

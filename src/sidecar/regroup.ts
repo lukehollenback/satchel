@@ -1,22 +1,18 @@
 import { type Context, IMPORTER, withActor } from "../context.ts";
 import { type AssetDraft, planAssets, toNewAsset } from "../plan-assets.ts";
 import { insertAssets } from "../query/assets.ts";
-import { copyProvenance, markAccepted, writeFields } from "../query/fields.ts";
-import { type LicenseState, setAssetLicense } from "../query/licenses.ts";
-import { lowestStatus, type PackStatus } from "../query/packs.ts";
+import { writeFields } from "../query/fields.ts";
+import { carryLicense, carryStatus } from "../query/group-heritage.ts";
 import {
   absorbAsset,
   type FilePlace,
   type PackAsset,
   placeFiles,
-  setAssetStatus,
   setPrimaryFile,
 } from "../query/regroup.ts";
 import { compareText } from "../rules/path-parts.ts";
 import type { MatchedSidecar } from "./match.ts";
-import { isDecided, listWrittenValues, ownLicense, type PackContents } from "./pack-contents.ts";
-
-const LICENSE_STATES: readonly LicenseState[] = ["unknown", "proposed", "confirmed"];
+import { listWrittenValues, type PackContents } from "./pack-contents.ts";
 
 /** A new group, and the asset it becomes. `existing` is null when that asset is a new one. */
 interface Placement {
@@ -28,7 +24,8 @@ interface Placement {
 /**
  * Gives an imported pack the groups it would have if its sidecar had been there from the start
  * (AC-S2). Only assets whose files the sidecar groups or splits change, so the rest keep what a
- * person or an agent did to them. Every group in `matched` must be under one license (AC-S10).
+ * person or an agent did to them. Every group in `matched` must be under one license (AC-S10), and
+ * none may have a file of an asset that a person split or merged (AC-S16).
  * Returns a warning for everything that somebody wrote and that no longer holds for its files.
  */
 export async function regroup(
@@ -64,8 +61,7 @@ export async function regroup(
   for (const placement of placements) {
     await continueAsset(importer, placement, contents);
     if (isSameAsset(placement, contents)) continue;
-    warnings.push(...(await carryStatus(importer, placement, contents)));
-    warnings.push(...(await carryLicense(importer, placement, contents)));
+    warnings.push(...(await carryHeritage(importer, placement, contents)));
   }
   const kept = new Set(placements.map((placement) => placement.existing));
   for (const asset of contents.assetsOf(changes.flatMap(memberPaths))) {
@@ -138,7 +134,10 @@ function findChanges(
   return [...changes];
 }
 
-/** Plans the files of each license on their own, so no rule can group across licenses either. */
+/**
+ * Plans the files of each license on their own, so no rule can group across licenses either. What a
+ * person split or merged is left out, so that no group can take a file from it (AC-S16).
+ */
 function planByLicense(
   contents: PackContents,
   firstName: string,
@@ -146,9 +145,9 @@ function planByLicense(
 ): readonly AssetDraft[] {
   const licenseAt = (path: string) => contents.licenseOf(contents.assetOf(path)).id;
   const groupsByLicense = Map.groupBy(groups, (group) => licenseAt(group.files[0] ?? ""));
-  return [...Map.groupBy(contents.files, (file) => licenseAt(file.path))].flatMap(
-    ([license, files]) =>
-      planAssets(files, firstName, { groups: groupsByLicense.get(license) ?? [] }),
+  const free = contents.files.filter((file) => !contents.assetOf(file.path).isGroupedByPerson);
+  return [...Map.groupBy(free, (file) => licenseAt(file.path))].flatMap(([license, files]) =>
+    planAssets(files, firstName, { groups: groupsByLicense.get(license) ?? [] }),
   );
 }
 
@@ -233,79 +232,28 @@ async function continueAsset(
 }
 
 /**
- * Gives a group the lowest status among the assets that its files came from (spec §6.3), so that
- * no file counts as analyzed or reviewed because of another one.
+ * Gives a group the status and the license that its files had. Returns a warning for each that a
+ * person has to look at again.
  */
-async function carryStatus(
+async function carryHeritage(
   importer: Context,
   { draft, assetId, existing }: Placement,
   contents: PackContents,
 ): Promise<readonly string[]> {
-  const origins = contents.assetsOf(memberPaths(draft));
-  const { status, from } = combineStatus(origins, draft.status);
-  const current = existing?.status ?? draft.status;
-  if (status !== current) await setAssetStatus(importer, [assetId], status);
-  if (from && from !== existing && (status !== current || from.written.has("status"))) {
-    const owner = { entity: "asset", id: from.id } as const;
-    await copyProvenance(importer, owner, assetId, "status");
+  const [first] = memberPaths(draft);
+  const heir = { assetId, origins: contents.assetsOf(memberPaths(draft)) };
+  const status = { current: existing?.status ?? draft.status, derived: draft.status };
+  const pack = { id: contents.packId, license: contents.packLicense };
+  const warnings: string[] = [];
+  if (await carryStatus(importer, heir, status)) {
+    warnings.push(
+      `The asset of "${first}" must be reviewed again, because the sidecar put files into it that nobody reviewed.`,
+    );
   }
-  if (status === "reviewed" || !origins.some((origin) => origin.status === "reviewed")) return [];
-  return [
-    `The asset of "${memberPaths(draft)[0]}" must be reviewed again, because the sidecar put files into it that nobody reviewed.`,
-  ];
-}
-
-/** `from` is the asset that the status came from, or null when the importer derived it. */
-function combineStatus(
-  origins: readonly PackAsset[],
-  derived: PackStatus,
-): { readonly status: PackStatus; readonly from: PackAsset | null } {
-  if (!origins.some((origin) => origin.written.has("status"))) {
-    return { status: derived, from: null };
+  if (await carryLicense(importer, heir, existing, pack)) {
+    warnings.push(
+      `The license of "${first}" must be confirmed again, because the sidecar put files into its asset for which nobody confirmed it.`,
+    );
   }
-  const status = lowestStatus(origins.map((origin) => origin.status));
-  const sources = origins.filter((origin) => origin.status === status);
-  // A group is only protected as a person's work when all of it is.
-  const from = sources.find((origin) => !isDecided(origin, "status")) ?? sources[0] ?? null;
-  return { status, from };
-}
-
-/**
- * Lets the license of files follow them into their new asset. All of them are under the same one,
- * and its state is the lowest among them, because nobody confirmed it for the others (AC-S11). It
- * is stored on the asset when any of them had it there, since the pack's own can change later.
- */
-async function carryLicense(
-  importer: Context,
-  { draft, assetId, existing }: Placement,
-  contents: PackContents,
-): Promise<readonly string[]> {
-  const origins = contents.assetsOf(memberPaths(draft));
-  const first = origins.find((origin) => ownLicense(origin) !== null);
-  if (!first?.licenseId) return [];
-  const states = origins.map((origin) => contents.licenseOf(origin).state);
-  const state = LICENSE_STATES.find((candidate) => states.includes(candidate)) ?? "unknown";
-  // A person's choice stays protected, also when the state it had is gone.
-  const decided = origins.find((origin) => contents.licenseOf(origin).isDecided);
-  const confirmed = origins.find((origin) => contents.licenseOf(origin).state === "confirmed");
-  const source = decided ?? confirmed ?? first;
-  // The record of who confirmed it comes from the same place as the copy that they saw.
-  const copyId = state === "confirmed" ? contents.licenseOf(source).confirmedCopyId : null;
-  if (
-    existing?.licenseId !== first.licenseId ||
-    existing.licenseState !== state ||
-    existing.confirmedCopyId !== copyId
-  ) {
-    await setAssetLicense(importer, assetId, first.licenseId, state, copyId);
-  }
-  const owner = ownLicense(source)
-    ? ({ entity: "asset", id: source.id } as const)
-    : ({ entity: "pack", id: contents.packId } as const);
-  if (owner.id !== assetId) await copyProvenance(importer, owner, assetId, "license");
-  if (state === "confirmed" || !confirmed) return [];
-  // Only a person can confirm a license, so it was accepted even if the record does not say so.
-  if (!decided) await markAccepted(importer, assetId, "license");
-  return [
-    `The license of "${memberPaths(draft)[0]}" must be confirmed again, because the sidecar put files into its asset for which nobody confirmed it.`,
-  ];
+  return warnings;
 }

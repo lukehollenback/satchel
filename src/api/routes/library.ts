@@ -2,6 +2,7 @@ import type { Hono } from "hono";
 import type { z } from "zod";
 
 import { getAsset } from "../../query/asset-details.ts";
+import { mergeAssets, splitAsset } from "../../query/grouping-decisions.ts";
 import { getPack } from "../../query/pack-details.ts";
 import { assertPackExists } from "../../query/packs.ts";
 import {
@@ -13,18 +14,24 @@ import {
 import type { RouteOptions } from "../app.ts";
 import {
   type AssetDetailsView,
+  type Created,
   type FacetsView,
   facetsQuerySchema,
+  type Merged,
+  mergeAssetsRequestSchema,
   noQuerySchema,
   type PackAssets,
   type PackDetailsView,
   packAssetsQuerySchema,
   type Shelves,
   shelvesQuerySchema,
+  splitAssetRequestSchema,
 } from "../contract.ts";
-import { readId, readQuery } from "../requests.ts";
+import { readBody, readId, readQuery } from "../requests.ts";
 
-export function addLibraryRoutes(api: Hono, { reading, previews }: RouteOptions): void {
+const DROPPED_SHOWN = 50;
+
+export function addLibraryRoutes(api: Hono, { reading, writing, previews }: RouteOptions): void {
   api.get("/shelves", async (c) => {
     const { cursor, limit, perShelf, ...filter } = readQuery(c, shelvesQuerySchema);
     const page = { limit, perShelf, ...(cursor === undefined ? {} : { cursor }) };
@@ -56,6 +63,21 @@ export function addLibraryRoutes(api: Hono, { reading, previews }: RouteOptions)
     const asset = await getAsset(reading, readId(c));
     const wantsCapture = await previews.wantsCapture(asset.id);
     return c.json({ ...asset, wantsCapture } satisfies AssetDetailsView);
+  });
+
+  api.post("/assets/:id/split", async (c) => {
+    const assetId = readId(c);
+    const split = await readBody(c, splitAssetRequestSchema);
+    return c.json({ id: await splitAsset(writing, { assetId, ...split }) } satisfies Created, 201);
+  });
+
+  api.post("/assets/:id/merge", async (c) => {
+    const assetId = readId(c);
+    const merge = await readBody(c, mergeAssetsRequestSchema);
+    const { dropped, ...rest } = await mergeAssets(writing, { assetId, ...merge });
+    const shown = dropped.slice(0, DROPPED_SHOWN);
+    const moreDropped = dropped.length - shown.length;
+    return c.json({ dropped: shown, moreDropped, ...rest } satisfies Merged);
   });
 }
 

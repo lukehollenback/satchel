@@ -17,9 +17,13 @@ const MAX_TAGS = 20;
 const MAX_PASSWORD = 1000;
 /** Far more packs than any library seen, and still less than the body of a request may have. */
 const MAX_PACKS = 10_000;
+/** As many as the body of a request can name. */
+const MAX_FILES = 50_000;
+const MAX_ASSETS = 10_000;
 /** Holds the sort key of a name, in which numbers are longer than they were. */
 const MAX_CURSOR = 8192;
 const MAX_PATH = 4096;
+const MAX_UPLOAD_FILES = 50_000;
 /** Has the name of a vendor, which a sidecar gives. */
 const MAX_INBOX_KEY = 1000;
 
@@ -138,6 +142,21 @@ export const confirmLicenseRequestSchema = z.strictObject({
 export const assignLicenseRequestSchema = z.strictObject({
   licenseId: idSchema,
   packIds: z.array(idSchema).min(1).max(MAX_PACKS),
+  /** What the person saw on all of these packs, or null for none. Another one by now is a 409. */
+  seenLicenseId: idSchema.nullable(),
+});
+
+const shownAssetSchema = z.strictObject({ assetId: idSchema, revision: revisionSchema });
+
+export const splitAssetRequestSchema = z.strictObject({
+  revision: revisionSchema,
+  fileIds: z.array(idSchema).min(1).max(MAX_FILES),
+  /** Of the new asset. */
+  name: lineSchema,
+});
+export const mergeAssetsRequestSchema = z.strictObject({
+  revision: revisionSchema,
+  others: z.array(shownAssetSchema).min(1).max(MAX_ASSETS),
 });
 
 export const saveCopyRequestSchema = z.strictObject({
@@ -146,13 +165,39 @@ export const saveCopyRequestSchema = z.strictObject({
   /** Where the person found it. */
   url: webAddressSchema.nullish(),
 });
-export const dismissRequestSchema = z.strictObject({
+/** An item of the Inbox as the person saw it. */
+const shownItemSchema = z.strictObject({
   key: z.string().min(1).max(MAX_INBOX_KEY),
   fingerprint: revisionSchema,
 });
+export const dismissRequestSchema = shownItemSchema;
+/** With the item at which a person decided, it is refused when that is out of date (AC-U60). */
+export const decideRequestSchema = z.strictObject({ item: shownItemSchema.optional() });
 
+export const openUploadRequestSchema = z.strictObject({
+  /** Archives, sidecars, and the files of folders with the name of the folder first. */
+  files: z
+    .array(
+      z.strictObject({
+        path: z.string().min(1).max(MAX_PATH),
+        /** In bytes. Exactly as many have to be sent. */
+        size: z.int().min(0),
+      }),
+    )
+    .min(1)
+    .max(MAX_UPLOAD_FILES),
+});
+/** `path` is the one that was announced. The body is the file as `application/octet-stream`. */
+export const uploadFileQuerySchema = z.strictObject({
+  path: once(z.string().min(1).max(MAX_PATH)),
+});
+
+export type OpenUploadRequest = z.input<typeof openUploadRequestSchema>;
 export type SaveCopyRequest = z.input<typeof saveCopyRequestSchema>;
 export type DismissRequest = z.input<typeof dismissRequestSchema>;
+export type DecideRequest = z.input<typeof decideRequestSchema>;
+export type SplitAssetRequest = z.input<typeof splitAssetRequestSchema>;
+export type MergeAssetsRequest = z.input<typeof mergeAssetsRequestSchema>;
 export type LoginRequest = z.input<typeof loginRequestSchema>;
 export type CreateLicenseRequest = z.input<typeof createLicenseRequestSchema>;
 export type EditTermsRequest = z.input<typeof editTermsRequestSchema>;
@@ -185,10 +230,31 @@ export const errorSchema = z.strictObject({
       "wrong_host",
       "capture_refused",
       "too_many_tries",
+      "names_refused",
+      "disk_full",
       "internal",
     ]),
     /** A sentence for a person. */
     message: text.min(1),
+    /** Only with `names_refused`, when an upload is opened or committed (spec §11.3). */
+    names: z
+      .strictObject({
+        /** At most 50 of them. */
+        items: z
+          .array(
+            z.strictObject({
+              /** As it was announced. For `exists` it is only the name in `downloads/`. */
+              path: text,
+              problem: z.enum(["exists", "duplicate", "unsafe", "hidden", "loose"]),
+              /** A sentence for a person. */
+              message: text.min(1),
+            }),
+          )
+          .readonly(),
+        /** How many there are besides those. */
+        more: count,
+      })
+      .optional(),
   }),
 });
 export type ApiError = z.infer<typeof errorSchema>;
@@ -199,6 +265,13 @@ export type SessionView = z.infer<typeof sessionSchema>;
 
 export const createdSchema = z.strictObject({ id: idSchema });
 export type Created = z.infer<typeof createdSchema>;
+
+export const openedUploadSchema = z.strictObject({
+  id: idSchema,
+  /** Files that get another path in `downloads/`, because some disks cannot hold the announced one. */
+  renamed: z.array(z.strictObject({ path: text, storedAs: text })).readonly(),
+});
+export type OpenedUploadView = z.infer<typeof openedUploadSchema>;
 
 const pageOf = <T extends z.ZodType>(item: T) =>
   z.strictObject({
@@ -381,8 +454,21 @@ export const assetDetailsSchema = assetCardSchema.extend({
     .readonly(),
   /** Whether the browser should take a picture of the model and send it (spec §8). */
   wantsCapture: z.boolean(),
+  /** For a split or a merge, which are refused when it is another one by then. */
+  revision: revisionSchema,
 });
 export type AssetDetailsView = z.infer<typeof assetDetailsSchema>;
+
+export const mergedSchema = z.strictObject({
+  /** The first 50 values of a person that the merged asset does not have. */
+  dropped: z.array(z.strictObject({ assetName: text, field: text, value: text })).readonly(),
+  moreDropped: count,
+  /** The merge took back a person's review of some of the files. */
+  needsReview: z.boolean(),
+  /** The merge took back a person's confirmation of the license for some of the files. */
+  needsConfirmation: z.boolean(),
+});
+export type Merged = z.infer<typeof mergedSchema>;
 
 const licenseSummarySchema = z.strictObject({
   id: idSchema,

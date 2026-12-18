@@ -1,5 +1,7 @@
 import type { Context } from "../context.ts";
+import { inSnapshot } from "../db/database.ts";
 import { type AssetCard, loadCards } from "./asset-cards.ts";
+import { loadWholeAssets } from "./asset-revision.ts";
 import {
   type AppliedLicenseView,
   listAssetTags,
@@ -41,9 +43,16 @@ export interface AssetDetails extends AssetCard {
   readonly provenance: readonly ProvenanceView[];
   /** The primary file first, then frames in their order, then the others by path. */
   readonly files: readonly AssetFileView[];
+  /** A split and a merge name the one that the person saw, see `WholeAsset`. */
+  readonly revision: string;
 }
 
-export async function getAsset(ctx: Context, id: string): Promise<AssetDetails> {
+/** All of it is from one moment, so that the revision is about what is shown. */
+export function getAsset(ctx: Context, id: string): Promise<AssetDetails> {
+  return inSnapshot(ctx, (tx) => readAsset(tx, id));
+}
+
+async function readAsset(ctx: Context, id: string): Promise<AssetDetails> {
   const asset = await ctx.db
     .selectFrom("assets")
     .innerJoin("packs", "packs.id", "assets.pack_id")
@@ -52,8 +61,8 @@ export async function getAsset(ctx: Context, id: string): Promise<AssetDetails> 
     .where("assets.id", "=", id)
     .executeTakeFirst();
   const [card] = await loadCards(ctx, [{ id }]);
-  // An import can remove an asset between the two.
-  if (!asset || !card) throw new NotFoundError("asset", id);
+  const whole = (await loadWholeAssets(ctx, [id])).get(id);
+  if (!asset || !card || !whole) throw new NotFoundError("asset", id);
   const licenseId = asset.license_id ?? asset.packLicenseId;
   return {
     ...card,
@@ -66,6 +75,7 @@ export async function getAsset(ctx: Context, id: string): Promise<AssetDetails> 
     tags: await listAssetTags(ctx, id, card.packId),
     provenance: await listProvenance(ctx, "asset", id),
     files: await listAssetFiles(ctx, id, asset.primary_file_id),
+    revision: whole.revision,
   };
 }
 

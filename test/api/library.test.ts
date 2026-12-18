@@ -4,11 +4,14 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 
 import {
+  activitySchema,
   assetDetailsSchema,
+  createdSchema,
   facetsSchema,
   type LicenseDetailsView,
   licenseDetailsSchema,
   licensesSchema,
+  mergedSchema,
   packAssetsSchema,
   packDetailsSchema,
   shelvesSchema,
@@ -29,6 +32,7 @@ import { addPack } from "../support/searchable-packs.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
 const UNKNOWN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+const OTHER_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
 
 test("shelves, facets and the assets of a pack are the same search", async (t) => {
   const api = await openTestApi(t);
@@ -88,6 +92,10 @@ test("an unknown id is 404 and a malformed one is 400", async (t) => {
   const body = (path: string): unknown => {
     if (path.endsWith("/terms")) return { revision: "x", terms: {} };
     if (path.endsWith("/copies")) return { text: "Terms." };
+    if (path.endsWith("/split")) return { revision: "x", fileIds: [UNKNOWN_ID], name: "Part" };
+    if (path.endsWith("/merge")) {
+      return { revision: "x", others: [{ assetId: OTHER_ID, revision: "x" }] };
+    }
     if (!path.endsWith("/confirmations")) return {};
     return { revision: "x", packs: [{ packId: UNKNOWN_ID, revision: "x" }] };
   };
@@ -99,8 +107,9 @@ test("an unknown id is 404 and a malformed one is 400", async (t) => {
         .replace(/:path.*/, "a.png");
       if (method === "GET") return api.send(full);
       if (method !== "PUT") return api.post(full, body(path), method);
-      const headers = { "content-type": "image/png" };
-      return api.send(full, { method, headers, body: "png" });
+      const isUpload = path.includes("/uploads/");
+      const headers = { "content-type": isUpload ? "application/octet-stream" : "image/png" };
+      return api.send(isUpload ? `${full}?path=a.zip` : full, { method, headers, body: "png" });
     };
     await assertRefused(await ask(UNKNOWN_ID), 404, "not_found");
     await assertRefused(await ask("nonsense"), 400, "bad_request", /id/);
@@ -252,7 +261,11 @@ test("AC-L18 AC-L21 a license is edited, given and confirmed only as it was show
   const { items } = await api.read("/licenses", licensesSchema);
   assert.ok(items.some((license) => license.id === id && license.name === "House License"));
 
-  const given = await api.post("/packs/license", { licenseId: id, packIds: [packId] });
+  const given = await api.post("/packs/license", {
+    licenseId: id,
+    packIds: [packId],
+    seenLicenseId: null,
+  });
   assert.equal(given.status, 204);
   const shown = await get(id);
   const [use] = shown.uses;
@@ -325,4 +338,76 @@ test("AC-A18 requests are answered while a transaction is busy", { timeout: 10_0
   await Promise.all([importing, other]);
   assert.ok(answered >= 3, `${answered} requests were answered.`);
   assert.deepEqual(order, ["import", "other"], "Nothing else gets into the transaction.");
+});
+
+test("AC-I33 AC-I37 a page splits and merges, and an asset that is gone says so on every route", async (t) => {
+  const api = await openTestApi(t);
+  const image = await makePng(8, 8);
+  const names = ["Walk_0.png", "Walk_1.png", "Walk_2.png", "oak.png"];
+  await writeZip(
+    join(api.config.downloadsDir, "pack.zip"),
+    Object.fromEntries(names.map((name) => [name, image])),
+  );
+  await scanAndImport(api);
+  const { libraryVersion } = await api.read("/activity", activitySchema);
+  const get = (id: string) => api.read(`/assets/${id}`, assetDetailsSchema);
+  const cards = async () => (await api.read("/shelves", shelvesSchema)).items[0]?.assets ?? [];
+  const walk = (await cards()).find((card) => card.kind === "animation");
+  const id = walk?.id ?? "";
+
+  const { revision, files } = await get(id);
+  const fileIds = files.filter((file) => file.path === "Walk_1.png").map((file) => file.id);
+  const split = { revision, fileIds, name: " Middle Step " };
+  for (const wrong of [{ name: " " }, { name: "a\nb" }, { fileIds: [] }, { fileIds: ["x"] }]) {
+    const answer = await api.post(`/assets/${id}/split`, { ...split, ...wrong });
+    await assertRefused(answer, 400, "bad_request");
+  }
+  const created = await api.post(`/assets/${id}/split`, split);
+  assert.equal(created.status, 201);
+  const part = createdSchema.parse(await created.json()).id;
+  assert.equal((await get(part)).name, "Middle Step");
+  await assertRefused(await api.post(`/assets/${id}/split`, split), 409, "conflict", /changed/);
+  const { total, packs } = await api.read("/facets", facetsSchema);
+  assert.deepEqual([total, packs, (await cards()).length], [3, 1, 3]);
+  // The first frame is the same, so only the key says that the preview is another one.
+  const left = (await cards()).find((card) => card.id === id);
+  assert.notEqual(left?.previewKey, walk?.previewKey);
+
+  const others = [{ assetId: part, revision: (await get(part)).revision }];
+  const merge = { revision: (await get(id)).revision, others };
+  const stale = { ...merge, others: [{ assetId: part, revision: "x" }] };
+  await assertRefused(
+    await api.post(`/assets/${id}/merge`, stale),
+    409,
+    "conflict",
+    /"Middle Step"/,
+  );
+  await assertRefused(
+    await api.post(`/assets/${id}/merge`, { ...merge, others: [] }),
+    400,
+    "bad_request",
+  );
+  const merged = await api.post(`/assets/${id}/merge`, merge);
+  assert.equal(merged.status, 200);
+  const dropped = [{ assetName: "Middle Step", field: "name", value: "Middle Step" }];
+  assert.deepEqual(mergedSchema.parse(await merged.json()), {
+    dropped,
+    moreDropped: 0,
+    needsReview: false,
+    needsConfirmation: false,
+  });
+  assert.equal((await cards()).length, 2);
+  assert.notEqual((await api.read("/activity", activitySchema)).libraryVersion, libraryVersion);
+
+  const gone = [404, "not_found", /part of another asset/] as const;
+  await assertRefused(await api.send(`/assets/${part}`), ...gone);
+  await assertRefused(await api.send(`/assets/${part}/preview`), ...gone);
+  await assertRefused(await api.post(`/assets/${part}/split`, split), ...gone);
+  await assertRefused(
+    await api.post(`/assets/${part}/merge`, { ...merge, others: [{ assetId: id, revision: "x" }] }),
+    ...gone,
+  );
+  await assertRefused(await api.post(`/assets/${id}/merge`, merge), 409, "conflict");
+  const late = { revision: (await get(id)).revision, others };
+  await assertRefused(await api.post(`/assets/${id}/merge`, late), ...gone);
 });

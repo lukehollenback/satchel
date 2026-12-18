@@ -1,0 +1,202 @@
+.told,
+.todo,
+.log {
+  overflow-wrap: anywhere;
+}
+
+/* Follows the person down the page, because the item that it is about may be far below. */
+.told:not(:empty) {
+  position: sticky;
+  /* It is counted from below the padding of the page, so this leaves a gap of 8 px. */
+  top: -18px;
+  z-index: 1;
+  margin-block: 12px;
+  padding: 9px 14px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.todo,
+.todo ul,
+.log,
+.log ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.todo > li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px 24px;
+  padding: 15px 0;
+  border-top: 1px solid var(--line);
+}
+
+.todo .about {
+  flex: 1;
+  min-width: 0;
+}
+
+.todo .acts {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 150px;
+  text-align: center;
+}
+
+.todo .acts a {
+  text-decoration: none;
+}
+
+.todo .acts .plain {
+  padding: 5px;
+}
+
+.todo [role="alert"]:empty {
+  display: none;
+}
+
+.term-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 20px;
+  margin: 6px 0 0;
+}
+
+.term-summary > div {
+  display: flex;
+  gap: 7px;
+}
+
+.term-summary dt {
+  color: var(--quiet);
+}
+
+.term-summary dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.term-summary .unstated {
+  color: var(--warn);
+}
+
+.choice {
+  display: grid;
+  flex: 0 0 100%;
+  grid-template-columns: 90px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 16px;
+  padding: 14px 16px;
+  background: var(--raised);
+  border-radius: var(--radius);
+}
+
+.choice fieldset {
+  display: contents;
+}
+
+.choice fieldset,
+.choice ul,
+.choice p,
+.choice > .act {
+  grid-column: 1 / -1;
+}
+
+.choice legend {
+  padding: 0;
+}
+
+.choice ul {
+  max-height: 260px;
+  overflow: auto;
+}
+
+.choice li label {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 4px 0;
+}
+
+.choice li bdi {
+  min-width: 0;
+}
+
+.choice input[type="checkbox"] {
+  flex: none;
+  accent-color: var(--act);
+}
+
+.choice :is(input, select) {
+  min-width: 0;
+}
+
+.choice select,
+.choice input:not([type="checkbox"]) {
+  width: 100%;
+  background: var(--ground);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+}
+
+.choice button {
+  justify-self: start;
+}
+
+.log > li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 18px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.log > li > span:last-of-type {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+}
+
+.log > li > p,
+.log .warnings {
+  flex-basis: 100%;
+}
+
+.log .warnings li {
+  padding: 4px 0;
+}
+
+.todo .about > p,
+.todo .paths {
+  max-width: 62ch;
+  color: var(--quiet);
+}
+
+.todo .about > .bad {
+  color: var(--no);
+}
+
+@media (max-width: 520px) {
+  .todo .about {
+    flex-basis: 100%;
+  }
+
+  .todo .acts {
+    flex-flow: row wrap;
+    gap: 6px 14px;
+  }
+
+  .choice {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

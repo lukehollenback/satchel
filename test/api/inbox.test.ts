@@ -21,7 +21,7 @@ import { assertRefused, openTestApi, type TestApi } from "../support/api.ts";
 import { writeZip } from "../support/archives.ts";
 import { runJobs, scanAndImport } from "../support/importing.ts";
 import { fakeReader, jobRows } from "../support/license-copies.ts";
-import { addPack, licenseIdOf, propose } from "../support/licenses.ts";
+import { addPack, confirmShown, licenseIdOf, propose } from "../support/licenses.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
 const itemsOf = async (api: TestApi) => (await api.read("/inbox", inboxSchema)).items;
@@ -85,6 +85,75 @@ test("AC-U9 an item is dismissed as it was shown, or not at all", async (t) => {
     assert.equal(await countOf(api), 5);
   }
   assert.ok(!(await itemsOf(api)).some((item) => item.key === key));
+});
+
+test("AC-U60 a decision about an archive names the item as it was shown", async (t) => {
+  const api = await openWithWork(t);
+  const find = async (type: "possible-update" | "failed-import" | "sidecar") => {
+    const item = (await itemsOf(api)).find((candidate) => candidate.type === type);
+    assert.ok(item && "archiveId" in item, type);
+    const { key, fingerprint, archiveId } = item;
+    return { archiveId, shown: { item: { key, fingerprint } } };
+  };
+  const held = await find("possible-update");
+  const failed = await find("failed-import");
+  const sidecar = await find("sidecar");
+  const states = () =>
+    api.ctx.db.selectFrom("archives").select(["id", "state"]).orderBy("id").execute();
+  const before = await states();
+  const refused = async (path: string, body: unknown, message: RegExp) => {
+    await assertRefused(await api.post(path, body), 409, "conflict", message);
+    assert.deepEqual([await states(), api.wakes()], [before, 0], path);
+  };
+  for (const [{ archiveId, shown }, decisions] of [
+    [held, ["import", "ignore"]],
+    [failed, ["retry"]],
+    [sidecar, ["apply-sidecar"]],
+  ] as const) {
+    for (const decision of decisions) {
+      const path = `/archives/${archiveId}/${decision}`;
+      await refused(path, { item: { ...shown.item, fingerprint: "another" } }, /changed/);
+      await refused(path, { item: { ...shown.item, key: `${shown.item.key}x` } }, /no longer/);
+      const other = archiveId === held.archiveId ? failed : held;
+      await refused(path, other.shown, /another archive/);
+    }
+  }
+  for (const [{ archiveId, shown }, decision] of [
+    [failed, "retry"],
+    [sidecar, "apply-sidecar"],
+  ] as const) {
+    assert.equal((await api.post("/inbox/dismissals", shown.item)).status, 204);
+    await refused(`/archives/${archiveId}/${decision}`, shown, /no longer/);
+  }
+
+  // One page ignores it, and then another one that still shows it wants to import it.
+  assert.equal((await api.post(`/archives/${held.archiveId}/ignore`, held.shown)).status, 204);
+  const late = await api.post(`/archives/${held.archiveId}/import`, held.shown);
+  await assertRefused(late, 409, "conflict", /no longer/);
+  const now = new Map((await states()).map(({ id, state }) => [id, state]));
+  assert.equal(now.get(held.archiveId), "ignored");
+  // Without an item it is the decision of somebody who saw that it is ignored.
+  assert.equal((await api.post(`/archives/${held.archiveId}/import`)).status, 204);
+});
+
+test("AC-U61 packs get a license only while they have the one that was seen", async (t) => {
+  const api = await openTestApi(t);
+  const { ctx } = api;
+  const [mit, cc0] = [await licenseIdOf(ctx, "mit"), await licenseIdOf(ctx, "cc0-1.0")];
+  const packIds = [await addPack(ctx, "Castle"), await addPack(ctx, "Cave")];
+  const [castle = ""] = packIds;
+  const give = (licenseId: string, seenLicenseId: string | null, ids = packIds) =>
+    api.post("/packs/license", { packIds: ids, licenseId, seenLicenseId });
+  const rows = () =>
+    ctx.db.selectFrom("packs").select(["license_id", "license_state"]).orderBy("name").execute();
+  await propose(ctx, castle, mit);
+  await confirmShown(ctx, mit, [castle]);
+  const before = await rows();
+  await assertRefused(await give(cc0, null), 409, "conflict", /"Castle"/);
+  await assertRefused(await give(cc0, mit), 409, "conflict", /"Cave"/);
+  assert.deepEqual([await rows(), api.wakes()], [before, 0]);
+  assert.equal((await give(cc0, mit, [castle])).status, 204);
+  assert.equal((await rows())[0]?.license_id, cc0);
 });
 
 test("AC-L27 a person gives the text of a license", async (t) => {
@@ -157,7 +226,12 @@ test("AC-L10 a license that is given to a pack has its page read at once", async
   const api = await openTestApi(t);
   const packId = await addPack(api.ctx, "Forest");
   const licenseId = await licenseIdOf(api.ctx, "mit");
-  assert.equal((await api.post("/packs/license", { packIds: [packId], licenseId })).status, 204);
+  const given = await api.post("/packs/license", {
+    packIds: [packId],
+    licenseId,
+    seenLicenseId: null,
+  });
+  assert.equal(given.status, 204);
   assert.equal(api.wakes(), 1);
   // Other terms give a curated license a copy of its own, whose page waits to be read too.
   const { revision } = await api.read(`/licenses/${licenseId}`, licenseDetailsSchema);
@@ -239,7 +313,8 @@ test("AC-L28 AC-U10 nothing waits for a page when none may be read", async (t) =
     (await itemsOf(api)).filter((item) => item.type === "license-copy").map((item) => item.name);
   const mit = await licenseIdOf(ctx, "mit");
   const packIds = [await addPack(ctx, "Forest")];
-  assert.equal((await api.post("/packs/license", { packIds, licenseId: mit })).status, 204);
+  const given = await api.post("/packs/license", { packIds, licenseId: mit, seenLicenseId: null });
+  assert.equal(given.status, 204);
   assert.deepEqual([await jobs(), await missing()], [[], ["MIT License"]], "A license is given.");
 
   const { revision } = await api.read(`/licenses/${mit}`, licenseDetailsSchema);
