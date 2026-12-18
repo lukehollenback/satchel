@@ -1,0 +1,48 @@
+/** Archive types the importer recognizes by extension. */
+export const ARCHIVE_EXTENSIONS = [".zip", ".7z", ".rar"] as const;
+
+const FORBIDDEN_CHARACTERS = /[<>:"|?*\p{Cc}]/gu;
+const DEVICE_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+/** Backslashes become slashes, text is composed to NFC, and leading `./` is dropped. */
+export function normalizeRelPath(path: string): string {
+  let result = path.replaceAll("\\", "/").normalize("NFC");
+  while (result.startsWith("./")) result = result.slice(2);
+  return result;
+}
+
+/**
+ * A path that any common file system can hold. Windows rules apply everywhere so that a pack
+ * extracted on Linux still copies cleanly to a Windows or macOS disk later.
+ */
+export function toSafeRelPath(path: string): string {
+  return normalizeRelPath(path).split("/").map(toSafeSegment).join("/");
+}
+
+function toSafeSegment(segment: string): string {
+  const cleaned = segment.replace(FORBIDDEN_CHARACTERS, "_").replace(/[. ]+$/, "");
+  if (cleaned === "") return "_";
+  // Windows reserves a device name even when an extension follows it.
+  const dot = cleaned.indexOf(".");
+  const base = dot === -1 ? cleaned : cleaned.slice(0, dot);
+  if (!DEVICE_NAMES.test(base)) return cleaned;
+  return `${base}_${dot === -1 ? "" : cleaned.slice(dot)}`;
+}
+
+/** Metadata that macOS archivers add: `__MACOSX/` folders, `._*` files and `.DS_Store`. */
+export function isArchiveLeftover(path: string): boolean {
+  const segments = normalizeRelPath(path).split("/");
+  const name = segments.at(-1) ?? "";
+  return segments.includes("__MACOSX") || name.startsWith("._") || name === ".DS_Store";
+}
+
+/** Lowercase ASCII words joined by `-`. Never empty. */
+export function slugify(text: string): string {
+  const slug = text
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug === "" ? "untitled" : slug;
+}
