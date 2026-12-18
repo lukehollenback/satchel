@@ -260,6 +260,28 @@ test("AC-U58 only a file may take long to arrive", TEST_TIMEOUT, async (t) => {
   assert.equal(output.matching(/^Request failed/).length, 0, "It is no fault of Satchel.");
 });
 
+test("a body that is refused early does not keep the program running", TEST_TIMEOUT, async (t) => {
+  const { output } = await startServing(t);
+  const address = await addressOf(output);
+  const body = "x".repeat(3 * 1024 * 1024);
+  const refuse = async (): Promise<void> => {
+    const answer = await fetch(`${address}/api/v1/uploads`, {
+      method: "POST",
+      headers: JSON_TYPE,
+      body,
+    });
+    await answer.text();
+    assert.equal(answer.status, 413);
+  };
+  // Only those that would hold up the end of the program are listed.
+  const countTimers = () =>
+    process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
+  await refuse();
+  const before = countTimers();
+  for (let tries = 0; tries < 10; tries += 1) await refuse();
+  assert.ok(countTimers() - before < 5, "Each request left a timer.");
+});
+
 test(
   "a request may take as long as it needs for Node, but not its headers",
   TEST_TIMEOUT,
