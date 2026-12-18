@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { chmodSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -87,7 +88,7 @@ interface Watching {
 
 interface WatchSetup {
   readonly options?: (lib: ImportLibrary) => Partial<WatchOptions>;
-  /** Opens whatever gate a test closed, so the command can end even when an assertion failed. */
+  /** Undoes what would keep the command from ending, or its library from being removed. */
   readonly release?: () => void;
 }
 
@@ -210,29 +211,33 @@ test("the watch command", { concurrency: true }, async (t) => {
   await t.test("AC-A15 folders that cannot be read are told once", TEST_TIMEOUT, async (t) => {
     // Permissions do not stop Windows or root.
     if (process.getuid?.() === 0 || process.platform === "win32") return;
+    const locked: string[] = [];
     await withWatch(
       t,
       async ({ lib, output }) => {
         await arrive(lib, "forest.zip", { "a.dat": "a" });
         await output.waitFor(/^Imported → forest\.zip/);
-        const folders = [await lib.inDownloads("locked/x"), lib.inLibrary("unsorted/forest/x")];
-        await mkdir(folders[0] ?? "", { recursive: true });
-        const locked = folders.map((path) => dirname(path));
-        try {
-          for (const path of locked) await chmod(path, 0);
-          await output.waitFor(/^Could not be read in downloads → locked$/);
-          await output.waitFor(/^Pack folder that could not be read.* → unsorted\/forest$/);
-          // Every scan here is a full one, so each of these finds both folders again.
-          await arrive(lib, "ocean.zip", { "b.dat": "b" });
-          await output.waitFor(/^Imported → ocean\.zip/);
-          await arrive(lib, "river.zip", { "c.dat": "c" });
-          await output.waitFor(/^Imported → river\.zip/);
-          assert.equal(output.matching(/could not be read/i).length, 2);
-        } finally {
-          for (const path of locked) await chmod(path, 0o755);
+        await mkdir(await lib.inDownloads("locked"));
+        for (const path of [await lib.inDownloads("locked"), lib.inLibrary("unsorted/forest")]) {
+          locked.push(path);
+          await chmod(path, 0);
         }
+        await output.waitFor(/^Could not be read in downloads → locked$/);
+        await output.waitFor(/^Pack folder that could not be read.* → unsorted\/forest$/);
+        // Every scan here is a full one, so each of these finds both folders again.
+        await arrive(lib, "ocean.zip", { "b.dat": "b" });
+        await output.waitFor(/^Imported → ocean\.zip/);
+        await arrive(lib, "river.zip", { "c.dat": "c" });
+        await output.waitFor(/^Imported → river\.zip/);
+        assert.equal(output.matching(/could not be read/i).length, 2);
       },
-      { options: () => ({ rescanMs: 50 }) },
+      {
+        options: () => ({ rescanMs: 50 }),
+        // The library can only be removed once its folders can be read again.
+        release: () => {
+          for (const path of locked) chmodSync(path, 0o755);
+        },
+      },
     );
   });
 
