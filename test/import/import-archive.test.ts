@@ -434,7 +434,11 @@ async function importWithCrashesAt(
   const databaseFile = join(root, "test.sqlite");
   let steps: Step[] = [];
   let isAdded = false;
+  // A process that dies leaves its scratch folder behind, so it goes where the test cleans up.
+  const { TMPDIR } = process.env;
+  process.env.TMPDIR = join(root, "tmp");
   try {
+    await mkdir(process.env.TMPDIR);
     await mkdir(config.downloadsDir);
     await writeZip(join(config.downloadsDir, "pack.zip"), PACK_FILES);
     for (const [index, crash] of crashes.entries()) {
@@ -481,6 +485,8 @@ async function importWithCrashesAt(
     }
     return { steps, isAdded };
   } finally {
+    if (TMPDIR === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = TMPDIR;
     await rm(root, { recursive: true, force: true });
   }
 }

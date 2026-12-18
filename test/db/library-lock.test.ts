@@ -30,6 +30,7 @@ async function withLibrary(run: (library: Library) => Promise<void>): Promise<vo
   try {
     await mkdir(join(root, "downloads"));
     await mkdir(dataDir);
+    await mkdir(join(root, "tmp"));
     await run({ root, dataDir, env: { LIBRARY_ROOT: root, DATA_DIR: dataDir } });
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -187,9 +188,10 @@ async function assertBigPackIsWhole(library: Library): Promise<void> {
   });
 }
 
-function startCli({ env }: Library, command: string) {
+/** Runs the real program. A killed one leaves its scratch folder where the test cleans up. */
+function startCli({ root, env }: Library, command: string) {
   const child = spawn(process.execPath, [CLI, command], {
-    env: { ...process.env, ...env },
+    env: { ...process.env, ...env, TMPDIR: join(root, "tmp") },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
