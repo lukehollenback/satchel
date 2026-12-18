@@ -2,17 +2,21 @@ import { sql } from "kysely";
 
 import type { Context } from "../context.ts";
 
-/** Enough for what a few people look at, while each result stays small. */
-const MAX_REMEMBERED = 32;
+/**
+ * Enough for one person with a few tabs, because a search with a query keeps two. A count can take
+ * almost 3 MiB with 1,400 packs, so more would cost much memory for little.
+ */
+const MAX_REMEMBERED = 8;
 
 interface Remembered {
-  /** What the database was like just before the result was read. */
+  /** What the database was like just before the results were read. */
   readonly state: string;
-  readonly result: Promise<unknown>;
+  /** By key, with the one used last at the end. */
+  readonly results: Map<string, Promise<unknown>>;
 }
 
-/** The results of each connection, the one used last at the end. */
-const rememberedBy = new WeakMap<Context["db"], Map<string, Remembered>>();
+/** The results of each connection. */
+const rememberedBy = new WeakMap<Context["db"], Remembered>();
 
 /**
  * Gives the result of `read` again for the same key, as long as nothing in the database has
@@ -26,21 +30,23 @@ export async function remember<T>(ctx: Context, key: string, read: () => Promise
   if (ctx.db.isTransaction) return read();
   // Taken before reading, so a change in between makes the result look old and never too new.
   const state = await readState(ctx);
-  const results = rememberedBy.get(ctx.db) ?? new Map<string, Remembered>();
-  rememberedBy.set(ctx.db, results);
-
-  const known = results.get(key);
-  const current = known?.state === state ? known : { state, result: read() };
-  results.delete(key);
-  results.set(key, current);
-  for (const oldest of results.keys()) {
-    if (results.size <= MAX_REMEMBERED) break;
-    results.delete(oldest);
+  let remembered = rememberedBy.get(ctx.db);
+  if (remembered?.state !== state) {
+    // No older result can be used again, so all of them go at once.
+    remembered = { state, results: new Map() };
+    rememberedBy.set(ctx.db, remembered);
   }
+  const { results } = remembered;
+
+  const result = results.get(key) ?? read();
+  results.delete(key);
+  results.set(key, result);
+  const [oldest] = results.keys();
+  if (results.size > MAX_REMEMBERED && oldest !== undefined) results.delete(oldest);
   try {
-    return (await current.result) as T;
+    return (await result) as T;
   } catch (error) {
-    if (results.get(key) === current) results.delete(key);
+    if (results.get(key) === result) results.delete(key);
     throw error;
   }
 }
