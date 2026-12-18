@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { type ClientRequest, type IncomingMessage, request as sendRequest } from "node:http";
 import { connect, isIP, type Socket } from "node:net";
 import { addAbortSignal, type Readable, type Transform } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { connect as connectSecurely } from "node:tls";
 import { createBrotliDecompress, createGunzip } from "node:zlib";
 
@@ -14,6 +15,10 @@ const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 const TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 5;
 const HTTPS_PORT = 443;
+/** How long one kind of address may come after the other. Some home routers never answer for one. */
+const OTHER_ADDRESSES_MS = 1000;
+/** For one question to a name server. The second try takes twice as long. */
+const NAME_SERVER_LIMITS = { timeout: 2000, tries: 2 };
 const READABLE_TYPES: ReadonlySet<string> = new Set(["text/html", "text/plain", "text/markdown"]);
 const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 /** What Node says about a certificate that is not valid for the name, or from nobody it knows. */
@@ -80,13 +85,14 @@ export interface PageReaderOptions {
 
 /**
  * Makes a reader for web pages whose addresses come from strangers (spec §7.1, AC-L11). Whatever a
- * link, a redirect or a name server says, it must get nothing from a device at home. What ensures
- * that is the certificate: a request is only sent to a server that proves the name in the address,
- * and no device at home can. The router and other networks at home can have public addresses, so
- * the checks of addresses are only a second line. For them the reader looks the name up itself,
- * connects only to addresses that it checked, and checks the one that the connection has. It opens
- * each connection itself, because an agent of Node could take a proxy from the environment, which
- * would then connect in its place.
+ * link, a redirect or a name server says, it should get nothing from a device at home. Two checks see
+ * to that, and each covers what the other cannot. A request is only sent to a server that proves the
+ * name in the address with a certificate, which a router and most devices at home cannot. One with a
+ * public name of its own can, for example a network storage, and is stopped when its address is not
+ * public or in a network of this machine. For that the reader looks the name up itself, connects
+ * only to addresses that it checked, and checks the one that the connection has. It opens each
+ * connection itself, because an agent of Node could take a proxy from the environment, which would
+ * then connect in its place.
  */
 export function createPageReader(options: PageReaderOptions = {}): PageReader {
   const settings: Settings = {
@@ -296,8 +302,10 @@ async function open(
     socket.destroy();
     if (error instanceof PageRefusedError) throw error;
     if (CERTIFICATE_PROBLEM.test(String((error as NodeJS.ErrnoException).code))) {
-      throw new PageRefusedError(
+      // Often this passes, for example with a wrong clock or the sign-in page of a hotel.
+      throw new PageFailedError(
         "The site has no valid certificate for its name, so nobody knows who answers.",
+        { cause: error },
       );
     }
     throw wasHttp ? new OnlyHttpError({ cause: error }) : error;
@@ -341,22 +349,27 @@ async function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T
  * Node does not exit before it ends, so a silent name server would hold up the end of a command.
  */
 async function lookupAll(hostname: string, signal: AbortSignal): Promise<readonly string[]> {
-  const resolver = new Resolver();
+  // A signal that was aborted before tells nobody, so the questions would never be taken back.
+  signal.throwIfAborted();
+  const resolver = new Resolver(NAME_SERVER_LIMITS);
   const stop = (): void => resolver.cancel();
   signal.addEventListener("abort", stop, { once: true });
+  const found: string[] = [];
+  const collect = async (answer: Promise<string[]>): Promise<void> => {
+    found.push(...(await answer));
+  };
+  const answers = [collect(resolver.resolve4(hostname)), collect(resolver.resolve6(hostname))];
+  const waiting = new AbortController();
   try {
-    const answers = await Promise.allSettled([
-      resolver.resolve4(hostname),
-      resolver.resolve6(hostname),
-    ]);
-    const addresses = answers.flatMap((answer) =>
-      answer.status === "fulfilled" ? answer.value : [],
-    );
     // Many sites have addresses of only one kind, so one answer is enough.
-    const [first] = answers;
-    if (addresses.length === 0 && first.status === "rejected") throw first.reason;
-    return addresses;
+    await Promise.any(answers);
+    const late = sleep(OTHER_ADDRESSES_MS, undefined, { signal: waiting.signal });
+    await Promise.race([Promise.allSettled(answers), late]);
+    // A copy, so that nothing is added after the caller has checked the addresses.
+    return [...found];
   } finally {
+    waiting.abort();
+    resolver.cancel();
     signal.removeEventListener("abort", stop);
   }
 }

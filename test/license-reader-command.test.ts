@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createSocket } from "node:dgram";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { writeZip } from "./support/archives.ts";
 import type { FakeInternet } from "./support/fake-internet.ts";
+import { type AddressType, type NameAnswer, withNameServer } from "./support/name-server.ts";
 import { sidecarJson, writeSidecar } from "./support/sidecars.ts";
 import { TEST_AUTHORITY } from "./support/test-certificate.ts";
 import { licensePage, sendPage, withWebServer } from "./support/web-server.ts";
@@ -18,6 +18,7 @@ const CLI = new URL("../src/cli.ts", import.meta.url);
 const FAKE_INTERNET = new URL("./support/fake-internet.ts", import.meta.url).href;
 /** On the public internet, as far as the address itself tells. */
 const ADDRESS = "203.0.114.1";
+const READER = new URL("../src/licenses/read-page.ts", import.meta.url);
 
 interface Program {
   readonly output: string;
@@ -54,6 +55,8 @@ async function runWithPack(
         ...env(root),
       },
       stdio: ["ignore", "pipe", "pipe"],
+      // One that hangs is ended, and its test then fails under its own name.
+      timeout: 60_000,
     });
     let output = "";
     for (const stream of [child.stdout, child.stderr]) {
@@ -113,18 +116,60 @@ test("the page reader of the real command", { concurrency: true }, async (t) => 
         },
       ),
     ),
-    t.test("AC-L25 import ends when a name server never answers", async () => {
-      const nameServer = createSocket("udp4");
-      let questions = 0;
-      nameServer.on("message", () => {
-        questions += 1;
-      });
-      nameServer.bind(0, "127.0.0.1");
-      await once(nameServer, "listening");
-      try {
+    ...(
+      [
+        ["IPv6", { A: { address: ADDRESS } }],
+        ["IPv4", { AAAA: { address: "2a02:8071:aa:2::1" } }],
+      ] as const
+    ).map(([silent, answers]: readonly [string, Partial<Record<AddressType, NameAnswer>>]) =>
+      t.test(`a page is read soon when nobody answers for ${silent}`, () =>
+        withWebServer(
+          (_request, response) => sendPage(response, licensePage("Terms.")),
+          async ({ port, requests }) =>
+            withNameServer(answers, async (names) => {
+              const address = (answers.A ?? answers.AAAA)?.address ?? "";
+              const internet = { address, port, nameServerPort: names.port };
+              const run = await runWithPack(internet, IMPORT, withAuthority);
+              assert.equal(run.code, 0, run.output);
+              assert.doesNotMatch(run.output, /needs? a person/);
+              assert.equal(requests.length, 1);
+              // It went on before it would have asked a second time.
+              assert.deepEqual([...names.questions].sort(), ["A", "AAAA"]);
+            }),
+        ),
+      ),
+    ),
+    t.test("AC-L11 an address that arrives after the other one is checked as well", () =>
+      withWebServer(
+        (_request, response) => sendPage(response, licensePage("Secret.")),
+        async ({ port }) => {
+          const answers = { A: { address: ADDRESS }, AAAA: { address: "fd12::1", delayMs: 200 } };
+          await withNameServer(answers, async (names) => {
+            const internet = { address: ADDRESS, port, nameServerPort: names.port };
+            const run = await runWithPack(internet, IMPORT, withAuthority);
+            assert.match(run.output, /not on the public internet/);
+            assert.deepEqual(run.connections, []);
+          });
+        },
+      ),
+    ),
+    t.test("a reader that was stopped before asks no name server", () =>
+      withNameServer({}, async ({ port, questions }) => {
+        const script = `
+          import { createPageReader } from ${JSON.stringify(READER.href)};
+          const work = createPageReader()("https://license.example/", AbortSignal.abort());
+          await work.catch((error) => console.log(error.name));`;
+        const args = ["--input-type=module", "--eval", script];
+        const run = await runWithPack({ nameServerPort: port }, args);
+        assert.equal(run.output, "AbortError\n");
+        assert.deepEqual(questions, []);
+      }),
+    ),
+    t.test("AC-L25 import ends when a name server never answers", () =>
+      withNameServer({}, async ({ port, questions }) => {
         const script = `
           import { runCli } from ${JSON.stringify(CLI.href)};
-          import { createPageReader } from ${JSON.stringify(new URL("../src/licenses/read-page.ts", import.meta.url).href)};
+          import { createPageReader } from ${JSON.stringify(READER.href)};
           const readPage = createPageReader({ timeoutMs: 500 });
           const write = (text) => process.stdout.write(text);
           const code = await runCli(["import"], process.env, write, { readPage });
@@ -132,15 +177,12 @@ test("the page reader of the real command", { concurrency: true }, async (t) => 
           process.on("exit", () => {
             console.log("exit", code, performance.now() - ended < 2000 ? "at once" : "late");
           });`;
-        const { port } = nameServer.address();
         const args = ["--input-type=module", "--eval", script];
         const run = await runWithPack({ nameServerPort: port }, args);
-        assert.ok(questions > 0, "the name server was asked");
+        assert.ok(questions.length > 0, "the name server was asked");
         assert.match(run.output, /took longer than 0\.5 seconds/);
         assert.match(run.output, /exit 0 at once\n$/);
-      } finally {
-        nameServer.close();
-      }
-    }),
+      }),
+    ),
   ]);
 });

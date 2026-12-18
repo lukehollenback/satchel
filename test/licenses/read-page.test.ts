@@ -251,12 +251,12 @@ test("AC-L11 a server without a valid certificate for the name receives no reque
         ["https://license.example/page", unknownAuthority],
         ["http://license.example/page", unknownAuthority],
       ] as const) {
-        await assertRefused(read(url, options), /no valid certificate/, url);
+        await assertFailed(read(url, options), /no valid certificate/);
       }
       assert.equal(server.connections(), 4);
       assert.equal(server.requests.length, 0);
 
-      await assertRefused(read(server.at("/"), server.options), /no valid certificate/);
+      await assertFailed(read(server.at("/"), server.options), /no valid certificate/);
       assert.deepEqual(
         server.requests.map((request) => request.url),
         ["/"],
