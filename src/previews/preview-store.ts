@@ -1,5 +1,5 @@
 import { lstat, mkdir, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 
 import type { Context } from "../context.ts";
 import { isNotFound } from "../library-files.ts";
@@ -9,6 +9,7 @@ import {
   type PreviewAsset,
   recordPreviewFailure,
 } from "../query/previews.ts";
+import { draftPath, previewPath, removeDrafts } from "./cache-files.ts";
 import { FileChangedError, readImportedFile } from "./read-file.ts";
 import {
   capturedKey,
@@ -74,10 +75,12 @@ export function createPreviewStore(ctx: Context, options: PreviewStoreOptions): 
   const { libraryRoot, cacheDir, concurrency, renderer = createRenderer() } = options;
   const slots = new Slots(concurrency);
   const drawings = new Map<string, Drawing>();
+  // They are never served, so a disk that cannot be cleaned now is no reason to show no previews.
+  // The next start tries again.
+  removeDrafts(cacheDir, ctx.newId()).catch(() => {});
 
   const fileOf = (key: string): PreviewFile => ({
-    // One folder for all would hold hundreds of thousands of files.
-    path: join(cacheDir, key.slice(0, 2), `${key}.webp`),
+    path: previewPath(cacheDir, key),
     etag: `"${key}"`,
   });
 
@@ -100,7 +103,7 @@ export function createPreviewStore(ctx: Context, options: PreviewStoreOptions): 
   /** Written beside its place first, so that a stop halfway leaves nothing under the final name. */
   async function store(key: string, webp: Buffer): Promise<PreviewFile> {
     const file = fileOf(key);
-    const draft = `${file.path}.${ctx.newId()}.tmp`;
+    const draft = draftPath(file.path, ctx.newId());
     await mkdir(dirname(file.path), { recursive: true });
     try {
       await writeFile(draft, webp, { flush: true });

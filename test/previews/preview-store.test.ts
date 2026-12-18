@@ -250,6 +250,13 @@ test("an asset is shown by the recipe for its files", async (t) => {
     [{ "a.png": await image(1) }, {}, "image", 1],
     [{ "a.psd": data, "a.png": await image(2) }, {}, "image", 1],
     [{ "s/A.png": await image(3), "s/a.json": data }, { kind: "spritesheet" }, "sheet", 2],
+    [
+      { "h.png": await image(6), "h.atlas": data, "H.json": data, "h.xml": data, "i.xml": data },
+      { kind: "spritesheet" },
+      "sheet",
+      4,
+    ],
+    [{ "l.png": await image(7), "l.json": Buffer.alloc(1024 * 1024 + 1) }, {}, "image", 1],
     [{ "s/a.png": await image(4), "a.json": data, "s/b.json": data }, {}, "image", 1],
     [{ "a.glb": data, "a.png": await image(5), "a.json": data }, { kind: "model" }, "image", 1],
     [Object.fromEntries(frames), { isAnimation: true }, "frames", 60],
@@ -410,6 +417,17 @@ test("an interrupted rendering leaves no file under the final name", async (t) =
   assert.deepEqual(seen.flat(), []);
   assert.equal((await finals()).length, 1);
   fileOf(file);
+});
+
+test("what a stop left in the cache is gone after the next start", async (t) => {
+  const { addAsset, cacheDir, get, reopen } = await openStore(t);
+  const id = await addAsset({ "a.png": await makePng(300, 300) });
+  const { path } = fileOf(await get(id));
+  await writeFile(`${path}.01ARZ3NDEKTSV4RRFFQ69G5FAV.tmp`, "half");
+  reopen();
+  while ((await filesUnder(cacheDir)).length > 1) await nextTurn();
+  fileOf(await get(id));
+  assert.equal((await filesUnder(cacheDir)).length, 1);
 });
 
 test("AC-Q15 a captured preview is drawn again at both sizes and kept", async (t) => {
