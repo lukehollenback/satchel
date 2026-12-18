@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -99,7 +99,7 @@ test("the command line", { concurrency: true }, async (t) => {
 
     t.test("a fatal runner error is reported and exits 1", () =>
       withCli(async ({ root, run }) => {
-        await run("status");
+        await mkdir(join(root, "data"));
         const db = await openDatabase(join(root, "data", "satchel.sqlite"));
         await sql`CREATE TRIGGER broken_jobs BEFORE UPDATE ON jobs WHEN NEW.state = 'done'
           BEGIN SELECT RAISE(ABORT, 'Injected failure.'); END`.execute(db);
@@ -108,6 +108,18 @@ test("the command line", { concurrency: true }, async (t) => {
         const { code, output } = await run("import");
         assert.equal(code, 1);
         assert.match(output, /job runner stopped.*Injected failure/);
+      }),
+    ),
+
+    t.test("status on a new library says so, exits 0 and creates nothing", () =>
+      withCli(async ({ root, run }) => {
+        const expected = { code: 0, output: "Nothing has been imported yet.\n" };
+        const before = await readdir(root);
+        assert.deepEqual(await run("status"), expected);
+        assert.deepEqual(await readdir(root), before);
+        await mkdir(join(root, "data"));
+        assert.deepEqual(await run("status"), expected);
+        assert.deepEqual(await readdir(join(root, "data")), []);
       }),
     ),
 

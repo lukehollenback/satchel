@@ -1,10 +1,13 @@
+import { statSync } from "node:fs";
+
 import Database from "better-sqlite3";
-import { Kysely, SqliteDialect } from "kysely";
-import { Migrator } from "kysely/migration";
+import { Kysely, sql } from "kysely";
+import { DEFAULT_MIGRATION_TABLE, Migrator } from "kysely/migration";
 import { monotonicFactory } from "ulid";
 
 import type { Actor, Context } from "../context.ts";
 import { databaseEventSink } from "../query/events.ts";
+import { ImmediateSqliteDialect } from "./immediate-dialect.ts";
 import { initialMigration } from "./migrations/0001-initial.ts";
 import type { DatabaseSchema } from "./schema.ts";
 import { seedDatabase } from "./seeds.ts";
@@ -16,15 +19,17 @@ const SEED_ACTOR: Actor = { source: "importer", name: "seed" };
 // .ts sources directly.
 const MIGRATIONS = { "0001-initial": initialMigration };
 
-/** Opens (creating if needed), migrates and seeds the database. ":memory:" is allowed. */
+/**
+ * Opens (creating if needed), migrates and seeds the database. ":memory:" is allowed. Kysely
+ * runs SQLite migrations without a transaction, so two processes must not do this at the same time
+ * on a new file. The command line holds the library lock meanwhile (spec §2).
+ */
 export async function openDatabase(file: string): Promise<Kysely<DatabaseSchema>> {
-  const sqlite = new Database(file);
+  // The timeout is set as the file is opened, so it covers the pragmas too.
+  const sqlite = new Database(file, { timeout: BUSY_TIMEOUT_MS });
   sqlite.pragma("foreign_keys = ON");
-  if (file !== ":memory:") {
-    sqlite.pragma("journal_mode = WAL");
-    sqlite.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
-  }
-  const db = new Kysely<DatabaseSchema>({ dialect: new SqliteDialect({ database: sqlite }) });
+  if (file !== ":memory:") sqlite.pragma("journal_mode = WAL");
+  const db = createKysely(sqlite);
   try {
     const { error } = await new Migrator({
       db,
@@ -41,12 +46,43 @@ export async function openDatabase(file: string): Promise<Kysely<DatabaseSchema>
   return db;
 }
 
+/**
+ * Opens the database without changing it, so it needs no lock and disturbs no other process. Gives
+ * null when there is no database yet, or when its first migration has not finished.
+ */
+export async function openDatabaseForReading(file: string): Promise<Kysely<DatabaseSchema> | null> {
+  if (statSync(file, { throwIfNoEntry: false }) === undefined) return null;
+  const db = createKysely(new Database(file, { readonly: true, timeout: BUSY_TIMEOUT_MS }));
+  try {
+    if (await isSetUp(db)) return db;
+  } catch (error) {
+    await db.destroy();
+    throw error;
+  }
+  await db.destroy();
+  return null;
+}
+
+/** A migration is recorded after its last table, so a record means that all of them exist. */
+async function isSetUp(db: Kysely<DatabaseSchema>): Promise<boolean> {
+  const table = await sql`
+    SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ${DEFAULT_MIGRATION_TABLE}
+  `.execute(db);
+  if (table.rows.length === 0) return false;
+  const done = await sql`SELECT 1 FROM ${sql.table(DEFAULT_MIGRATION_TABLE)} LIMIT 1`.execute(db);
+  return done.rows.length > 0;
+}
+
+function createKysely(database: Database.Database): Kysely<DatabaseSchema> {
+  return new Kysely<DatabaseSchema>({ dialect: new ImmediateSqliteDialect({ database }) });
+}
+
 export function createContext(db: Kysely<DatabaseSchema>, actor: Actor): Context {
   return { db, actor, now: () => new Date(), newId: monotonicFactory(), events: databaseEventSink };
 }
 
 /**
- * Runs `work` in a transaction and hands it a context whose `db` is that transaction. The single
+ * Runs `work` in a transaction that holds the write lock from its start, and hands it a context whose `db` is that transaction. The single
  * synchronous connection cannot start a second transaction, so a context already inside one is
  * joined instead: the outermost call commits or rolls back for all of them.
  */

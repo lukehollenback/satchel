@@ -88,7 +88,7 @@ test("AC-A8 the lock is exclusive, and free again once released", () =>
     acquireLibraryLock(dataDir).release();
   }));
 
-test("AC-A8 a command that runs jobs changes nothing while another process holds the lock", () =>
+test("AC-A8 a command that changes the library does nothing while another process holds the lock", () =>
   withLibrary(async (library) => {
     await writeZip(join(library.root, "downloads", "a.zip"), { "a.dat": "a" });
     const jobId = await inspect(library, async (ctx) => {
@@ -98,7 +98,12 @@ test("AC-A8 a command that runs jobs changes nothing while another process holds
     });
     const holder = await holdLockElsewhere(library.dataDir);
     try {
-      for (const argv of [["import"], ["retry", "x"], ["held", "import", "x"]]) {
+      for (const argv of [
+        ["import"],
+        ["retry", "x"],
+        ["held", "import", "x"],
+        ["held", "ignore", "x"],
+      ]) {
         const { code, output } = await cli(library.env, ...argv);
         assert.equal(code, 1, argv.join(" "));
         assert.match(output, /[Aa]nother Satchel process is using/);
@@ -182,8 +187,8 @@ async function assertBigPackIsWhole(library: Library): Promise<void> {
   });
 }
 
-function startImport({ env }: Library) {
-  const child = spawn(process.execPath, [CLI, "import"], {
+function startCli({ env }: Library, command: string) {
+  const child = spawn(process.execPath, [CLI, command], {
     env: { ...process.env, ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -197,6 +202,8 @@ function startImport({ env }: Library) {
   const done = once(child, "close").then(([code]) => ({ code: code as number | null, output }));
   return { child, done };
 }
+
+const startImport = (library: Library) => startCli(library, "import");
 
 test("AC-A8 two imports started together record one complete pack", { timeout: 60_000 }, () =>
   withLibrary(async (library) => {
@@ -231,4 +238,47 @@ test(
       await assertBigPackIsWhole(library);
       assert.deepEqual(await filesUnder(temp), []);
     }),
+);
+
+test("AC-A8 asking for the status during an import disturbs nothing", { timeout: 60_000 }, () =>
+  withLibrary(async (library) => {
+    const count = 60;
+    for (let n = 0; n < count; n += 1) {
+      const entries = { [`a${n}.dat`]: `${n}`, [`b${n}.dat`]: "x".repeat(n + 1) };
+      await writeZip(join(library.root, "downloads", `pack${n}x.zip`), entries);
+    }
+    const { child, done } = startImport(library);
+    let asked = 0;
+    const keepAsking = async (): Promise<void> => {
+      while (child.exitCode === null) {
+        const { code, output } = await startCli(library, "status").done;
+        assert.equal(code, 0, output);
+        asked += 1;
+      }
+    };
+    await Promise.all([keepAsking(), keepAsking(), keepAsking()]);
+    const { code, output } = await done;
+    assert.equal(code, 0, output);
+    assert.ok(asked > 10, `The status was asked for only ${asked} times.`);
+    await inspect(library, async (ctx) => {
+      const archives = await archiveRows(ctx);
+      assert.deepEqual([...new Set(archives.map((row) => row.state))], ["imported"]);
+      assert.equal(archives.length, count);
+      const jobs = await ctx.db.selectFrom("jobs").select("state").distinct().execute();
+      assert.deepEqual(jobs, [{ state: "done" }]);
+    });
+  }),
+);
+
+test("AC-A8 an import can start together with status on a new library", { timeout: 60_000 }, () =>
+  withLibrary(async (library) => {
+    for (let round = 1; round <= 6; round += 1) {
+      await rm(library.dataDir, { recursive: true, force: true });
+      const commands = ["status", "import", "status"];
+      const results = await Promise.all(commands.map((command) => startCli(library, command).done));
+      for (const [n, { code, output }] of results.entries()) {
+        assert.equal(code, 0, `Round ${round}, ${commands[n]}: ${output}`);
+      }
+    }
+  }),
 );

@@ -25,11 +25,16 @@ export class LibraryLockedError extends Error {
 }
 
 /**
- * Takes the lock that lets one process at a time run jobs on a library (spec §2). Take it before
- * interrupted jobs are requeued, because a job that looks interrupted may be running elsewhere.
+ * Takes the lock that lets one process at a time change a library (spec §2). Take it before the
+ * database is opened for writing and before interrupted jobs are requeued, because a job that
+ * looks interrupted may be running elsewhere.
  *
  * The lock is an open transaction on a file of its own, so the operating system releases it when
  * the process dies, and readers of the real database are never blocked.
+ *
+ * The process that holds the lock must never open and close the lock file in any other way, not
+ * even to copy or hash it. POSIX drops all of a process's locks on a file as soon as the process
+ * closes any handle to that file, so the library would be unlocked without an error.
  */
 export function acquireLibraryLock(dataDir: string): LibraryLock {
   const file = new Database(join(dataDir, LOCK_FILE), { timeout: CONTENTION_MS });

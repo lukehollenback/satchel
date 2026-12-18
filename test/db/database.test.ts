@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import Database from "better-sqlite3";
 import { sql } from "kysely";
 
-import { createContext, inTransaction, openDatabase } from "../../src/db/database.ts";
+import {
+  createContext,
+  inTransaction,
+  openDatabase,
+  openDatabaseForReading,
+} from "../../src/db/database.ts";
 import { openTestLibrary, TEST_PERSON } from "../support/library.ts";
 
 const TERM_KEYS = [
@@ -297,4 +303,62 @@ test("createContext produces monotonic ULIDs", () =>
     const ids = Array.from({ length: 50 }, () => other.newId());
     assert.deepEqual([...ids].sort(), ids);
     assert.equal(new Set(ids).size, 50);
+  }));
+
+async function withFolder(work: (folder: string) => Promise<void>): Promise<void> {
+  const folder = await mkdtemp(join(tmpdir(), "satchel-db-"));
+  try {
+    await work(folder);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
+test("AC-A8 a transaction holds the write lock from its first moment", () =>
+  withFolder(async (folder) => {
+    const file = join(folder, "satchel.sqlite");
+    const db = await openDatabase(file);
+    const other = new Database(file, { timeout: 0 });
+    try {
+      // Without this, one that reads first fails at its first write if another process wrote
+      // meanwhile, and no busy timeout can help.
+      await inTransaction(createContext(db, TEST_PERSON), async () => {
+        assert.throws(() => other.exec("BEGIN IMMEDIATE"), { code: "SQLITE_BUSY" });
+      });
+      other.exec("BEGIN IMMEDIATE; COMMIT");
+    } finally {
+      other.close();
+      await db.destroy();
+    }
+  }));
+
+test("a database opened for reading shows what is there and refuses to change it", () =>
+  withFolder(async (folder) => {
+    const file = join(folder, "satchel.sqlite");
+    const writer = await openDatabase(file);
+    const reader = await openDatabaseForReading(file);
+    assert.ok(reader);
+    try {
+      assert.equal((await reader.selectFrom("licenses").select("id").execute()).length, 5);
+      await assert.rejects(reader.deleteFrom("licenses").execute(), /readonly/);
+    } finally {
+      await reader.destroy();
+      await writer.destroy();
+    }
+  }));
+
+test("opening a database for reading gives null when nothing is set up, and creates nothing", () =>
+  withFolder(async (folder) => {
+    assert.equal(await openDatabaseForReading(join(folder, "data", "satchel.sqlite")), null);
+    assert.equal(await openDatabaseForReading(join(folder, "satchel.sqlite")), null);
+    assert.deepEqual(await readdir(folder), []);
+
+    // A process that is just creating the database has made the file, but not all of its tables.
+    await writeFile(join(folder, "empty.sqlite"), "");
+    assert.equal(await openDatabaseForReading(join(folder, "empty.sqlite")), null);
+    assert.deepEqual(await readdir(folder), ["empty.sqlite"]);
+    const half = new Database(join(folder, "half.sqlite"));
+    half.exec("CREATE TABLE kysely_migration (name TEXT); CREATE TABLE archives (id TEXT)");
+    half.close();
+    assert.equal(await openDatabaseForReading(join(folder, "half.sqlite")), null);
   }));

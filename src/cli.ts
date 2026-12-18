@@ -6,8 +6,13 @@ import { parseArgs } from "node:util";
 
 import { type Config, loadConfig } from "./config.ts";
 import type { Actor, Context } from "./context.ts";
-import { createContext, inTransaction, openDatabase } from "./db/database.ts";
-import { acquireLibraryLock, type LibraryLock } from "./db/library-lock.ts";
+import {
+  createContext,
+  inTransaction,
+  openDatabase,
+  openDatabaseForReading,
+} from "./db/database.ts";
+import { acquireLibraryLock } from "./db/library-lock.ts";
 import {
   createImportHandlers,
   type ImportReport,
@@ -38,16 +43,17 @@ const USAGE = `Usage: satchel <command>
 `;
 
 type Write = (text: string) => void;
+type PrintLine = (text: string) => void;
 
 interface Session {
   readonly ctx: Context;
   readonly config: Config;
-  readonly line: (text: string) => void;
+  readonly line: PrintLine;
 }
 
 interface Command {
-  /** Commands that run jobs need the library to themselves (spec §2). */
-  readonly runsJobs: boolean;
+  /** Commands that change the library need it to themselves (spec §2). The others only read. */
+  readonly changesLibrary: boolean;
   /** Resolves to the exit code. */
   readonly run: (session: Session) => Promise<number>;
 }
@@ -64,24 +70,43 @@ export async function runCli(
     return 2;
   }
   // Much of what is printed came out of an archive, so every line passes through here.
-  const line = (text: string): void => write(`${toPrintable(text)}\n`);
-  let lock: LibraryLock | null = null;
+  const line: PrintLine = (text) => write(`${toPrintable(text)}\n`);
   try {
     const config = loadConfig(env);
-    await mkdir(config.dataDir, { recursive: true });
-    // The lock comes before the database, so a second command changes nothing at all.
-    if (command.runsJobs) lock = acquireLibraryLock(config.dataDir);
+    const run = command.changesLibrary ? runWithLock : runReading;
+    return await run(command, config, line);
+  } catch (error) {
+    line(error instanceof Error ? error.message : String(error));
+    return 1;
+  }
+}
+
+async function runWithLock(command: Command, config: Config, line: PrintLine): Promise<number> {
+  await mkdir(config.dataDir, { recursive: true });
+  // The lock comes before the database, so a command that is refused changes nothing at all.
+  const lock = acquireLibraryLock(config.dataDir);
+  try {
     const db = await openDatabase(join(config.dataDir, DATABASE_FILE));
     try {
       return await command.run({ ctx: createContext(db, OWNER), config, line });
     } finally {
       await db.destroy();
     }
-  } catch (error) {
-    line(error instanceof Error ? error.message : String(error));
-    return 1;
   } finally {
-    lock?.release();
+    lock.release();
+  }
+}
+
+async function runReading(command: Command, config: Config, line: PrintLine): Promise<number> {
+  const db = await openDatabaseForReading(join(config.dataDir, DATABASE_FILE));
+  if (db === null) {
+    line("Nothing has been imported yet.");
+    return 0;
+  }
+  try {
+    return await command.run({ ctx: createContext(db, OWNER), config, line });
+  } finally {
+    await db.destroy();
   }
 }
 
@@ -94,17 +119,14 @@ function parseCommand(argv: readonly string[]): Command | null {
     return null;
   }
   const [name, ...rest] = positionals;
-  if (name === "import" && rest.length === 0) return { runsJobs: true, run: importCommand };
-  if (name === "status" && rest.length === 0) return { runsJobs: false, run: statusCommand };
+  if (name === "import" && rest.length === 0) return { changesLibrary: true, run: importCommand };
+  if (name === "status" && rest.length === 0) return { changesLibrary: false, run: statusCommand };
   if (name === "retry" && rest.length > 0) {
-    return { runsJobs: true, run: (session) => retryCommand(session, rest) };
+    return { changesLibrary: true, run: (session) => retryCommand(session, rest) };
   }
   const [decision, ...ids] = rest;
   if (name === "held" && (decision === "import" || decision === "ignore") && ids.length > 0) {
-    return {
-      runsJobs: decision === "import",
-      run: (session) => heldCommand(session, decision, ids),
-    };
+    return { changesLibrary: true, run: (session) => heldCommand(session, decision, ids) };
   }
   return null;
 }
