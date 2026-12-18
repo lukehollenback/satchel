@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { EventEmitter } from "node:events";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { test } from "node:test";
+import { dirname, join } from "node:path";
+import { type TestContext, test } from "node:test";
 
 import { runCli } from "../src/cli.ts";
 import { createImportHandlers } from "../src/import/import-archive.ts";
 import { countArchivesByState, IMPORT_JOB } from "../src/query/archives.ts";
 import { type ProcessSignals, type WatchOptions, watchCommand } from "../src/watch-command.ts";
-import { writeZip } from "./support/archives.ts";
+import type { WatchFolder } from "../src/watcher.ts";
+import { writeZip, type ZipEntries } from "./support/archives.ts";
 import { deferred } from "./support/deferred.ts";
-import { type ImportLibrary, withImportLibrary } from "./support/importing.ts";
+import { type ImportLibrary, openImportLibrary } from "./support/importing.ts";
 import { openTestLibrary } from "./support/library.ts";
 import { sidecarJson, writeSidecar } from "./support/sidecars.ts";
 
@@ -84,38 +86,52 @@ interface WatchSetup {
   readonly release?: () => void;
 }
 
-/** Starts the command on a library, and always stops it, so that no watcher outlives its test. */
+/**
+ * Starts the command on a library. It ends in `t.after()`, which also runs when the test times
+ * out, so that no watcher outlives its test and keeps the process alive.
+ */
 async function withWatch(
+  t: TestContext,
   run: (watching: Watching) => Promise<void>,
   setup: WatchSetup = {},
 ): Promise<void> {
-  await withImportLibrary(async (lib) => {
-    const output = new Output();
-    const signals = new FakeSignals();
-    const done = watchCommand(
-      { ctx: lib.ctx, config: lib.config, line: output.line },
-      { ...FAST, signals, ...setup.options?.(lib) },
-    );
-    try {
-      await output.waitFor(/^Watching/);
-      await run({ lib, output, signals, done });
-    } finally {
-      setup.release?.();
-      signals.send();
-      await done;
-    }
+  const lib = await openImportLibrary();
+  const output = new Output();
+  const signals = new FakeSignals();
+  const done = watchCommand(
+    { ctx: lib.ctx, config: lib.config, line: output.line },
+    { ...FAST, signals, ...setup.options?.(lib) },
+  );
+  t.after(async () => {
+    setup.release?.();
+    signals.send();
+    await done;
+    await lib.close();
   });
+  await output.waitFor(/^Watching/);
+  await run({ lib, output, signals, done });
+}
+
+/**
+ * Puts an archive into `downloads/` the way a finished copy does. It is written beside the
+ * library and renamed in, so a scan never finds half of it, whatever the settle time is.
+ */
+async function arrive(lib: ImportLibrary, path: string, entries: ZipEntries): Promise<void> {
+  const staging = join(dirname(lib.config.libraryRoot), "staging", path.replaceAll("/", "-"));
+  await mkdir(dirname(staging), { recursive: true });
+  await writeZip(staging, entries);
+  await rename(staging, await lib.inDownloads(path));
 }
 
 test("the watch command", { concurrency: true }, async (t) => {
   await t.test(
     "AC-A11 imports what arrives, one line per archive, and stops on a signal",
     TEST_TIMEOUT,
-    () =>
-      withWatch(async ({ lib, output, signals, done }) => {
-        await writeZip(await lib.inDownloads("forest.zip"), { "a.png": "a", "b.png": "b" });
+    (t) =>
+      withWatch(t, async ({ lib, output, signals, done }) => {
+        await arrive(lib, "forest.zip", { "a.png": "a", "b.png": "b" });
         await output.waitFor(/^Imported → forest\.zip/);
-        await writeZip(await lib.inDownloads("deep/er/ocean.zip"), { "c.png": "c" });
+        await arrive(lib, "deep/er/ocean.zip", { "c.png": "c" });
         await output.waitFor(/^Imported → deep\/er\/ocean\.zip/);
 
         assert.ok(signals.send());
@@ -129,27 +145,27 @@ test("the watch command", { concurrency: true }, async (t) => {
       }),
   );
 
-  await t.test("a failed archive is reported and the next one still imports", TEST_TIMEOUT, () =>
-    withWatch(async ({ lib, output }) => {
+  await t.test("a failed archive is reported and the next one still imports", TEST_TIMEOUT, (t) =>
+    withWatch(t, async ({ lib, output }) => {
       await writeFile(await lib.inDownloads("broken.zip"), "not a zip");
       await output.waitFor(/^Failed → \S+ broken\.zip → /);
-      await writeZip(await lib.inDownloads("fine.zip"), { "a.png": "a" });
+      await arrive(lib, "fine.zip", { "a.png": "a" });
       await output.waitFor(/^Imported → fine\.zip/);
     }),
   );
 
-  await t.test("an archive that may update another is held and reported", TEST_TIMEOUT, () =>
-    withWatch(async ({ lib, output }) => {
-      await writeZip(await lib.inDownloads("one/pack.zip"), { "a.png": "a" });
+  await t.test("an archive that may update another is held and reported", TEST_TIMEOUT, (t) =>
+    withWatch(t, async ({ lib, output }) => {
+      await arrive(lib, "one/pack.zip", { "a.png": "a" });
       await output.waitFor(/^Imported → one\/pack\.zip/);
-      await writeZip(await lib.inDownloads("two/pack.zip"), { "b.png": "b" });
+      await arrive(lib, "two/pack.zip", { "b.png": "b" });
       await output.waitFor(/^Held as a possible update → \S+ two\/pack\.zip/);
     }),
   );
 
-  await t.test("AC-A11 a sidecar that appears after its archive is applied", TEST_TIMEOUT, () =>
-    withWatch(async ({ lib, output }) => {
-      await writeZip(await lib.inDownloads("forest.zip"), { "a.png": "a" });
+  await t.test("AC-A11 a sidecar that appears after its archive is applied", TEST_TIMEOUT, (t) =>
+    withWatch(t, async ({ lib, output }) => {
+      await arrive(lib, "forest.zip", { "a.png": "a" });
       await output.waitFor(/^Imported → forest\.zip/);
       await writeSidecar(lib, "forest.zip", sidecarJson({ name: "Forest Tiles" }));
       await output.waitFor(/^Sidecar applied → forest\.zip/);
@@ -159,9 +175,9 @@ test("the watch command", { concurrency: true }, async (t) => {
   await t.test(
     "a pack inside folders that did not exist at startup is imported",
     TEST_TIMEOUT,
-    () =>
-      withWatch(async ({ lib, output }) => {
-        await writeZip(await lib.inDownloads("a/b/c/deep.zip"), { "a.png": "a" });
+    (t) =>
+      withWatch(t, async ({ lib, output }) => {
+        await arrive(lib, "a/b/c/deep.zip", { "a.png": "a" });
         await output.waitFor(/^Imported → a\/b\/c\/deep\.zip/);
       }),
   );
@@ -169,7 +185,7 @@ test("the watch command", { concurrency: true }, async (t) => {
   await t.test(
     "AC-A11 a failing scan is reported and recovers on its own",
     TEST_TIMEOUT,
-    async () => {
+    async (t) => {
       // The library folder is missing at first, like a disk that is not mounted yet.
       const lib = await openTestLibrary();
       const output = new Output();
@@ -178,30 +194,30 @@ test("the watch command", { concurrency: true }, async (t) => {
         { ctx: lib.ctx, config: lib.config, line: output.line },
         { ...FAST, signals },
       );
-      try {
-        await output.waitFor(/^Scan failed, trying again later → .*not mounted/);
-        // A second failure shows that it was tried again.
-        await output.waitForCount(/^Scan failed/, 2);
-        await mkdir(lib.config.downloadsDir, { recursive: true });
-        await writeZip(join(lib.config.downloadsDir, "late.zip"), { "a.png": "a" });
-        await output.waitFor(/^Imported → late\.zip/);
-        signals.send();
-        assert.equal(await done, 0, "a failing scan never ended the process");
-      } finally {
+      t.after(async () => {
         signals.send();
         await done;
         await lib.close();
-      }
+      });
+      await output.waitFor(/^Scan failed, trying again later → .*not mounted/);
+      // A second failure shows that it was tried again.
+      await output.waitForCount(/^Scan failed/, 2);
+      await mkdir(lib.config.downloadsDir, { recursive: true });
+      await writeZip(join(lib.config.downloadsDir, "late.zip"), { "a.png": "a" });
+      await output.waitFor(/^Imported → late\.zip/);
+      signals.send();
+      assert.equal(await done, 0, "a failing scan never ended the process");
     },
   );
 
-  await t.test("AC-A11 a stop waits for the import that is running", TEST_TIMEOUT, () => {
+  await t.test("AC-A11 a stop waits for the import that is running", TEST_TIMEOUT, (t) => {
     const insideImport = deferred();
     const letImportEnd = deferred();
     let finished = false;
     return withWatch(
+      t,
       async ({ lib, output, signals, done }) => {
-        await writeZip(await lib.inDownloads("big.zip"), { "a.png": "a" });
+        await arrive(lib, "big.zip", { "a.png": "a" });
         await insideImport.promise;
         signals.send();
         await output.waitFor(/^Stopping/);
@@ -229,12 +245,13 @@ test("the watch command", { concurrency: true }, async (t) => {
     );
   });
 
-  await t.test("AC-A11 a second signal exits at once", TEST_TIMEOUT, () => {
+  await t.test("AC-A11 a second signal exits at once", TEST_TIMEOUT, (t) => {
     const insideImport = deferred();
     const letImportEnd = deferred();
     return withWatch(
+      t,
       async ({ lib, signals }) => {
-        await writeZip(await lib.inDownloads("big.zip"), { "a.png": "a" });
+        await arrive(lib, "big.zip", { "a.png": "a" });
         await insideImport.promise;
         signals.send();
         assert.deepEqual(signals.exits, []);
@@ -255,10 +272,11 @@ test("the watch command", { concurrency: true }, async (t) => {
     );
   });
 
-  await t.test("AC-A11 a fatal error of the runner ends the command with 1", TEST_TIMEOUT, () =>
+  await t.test("AC-A11 a fatal error of the runner ends the command with 1", TEST_TIMEOUT, (t) =>
     withWatch(
+      t,
       async ({ lib, output, signals, done }) => {
-        await writeZip(await lib.inDownloads("a.zip"), { "a.png": "a" });
+        await arrive(lib, "a.zip", { "a.png": "a" });
         assert.equal(await done, 1);
         assert.equal(output.matching(/^The job runner stopped: /).length, 1);
         assert.equal(signals.send(), false, "its signal handlers are removed");
@@ -272,10 +290,52 @@ test("the watch command", { concurrency: true }, async (t) => {
     ),
   );
 
-  await t.test("untrusted text is made printable", TEST_TIMEOUT, () =>
+  await t.test(
+    "AC-A11 a folder that cannot be watched is told once and does not end the command",
+    TEST_TIMEOUT,
+    (t) => {
+      const system = new EventEmitter();
+      const failure = (code: string, path: string) =>
+        Object.assign(new Error(`${code} at ${path}`), { code, path });
+      return withWatch(
+        t,
+        async ({ lib, output, signals, done }) => {
+          system.emit("error", failure("ENOSPC", "/library/downloads/a"));
+          system.emit("error", failure("ENOSPC", "/library/downloads/a"));
+          system.emit("error", failure("EACCES", "/library/downloads/locked"));
+          const [limit] = output.matching(/limit for watched folders/);
+          assert.match(limit ?? "", /ENOSPC.*fs\.inotify\.max_user_watches/);
+          assert.equal(output.matching(/limit for watched folders/).length, 1, "told once");
+          assert.equal(
+            output.matching(/^The folder "\/library\/downloads\/locked" cannot be watched/).length,
+            1,
+          );
+          assert.equal(output.matching(/^Scan failed/).length, 0, "it is not a scan that failed");
+          // The periodic scans still import what the system did not report.
+          await arrive(lib, "a.zip", { "a.png": "a" });
+          await output.waitFor(/^Imported → a\.zip/);
+          signals.send();
+          assert.equal(await done, 0);
+        },
+        {
+          options: () => ({
+            // The fake has only the methods that the watcher uses.
+            watchFolder: (() => {
+              queueMicrotask(() => system.emit("ready"));
+              return Object.assign(system, { close: () => Promise.resolve() });
+            }) as unknown as WatchFolder,
+            rescanMs: 20,
+          }),
+        },
+      );
+    },
+  );
+
+  await t.test("untrusted text is made printable", TEST_TIMEOUT, (t) =>
     withWatch(
+      t,
       async ({ lib, output }) => {
-        await writeZip(await lib.inDownloads("a.zip"), { "a.png": "a" });
+        await arrive(lib, "a.zip", { "a.png": "a" });
         await output.waitFor(/^Failed → /);
         const [failed] = output.matching(/^Failed → /);
         assert.ok(failed?.includes("\uFFFD[31mred"), failed);
@@ -298,7 +358,7 @@ test("the watch command", { concurrency: true }, async (t) => {
 test(
   "AC-A8 the library is refused to other commands while watch runs, and status still works",
   TEST_TIMEOUT,
-  async () => {
+  async (t) => {
     const root = await mkdtemp(join(tmpdir(), "satchel-watch-"));
     const env = { LIBRARY_ROOT: root, DATA_DIR: join(root, "data") };
     const run = async (...argv: string[]) => {
@@ -307,40 +367,38 @@ test(
       return { code, output };
     };
     const watching = new Output();
-    let done: Promise<number> | undefined;
-    try {
-      await mkdir(join(root, "downloads"), { recursive: true });
-      await writeZip(join(root, "downloads", "forest.zip"), { "a.png": "a" });
-      // `watch` takes its signals from the process, so this stops it the way the system would.
-      done = runCli(["watch"], env, (text) => watching.line(text.trimEnd()));
-      await watching.waitFor(/^Imported → forest\.zip/);
-
-      for (const argv of [
-        ["import"],
-        ["retry", "x"],
-        ["held", "ignore", "x"],
-        ["apply-sidecar", "x"],
-      ]) {
-        const refused = await run(...argv);
-        assert.equal(refused.code, 1, argv.join(" "));
-        assert.match(
-          refused.output.lines.join("\n"),
-          /Another Satchel process is using this library/,
-        );
-      }
-      const status = await run("status");
-      assert.equal(status.code, 0);
-      assert.match(status.output.lines.join("\n"), /imported 1/);
-
-      assert.ok(process.emit("SIGINT"), "the command listens for SIGINT");
-      assert.equal(await done, 0);
-      const again = await run("import");
-      assert.equal(again.code, 0, "the lock is free after the watcher stopped");
-    } finally {
+    await mkdir(join(root, "downloads"), { recursive: true });
+    await writeZip(join(root, "downloads", "forest.zip"), { "a.png": "a" });
+    // `watch` takes its signals from the process, so this stops it the way the system would.
+    const done = runCli(["watch"], env, (text) => watching.line(text.trimEnd()));
+    t.after(async () => {
       // Nothing listens when it has stopped already, and a failed test must not leave it running.
       process.emit("SIGINT");
       await done;
       await rm(root, { recursive: true, force: true });
+    });
+    await watching.waitFor(/^Imported → forest\.zip/);
+
+    for (const argv of [
+      ["import"],
+      ["retry", "x"],
+      ["held", "ignore", "x"],
+      ["apply-sidecar", "x"],
+    ]) {
+      const refused = await run(...argv);
+      assert.equal(refused.code, 1, argv.join(" "));
+      assert.match(
+        refused.output.lines.join("\n"),
+        /Another Satchel process is using this library/,
+      );
     }
+    const status = await run("status");
+    assert.equal(status.code, 0);
+    assert.match(status.output.lines.join("\n"), /imported 1/);
+
+    assert.ok(process.emit("SIGINT"), "the command listens for SIGINT");
+    assert.equal(await done, 0);
+    const again = await run("import");
+    assert.equal(again.code, 0, "the lock is free after the watcher stopped");
   },
 );

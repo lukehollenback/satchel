@@ -1,13 +1,26 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { EventEmitter } from "node:events";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
-import { DownloadsWatcher, type DownloadsWatcherOptions, isIgnoredPath } from "../src/watcher.ts";
+import { type TestContext, test } from "node:test";
+
+import {
+  DownloadsWatcher,
+  type DownloadsWatcherOptions,
+  isIgnoredPath,
+  type ScanRequest,
+} from "../src/watcher.ts";
 import { type Deferred, deferred } from "./support/deferred.ts";
 
 const LONG_MS = 60 * 60 * 1000;
 const TEST_TIMEOUT = { timeout: 10_000 };
+/**
+ * The system can drop events in the first moments after a watch opens (seen on macOS), and the
+ * watcher answers with a second scan after this long. Tests that need a real event write only
+ * after that scan, so the event cannot be one of the dropped ones.
+ */
+const DEBOUNCE_MS = 30;
 
 /** A promise per call number, so a test waits for "the third run" and never for a time. */
 function countRuns(): {
@@ -35,106 +48,102 @@ function countRuns(): {
   };
 }
 
-interface Folder {
-  readonly downloads: string;
-  /** A watcher with short times and no tolerance for errors, unless the test says otherwise. */
-  readonly watcher: (options: Partial<DownloadsWatcherOptions> & OnChange) => DownloadsWatcher;
-}
-
-type OnChange = Pick<DownloadsWatcherOptions, "onChange">;
-
-/** Every watcher is stopped at the end, also when an assertion failed, so none keeps the test alive. */
-async function withFolder(run: (folder: Folder) => Promise<void>): Promise<void> {
-  const root = await mkdtemp(join(tmpdir(), "satchel-watcher-"));
-  const downloads = join(root, "downloads");
-  await mkdir(downloads);
-  const watchers: DownloadsWatcher[] = [];
-  try {
-    await run({
-      downloads,
-      watcher: (options) => {
-        const watcher = new DownloadsWatcher({
-          downloadsDir: downloads,
-          onError: failOnError,
-          debounceMs: 1,
-          rescanMs: LONG_MS,
-          retryMs: LONG_MS,
-          ...options,
-        });
-        watchers.push(watcher);
-        return watcher;
-      },
-    });
-  } finally {
-    await Promise.all(watchers.map((watcher) => watcher.stop()));
-    await rm(root, { recursive: true, force: true });
-  }
-}
-
 function failOnError(error: unknown): void {
   throw error instanceof Error ? error : new Error(String(error));
 }
 
-test("the watcher", { concurrency: true }, async (t) => {
-  await t.test("runs once at startup, and again for a file added later", TEST_TIMEOUT, () =>
-    withFolder(async ({ downloads, watcher: create }) => {
+type Creatable = Partial<DownloadsWatcherOptions> & Pick<DownloadsWatcherOptions, "onChange">;
+
+interface Folder {
+  readonly root: string;
+  readonly downloads: string;
+  /** A watcher with short times and no tolerance for errors, unless the test says otherwise. */
+  readonly watcher: (options: Creatable) => DownloadsWatcher;
+}
+
+/**
+ * A folder and its watchers. They end in `t.after()`, which also runs when the test times out.
+ * A `finally` does not: the timed out function stays suspended, and a watcher that is left open
+ * keeps the whole test process alive.
+ */
+async function folder(t: TestContext): Promise<Folder> {
+  const root = await mkdtemp(join(tmpdir(), "satchel-watcher-"));
+  const downloads = join(root, "downloads");
+  await mkdir(downloads);
+  const watchers: DownloadsWatcher[] = [];
+  t.after(async () => {
+    await Promise.all(watchers.map((watcher) => watcher.stop()));
+    await rm(root, { recursive: true, force: true });
+  });
+  return {
+    root,
+    downloads,
+    watcher: (options) => {
+      const watcher = new DownloadsWatcher({
+        downloadsDir: downloads,
+        onError: failOnError,
+        onWatchError: failOnError,
+        debounceMs: DEBOUNCE_MS,
+        rescanMs: LONG_MS,
+        retryMs: LONG_MS,
+        ...options,
+      });
+      watchers.push(watcher);
+      return watcher;
+    },
+  };
+}
+
+test("the watcher with real events", { concurrency: true }, async (t) => {
+  await t.test(
+    "scans at startup, again right after, and for a file added later",
+    TEST_TIMEOUT,
+    async (t) => {
+      const { downloads, watcher: create } = await folder(t);
       const runs = countRuns();
       const watcher = create({ onChange: async () => runs.note() });
       await watcher.start();
-      assert.equal(runs.calls(), 1, "start() resolves after the startup run");
+      assert.equal(runs.calls(), 1, "start() resolves after the startup scan");
+      await runs.reached(2);
       await writeFile(join(downloads, "new.zip"), "x");
-      await runs.reached(2);
-    }),
-  );
-
-  await t.test("notices a sidecar, and a file deep inside a folder pack", TEST_TIMEOUT, () =>
-    withFolder(async ({ downloads, watcher: create }) => {
-      const runs = countRuns();
-      await create({ onChange: async () => runs.note() }).start();
-      await writeFile(join(downloads, "pack.zip.satchel.json"), "{}");
-      await runs.reached(2);
-      await mkdir(join(downloads, "folder", "a", "b"), { recursive: true });
-      await writeFile(join(downloads, "folder", "a", "b", "deep.png"), "x");
       await runs.reached(3);
-    }),
+    },
   );
 
   await t.test(
-    "changes during a run cause one more run, never an overlapping one",
+    "notices a sidecar, and a file deep inside a folder pack",
     TEST_TIMEOUT,
-    () =>
-      withFolder(async ({ downloads, watcher: create }) => {
-        const runs = countRuns();
-        const insideScan = deferred();
-        const letScanEnd = deferred();
-        let isRunning = false;
-        const watcher = create({
-          onChange: async () => {
-            assert.equal(isRunning, false, "two scans overlap");
-            isRunning = true;
-            runs.note();
-            if (runs.calls() === 2) {
-              insideScan.resolve();
-              await letScanEnd.promise;
-            }
-            isRunning = false;
-          },
-        });
-        await watcher.start();
-        await writeFile(join(downloads, "a.zip"), "x");
-        await insideScan.promise;
-        // The scan is running now. Several changes must not start another beside it.
-        await writeFile(join(downloads, "b.zip"), "x");
-        await writeFile(join(downloads, "c.zip"), "x");
-        watcher.request(1);
-        assert.equal(runs.calls(), 2, "no run starts while another is running");
-        letScanEnd.resolve();
-        await runs.reached(3);
-      }),
+    async (t) => {
+      const { downloads, watcher: create } = await folder(t);
+      const runs = countRuns();
+      await create({ onChange: async () => runs.note() }).start();
+      await runs.reached(2);
+      await writeFile(join(downloads, "pack.zip.satchel.json"), "{}");
+      await runs.reached(3);
+      await mkdir(join(downloads, "folder", "a", "b"), { recursive: true });
+      await writeFile(join(downloads, "folder", "a", "b", "deep.png"), "x");
+      await runs.reached(4);
+    },
   );
 
-  await t.test("runs nothing after stop, and stop waits for a running scan", TEST_TIMEOUT, () =>
-    withFolder(async ({ downloads, watcher: create }) => {
+  await t.test(
+    "a name that ends in a tilde is not taken for an editor's backup",
+    TEST_TIMEOUT,
+    async (t) => {
+      const { downloads, watcher: create } = await folder(t);
+      const runs = countRuns();
+      await create({ onChange: async () => runs.note() }).start();
+      await runs.reached(2);
+      await writeFile(join(downloads, "pack~.zip~"), "x");
+      await runs.reached(3);
+    },
+  );
+
+  await t.test(
+    "runs nothing after stop, and stop waits for a running scan",
+    TEST_TIMEOUT,
+    async (t) => {
+      const { downloads, watcher: create } = await folder(t);
       const runs = countRuns();
       const seenByObserver = countRuns();
       const insideScan = deferred();
@@ -144,7 +153,7 @@ test("the watcher", { concurrency: true }, async (t) => {
         rescanMs: 5,
         onChange: async () => {
           runs.note();
-          if (runs.calls() === 2) {
+          if (runs.calls() === 3) {
             insideScan.resolve();
             await letScanEnd.promise;
             finished = true;
@@ -161,72 +170,340 @@ test("the watcher", { concurrency: true }, async (t) => {
       await stopped;
       assert.ok(finished, "stop() returned only after the running scan ended");
       const before = runs.calls();
-      await writeFile(join(downloads, "late.zip"), "x");
       await seenByObserver.reached(2);
+      await writeFile(join(downloads, "late.zip"), "x");
+      await seenByObserver.reached(3);
       watcher.request(1);
       assert.equal(
         runs.calls(),
         before,
         "nothing ran after stop(), neither a change nor a request",
       );
-    }),
+    },
   );
 
-  await t.test("rescans on its own interval without any change", TEST_TIMEOUT, () =>
-    withFolder(async ({ watcher: create }) => {
-      const runs = countRuns();
-      await create({
-        debounceMs: LONG_MS,
-        rescanMs: 5,
-        onChange: async () => runs.note(),
-      }).start();
-      await runs.reached(4);
-    }),
-  );
+  await t.test("changes behind a link cause no scan", TEST_TIMEOUT, async (t) => {
+    const { root, downloads, watcher: create } = await folder(t);
+    const outside = join(root, "outside");
+    await mkdir(outside);
+    await symlink(
+      outside,
+      join(downloads, "link"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const runs = countRuns();
+    const seenOutside = countRuns();
+    await create({ onChange: async () => runs.note() }).start();
+    await runs.reached(2);
+    const observer = new DownloadsWatcher({
+      downloadsDir: outside,
+      onChange: async () => seenOutside.note(),
+      onError: failOnError,
+      onWatchError: failOnError,
+      debounceMs: DEBOUNCE_MS,
+    });
+    t.after(() => observer.stop());
+    await observer.start();
+    await seenOutside.reached(2);
+    await writeFile(join(outside, "behind.zip"), "x");
+    await seenOutside.reached(3);
+    assert.equal(runs.calls(), 2, "the folder behind the link is not watched");
+  });
+});
 
-  await t.test("reports a failed scan and tries again after the retry time", TEST_TIMEOUT, () =>
-    withFolder(async ({ watcher: create }) => {
-      const runs = countRuns();
-      const errors: string[] = [];
-      const watcher = create({
-        debounceMs: LONG_MS,
-        retryMs: 5,
-        onChange: async () => {
-          runs.note();
-          if (runs.calls() <= 2) throw new Error(`Failure ${runs.calls()}.`);
-        },
-        onError: (error) => errors.push((error as Error).message),
+/** A watcher of the system that never reports anything, and says when it is closed. */
+class SilentWatcher extends EventEmitter {
+  closed = false;
+  close(): Promise<void> {
+    this.closed = true;
+    return Promise.resolve();
+  }
+}
+
+test("the follow-up scan covers events that the system dropped", TEST_TIMEOUT, async (t) => {
+  const { watcher: create } = await folder(t);
+  const runs = countRuns();
+  const system = new SilentWatcher();
+  const watcher = create({
+    debounceMs: 5,
+    onChange: async () => runs.note(),
+    // @ts-expect-error The silent watcher has only the methods that the watcher uses.
+    watchFolder: () => {
+      queueMicrotask(() => system.emit("ready"));
+      return system;
+    },
+  });
+  await watcher.start();
+  assert.equal(runs.calls(), 1);
+  // No event came, as when the system drops the ones of its first moments.
+  await runs.reached(2);
+});
+
+test(
+  "an error of the system's watcher never ends the watcher, and is told once per path",
+  TEST_TIMEOUT,
+  async (t) => {
+    const { watcher: create } = await folder(t);
+    const runs = countRuns();
+    const told: string[] = [];
+    const system = new SilentWatcher();
+    const failure = (code: string, path?: string) =>
+      Object.assign(new Error(`${code} at ${path}`), { code, path });
+    const watcher = create({
+      debounceMs: 5,
+      onChange: async () => runs.note(),
+      onWatchError: (error) => told.push(`${error.code} ${error.path ?? ""}`),
+      // @ts-expect-error The silent watcher has only the methods that the watcher uses.
+      watchFolder: () => {
+        queueMicrotask(() => {
+          // One before the system is ready, as an unreadable folder or the inotify limit gives.
+          system.emit("error", failure("EACCES", "/a"));
+          system.emit("ready");
+        });
+        return system;
+      },
+    });
+    await watcher.start();
+    system.emit("error", failure("EACCES", "/a"));
+    system.emit("error", failure("EACCES", "/b"));
+    system.emit("error", failure("ENOSPC", "/a"));
+    system.emit("error", failure("ENOSPC", "/a"));
+    assert.deepEqual(told, ["EACCES /a", "EACCES /b", "ENOSPC /a"]);
+    await runs.reached(2);
+  },
+);
+
+test("a stop during startup closes the watcher and runs nothing", TEST_TIMEOUT, async (t) => {
+  const { watcher: create } = await folder(t);
+  const runs = countRuns();
+  const system = new SilentWatcher();
+  const watcher = create({
+    onChange: async () => runs.note(),
+    // @ts-expect-error The silent watcher has only the methods that the watcher uses.
+    watchFolder: () => system,
+  });
+  const starting = watcher.start();
+  await watcher.stop();
+  system.emit("ready");
+  await starting;
+  assert.ok(system.closed);
+  assert.equal(runs.calls(), 0);
+});
+
+/**
+ * With the clock under the test's control, planned scans can be checked to the millisecond.
+ * Events and `request()` take the same path, so these do not need the system to send any.
+ */
+async function withClock(
+  t: TestContext,
+  run: (clock: {
+    readonly watcher: (options: Creatable) => DownloadsWatcher;
+    readonly tick: (ms: number) => Promise<void>;
+    readonly now: () => number;
+  }) => Promise<void>,
+): Promise<void> {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  const watchers: DownloadsWatcher[] = [];
+  t.after(() => Promise.all(watchers.map((watcher) => watcher.stop())));
+  await run({
+    watcher: (options) => {
+      const watcher = new DownloadsWatcher({
+        downloadsDir: tmpdir(),
+        onError: failOnError,
+        onWatchError: failOnError,
+        debounceMs: 50,
+        maxWaitMs: 200,
+        rescanMs: 10_000,
+        retryMs: 100,
+        ...options,
       });
-      await watcher.start();
-      assert.deepEqual(errors, ["Failure 1."], "a failing startup scan does not reject start()");
-      await runs.reached(3);
-      assert.deepEqual(errors, ["Failure 1.", "Failure 2."]);
-    }),
-  );
+      watchers.push(watcher);
+      return watcher;
+    },
+    tick: async (ms) => {
+      t.mock.timers.tick(ms);
+      // Lets the promises of a scan that ended run, before the next look.
+      await new Promise((resolve) => setImmediate(resolve));
+    },
+    now: () => Date.now(),
+  });
+}
 
-  await t.test("a failed scan waits for the retry time, so it cannot spin", TEST_TIMEOUT, () =>
-    withFolder(async ({ downloads, watcher: create }) => {
-      const runs = countRuns();
-      const seenByObserver = countRuns();
+test(
+  "changes during a scan cause exactly one more, and never an overlapping one",
+  TEST_TIMEOUT,
+  (t) =>
+    withClock(t, async ({ watcher: create, tick }) => {
+      const starts: number[] = [];
+      let isRunning = false;
+      let gate = deferred();
       const watcher = create({
-        debounceMs: LONG_MS,
-        rescanMs: 1,
         onChange: async () => {
-          runs.note();
+          assert.equal(isRunning, false, "two scans overlap");
+          isRunning = true;
+          starts.push(Date.now());
+          await gate.promise;
+          isRunning = false;
+        },
+      });
+      watcher.request(0);
+      await tick(0);
+      assert.equal(starts.length, 1);
+      for (let n = 0; n < 5; n += 1) {
+        watcher.request(10);
+        await tick(10);
+      }
+      assert.equal(starts.length, 1, "nothing starts while a scan is running");
+      gate.resolve();
+      await tick(0);
+      gate = deferred();
+      await tick(50);
+      assert.equal(starts.length, 2, "one more, after the changes");
+      gate.resolve();
+      await tick(0);
+      await tick(9_999);
+      assert.equal(starts.length, 2, "and no other until the rescan");
+      await tick(1);
+      assert.equal(starts.length, 3);
+    }),
+);
+
+test("steady changes cannot hold back a scan for longer than the maximum wait", TEST_TIMEOUT, (t) =>
+  withClock(t, async ({ watcher: create, tick }) => {
+    const starts: number[] = [];
+    const watcher = create({ onChange: async () => void starts.push(Date.now()) });
+    for (let at = 0; at < 1_000; at += 10) {
+      watcher.request(50);
+      await tick(10);
+    }
+    assert.equal(starts[0], 200, "the first scan came at the end of the maximum wait");
+    for (let n = 1; n < starts.length; n += 1) {
+      assert.ok((starts[n] ?? 0) - (starts[n - 1] ?? 0) <= 210, `gap before scan ${n}`);
+    }
+    assert.ok(starts.length >= 4);
+  }),
+);
+
+test("changes cannot push back a retry or a rescan, only bring it forward", TEST_TIMEOUT, (t) =>
+  withClock(t, async ({ watcher: create, tick }) => {
+    const starts: number[] = [];
+    const errors: string[] = [];
+    const watcher = create({
+      onChange: async () => {
+        starts.push(Date.now());
+        if (starts.length === 1) throw new Error("Not mounted.");
+      },
+      onError: (error) => errors.push((error as Error).message),
+    });
+    watcher.request(0);
+    await tick(0);
+    assert.deepEqual(errors, ["Not mounted."]);
+    // The retry is planned for 100 ms. Changes that ask for much longer must not move it.
+    for (let at = 0; at < 90; at += 10) {
+      watcher.request(500);
+      await tick(10);
+    }
+    assert.equal(starts.length, 1, "not before its time");
+    await tick(10);
+    assert.deepEqual(starts, [0, 100], "the retry came when it was planned");
+  }),
+);
+
+test(
+  "a failed scan waits for the retry time and not for the shorter rescan time",
+  TEST_TIMEOUT,
+  (t) =>
+    withClock(t, async ({ watcher: create, tick }) => {
+      let starts = 0;
+      const watcher = create({
+        rescanMs: 1,
+        retryMs: 500,
+        onChange: async () => {
+          starts += 1;
           throw new Error("Not mounted.");
         },
         onError: () => {},
       });
-      // A second watcher proves that the system has reported a change that the first ignores.
-      const observer = create({ onChange: async () => seenByObserver.note() });
-      await watcher.start();
-      await observer.start();
-      await writeFile(join(downloads, "a.zip"), "x");
-      await seenByObserver.reached(2);
-      assert.equal(runs.calls(), 1, "neither the short rescan time nor a change ran it again");
+      watcher.request(0);
+      await tick(0);
+      await tick(499);
+      assert.equal(starts, 1, "it cannot spin");
+      await tick(1);
+      assert.equal(starts, 2);
     }),
-  );
-});
+);
+
+test("a request made during a scan keeps its own delay", TEST_TIMEOUT, (t) =>
+  withClock(t, async ({ watcher: create, tick }) => {
+    const starts: number[] = [];
+    const gate = deferred();
+    const watcher = create({
+      maxWaitMs: 5_000,
+      onChange: async () => {
+        starts.push(Date.now());
+        if (starts.length === 1) await gate.promise;
+      },
+    });
+    watcher.request(0);
+    await tick(0);
+    watcher.request(2_000);
+    gate.resolve();
+    await tick(0);
+    await tick(1_999);
+    assert.equal(
+      starts.length,
+      1,
+      "it waits for the 2 seconds that it asked for, not the debounce",
+    );
+    await tick(1);
+    assert.deepEqual(starts, [0, 2_000]);
+  }),
+);
+
+test(
+  "stop aborts the scan that is running, which is not reported as a failure",
+  TEST_TIMEOUT,
+  (t) =>
+    withClock(t, async ({ watcher: create, tick }) => {
+      let seen: ScanRequest | null = null;
+      const watcher = create({
+        onChange: (scan) =>
+          new Promise<void>((_, reject) => {
+            seen = scan;
+            scan.signal.addEventListener("abort", () => reject(scan.signal.reason));
+          }),
+      });
+      watcher.request(0);
+      await tick(0);
+      assert.equal((seen as ScanRequest | null)?.signal.aborted, false);
+      await watcher.stop();
+      assert.equal((seen as ScanRequest | null)?.signal.aborted, true);
+    }),
+);
+
+test("a scan that a change caused leaves the full checks to the timed ones", TEST_TIMEOUT, (t) =>
+  withClock(t, async ({ watcher: create, tick }) => {
+    const full: boolean[] = [];
+    const watcher = create({
+      rescanMs: 1_000,
+      onChange: async ({ isFull }) => void full.push(isFull),
+    });
+    watcher.request(0);
+    await tick(0);
+    watcher.request(10);
+    await tick(10);
+    assert.deepEqual(
+      full,
+      [true, false],
+      "the first scan is full, and one that a change caused is not",
+    );
+    await tick(1_000);
+    assert.deepEqual(full, [true, false, true], "the timer's scan is");
+    watcher.request(10);
+    await tick(10);
+    assert.equal(full.at(-1), false);
+  }),
+);
 
 test("the watcher ignores what discovery ignores", () => {
   const root = join(tmpdir(), "downloads");

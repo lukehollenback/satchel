@@ -6,7 +6,7 @@ import { type JobHandler, JobRunner } from "./jobs/job-runner.ts";
 import { toPrintable } from "./printable.ts";
 import { getArchiveReport, getImportTarget, IMPORT_JOB } from "./query/archives.ts";
 import { APPLY_SIDECAR_JOB } from "./query/sidecars.ts";
-import { DownloadsWatcher } from "./watcher.ts";
+import { DownloadsWatcher, type WatchFolder } from "./watcher.ts";
 
 const DEBOUNCE_MS = 1000;
 
@@ -31,6 +31,8 @@ export interface WatchOptions {
   readonly debounceMs?: number;
   readonly rescanMs?: number;
   readonly retryMs?: number;
+  /** Replaces the system's file watching, for tests. */
+  readonly watchFolder?: WatchFolder;
   /** Replaces the handlers of the jobs, for tests. */
   readonly handlers?: Readonly<Record<string, JobHandler>>;
   readonly signals?: ProcessSignals;
@@ -66,8 +68,16 @@ export async function watchCommand(session: WatchSession, options: WatchOptions)
     debounceMs: options.debounceMs ?? DEBOUNCE_MS,
     ...(options.rescanMs === undefined ? {} : { rescanMs: options.rescanMs }),
     ...(options.retryMs === undefined ? {} : { retryMs: options.retryMs }),
-    onChange: async () => {
-      const scan = await scanDownloads(ctx, config, { settleMs: options.settleMs });
+    ...(options.watchFolder === undefined ? {} : { watchFolder: options.watchFolder }),
+    onChange: async ({ signal, isFull }) => {
+      const scan = await scanDownloads(ctx, config, {
+        settleMs: options.settleMs,
+        signal,
+        // Each archive can start as soon as it is recorded, and a scan that a change caused
+        // leaves the slow look for missing files to the periodic ones.
+        onQueued: () => runner.wake(),
+        checkMissing: isFull,
+      });
       runner.wake();
       // Something was still being copied, and no event is certain to say when it is done.
       if (scan.unsettled.length > 0) watcher.request(options.settleMs);
@@ -76,6 +86,7 @@ export async function watchCommand(session: WatchSession, options: WatchOptions)
       const reason = error instanceof Error ? error.message : String(error);
       say(`Scan failed, trying again later → ${reason}`);
     },
+    onWatchError: (error) => say(describeWatchError(error, config.downloadsDir)),
   });
 
   let isStopping = false;
@@ -112,6 +123,15 @@ export async function watchCommand(session: WatchSession, options: WatchOptions)
   }
   say("Stopped.");
   return fatal === null ? 0 : 1;
+}
+
+/** What a person needs to know when the system cannot watch a folder, and what covers for it. */
+function describeWatchError(error: NodeJS.ErrnoException, downloadsDir: string): string {
+  if (error.code === "ENOSPC") {
+    return `The system's limit for watched folders is reached (ENOSPC), so not every folder in "${downloadsDir}" is watched, and some changes wait for the rescan every 10 minutes. On Linux, raise fs.inotify.max_user_watches.`;
+  }
+  const where = error.path === undefined ? "" : ` "${error.path}"`;
+  return `The folder${where} cannot be watched (${error.code ?? error.message}), so its changes wait for the rescan every 10 minutes.`;
 }
 
 /** Waits for a promise whose only rejection can be the runner's fatal error, which was reported. */

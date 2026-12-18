@@ -1,6 +1,6 @@
 import { relative, sep } from "node:path";
 
-import { type FSWatcher, watch } from "chokidar";
+import { type ChokidarOptions, type FSWatcher, watch } from "chokidar";
 
 import { isIgnoredName } from "./import/discover.ts";
 
@@ -11,117 +11,202 @@ import { isIgnoredName } from "./import/discover.ts";
 export const DEFAULT_RESCAN_MS = 10 * 60 * 1000;
 /** How long a failed scan waits before it is tried again, unless a change comes first. */
 export const DEFAULT_RETRY_MS = 60 * 1000;
+/** The longest that steady changes may hold back a scan. */
+export const DEFAULT_MAX_WAIT_MS = 10 * 1000;
+
+/** What a scan is told when it starts. */
+export interface ScanRequest {
+  /** Aborted when the watcher stops. A scan that stops for it is not an error. */
+  readonly signal: AbortSignal;
+  /**
+   * False for a scan that only a change caused, which may leave out the slow checks that the
+   * startup scan and the periodic ones make (spec §2).
+   */
+  readonly isFull: boolean;
+}
+
+/** The part of chokidar's watcher that is used, so a test can send what the system would not. */
+export type FolderWatcher = Pick<FSWatcher, "on" | "once" | "close">;
+export type WatchFolder = (path: string, options: ChokidarOptions) => FolderWatcher;
 
 export interface DownloadsWatcherOptions {
   readonly downloadsDir: string;
   /** Runs a scan. Scans never overlap. A scan that throws is reported to `onError`. */
-  readonly onChange: () => Promise<void>;
-  /** Told about every failed scan and every error of the system's watcher. Never silent. */
+  readonly onChange: (scan: ScanRequest) => Promise<void>;
+  /** Told about every failed scan. Never silent. */
   readonly onError: (error: unknown) => void;
-  /** How long a run waits for more changes to arrive, so a copy of many files is one scan. */
+  /**
+   * Told about an error of the system's watcher, once for each path and reason. It never ends the
+   * watcher: what is not watched is found by the periodic rescan (spec §5.1).
+   */
+  readonly onWatchError: (error: NodeJS.ErrnoException) => void;
+  /** How long a scan waits for more changes to arrive, so a copy of many files is one scan. */
   readonly debounceMs: number;
+  /** The longest that steady changes may hold a scan back. */
+  readonly maxWaitMs?: number;
   /** Scans again after this long without any other scan. */
   readonly rescanMs?: number;
   /** Scans again after this long when the last scan failed. */
   readonly retryMs?: number;
+  readonly watchFolder?: WatchFolder;
+}
+
+/** When the next scan is planned, and why. */
+interface Plan {
+  readonly at: number;
+  /** A change may move a plan that it made, and may only bring forward a timed one. */
+  readonly kind: "change" | "timed";
 }
 
 /**
- * Runs `onChange` once at startup, after changes under `downloads/` have settled, and on a timer
- * for the cases where no event comes. A change during a scan causes exactly one more.
+ * Runs `onChange` once at startup, again right after, after changes under `downloads/` have
+ * settled, and on a timer for the cases where no event comes. A change during a scan causes
+ * exactly one more.
  */
 export class DownloadsWatcher {
   readonly #options: DownloadsWatcherOptions;
-  #watcher: FSWatcher | null = null;
+  readonly #abort = new AbortController();
+  readonly #reported = new Set<string>();
+  #watcher: FolderWatcher | null = null;
   #timer: NodeJS.Timeout | null = null;
+  #plan: Plan | null = null;
   #running: Promise<void> | null = null;
-  #again = false;
+  /** When the first change since the last scan started came, to cap how long they hold it back. */
+  #firstChangeAt: number | null = null;
+  /** The longest delay that was asked for by changes during the scan that is running. */
+  #delayDuringScan = 0;
+  #lastFullAt = Number.NEGATIVE_INFINITY;
   #stopped = false;
 
   constructor(options: DownloadsWatcherOptions) {
     this.#options = options;
   }
 
-  /** Starts watching, then runs the first scan, which waits for the system's first report. */
+  /**
+   * Starts watching, runs the first scan, and plans a second one. The system can drop the events
+   * of the first moments after a watch opens (seen on macOS), so a file that arrived just after
+   * the first scan read the folder would be missed until the next rescan.
+   */
   async start(): Promise<void> {
     if (this.#watcher !== null || this.#stopped) {
       throw new Error("The watcher can only be started once, and not after it was stopped.");
     }
-    const { downloadsDir, onError } = this.#options;
-    const watcher = watch(downloadsDir, {
+    const { downloadsDir, debounceMs, watchFolder = watch } = this.#options;
+    const watcher = watchFolder(downloadsDir, {
       ignoreInitial: true,
       // A link is a file like any other, and following it could leave the library.
       followSymlinks: false,
+      // Discovery accepts names that end in `~`, which this would hide as an editor's backup.
+      atomic: false,
       ignored: (path) => isIgnoredPath(downloadsDir, path),
     });
     this.#watcher = watcher;
-    await new Promise<void>((resolve, reject) => {
-      watcher.once("error", reject);
-      watcher.once("ready", () => {
-        watcher.off("error", reject);
-        resolve();
-      });
-    }).catch(async (error: unknown) => {
-      await watcher.close();
-      throw error;
-    });
+    watcher.on("error", (error: unknown) => this.#reportWatchError(error));
+    await new Promise<void>((resolve) => watcher.once("ready", resolve));
     // A stop during startup has already closed the watcher, and then nothing may run.
     if (this.#stopped) return;
-    watcher.on("error", onError);
     // Any kind of event, because a sidecar or a file inside a folder pack changes a pack too.
-    watcher.on("all", () => this.request(this.#options.debounceMs));
-    await this.#run();
+    watcher.on("all", () => this.request(debounceMs));
+    await this.#run(true);
+    this.request(debounceMs);
   }
 
-  /** Scans after `delayMs`, in place of any scan that was waiting. Does nothing after `stop()`. */
+  /**
+   * Plans a scan `delayMs` from now. It never delays a scan that is planned for a timer, and it
+   * delays one that changes planned by at most `maxWaitMs` since the first change. Does nothing
+   * after `stop()`.
+   */
   request(delayMs: number): void {
     if (this.#stopped) return;
+    const now = Date.now();
+    this.#firstChangeAt ??= now;
     if (this.#running !== null) {
-      this.#again = true;
+      // Planned when the scan ends, and with the longest delay that was asked for.
+      this.#delayDuringScan = Math.max(this.#delayDuringScan, delayMs);
       return;
     }
-    this.#schedule(delayMs);
+    this.#planChange(now, delayMs);
   }
 
-  /** Waits for the scan that is running, if any. Nothing starts after this is called. */
+  /** Aborts the scan that is running and waits for it to end. Nothing starts after this. */
   async stop(): Promise<void> {
     this.#stopped = true;
+    this.#abort.abort();
     this.#clearTimer();
     await this.#watcher?.close();
     await this.#running;
   }
 
-  #schedule(delayMs: number): void {
+  #planChange(now: number, delayMs: number): void {
+    const latest = (this.#firstChangeAt ?? now) + (this.#options.maxWaitMs ?? DEFAULT_MAX_WAIT_MS);
+    let at = Math.min(now + delayMs, latest);
+    if (this.#plan?.kind === "change") at = Math.min(Math.max(at, this.#plan.at), latest);
+    else if (this.#plan !== null && this.#plan.at <= at) return;
+    this.#arm({ at, kind: "change" });
+  }
+
+  #arm(plan: Plan): void {
     this.#clearTimer();
-    this.#timer = setTimeout(() => void this.#run(), delayMs);
+    this.#plan = plan;
+    this.#timer = setTimeout(() => void this.#run(plan.kind === "timed"), plan.at - Date.now());
   }
 
   #clearTimer(): void {
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
+    this.#plan = null;
   }
 
-  #run(): Promise<void> {
+  #run(isTimed: boolean): Promise<void> {
     this.#clearTimer();
-    this.#again = false;
-    this.#running = this.#scan().finally(() => {
+    this.#firstChangeAt = null;
+    this.#delayDuringScan = 0;
+    const isFull =
+      isTimed || Date.now() - this.#lastFullAt >= (this.#options.rescanMs ?? DEFAULT_RESCAN_MS);
+    const running = (async () => {
+      const failed = await this.#scan(isFull);
+      // Cleared before anything is planned, so no request can fall between the two.
       this.#running = null;
-    });
-    return this.#running;
+      this.#planAfterScan(failed);
+    })();
+    this.#running = running;
+    return running;
   }
 
-  /** Never rejects, so a failed scan cannot end the process. */
-  async #scan(): Promise<void> {
-    const { onChange, onError, debounceMs, rescanMs = DEFAULT_RESCAN_MS } = this.#options;
-    let next = this.#options.retryMs ?? DEFAULT_RETRY_MS;
+  /** Tells whether it failed. Never rejects, so a failed scan cannot end the process. */
+  async #scan(isFull: boolean): Promise<boolean> {
     try {
-      await onChange();
-      next = rescanMs;
+      await this.#options.onChange({ signal: this.#abort.signal, isFull });
+      if (isFull) this.#lastFullAt = Date.now();
+      return false;
     } catch (error) {
-      onError(error);
+      // A scan that was stopped by `stop()` is the answer to a request, not a failure.
+      if (this.#abort.signal.aborted) return false;
+      this.#options.onError(error);
+      return true;
     }
+  }
+
+  #planAfterScan(failed: boolean): void {
     if (this.#stopped) return;
-    this.#schedule(this.#again ? debounceMs : next);
+    const now = Date.now();
+    if (this.#firstChangeAt !== null) {
+      this.#planChange(now, this.#delayDuringScan);
+      return;
+    }
+    const { rescanMs = DEFAULT_RESCAN_MS, retryMs = DEFAULT_RETRY_MS } = this.#options;
+    this.#arm({ at: now + (failed ? retryMs : rescanMs), kind: "timed" });
+  }
+
+  #reportWatchError(cause: unknown): void {
+    const error = (
+      cause instanceof Error ? cause : new Error(String(cause))
+    ) as NodeJS.ErrnoException;
+    const { code, path } = error;
+    const key = `${code ?? ""}\0${path ?? ""}`;
+    if (this.#reported.has(key)) return;
+    this.#reported.add(key);
+    this.#options.onWatchError(error);
   }
 }
 

@@ -16,25 +16,41 @@ export interface ImportLibrary {
   readonly inLibrary: (path: string) => string;
 }
 
+export interface OpenImportLibrary extends ImportLibrary {
+  readonly close: () => Promise<void>;
+}
+
+/**
+ * A test library with an empty `downloads/`. The caller closes it, in `t.after()` when the test
+ * must clean up after a timeout too.
+ */
+export async function openImportLibrary(
+  overrides: Partial<Config> = {},
+): Promise<OpenImportLibrary> {
+  const lib = await openTestLibrary();
+  const config = { ...lib.config, ...overrides };
+  await mkdir(config.downloadsDir, { recursive: true });
+  return {
+    ctx: lib.ctx,
+    config,
+    inDownloads: async (path) => {
+      const full = join(config.downloadsDir, path);
+      await mkdir(dirname(full), { recursive: true });
+      return full;
+    },
+    inLibrary: (path) => join(config.libraryRoot, path),
+    close: lib.close,
+  };
+}
+
 /** A test library with an empty `downloads/`, removed when `run` ends. */
 export async function withImportLibrary(
   run: (lib: ImportLibrary) => Promise<void>,
   overrides: Partial<Config> = {},
 ): Promise<void> {
-  const lib = await openTestLibrary();
+  const lib = await openImportLibrary(overrides);
   try {
-    const config = { ...lib.config, ...overrides };
-    await mkdir(config.downloadsDir, { recursive: true });
-    await run({
-      ctx: lib.ctx,
-      config,
-      inDownloads: async (path) => {
-        const full = join(config.downloadsDir, path);
-        await mkdir(dirname(full), { recursive: true });
-        return full;
-      },
-      inLibrary: (path) => join(config.libraryRoot, path),
-    });
+    await run(lib);
   } finally {
     await lib.close();
   }
