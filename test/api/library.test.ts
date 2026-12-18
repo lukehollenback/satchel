@@ -87,6 +87,7 @@ test("an unknown id is 404 and a malformed one is 400", async (t) => {
   assert.ok(routes.length >= 12, `${routes.length} routes`);
   const body = (path: string): unknown => {
     if (path.endsWith("/terms")) return { revision: "x", terms: {} };
+    if (path.endsWith("/copies")) return { text: "Terms." };
     if (!path.endsWith("/confirmations")) return {};
     return { revision: "x", packs: [{ packId: UNKNOWN_ID, revision: "x" }] };
   };

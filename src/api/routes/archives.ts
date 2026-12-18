@@ -14,6 +14,7 @@ import {
   listArchives,
   retryFailedArchive,
 } from "../../query/archives.ts";
+import { countInbox } from "../../query/inbox.ts";
 import { listPackNames } from "../../query/packs.ts";
 import { requestSidecar } from "../../query/sidecars.ts";
 import type { RouteOptions } from "../app.ts";
@@ -57,6 +58,7 @@ export function addArchiveRoutes(api: Hono, options: RouteOptions): void {
     const libraryVersion = await getLibraryVersion(reading);
     return c.json({
       libraryVersion,
+      inbox: await countInbox(reading),
       running: await listRunningJobs(reading),
       waiting: await countWaitingJobs(reading),
       imports: await listRecentImports(reading, IMPORTS_SHOWN),

@@ -19,6 +19,8 @@ const MAX_PACKS = 10_000;
 /** Holds the sort key of a name, in which numbers are longer than they were. */
 const MAX_CURSOR = 8192;
 const MAX_PATH = 4096;
+/** Has the name of a vendor, which a sidecar gives. */
+const MAX_INBOX_KEY = 1000;
 
 const LICENSE_STATES = ["unknown", "proposed", "confirmed"] as const;
 const STATUSES = ["staged", "imported", "analyzed", "reviewed", "ignored"] as const;
@@ -139,6 +141,19 @@ export const assignLicenseRequestSchema = z.strictObject({
   packIds: z.array(idSchema).min(1).max(MAX_PACKS),
 });
 
+export const saveCopyRequestSchema = z.strictObject({
+  /** At most 1 MiB in UTF-8, which is checked when it is saved. */
+  text: z.string(),
+  /** Where the person found it. */
+  url: webAddressSchema.nullish(),
+});
+export const dismissRequestSchema = z.strictObject({
+  key: z.string().min(1).max(MAX_INBOX_KEY),
+  fingerprint: revisionSchema,
+});
+
+export type SaveCopyRequest = z.input<typeof saveCopyRequestSchema>;
+export type DismissRequest = z.input<typeof dismissRequestSchema>;
 export type LoginRequest = z.input<typeof loginRequestSchema>;
 export type CreateLicenseRequest = z.input<typeof createLicenseRequestSchema>;
 export type EditTermsRequest = z.input<typeof editTermsRequestSchema>;
@@ -423,6 +438,83 @@ export const confirmedSchema = z.strictObject({
 });
 export type Confirmed = z.infer<typeof confirmedSchema>;
 
+export const savedCopySchema = z.strictObject({
+  id: idSchema,
+  /** False when the newest copy had this text already, and then this is its id. */
+  isNew: z.boolean(),
+});
+export type SavedCopy = z.infer<typeof savedCopySchema>;
+
+const inboxItemFields = {
+  /** Names the item in a dismissal, together with the fingerprint. */
+  key: text,
+  fingerprint: revisionSchema,
+  /** False for optional work, which does not count. */
+  needsPerson: z.boolean(),
+  canDismiss: z.boolean(),
+};
+
+/** What only a person can do (spec §11.1). Names, paths and reasons are to be shown as text. */
+const inboxItemSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    ...inboxItemFields,
+    type: z.literal("confirm-license"),
+    license: licenseSummarySchema,
+    /** The number to show, because the one in the license counts ignored packs too. */
+    packs: count,
+    /** The name of that pack when there is only one. */
+    onlyPack: maybeText,
+  }),
+  z.strictObject({
+    ...inboxItemFields,
+    type: z.literal("choose-license"),
+    /** Null for all packs that name no vendor. */
+    vendor: maybeText,
+    packs: z.array(z.strictObject({ id: idSchema, name: text })).readonly(),
+  }),
+  z.strictObject({
+    ...inboxItemFields,
+    type: z.literal("license-copy"),
+    licenseId: idSchema,
+    name: text,
+    url: text,
+    /** Why the page was not saved, or null when that was not tried to the end. */
+    reason: maybeText,
+  }),
+  z.strictObject({
+    ...inboxItemFields,
+    type: z.literal("possible-update"),
+    archiveId: idSchema,
+    path: text,
+    packName: text,
+    /** Both are null when an older version held the archive. */
+    sameFiles: maybeCount,
+    files: maybeCount,
+  }),
+  z.strictObject({
+    ...inboxItemFields,
+    type: z.literal("failed-import"),
+    archiveId: idSchema,
+    path: text,
+    reason: text,
+    /** Folders in the library that its imports left alone. */
+    keptFolders: z.array(text).readonly(),
+  }),
+  z.strictObject({
+    ...inboxItemFields,
+    type: z.literal("sidecar"),
+    archiveId: idSchema,
+    path: text,
+    problem: z.enum(["changed", "invalid", "unmatched"]),
+    detail: text,
+  }),
+  z.strictObject({ ...inboxItemFields, type: z.literal("ready-for-review"), packs: count }),
+]);
+export type InboxItemView = z.infer<typeof inboxItemSchema>;
+
+export const inboxSchema = z.strictObject({ items: z.array(inboxItemSchema).readonly() });
+export type Inbox = z.infer<typeof inboxSchema>;
+
 export const archivesSchema = z.strictObject({
   items: z
     .array(
@@ -454,6 +546,8 @@ export type Archives = z.infer<typeof archivesSchema>;
 export const activitySchema = z.strictObject({
   /** Another one after each change of the library that a page can show. */
   libraryVersion: text,
+  /** How many items of the Inbox need a person. */
+  inbox: count,
   running: z
     .array(
       z.strictObject({

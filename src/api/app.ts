@@ -9,6 +9,7 @@ import { RequestFailure, toFailure } from "./failures.ts";
 import { createGuard } from "./guard.ts";
 import { addArchiveRoutes } from "./routes/archives.ts";
 import { addFileRoutes } from "./routes/files.ts";
+import { addInboxRoutes } from "./routes/inbox.ts";
 import { addLibraryRoutes } from "./routes/library.ts";
 import { addLicenseRoutes } from "./routes/licenses.ts";
 import { addSessionRoutes } from "./routes/session.ts";
@@ -75,6 +76,7 @@ export function createApp(options: ApiOptions): Hono {
   addLibraryRoutes(api, options);
   addFileRoutes(api, options);
   addLicenseRoutes(api, options);
+  addInboxRoutes(api, options);
   addArchiveRoutes(api, options);
   addSettingsRoutes(api, options);
 
