@@ -97,6 +97,13 @@ const STATEMENTS: readonly string[] = [
   ),
 
   table(
+    "archive_copies",
+    `path TEXT NOT NULL UNIQUE, kind TEXT NOT NULL CHECK (kind IN ('archive', 'folder')),
+    sha256 TEXT NOT NULL, size INTEGER NOT NULL, mtime_ms INTEGER NOT NULL,
+    file_count INTEGER NOT NULL`,
+  ),
+
+  table(
     "assets",
     `pack_id TEXT NOT NULL REFERENCES packs(id), name TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN (${ASSET_KINDS})),

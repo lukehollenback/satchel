@@ -8,6 +8,7 @@ import { inTransaction } from "../db/database.ts";
 import { findOnDisk, isAccessError, pathExists, walkFiles } from "../library-files.ts";
 import { normalizeRelPath } from "../paths.ts";
 import { packNameOf } from "../plan-assets.ts";
+import { forgetCopy, listCopies, rememberCopy } from "../query/archive-copies.ts";
 import {
   type ArchiveRow,
   type ArchiveStats,
@@ -218,7 +219,11 @@ async function listSidecarWork(
   });
 }
 
-/** Separates archives that match their row, by path, size and time, from those to look into. */
+/**
+ * Separates archives that match their row, by path, size and time, from those to look into. A copy
+ * that still looks as it did when it was read is known too, as long as its original is in place.
+ * Without the original it has to be read, since it may be where the archive moved to.
+ */
 async function sortSightings(
   ctx: Context,
   sightings: readonly Sighting[],
@@ -228,7 +233,17 @@ async function sortSightings(
   readonly known: readonly string[];
   readonly waiting: readonly string[];
 }> {
-  const rowsByPath = Map.groupBy(await listArchives(ctx), (row) => row.path);
+  const allRows = await listArchives(ctx);
+  const rowsByPath = Map.groupBy(allRows, (row) => row.path);
+  const rowsByHash = new Map(allRows.map((row) => [row.sha256, row]));
+  const copies = new Map((await listCopies(ctx)).map((copy) => [copy.path, copy]));
+  const snapshots = new Map(sightings.map((item) => [item.candidate.path, item.snapshot]));
+  const isKnownCopy = ({ candidate, snapshot }: Sighting): boolean => {
+    const copy = copies.get(candidate.path);
+    if (copy?.kind !== candidate.kind || !isSameSnapshot(copy, snapshot)) return false;
+    const original = rowsByHash.get(copy.sha256);
+    return original !== undefined && matchesRow(original, snapshots.get(original.path) ?? null);
+  };
   const changed: Sighting[] = [];
   const waiting: string[] = [];
   const known: string[] = [];
@@ -246,6 +261,8 @@ async function sortSightings(
       // Its import is about to fail, because the content is no longer what was hashed. Only then
       // can the new content take over the row, so nothing is left behind.
       waiting.push(path);
+    } else if (isKnownCopy(sighting)) {
+      known.push(path);
     } else {
       changed.push(sighting);
     }
@@ -294,7 +311,11 @@ async function recordSeen(
       const isSamePath = row.path === seen.path;
       const original = sightings.get(row.path);
       // A copy is ignored for as long as the original is still where the row says.
-      if (!isSamePath && matchesRow(row, original?.snapshot ?? null)) return "known";
+      if (!isSamePath && matchesRow(row, original?.snapshot ?? null)) {
+        await rememberCopy(tx, seen);
+        return "known";
+      }
+      await forgetCopy(tx, seen.path);
       await updateArchiveLocation(tx, row.id, seen);
       if (row.state === "failed" && row.failure !== null) {
         // The archive is back, or was never really changed, so the reason to fail is gone.
@@ -304,6 +325,7 @@ async function recordSeen(
       await ensureJob(tx, row);
       return isSamePath ? "known" : "moved";
     }
+    await forgetCopy(tx, seen.path);
     const replaceable = await findReplaceableArchive(tx, seen.path);
     if (replaceable) await replaceArchiveContent(tx, replaceable.id, seen);
     else await addArchive(tx, seen, packNameOf(seen));

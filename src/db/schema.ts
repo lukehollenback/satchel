@@ -59,6 +59,17 @@ export interface ArchivesTable extends Audited {
   possible_update_of: string | null;
 }
 
+/** Files in `downloads/` that were read once and hold what an archive at another path holds. */
+export interface ArchiveCopiesTable extends Audited {
+  id: string;
+  path: string;
+  kind: string;
+  sha256: string;
+  size: number;
+  mtime_ms: number;
+  file_count: number;
+}
+
 export interface AssetsTable extends Audited {
   id: string;
   pack_id: string;
@@ -209,6 +220,7 @@ export interface DatabaseSchema {
   collections: CollectionsTable;
   packs: PacksTable;
   archives: ArchivesTable;
+  archive_copies: ArchiveCopiesTable;
   assets: AssetsTable;
   files: FilesTable;
   tags: TagsTable;

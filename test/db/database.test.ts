@@ -57,6 +57,7 @@ test("creates every milestone 1 table", () =>
       "collections",
       "packs",
       "archives",
+      "archive_copies",
       "assets",
       "files",
       "tags",
@@ -369,7 +370,7 @@ test("opening a database for reading gives null when nothing is set up, and crea
 async function assertOpensWhole(file: string): Promise<void> {
   const db = await openDatabase(file);
   try {
-    assert.equal((await userTables(db)).length, 17);
+    assert.equal((await userTables(db)).length, 18);
     assert.equal((await db.selectFrom("licenses").select("id").execute()).length, 5);
     assert.deepEqual(await db.selectFrom("jobs").selectAll().execute(), []);
   } finally {

@@ -68,6 +68,77 @@ test("AC-I1 the same archive renamed, moved or copied creates no second pack", (
     assert.equal((await archiveRows(lib.ctx)).length, 1);
   }));
 
+/** Writes the same number of bytes at the same time, so only a scan that reads can notice. */
+async function replaceUnnoticed(path: string, content: string): Promise<void> {
+  const { size } = await stat(path);
+  assert.equal(size, content.length);
+  await writeFile(path, content);
+  await utimes(path, WHOLE_SECOND, WHOLE_SECOND);
+}
+
+/** Restoring a finer time would round it. */
+const WHOLE_SECOND = new Date("2026-01-02T03:04:05Z");
+/** A scan that waits for something to settle would never end a test. */
+const FOREVER_MS = 60 * 60 * 1000;
+
+test("AC-I26 an unchanged copy is neither read nor waited for again", { timeout: 5000 }, (t) =>
+  withImportLibrary(async (lib) => {
+    const copy = await lib.inDownloads("copy.zip");
+    await writeFile(await lib.inDownloads("a.zip"), "aaaa");
+    await writeFile(copy, "aaaa");
+    await utimes(copy, WHOLE_SECOND, WHOLE_SECOND);
+    await scan(lib);
+    await replaceUnnoticed(copy, "bbbb");
+    // The signal ends the wait when the test times out.
+    const options = { settleMs: FOREVER_MS, signal: t.signal };
+    const result = await scanDownloads(lib.ctx, lib.config, options);
+    assert.deepEqual([result.queued, result.known], [0, 2]);
+
+    // A new time is a reason to read it, and then it is an archive of its own.
+    await utimes(copy, new Date(), new Date());
+    assert.equal((await scan(lib)).queued, 1);
+    assert.deepEqual(
+      (await archiveRows(lib.ctx)).map((row) => row.path),
+      ["a.zip", "copy.zip"],
+    );
+    assert.deepEqual(await lib.ctx.db.selectFrom("archive_copies").selectAll().execute(), []);
+  }),
+);
+
+test("AC-I26 a remembered copy is found as moved once its original is gone", () =>
+  withImportLibrary(async (lib) => {
+    const original = await lib.inDownloads("a.zip");
+    await writeFile(original, "aaaa");
+    await copyFile(original, await lib.inDownloads("copy.zip"));
+    await scan(lib);
+    await scan(lib);
+    await rm(original);
+    assert.equal((await scan(lib)).moved, 1);
+    const rows = await archiveRows(lib.ctx);
+    assert.deepEqual(
+      rows.map((row) => row.path),
+      ["copy.zip"],
+    );
+    const again = await scan(lib);
+    assert.deepEqual([again.known, again.moved, again.queued], [1, 0, 0]);
+    assert.deepEqual(await lib.ctx.db.selectFrom("archive_copies").selectAll().execute(), []);
+  }));
+
+test("AC-I26 a copy of content that its archive no longer has is an archive of its own", () =>
+  withImportLibrary(async (lib) => {
+    const original = await lib.inDownloads("a.zip");
+    await writeFile(original, "not a zip");
+    await copyFile(original, await lib.inDownloads("copy.zip"));
+    await scanAndImport(lib);
+    await writeZip(original, { "a.txt": "a" });
+    await scan(lib);
+    await scan(lib);
+    assert.deepEqual(
+      (await archiveRows(lib.ctx)).map((row) => row.path),
+      ["a.zip", "copy.zip"],
+    );
+  }));
+
 test("AC-I1 two identical new archives in one scan give one pack", () =>
   withImportLibrary(async (lib) => {
     await writeZip(await lib.inDownloads("a.zip"), { "a.txt": "a" });
