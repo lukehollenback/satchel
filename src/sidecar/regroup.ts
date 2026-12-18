@@ -1,5 +1,5 @@
 import { type Context, IMPORTER, withActor } from "../context.ts";
-import { type AssetDraft, planAssets, toNewAsset } from "../import/plan-assets.ts";
+import { type AssetDraft, planAssets, toNewAsset } from "../plan-assets.ts";
 import { insertAssets } from "../query/assets.ts";
 import { copyProvenance, writeFields } from "../query/fields.ts";
 import { type LicenseState, setAssetLicense } from "../query/licenses.ts";

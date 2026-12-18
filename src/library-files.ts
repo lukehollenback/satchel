@@ -1,7 +1,7 @@
 import { lstat, readdir, realpath, rm } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 
-import { normalizeRelPath } from "../paths.ts";
+import { normalizeRelPath } from "./paths.ts";
 
 export function isNotFound(error: unknown): boolean {
   const { code } = error as NodeJS.ErrnoException;

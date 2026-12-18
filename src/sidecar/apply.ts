@@ -1,6 +1,6 @@
 import { type Context, withActor } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
-import { packNameOf } from "../import/plan-assets.ts";
+import { packNameOf } from "../plan-assets.ts";
 import { getImportTarget, type ImportTarget } from "../query/archives.ts";
 import { assignCollection } from "../query/collections.ts";
 import { listProtectedFields, recordProvenance, writeFields } from "../query/fields.ts";

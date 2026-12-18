@@ -1,22 +1,29 @@
 import { basename, extname } from "node:path";
 
-import type { ArchiveKind } from "../query/archives.ts";
-import type { NewAsset } from "../query/assets.ts";
-import { isLicenseFile } from "../rules/evidence.ts";
+import type { ArchiveKind } from "./query/archives.ts";
+import type { NewAsset } from "./query/assets.ts";
+import { isLicenseFile } from "./rules/evidence.ts";
 import {
   type FileGroup,
   type GroupingFile,
   type GroupMember,
   groupFiles,
-} from "../rules/grouping.ts";
-import { type AssetKind, deriveKind, isNonAsset } from "../rules/kinds.ts";
-import { deriveName, derivePackName } from "../rules/naming.ts";
-import { compareText } from "../rules/path-parts.ts";
-import type { MatchedEntry, MatchedSidecar } from "../sidecar/match.ts";
+} from "./rules/grouping.ts";
+import { type AssetKind, deriveKind, isNonAsset } from "./rules/kinds.ts";
+import { deriveName, derivePackName } from "./rules/naming.ts";
+import { compareText } from "./rules/path-parts.ts";
 
 /** What grouping, naming and kinds need to know about a file. */
 export interface PlannedFile extends GroupingFile {
   readonly durationMs: number | null;
+}
+
+/** A group that a sidecar asks for, as far as planning needs to know it. */
+export interface GivenGroup {
+  readonly asset: { readonly kind?: AssetKind | null | undefined };
+  /** In the order of the sidecar, each once. */
+  readonly files: readonly string[];
+  readonly primary: string | null;
 }
 
 export interface AssetDraft {
@@ -34,7 +41,7 @@ export interface AssetDraft {
 export function planAssets(
   files: readonly PlannedFile[],
   packName: string,
-  sidecar?: Pick<MatchedSidecar, "groups">,
+  sidecar?: { readonly groups: readonly GivenGroup[] },
 ): readonly AssetDraft[] {
   const byPath = new Map(files.map((file) => [file.path, file]));
   return groupAll(files, sidecar?.groups ?? []).map((group) => {
@@ -56,7 +63,7 @@ export function planAssets(
 
 function groupAll(
   files: readonly PlannedFile[],
-  entries: readonly MatchedEntry[],
+  entries: readonly GivenGroup[],
 ): readonly FileGroup[] {
   const automatic = groupFiles(files);
   if (entries.length === 0) return automatic;
@@ -75,7 +82,7 @@ function groupAll(
  * are frames, in the order of the sidecar, when it says so or when all of them were frames anyway.
  */
 function toGroup(
-  { asset, files, primary }: MatchedEntry,
+  { asset, files, primary }: GivenGroup,
   automatic: ReadonlyMap<string, GroupMember>,
 ): FileGroup {
   const isGroup = files.length > 1;

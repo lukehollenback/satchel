@@ -5,7 +5,9 @@ import { hashFile, hashFolder } from "../archive/hash.ts";
 import type { Config } from "../config.ts";
 import { type Context, IMPORTER, withActor } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
+import { findOnDisk, isAccessError, pathExists, walkFiles } from "../library-files.ts";
 import { normalizeRelPath } from "../paths.ts";
+import { packNameOf } from "../plan-assets.ts";
 import {
   type ArchiveRow,
   type ArchiveStats,
@@ -25,8 +27,6 @@ import { readSidecarFile } from "../sidecar/sidecar-file.ts";
 import { type Candidate, discoverCandidates } from "./discover.ts";
 import { markerName, removeMarker } from "./import-marker.ts";
 import { chooseSidecarAction, type SidecarAction, takeSidecarAction } from "./late-sidecar.ts";
-import { findOnDisk, isAccessError, pathExists, walkFiles } from "./library-files.ts";
-import { packNameOf } from "./plan-assets.ts";
 import { isInFlux, isSameSnapshot, matchesRow, takeSnapshot } from "./snapshot.ts";
 
 export interface ScanResult {

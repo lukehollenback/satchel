@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-
-import { planAssets } from "../../src/import/plan-assets.ts";
-import type { ProbedFile } from "../../src/import/probe.ts";
+import type { ProbedFile } from "../src/import/probe.ts";
+import { planAssets } from "../src/plan-assets.ts";
 
 function file(path: string, extra: Partial<ProbedFile> = {}): ProbedFile {
   return {

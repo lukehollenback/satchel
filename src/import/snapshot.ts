@@ -1,9 +1,8 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-
+import { findOnDisk, isNotFound, walkFiles } from "../library-files.ts";
 import { isArchiveLeftover } from "../paths.ts";
 import type { ArchiveKind, ArchiveRow, ArchiveStats } from "../query/archives.ts";
-import { findOnDisk, isNotFound, walkFiles } from "./library-files.ts";
 import { mapConcurrent } from "./map-concurrent.ts";
 
 const STATS_AT_ONCE = 16;

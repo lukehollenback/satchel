@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 
-import { findOnDisk, isAccessError, isNotFound } from "../import/library-files.ts";
+import { findOnDisk, isAccessError, isNotFound } from "../library-files.ts";
 import { SIDECAR_SUFFIX } from "../paths.ts";
 import { parseSidecar, type Sidecar, SidecarError } from "./schema.ts";
 

@@ -17,7 +17,9 @@ import type { Config } from "../config.ts";
 import { type Context, IMPORTER, withActor } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import type { JobHandler } from "../jobs/job-runner.ts";
+import { findOnDisk, pathExists, removeFolderInside, walkFiles } from "../library-files.ts";
 import { ARCHIVE_EXTENSIONS, slugify, toSafeRelPath } from "../paths.ts";
+import { planAssets, toNewAsset } from "../plan-assets.ts";
 import {
   addReportWarning,
   assertImportIsCurrent,
@@ -57,9 +59,7 @@ import { type Sidecar, SidecarError } from "../sidecar/schema.ts";
 import { openSidecar, readSidecarFile, type SidecarFile } from "../sidecar/sidecar-file.ts";
 import { holdsOnlyMarkedFiles, markerName, removeMarker, writeMarker } from "./import-marker.ts";
 import { applyLateSidecar } from "./late-sidecar.ts";
-import { findOnDisk, pathExists, removeFolderInside, walkFiles } from "./library-files.ts";
 import { mapConcurrent } from "./map-concurrent.ts";
-import { planAssets, toNewAsset } from "./plan-assets.ts";
 import { type ProbedFile, probeFile } from "./probe.ts";
 import { matchesRow, takeSnapshot } from "./snapshot.ts";
 

@@ -1,11 +1,10 @@
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { extname, join } from "node:path";
-
+import { isAccessError } from "../library-files.ts";
 import { ARCHIVE_EXTENSIONS, normalizeRelPath, SIDECAR_SUFFIX } from "../paths.ts";
 import type { ArchiveKind } from "../query/archives.ts";
 import { compareText } from "../rules/path-parts.ts";
-import { isAccessError } from "./library-files.ts";
 
 /** Something in `downloads/` that is one pack. Paths are stored paths, relative to it. */
 export interface Candidate {

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { findOnDisk, pathExists, removeFolderInside } from "../../src/import/library-files.ts";
-import { filesUnder, writeTree } from "../support/importing.ts";
+import { findOnDisk, pathExists, removeFolderInside } from "../src/library-files.ts";
+import { filesUnder, writeTree } from "./support/importing.ts";
 
 async function withFolder(run: (root: string) => Promise<void>): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "satchel-files-"));
