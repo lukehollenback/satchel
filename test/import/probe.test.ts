@@ -8,11 +8,15 @@ import { type ProbeResult, probeFile } from "../../src/import/probe.ts";
 import { writeTree } from "../support/importing.ts";
 import { makeGif, makeGlb, makePng, makeWav } from "../support/media.ts";
 
-async function probe(path: string, data: string | Buffer): Promise<ProbeResult> {
+async function probe(
+  path: string,
+  data: string | Buffer,
+  limits?: { readonly audioTimeoutMs: number },
+): Promise<ProbeResult> {
   const root = await mkdtemp(join(tmpdir(), "satchel-probe-"));
   try {
     await writeTree(root, { [path]: data });
-    return await probeFile(root, path);
+    return await probeFile(root, path, limits);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -106,4 +110,29 @@ test("AC-I17 addresses are read from text and shortcut files of any common encod
   }
   assert.deepEqual((await probe("big.txt", url.padEnd(1024 * 1024 + 1))).file.urls, []);
   assert.deepEqual((await probe("data.bin", url)).file.urls, []);
+});
+
+test("a model full of hostile texture references is read quickly", async () => {
+  const climbing = `${"../".repeat(300_000)}a.png`;
+  const uris = [climbing, "x".repeat(1025), "ok.png"];
+  const { file } = await probe("a.gltf", JSON.stringify({ images: uris.map((uri) => ({ uri })) }));
+  assert.deepEqual(file.references, ["ok.png"]);
+  const many = { images: Array.from({ length: 10_001 }, (_, n) => ({ uri: `${n}.png` })) };
+  assert.equal((await probe("b.gltf", JSON.stringify(many))).file.references.length, 10_000);
+});
+
+test("audio that takes too long to read is stopped with a warning", { timeout: 5000 }, async () => {
+  // This much of this byte keeps the parser searching for many seconds.
+  const hostile = Buffer.alloc(6 * 1024 * 1024, 0xff);
+  const { file, warning } = await probe("noise.mp3", hostile, { audioTimeoutMs: 50 });
+  assert.equal(file.durationMs, null);
+  assert.equal(file.size, hostile.length);
+  assert.match(warning ?? "", /"noise\.mp3".*too long/);
+});
+
+test("AC-I17 an address over 2,048 characters is not kept", async () => {
+  const longest = `https://example.com/${"a".repeat(2028)}`;
+  assert.equal(longest.length, 2048);
+  const { file } = await probe("a.txt", `${longest} ${longest}b`);
+  assert.deepEqual(file.urls, [longest]);
 });

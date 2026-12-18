@@ -29,6 +29,15 @@ export interface ProbeResult {
 }
 
 const MAX_TEXT_BYTES = 1024 * 1024;
+const MAX_URL_LENGTH = 2048;
+const MAX_REFERENCES = 10_000;
+const MAX_REFERENCE_LENGTH = 1024;
+const AUDIO_TIMEOUT_MS = 10_000;
+
+export interface ProbeLimits {
+  /** How long one sound may take to read. Some damaged files keep a parser busy for minutes. */
+  readonly audioTimeoutMs: number;
+}
 const FALLBACK_MIME = "application/octet-stream";
 
 const MIME_BY_EXTENSION: ReadonlyMap<string, string> = new Map(
@@ -89,7 +98,11 @@ type Findings = Partial<
 >;
 
 /** Hashes a file under `root` and reads what its type allows. Only a disk error rejects. */
-export async function probeFile(root: string, path: string): Promise<ProbeResult> {
+export async function probeFile(
+  root: string,
+  path: string,
+  limits: ProbeLimits = { audioTimeoutMs: AUDIO_TIMEOUT_MS },
+): Promise<ProbeResult> {
   const full = join(root, path);
   const storedPath = normalizeRelPath(path);
   const { ext } = splitPath(storedPath);
@@ -98,7 +111,7 @@ export async function probeFile(root: string, path: string): Promise<ProbeResult
   let findings: Findings = {};
   let warning: string | null = null;
   try {
-    findings = await readFindings(full, storedPath, ext, size);
+    findings = await readFindings(full, storedPath, ext, size, limits);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     warning = `The file "${storedPath}" was cataloged but could not be read. ${asSentence(reason)}`;
@@ -130,9 +143,10 @@ async function readFindings(
   path: string,
   ext: string,
   size: number,
+  limits: ProbeLimits,
 ): Promise<Findings> {
   if (SHARP_EXTENSIONS.has(ext)) return readImage(full);
-  if (mediaClassOf(ext) === "audio") return readAudio(full);
+  if (mediaClassOf(ext) === "audio") return readAudio(full, limits.audioTimeoutMs);
   if (ext === "gltf" || ext === "glb") {
     const json = ext === "glb" ? await readGlbJson(full) : await readGltfJson(full, size);
     return { references: textureReferences(json, path) };
@@ -149,11 +163,20 @@ async function readImage(full: string): Promise<Findings> {
   return { width, height, frameCount: pages ?? null };
 }
 
-async function readAudio(full: string): Promise<Findings> {
-  const { format } = await parseFile(full, { duration: true, skipCovers: true });
+async function readAudio(full: string, timeoutMs: number): Promise<Findings> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  let duration: number | undefined;
+  try {
+    // The parser closes the file when the signal stops it.
+    const { format } = await parseFile(full, { duration: true, skipCovers: true, signal });
+    duration = format.duration;
+  } catch (cause) {
+    if (signal.aborted) throw new Error("It took too long to read.", { cause });
+    throw cause;
+  }
   // Text in a file named `.mp3` raises no error. It only comes back without a duration.
-  if (format.duration === undefined) throw new Error("It holds no readable audio.");
-  return { durationMs: Math.round(format.duration * 1000) };
+  if (duration === undefined) throw new Error("It holds no readable audio.");
+  return { durationMs: Math.round(duration * 1000) };
 }
 
 function readUrls(bytes: Buffer): readonly string[] {
@@ -162,7 +185,7 @@ function readUrls(bytes: Buffer): readonly string[] {
     .replace(/<!DOCTYPE[^<>]*>/gi, " ")
     // A binary `.webloc` has no separator after the address except control bytes.
     .replace(/\p{Cc}|\uFFFD/gu, " ");
-  return extractUrls(text);
+  return extractUrls(text).filter((url) => url.length <= MAX_URL_LENGTH);
 }
 
 /** UTF-8, unless a byte order mark says UTF-16, which Windows editors still write. */
@@ -200,17 +223,21 @@ async function readGlbJson(full: string): Promise<unknown> {
   }
 }
 
-const gltfSchema = z.object({
-  images: z.array(z.object({ uri: z.string().optional() })).default([]),
-});
+const gltfSchema = z.object({ images: z.array(z.unknown()).default([]) });
+const gltfImageSchema = z.object({ uri: z.string().optional() });
 
 /** Pack paths of the images a model names. They are compared with the pack's files, never opened. */
 function textureReferences(json: unknown, modelPath: string): readonly string[] {
-  const parsed = gltfSchema.safeParse(json);
-  if (!parsed.success) throw new Error("Its image list is not valid glTF.");
-  return parsed.data.images.flatMap(({ uri }) => {
-    const path = uri === undefined ? null : resolveReference(uri, posix.dirname(modelPath));
-    return path === null ? [] : [path];
+  const invalid = "Its image list is not valid glTF.";
+  const model = gltfSchema.safeParse(json);
+  if (!model.success) throw new Error(invalid);
+  return model.data.images.slice(0, MAX_REFERENCES).flatMap((entry) => {
+    const image = gltfImageSchema.safeParse(entry);
+    if (!image.success) throw new Error(invalid);
+    const { uri } = image.data;
+    // No real path is this long, and cleaning up one full of `../` takes quadratic time.
+    if (uri === undefined || uri.length > MAX_REFERENCE_LENGTH) return [];
+    return resolveReference(uri, posix.dirname(modelPath)) ?? [];
   });
 }
 
