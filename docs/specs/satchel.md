@@ -46,6 +46,7 @@ One Node process runs the HTTP API, the web UI static files, the MCP endpoint an
 - **Query layer** → the only code that reads or writes SQLite. The API, MCP tools and jobs all call it.
 - **HTTP server** → `/api/v1/*` for the UI, `/mcp` for Streamable HTTP MCP, `/files/:token` for signed downloads, `/` for the built UI.
 - **Job runner** → an in-process queue backed by the `jobs` table. CPU-heavy work (hashing, extraction, image processing) does not block the HTTP event loop. Jobs left running by a crash are requeued at startup.
+- **Library lock** → only one process at a time runs jobs on a library. It takes an exclusive lock on `<DATA_DIR>/satchel.lock` before it requeues interrupted jobs, because a job that looks interrupted may be running elsewhere. The operating system releases the lock when the process dies. A second process that needs it stops with a message and changes nothing. Reading, such as `status`, needs no lock.
 - **Watcher** → watches `downloads/` and runs a full rescan at startup and on demand.
 - **stdio entry point** → `bin/mcp-stdio` starts the same query layer and tools without HTTP. It may run beside the server on the same database, and only the server runs jobs and the watcher.
 
@@ -106,6 +107,7 @@ With bridge networking the proxy is not a loopback client, so `MCP_LOCAL_ONLY` m
 - **AC-A5** With `UI_PASSWORD` set, every `/api/v1` route except login returns 401 without a session. `/mcp` and `/files/:token` are not covered by it.
 - **AC-A6** The stdio entry point lists the same tools as `/mcp` and works with no HTTP server running.
 - **AC-A7** The example public routing serves a signed link without OAuth and answers 401 for `/mcp`, `/` and `/api/v1` without it.
+- **AC-A8** Two processes never run jobs on one library at once. The second changes nothing and says why, and the lock is free again when its holder is killed.
 
 ## 3. Data Model
 

@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { type Config, loadConfig } from "./config.ts";
 import type { Actor, Context } from "./context.ts";
 import { createContext, inTransaction, openDatabase } from "./db/database.ts";
+import { acquireLibraryLock, type LibraryLock } from "./db/library-lock.ts";
 import {
   createImportHandlers,
   type ImportReport,
@@ -44,8 +45,12 @@ interface Session {
   readonly line: (text: string) => void;
 }
 
-/** Runs a command and resolves to its exit code. */
-type Command = (session: Session) => Promise<number>;
+interface Command {
+  /** Commands that run jobs need the library to themselves (spec §2). */
+  readonly runsJobs: boolean;
+  /** Resolves to the exit code. */
+  readonly run: (session: Session) => Promise<number>;
+}
 
 /** Runs one command. Exits 0 on success, 1 when something failed, and 2 on a wrong command. */
 export async function runCli(
@@ -60,18 +65,23 @@ export async function runCli(
   }
   // Much of what is printed came out of an archive, so every line passes through here.
   const line = (text: string): void => write(`${toPrintable(text)}\n`);
+  let lock: LibraryLock | null = null;
   try {
     const config = loadConfig(env);
     await mkdir(config.dataDir, { recursive: true });
+    // The lock comes before the database, so a second command changes nothing at all.
+    if (command.runsJobs) lock = acquireLibraryLock(config.dataDir);
     const db = await openDatabase(join(config.dataDir, DATABASE_FILE));
     try {
-      return await command({ ctx: createContext(db, OWNER), config, line });
+      return await command.run({ ctx: createContext(db, OWNER), config, line });
     } finally {
       await db.destroy();
     }
   } catch (error) {
     line(error instanceof Error ? error.message : String(error));
     return 1;
+  } finally {
+    lock?.release();
   }
 }
 
@@ -84,14 +94,17 @@ function parseCommand(argv: readonly string[]): Command | null {
     return null;
   }
   const [name, ...rest] = positionals;
-  if (name === "import" && rest.length === 0) return importCommand;
-  if (name === "status" && rest.length === 0) return statusCommand;
+  if (name === "import" && rest.length === 0) return { runsJobs: true, run: importCommand };
+  if (name === "status" && rest.length === 0) return { runsJobs: false, run: statusCommand };
   if (name === "retry" && rest.length > 0) {
-    return (session) => retryCommand(session, rest);
+    return { runsJobs: true, run: (session) => retryCommand(session, rest) };
   }
   const [decision, ...ids] = rest;
   if (name === "held" && (decision === "import" || decision === "ignore") && ids.length > 0) {
-    return (session) => heldCommand(session, decision, ids);
+    return {
+      runsJobs: decision === "import",
+      run: (session) => heldCommand(session, decision, ids),
+    };
   }
   return null;
 }
