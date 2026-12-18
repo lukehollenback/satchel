@@ -57,10 +57,10 @@ async function assertNothingPartial(lib: UploadLibrary, when: string): Promise<s
 }
 
 const DISKS: readonly (readonly [string, string, (lib: UploadLibrary) => FsHook])[] = [
-  ["AC-U45", "on one disk", () => ({})],
-  ["AC-U46", "on two disks", ({ config }) => onTwoDisks(config)],
+  ["AC-U53", "on one disk", () => ({})],
+  ["AC-U54", "on two disks", ({ config }) => onTwoDisks(config)],
   [
-    "AC-U45",
+    "AC-U53",
     "on a disk without hard links",
     () => ({
       before: async (call) => {
@@ -111,7 +111,7 @@ for (const [id, where, hookFor] of DISKS) {
 }
 
 test(
-  "AC-U45 a start that is killed while it finishes an upload can be repeated",
+  "AC-U53 a start that is killed while it finishes an upload can be repeated",
   TEST_TIMEOUT,
   async (t) => {
     for (let steps = 0, isDead = true; isDead; steps += 1) {
@@ -136,7 +136,7 @@ test(
   },
 );
 
-test("AC-U45 a name that was taken before the next start is not overwritten", async (t) => {
+test("AC-U53 a name that was taken before the next start is not overwritten", async (t) => {
   const lib = await openUploadLibrary(t);
   const { downloadsDir } = lib.config;
   const upload = await sendAll(lib.store, PACKS);
@@ -164,7 +164,7 @@ test("AC-U45 a name that was taken before the next start is not overwritten", as
   assert.match(lines.join("\n"), /not added.* → a\.zip, forest$/m);
 });
 
-test("AC-U45 a sidecar is taken back when its archive cannot be added any more", async (t) => {
+test("AC-U53 a sidecar is taken back when its archive cannot be added any more", async (t) => {
   const lib = await openUploadLibrary(t);
   const upload = await sendAll(lib.store, PACKS);
   let stopped = false;
@@ -184,7 +184,7 @@ test("AC-U45 a sidecar is taken back when its archive cannot be added any more",
   assert.deepEqual(await lib.downloads(), { ...others, "a.zip": "from a person" });
 });
 
-test("AC-U49 leftovers are gone after a restart, and what is not Satchel's stays", async (t) => {
+test("AC-U57 leftovers are gone after a restart, and what is not Satchel's stays", async (t) => {
   const lib = await openUploadLibrary(t);
   const { downloadsDir, libraryRoot } = lib.config;
   await sendAll(lib.store, PACKS);
@@ -213,7 +213,7 @@ test("a start without a downloads folder goes on", async (t) => {
   assert.deepEqual(await readdir(join(lib.config.libraryRoot, "..")), []);
 });
 
-test("AC-U44 a folder arrives whole or not at all", async (t) => {
+test("AC-U52 a folder arrives whole or not at all", async (t) => {
   for (const hookFor of DISKS.map(([, , hook]) => hook)) {
     const lib = await openUploadLibrary(t);
     const upload = await sendAll(lib.store, PACKS);
@@ -257,7 +257,7 @@ function both(...hooks: readonly FsHook[]): FsHook {
   };
 }
 
-test("AC-U48 a disk that is full during a commit leaves nothing, and the commit can be repeated", async (t) => {
+test("AC-U56 a disk that is full during a commit leaves nothing, and the commit can be repeated", async (t) => {
   for (const [name, isTwoDisks, hook] of FAILURES) {
     const lib = await openUploadLibrary(t);
     const upload = await sendAll(lib.store, PACKS);
@@ -271,7 +271,7 @@ test("AC-U48 a disk that is full during a commit leaves nothing, and the commit 
   }
 });
 
-test("AC-U48 names that were given are taken back when a later one fails", async (t) => {
+test("AC-U56 names that were given are taken back when a later one fails", async (t) => {
   for (const [, where, hookFor] of DISKS) {
     const lib = await openUploadLibrary(t);
     const upload = await sendAll(lib.store, PACKS);
@@ -290,7 +290,7 @@ test("AC-U48 names that were given are taken back when a later one fails", async
   }
 });
 
-test("AC-U45 names that cannot be taken back are completed by the next start", async (t) => {
+test("AC-U53 names that cannot be taken back are completed by the next start", async (t) => {
   const lib = await openUploadLibrary(t);
   const upload = await sendAll(lib.store, PACKS);
   const before = async (call: string, path: string): Promise<void> => {
@@ -306,7 +306,7 @@ test("AC-U45 names that cannot be taken back are completed by the next start", a
   assert.deepEqual(await lib.downloads(), PACKS);
 });
 
-test("AC-U42 a name that is taken while the commit runs is refused, and the file is unchanged", async (t) => {
+test("AC-U50 a name that is taken while the commit runs is refused, and the file is unchanged", async (t) => {
   for (const [, where, hookFor] of DISKS) {
     const lib = await openUploadLibrary(t);
     const { downloadsDir } = lib.config;
@@ -328,7 +328,7 @@ test("AC-U42 a name that is taken while the commit runs is refused, and the file
   }
 });
 
-test("AC-U48 two uploads of one name at once give one of them", async (t) => {
+test("AC-U56 two uploads of one name at once give one of them", async (t) => {
   const lib = await openUploadLibrary(t);
   const noLinks = failing("link", "ENOTSUP");
   const first = await sendAll(lib.store, { "a.zip": "first", "x/1.png": "first" });
@@ -342,7 +342,7 @@ test("AC-U48 two uploads of one name at once give one of them", async (t) => {
 });
 
 test(
-  "AC-U48 a second commit and a late file are refused while a commit runs",
+  "AC-U56 a second commit and a late file are refused while a commit runs",
   TEST_TIMEOUT,
   async (t) => {
     const lib = await openUploadLibrary(t);
@@ -379,7 +379,7 @@ function stalledBody(text: string): { body: ReadableStream<Uint8Array>; end: () 
   return { body, end: () => end() };
 }
 
-test("AC-U48 a commit during a running file is refused, and the file still arrives", async (t) => {
+test("AC-U56 a commit during a running file is refused, and the file still arrives", async (t) => {
   const lib = await openUploadLibrary(t);
   const { id } = await lib.store.open(announce({ "a.zip": "archive a" }));
   const { body, end } = stalledBody("archive a");
@@ -393,7 +393,7 @@ test("AC-U48 a commit during a running file is refused, and the file still arriv
   assert.deepEqual(await lib.downloads(), { "a.zip": "archive a" });
 });
 
-test("AC-U49 dropping an upload ends the file that is arriving", TEST_TIMEOUT, async (t) => {
+test("AC-U57 dropping an upload ends the file that is arriving", TEST_TIMEOUT, async (t) => {
   const lib = await openUploadLibrary(t);
   const { id } = await lib.store.open(announce({ "a.zip": "archive a" }));
   const running = assert.rejects(
@@ -406,7 +406,7 @@ test("AC-U49 dropping an upload ends the file that is arriving", TEST_TIMEOUT, a
   await assert.rejects(lib.store.drop(id), UploadNotFoundError);
 });
 
-test("AC-U49 an upload that gets nothing for an hour is removed", TEST_TIMEOUT, async (t) => {
+test("AC-U57 an upload that gets nothing for an hour is removed", TEST_TIMEOUT, async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const lib = await openUploadLibrary(t);
   const almost = 60 * 60 * 1000 - 1;

@@ -44,7 +44,7 @@ test("AC-I11 a folder that holds only archives gives one pack per archive", asyn
   ]);
 });
 
-test("AC-U51 a sidecar that the listing of its folder missed still makes the folder one pack", async () => {
+test("AC-U59 a sidecar that the listing of its folder missed still makes the folder one pack", async () => {
   for (const above of ["", "bundle/"]) {
     const root = await mkdtemp(join(tmpdir(), "satchel-discover-"));
     try {
@@ -65,7 +65,7 @@ test("AC-U51 a sidecar that the listing of its folder missed still makes the fol
   }
 });
 
-test("AC-U51 only a sidecar with the very name of a folder belongs to it", async () => {
+test("AC-U59 only a sidecar with the very name of a folder belongs to it", async () => {
   assert.deepEqual(await found(["Set/a.zip", "set.satchel.json"]), ["archive Set/a.zip"]);
   // With the ending of a sidecar, this name is longer than a disk allows.
   const long = "a".repeat(245);

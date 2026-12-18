@@ -45,7 +45,7 @@ export function uploadsFolderOf({ libraryRoot }: Config): string {
   return join(libraryRoot, TEMP_FOLDER, "uploads");
 }
 
-/** Those of the names that `downloads/` has, in whatever case or Unicode form (AC-U42). */
+/** Those of the names that `downloads/` has, in whatever case or Unicode form (AC-U50). */
 export async function findTaken(
   downloadsDir: string,
   names: readonly string[],
@@ -101,8 +101,8 @@ export async function forgetReady(downloadsDir: string, ready: string): Promise<
 
 /**
  * Gives everything in the hidden folder its name in `downloads/`, sidecars first, so whoever finds
- * an archive or folder finds its sidecar on the disk too (AC-U44). One listing can still miss it
- * (AC-U51). All names are given or none. It can be repeated after it was cut off.
+ * an archive or folder finds its sidecar on the disk too (AC-U52). One listing can still miss it
+ * (AC-U59). All names are given or none. It can be repeated after it was cut off.
  */
 export async function giveNames(
   downloadsDir: string,
@@ -178,7 +178,7 @@ async function copyTree(from: string, to: string, paths: readonly string[]): Pro
 }
 
 /**
- * Finishes the uploads that a killed process had committed, and removes all others (AC-U45, AC-U49).
+ * Finishes the uploads that a killed process had committed, and removes all others (AC-U53, AC-U57).
  * Call it with the library lock held and before any scan. What fails is told and tried again by the
  * next start, because a leftover is no reason not to start.
  */

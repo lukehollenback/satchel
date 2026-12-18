@@ -275,7 +275,7 @@ function isWaiting(entry: Dirent, names: ReadonlySet<string>): boolean {
 /**
  * The stored path of the sidecar of an archive or folder, or null. A listing can have a folder and
  * not the sidecar that was put there before it, and the folder would be split into packs for good
- * (AC-U51). So the disk is asked too. An archive is one pack either way, and gets its sidecar later.
+ * (AC-U59). So the disk is asked too. An archive is one pack either way, and gets its sidecar later.
  */
 async function findSidecar(
   folder: string,

@@ -176,7 +176,7 @@ test("AC-U3 a browser that goes away leaves no part of a file", TEST_TIMEOUT, as
   await output.waitFor(/^Imported → big\.zip/);
 });
 
-test("AC-U47 a refusal is told while the file is still being sent", TEST_TIMEOUT, async (t) => {
+test("AC-U55 a refusal is told while the file is still being sent", TEST_TIMEOUT, async (t) => {
   const { output } = await startServing(t);
   const { sending } = await startUpload(await addressOf(output), "a.zip", 10);
   sending.setHeader("content-length", 5 * 1024 * 1024);
@@ -188,7 +188,7 @@ test("AC-U47 a refusal is told while the file is still being sent", TEST_TIMEOUT
   sending.destroy();
 });
 
-test("AC-U49 a stop ends a file that is arriving and drops the upload", TEST_TIMEOUT, async (t) => {
+test("AC-U57 a stop ends a file that is arriving and drops the upload", TEST_TIMEOUT, async (t) => {
   const { root, output, signals, done } = await startServing(t, {}, { graceMs: 50 });
   const { id, sending } = await startUpload(await addressOf(output), "a.zip", 1024);
   sending.on("error", () => {});
@@ -229,7 +229,7 @@ test("a commit is scanned where the system tells of no change", TEST_TIMEOUT, as
   await output.waitFor(/^Imported → a\.zip/);
 });
 
-test("AC-U50 only a file may take long to arrive", TEST_TIMEOUT, async (t) => {
+test("AC-U58 only a file may take long to arrive", TEST_TIMEOUT, async (t) => {
   const { output } = await startServing(t, { UI_PASSWORD: "correct horse" }, { arrivalMs: 1000 });
   const address = await addressOf(output);
   const { hostname, port } = new URL(address);

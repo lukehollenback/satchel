@@ -794,16 +794,16 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U21** A server that cannot be reached is told in one line, once, while the page keeps what it shows. The line goes away by itself when the server answers again.
 - **AC-U22** A hidden page asks the server for nothing, and asks again as soon as it can be seen.
 - **AC-U23** "Log Out" is shown only when a password is set. After it the login is open, the page holds nothing of the library, and the session of this browser is gone.
-- **AC-U42** An upload with a name that `downloads/` has already is refused before anything is sent, and again when it is committed, and the answer lists the names. Names that differ only in case or Unicode form are the same. What is there is never changed.
-- **AC-U43** A path that climbs out, a hidden or loose file, and two files that would get the same name are refused with the path and the reason. A name that some disk cannot hold is changed, and the answer says into what.
-- **AC-U44** A folder arrives in `downloads/` whole or not at all, and a sidecar is there before its archive or folder.
-- **AC-U45** After a commit that was killed at any point, every name in `downloads/` is a whole file or folder, and the next start of a command that changes the library adds the rest of the upload or none of it, and removes what was left over. A name that was taken meanwhile is not overwritten, and the command names the file that was not added.
-- **AC-U46** When `downloads/` is on another disk than the rest of the library, AC-U44 and AC-U45 hold in the same way.
-- **AC-U47** A file with more or fewer bytes than announced is refused and not kept, and an upload of more than `EXTRACT_MAX_BYTES` is refused before anything is sent. A file of more than 2 MiB is taken, and every other request of that size is refused.
-- **AC-U48** A full disk, a browser that goes away, a commit during a running file and a second commit each end in an error with a sentence for a person. Nothing of it is in `downloads/`, and no part of a file is kept. What had arrived whole can still be committed or dropped.
-- **AC-U49** An upload that gets nothing for an hour is removed, also in the middle of a file, and so is one that was dropped or not committed before Satchel ended.
-- **AC-U50** A request that has not arrived after 60 seconds is ended, also one that logs in. A file of an upload goes on.
-- **AC-U51** A scan that lists `downloads/` while a folder and its sidecar are added takes the folder as one pack, also inside a folder that only organizes.
+- **AC-U50** An upload with a name that `downloads/` has already is refused before anything is sent, and again when it is committed, and the answer lists the names. Names that differ only in case or Unicode form are the same. What is there is never changed.
+- **AC-U51** A path that climbs out, a hidden or loose file, and two files that would get the same name are refused with the path and the reason. A name that some disk cannot hold is changed, and the answer says into what.
+- **AC-U52** A folder arrives in `downloads/` whole or not at all, and a sidecar is there before its archive or folder.
+- **AC-U53** After a commit that was killed at any point, every name in `downloads/` is a whole file or folder, and the next start of a command that changes the library adds the rest of the upload or none of it, and removes what was left over. A name that was taken meanwhile is not overwritten, and the command names the file that was not added.
+- **AC-U54** When `downloads/` is on another disk than the rest of the library, AC-U52 and AC-U53 hold in the same way.
+- **AC-U55** A file with more or fewer bytes than announced is refused and not kept, and an upload of more than `EXTRACT_MAX_BYTES` is refused before anything is sent. A file of more than 2 MiB is taken, and every other request of that size is refused.
+- **AC-U56** A full disk, a browser that goes away, a commit during a running file and a second commit each end in an error with a sentence for a person. Nothing of it is in `downloads/`, and no part of a file is kept. What had arrived whole can still be committed or dropped.
+- **AC-U57** An upload that gets nothing for an hour is removed, also in the middle of a file, and so is one that was dropped or not committed before Satchel ended.
+- **AC-U58** A request that has not arrived after 60 seconds is ended, also one that logs in. A file of an upload goes on.
+- **AC-U59** A scan that lists `downloads/` while a folder and its sidecar are added takes the folder as one pack, also inside a folder that only organizes.
 
 ### 11.3 Uploads
 

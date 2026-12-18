@@ -94,7 +94,7 @@ function idOf(output: string, path: string): string {
 // Each import waits two seconds for new files to settle, so these tests share the wait.
 test("the command line", { concurrency: true }, async (t) => {
   await Promise.all([
-    t.test("AC-U45 import first finishes an upload that was cut off", () =>
+    t.test("AC-U53 import first finishes an upload that was cut off", () =>
       withCli(async ({ root, run }) => {
         const id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
         const ready = join(root, "downloads", `.satchel-upload-${id}`);
