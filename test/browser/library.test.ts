@@ -34,7 +34,13 @@ async function addPacks(site: Site, count: number): Promise<void> {
 }
 
 async function attributesOf(places: Locator, name: string): Promise<readonly (string | null)[]> {
-  return Promise.all((await places.all()).map((place) => place.getAttribute(name)));
+  // In one step, because an element can leave the page between two.
+  // The tests do not have the types of a page.
+  type Named = { getAttribute(name: string): string | null };
+  return places.evaluateAll(
+    (all, name) => (all as unknown as Named[]).map((one) => one.getAttribute(name)),
+    name,
+  );
 }
 
 async function boxOf(place: Locator) {
@@ -387,13 +393,13 @@ test("AC-U29 a hostile name is text and stays inside its box", TEST_TIMEOUT, asy
 test("AC-U1 only shelves near the view are in the page", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   await addPacks(site, 70);
-  const page = await site.open("/", { viewport: DESKTOP });
+  const page = await site.open("about:blank", { viewport: DESKTOP });
   const asked: URL[] = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
     if (url.pathname.endsWith("/shelves")) asked.push(url);
   });
-  await page.reload();
+  await page.goto("/");
   await packNames(page).first().waitFor();
   assert.equal(asked.length, 1, "The next ones are read when a person comes near the end.");
   assert.equal(asked[0]?.searchParams.get("limit"), "30");
@@ -403,10 +409,10 @@ test("AC-U1 only shelves near the view are in the page", TEST_TIMEOUT, async (t)
     await scrollTo(page, top);
     const view = { top: await topOfView(page), bottom: DESKTOP.height };
     await until(async () => {
-      const boxes = await Promise.all(
-        (await page.locator("[data-shelf]").all()).map((s) => s.boundingBox()),
+      // In one step, because a shelf can leave the page between two.
+      const known = await page.evaluate<readonly { y: number; height: number }[]>(
+        `[...document.querySelectorAll("[data-shelf]")].map((shelf) => shelf.getBoundingClientRect().toJSON())`,
       );
-      const known = boxes.flatMap((box) => box ?? []);
       const isFull = known.some(({ y, height }) => y + height >= view.bottom) || top > 69 * 150;
       return (
         isFull &&

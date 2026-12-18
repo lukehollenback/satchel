@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { withStorage } from "./storage.ts";
+
 export type Theme = "light" | "dark";
 
 const KEY = "satchel.theme";
@@ -11,7 +13,7 @@ let chosen = readChoice();
 showChoice();
 
 function readChoice(): Theme | null {
-  const stored = localStorage.getItem(KEY);
+  const stored = withStorage((storage) => storage.getItem(KEY));
   return stored === "light" || stored === "dark" ? stored : null;
 }
 
@@ -31,7 +33,7 @@ function subscribe(listener: () => void): () => void {
 
 export function chooseTheme(theme: Theme): void {
   chosen = theme;
-  localStorage.setItem(KEY, theme);
+  withStorage((storage) => storage.setItem(KEY, theme));
   showChoice();
   for (const listener of listeners) listener();
 }

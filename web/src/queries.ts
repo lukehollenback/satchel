@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-query";
 
 import { readJson } from "./api.ts";
+import { noteReads } from "./live.ts";
 
 declare module "@tanstack/react-query" {
   interface Register {
@@ -28,7 +29,7 @@ declare module "@tanstack/react-query" {
 export function createQueryClient(): QueryClient {
   // Satchel can run on this computer, so it is asked also when the browser says it is offline.
   const always = { networkMode: "always", retry: false } as const;
-  return new QueryClient({
+  const client = new QueryClient({
     defaultOptions: {
       queries: {
         ...always,
@@ -39,6 +40,8 @@ export function createQueryClient(): QueryClient {
       mutations: always,
     },
   });
+  noteReads(client);
+  return client;
 }
 
 export interface ReadOptions {

@@ -3,6 +3,7 @@ import { FileChangedError } from "../previews/read-file.ts";
 import { ArchiveStateError } from "../query/archives.ts";
 import { InvalidCursorError } from "../query/cursors.ts";
 import { InvalidInputError, NotFoundError } from "../query/errors.ts";
+import { GroupingConflictError } from "../query/grouping-decisions.ts";
 import { InboxConflictError } from "../query/inbox.ts";
 import { LicenseConflictError } from "../query/license-admin.ts";
 import type { ErrorCode } from "./contract.ts";
@@ -39,6 +40,7 @@ const KNOWN: readonly (readonly [ErrorClass, FailureStatus, ErrorCode])[] = [
   [InvalidCursorError, 400, "bad_request"],
   [LicenseConflictError, 409, "conflict"],
   [InboxConflictError, 409, "conflict"],
+  [GroupingConflictError, 409, "conflict"],
   [ArchiveStateError, 409, "conflict"],
   [FileChangedError, 410, "file_gone"],
   [CaptureRefusedError, 422, "capture_refused"],

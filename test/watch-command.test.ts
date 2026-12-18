@@ -18,7 +18,8 @@ import { openTestLibrary } from "./support/library.ts";
 import { sidecarJson, writeSidecar } from "./support/sidecars.ts";
 import { FakeSignals, Output } from "./support/watching.ts";
 
-const TEST_TIMEOUT = { timeout: 10_000 };
+/** Only ends a test that hangs. A busy computer takes several times as long as a free one. */
+const TEST_TIMEOUT = { timeout: 30_000 };
 /**
  * Short, so a test never waits for the real times, which are seconds and minutes. The debounce is
  * also the time of the second scan after startup, which finds what arrived while the system

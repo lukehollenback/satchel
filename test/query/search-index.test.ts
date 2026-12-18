@@ -6,9 +6,11 @@ import { sql } from "kysely";
 
 import type { Context } from "../../src/context.ts";
 import { inTransaction } from "../../src/db/database.ts";
+import { getAsset } from "../../src/query/asset-details.ts";
 import { insertPackContents } from "../../src/query/assets.ts";
 import { assignLicense, createLicense } from "../../src/query/license-admin.ts";
 import { createStagedPack } from "../../src/query/packs.ts";
+import { countFacets } from "../../src/query/search.ts";
 import { rebuildSearch, refreshPackSearch } from "../../src/query/search-index.ts";
 import { replaceTags } from "../../src/query/tags.ts";
 import { writeZip } from "../support/archives.ts";
@@ -18,6 +20,7 @@ import {
   seededRandom,
   wordFor,
 } from "../support/generated-packs.ts";
+import { mergeShown, splitShown } from "../support/grouping.ts";
 import {
   archiveRows,
   type ImportLibrary,
@@ -162,6 +165,35 @@ test("AC-Q8 the index equals a rebuild after licenses are assigned, confirmed an
     const dropped = await assertEqualsRebuild(ctx, "after a dropped confirmation");
     assert.notDeepEqual(dropped, confirmed);
     assert.equal(texts, 0);
+  }));
+
+test("AC-Q8 the index equals a rebuild after splits and merges", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    for (const word of ["one", "two"]) {
+      await writeZip(await lib.inDownloads(`${word}.zip`), await generatedPack(word));
+    }
+    await scanAndImport(lib);
+    const imported = await assertEqualsRebuild(ctx, "after the import");
+    const animation = imported.assets.find(({ facts }) => facts[0] === "animation");
+    const id = animation?.asset ?? "";
+    const word = (await getAsset(ctx, id)).files[0]?.path.split("/")[0];
+    let texts = 0;
+    const counting = withQueryHook(ctx, {
+      before: (node) => {
+        if (writtenTable(node) === "assets_fts") texts += 1;
+      },
+    });
+    const part = await splitShown(counting, id, [`${word}/Walk_03.png`], "Strange Pose");
+    const split = await assertEqualsRebuild(ctx, "after a split");
+    assert.equal(split.assets.length, imported.assets.length + 1);
+    const { total } = await countFacets(ctx, { query: "strange pose" });
+    assert.equal(total, 1);
+    await mergeShown(counting, id, [part]);
+    const merged = await assertEqualsRebuild(ctx, "after a merge");
+    assert.equal(merged.assets.length, imported.assets.length);
+    assert.equal((await countFacets(ctx, { query: "strange pose" })).total, 0);
+    assert.equal(texts, 2, "Each change writes the pack once.");
   }));
 
 /** Imports one pack and gives the number of times that its text was written to the index. */

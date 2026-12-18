@@ -19,14 +19,29 @@ const SHELVES_AT_ONCE = 30;
 /** Where a person was in each list, for when they come back from a pack (AC-U26). */
 const lastPlaces = new Map<string, Anchor | null>();
 
+/** The shelves that match, read part by part. */
+function useShelves(filter: LibraryFilter) {
+  const [perShelf] = useState(() => assetsPerShelf(screen.width));
+  const params = filterParams(filter);
+  params.set("limit", String(SHELVES_AT_ONCE));
+  params.set("perShelf", String(perShelf));
+  return useReadParts<ShelvesPart>("/shelves", params);
+}
+
 export function LibraryPage({ address }: { readonly address: Address }) {
   const all = useRead<FacetsView>("/facets");
+  // Asked for here and not where they are shown, so that they do not wait for the numbers.
+  const shelves = useShelves(address.filter);
   useLibraryKeys(address);
   return (
     <Page title="Library" className="library">
       <Loaded query={all}>
         {(facets) =>
-          facets.total === 0 ? <EmptyLibrary /> : <FullLibrary address={address} all={facets} />
+          facets.total === 0 ? (
+            <EmptyLibrary />
+          ) : (
+            <FullLibrary address={address} all={facets} shelves={shelves} />
+          )
         }
       </Loaded>
     </Page>
@@ -57,9 +72,10 @@ interface FullLibraryProps {
   readonly address: Address;
   /** What the library has without any filter. */
   readonly all: FacetsView;
+  readonly shelves: ReturnType<typeof useShelves>;
 }
 
-function FullLibrary({ address, all }: FullLibraryProps) {
+function FullLibrary({ address, all, shelves }: FullLibraryProps) {
   const { filter } = address;
   const params = filterParams(filter);
   const isFiltered = params.size > 0;
@@ -120,7 +136,12 @@ function FullLibrary({ address, all }: FullLibraryProps) {
             </button>
           </div>
         ) : (
-          <FoundShelves address={address} packs={found.data?.packs ?? 0} size={size} />
+          <FoundShelves
+            address={address}
+            query={shelves}
+            packs={found.data?.packs ?? 0}
+            size={size}
+          />
         )}
       </div>
     </>
@@ -129,17 +150,13 @@ function FullLibrary({ address, all }: FullLibraryProps) {
 
 interface FoundShelvesProps {
   readonly address: Address;
+  readonly query: ReturnType<typeof useShelves>;
   readonly packs: number;
   readonly size: number;
 }
 
-function FoundShelves({ address, packs, size }: FoundShelvesProps) {
-  const [perShelf] = useState(() => assetsPerShelf(screen.width));
-  const params = filterParams(address.filter);
-  const key = params.toString();
-  params.set("limit", String(SHELVES_AT_ONCE));
-  params.set("perShelf", String(perShelf));
-  const query = useReadParts<ShelvesPart>("/shelves", params);
+function FoundShelves({ address, query, packs, size }: FoundShelvesProps) {
+  const key = filterParams(address.filter).toString();
   const [openedWith] = useState(key);
 
   const remember = useCallback((anchor: Anchor | null) => void lastPlaces.set(key, anchor), [key]);

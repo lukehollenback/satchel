@@ -27,6 +27,11 @@ export interface Address {
   readonly filter: LibraryFilter;
 }
 
+/** The same for all addresses of one page, whatever it is narrowed to. */
+export function nameOfPage({ page, id = "" }: Address): string {
+  return `${page} ${id}`;
+}
+
 // The server refuses more than these.
 const MAX_QUERY = 300;
 export const MAX_TAG = 300;

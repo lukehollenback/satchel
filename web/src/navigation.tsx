@@ -18,6 +18,11 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+/** What the address bar says now, for what happens later than it was shown. */
+export function readCurrentAddress(): Address {
+  return readAddress(new URL(location.href));
+}
+
 /** What the address bar says, which is all that decides which page is shown (AC-U16). */
 export function useAddress(): Address {
   const href = useSyncExternalStore(subscribe, () => location.href);

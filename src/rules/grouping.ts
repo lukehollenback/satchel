@@ -194,6 +194,32 @@ function groupAnimations(entries: readonly Entry[], free: Free, claim: Claim): v
   }
 }
 
+/**
+ * The files in the order of their numbers when they are one series: at least three images that
+ * differ in nothing but a trailing number. Null for any others. The names need no animation word,
+ * so this is only for files of which a person says that they belong together (spec §5.4).
+ */
+export function orderSeries<T extends GroupingFile>(
+  files: readonly T[],
+  { canHaveGaps }: { readonly canHaveGaps: boolean },
+): readonly T[] | null {
+  if (files.length < MIN_FRAMES) return null;
+  const kinds = new Set<string>();
+  const byNumber = new Map<number, T>();
+  for (const file of files) {
+    const { folders, base, ext } = splitPath(file.path);
+    const trailing = parseTrailingNumber(base);
+    if (!trailing || file.width === null || mediaClassOf(ext) !== "image") return null;
+    const { stem, number } = trailing;
+    kinds.add(JSON.stringify([folders, ext, stem.toLowerCase(), file.width, file.height]));
+    byNumber.set(number, file);
+  }
+  if (kinds.size > 1 || byNumber.size < files.length) return null;
+  const ordered = [...byNumber].sort(([a], [b]) => a - b);
+  const isWhole = ordered.every(([number], index) => number === (ordered[0]?.[0] ?? 0) + index);
+  return isWhole || canHaveGaps ? ordered.map(([, file]) => file) : null;
+}
+
 /** Spec §5.4 rule 4: an animation word near the file, and only an explicit one for icon paths. */
 function namesAnimation(first: Entry | undefined, stem: string): boolean {
   if (!first) return false;

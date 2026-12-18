@@ -30,6 +30,7 @@ export function readPreview(
 }
 
 async function ask(address: string, signal: AbortSignal): Promise<Response | null> {
+  const turn = connection.startRequest();
   let response: Response;
   try {
     // The types of Node, which check the tests, do not know the priority.
@@ -43,7 +44,11 @@ async function ask(address: string, signal: AbortSignal): Promise<Response | nul
   if (response.ok) return response;
   const { code, message } = await readFailure(response);
   if (code === "no_preview") return null;
-  if (code === "login_required") connection.needsLogin();
+  if (code === "login_required") {
+    connection.needsLogin(turn);
+    // It was refused for a session that a login has replaced in the meantime (AC-U46).
+    if (connection.get().login === "none") return ask(address, signal);
+  }
   throw new ApiError(response.status, code, message);
 }
 
