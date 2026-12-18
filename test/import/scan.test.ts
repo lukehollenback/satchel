@@ -3,6 +3,7 @@ import { appendFile, chmod, copyFile, rename, rm, stat, utimes, writeFile } from
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { scanDownloads } from "../../src/import/scan.ts";
 import { claimNextJob, failJob } from "../../src/query/jobs.ts";
 import { writeZip } from "../support/archives.ts";
 import {
@@ -339,4 +340,79 @@ test("AC-D2 a library that is not there fails the scan and flags nothing", () =>
       (await fileRows(lib.ctx)).map((row) => row.missing),
       [0],
     );
+  }));
+
+test("AC-A11 a scan that is aborted before it starts or while it waits records nothing", () =>
+  withImportLibrary(async (lib) => {
+    await writeZip(await lib.inDownloads("a.zip"), { "a.txt": "a" });
+    const before = new AbortController();
+    before.abort();
+    await assert.rejects(
+      scanDownloads(lib.ctx, lib.config, { settleMs: 0, signal: before.signal }),
+      { name: "AbortError" },
+    );
+    assert.deepEqual(await archiveRows(lib.ctx), []);
+
+    // A new archive waits for the settle time, and an abort during that ends the wait at once.
+    const during = new AbortController();
+    const waiting = scanDownloads(lib.ctx, lib.config, {
+      settleMs: 60 * 60 * 1000,
+      signal: during.signal,
+    });
+    during.abort();
+    await assert.rejects(waiting, { name: "AbortError" });
+    assert.deepEqual(await archiveRows(lib.ctx), []);
+    assert.equal((await scan(lib)).queued, 1, "the next scan finds it as if nothing had happened");
+  }));
+
+test("AC-A11 a scan that is aborted between archives keeps the archives it recorded whole", () =>
+  withImportLibrary(async (lib) => {
+    for (const name of ["a", "b", "c"]) {
+      await writeZip(await lib.inDownloads(`${name}.zip`), { [`${name}.txt`]: name });
+    }
+    const controller = new AbortController();
+    let queued = 0;
+    await assert.rejects(
+      scanDownloads(lib.ctx, lib.config, {
+        settleMs: 0,
+        signal: controller.signal,
+        // The first call is for the archives that were known. The second is for the first archive.
+        onQueued: () => {
+          queued += 1;
+          if (queued === 2) controller.abort();
+        },
+      }),
+      { name: "AbortError" },
+    );
+    const rows = await archiveRows(lib.ctx);
+    assert.equal(rows.length, 1, "the archives after the stop were not recorded");
+    assert.equal(rows[0]?.state, "queued");
+    assert.equal((await jobs(lib.ctx)).length, 1);
+    assert.equal((await scan(lib)).queued, 2, "the rest are found by the next scan");
+  }));
+
+test("the runner is told as each archive is queued, before the next one is hashed", () =>
+  withImportLibrary(async (lib) => {
+    for (const name of ["a", "b"]) {
+      await writeZip(await lib.inDownloads(`${name}.zip`), { [`${name}.txt`]: name });
+    }
+    const jobCounts: number[] = [];
+    await scanDownloads(lib.ctx, lib.config, {
+      settleMs: 0,
+      onQueued: () => void jobCounts.push(jobCounts.length),
+    });
+    // Once after the archives that were known, and once for each archive that was recorded.
+    assert.equal(jobCounts.length, 3);
+  }));
+
+test("a scan that is told not to check for missing files leaves the flags alone", () =>
+  withImportLibrary(async (lib) => {
+    await writeZip(await lib.inDownloads("pack.zip"), { "a.txt": "a", "sub/b.txt": "b" });
+    await scanAndImport(lib);
+    await rm(lib.inLibrary("unsorted/pack/sub"), { recursive: true });
+    const flags = async () => (await fileRows(lib.ctx)).map((row) => row.missing);
+    await scanDownloads(lib.ctx, lib.config, { settleMs: 0, checkMissing: false });
+    assert.deepEqual(await flags(), [0, 0]);
+    await scan(lib);
+    assert.deepEqual(await flags(), [0, 1]);
   }));

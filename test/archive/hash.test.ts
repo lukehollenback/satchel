@@ -76,3 +76,19 @@ test("AC-I1 hashFolder ignores the files that macOS adds when a folder is opened
   assert.deepEqual(await hashFolder(opened), await hashFolder(plain));
   assert.equal((await hashFolder(opened)).size, 3);
 });
+
+test("hashFile and hashFolder stop when their signal is aborted", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "satchel-hash-"));
+  try {
+    const big = join(folder, "big.bin");
+    await writeFile(big, Buffer.alloc(64 * 1024 * 1024, 1));
+    const controller = new AbortController();
+    const hashing = hashFile(big, controller.signal);
+    controller.abort();
+    await assert.rejects(hashing, { name: "AbortError" });
+    await assert.rejects(hashFolder(folder, controller.signal), { name: "AbortError" });
+    assert.equal((await hashFolder(folder)).size, 64 * 1024 * 1024, "without a signal it is whole");
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});

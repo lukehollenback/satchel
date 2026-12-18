@@ -56,6 +56,23 @@ interface Sighting {
 
 type Outcome = "queued" | "known" | "moved";
 
+export interface ScanOptions {
+  readonly settleMs: number;
+  /**
+   * Stops the scan between archives, while it waits for files to settle and while it hashes. It
+   * then rejects with the signal's `AbortError`, and what was recorded before is whole.
+   */
+  readonly signal?: AbortSignal;
+  /** Called each time something was queued, so the runner can start before the scan ends. */
+  readonly onQueued?: () => void;
+  /**
+   * Whether to flag the files of imported packs that are gone, and clear the flag on those that
+   * returned. It walks every imported pack, and is nearly all of the time of a scan of a large
+   * library, so the scans that a change caused leave it to the periodic ones. Default true.
+   */
+  readonly checkMissing?: boolean;
+}
+
 /**
  * Compares `downloads/` with the database and queues what is new (spec §5.1). It never changes
  * anything in `downloads/`. The caller must wake the runner afterwards.
@@ -63,8 +80,9 @@ type Outcome = "queued" | "known" | "moved";
 export async function scanDownloads(
   ctx: Context,
   config: Config,
-  options: { readonly settleMs: number },
+  options: ScanOptions,
 ): Promise<ScanResult> {
+  const { signal, onQueued } = options;
   const importer = withActor(ctx, IMPORTER);
   const { downloadsDir, libraryRoot } = config;
   // An unmounted disk looks just like an empty library, and every file would count as missing.
@@ -92,19 +110,22 @@ export async function scanDownloads(
 
   const sightings: Sighting[] = [];
   for (const candidate of discovery.candidates) {
+    signal?.throwIfAborted();
     const sighting = await look(candidate);
     if (sighting !== undefined) sightings.push(sighting);
   }
   const { changed, known, waiting } = await sortSightings(importer, sightings);
   const outcomes = new Map<string, Outcome>(known.map((path) => [path, "known"]));
+  onQueued?.();
   const unsettled = [...waiting];
 
   // One wait covers the whole batch, however many archives and sidecars are new.
   if (changed.length > 0 || (await listSidecarWork(importer, sightings)).length > 0) {
-    await delay(options.settleMs);
+    await delay(options.settleMs, undefined, signal === undefined ? {} : { signal });
   }
   const settled: Sighting[] = [];
   for (const sighting of changed) {
+    signal?.throwIfAborted();
     const now = await look(sighting.candidate);
     if (now === undefined) continue;
     // Its import will need the whole sidecar, because the names in it decide the folder.
@@ -117,15 +138,23 @@ export async function scanDownloads(
   const byPath = new Map(sightings.map((sighting) => [sighting.candidate.path, sighting]));
   // Each archive is recorded as soon as it is hashed, so stopping a long first scan loses little.
   for (const sighting of settled) {
+    signal?.throwIfAborted();
     const { path } = sighting.candidate;
-    const seen = await unlessRefused(path, () => identify(downloadsDir, sighting));
+    const seen = await unlessRefused(path, () => identify(downloadsDir, sighting, signal));
     if (seen === undefined) continue;
-    if (seen === null) unsettled.push(path);
-    else outcomes.set(path, await recordSeen(importer, seen, byPath));
+    if (seen === null) {
+      unsettled.push(path);
+      continue;
+    }
+    // Checked again after the hash, so an abort that came during it records nothing.
+    signal?.throwIfAborted();
+    outcomes.set(path, await recordSeen(importer, seen, byPath));
+    onQueued?.();
   }
 
   // This comes last, because a moved archive must be known at its new path first.
   for (const { id, sighting, action } of await listSidecarWork(importer, sightings)) {
+    signal?.throwIfAborted();
     const { path, sidecarPath } = sighting.candidate;
     if ((await lookAtSidecar(downloadsDir, sighting.candidate)) !== sighting.sidecar) {
       unsettled.push(sidecarPath ?? path);
@@ -143,7 +172,8 @@ export async function scanDownloads(
     moved: count("moved"),
     unsettled: unsettled.sort(),
     unreadable: unreadable.sort(),
-    unreadablePacks: await refreshMissingFiles(importer, config),
+    unreadablePacks:
+      options.checkMissing === false ? [] : await refreshMissingFiles(importer, config),
     looseFiles: discovery.looseFiles,
   };
 }
@@ -222,14 +252,21 @@ async function ensureJob(ctx: Context, row: ArchiveRow): Promise<void> {
 }
 
 /** Hashes a settled candidate, or gives null when it changed meanwhile. */
-async function identify(downloadsDir: string, sighting: Sighting): Promise<SeenArchive | null> {
+async function identify(
+  downloadsDir: string,
+  sighting: Sighting,
+  signal: AbortSignal | undefined,
+): Promise<SeenArchive | null> {
   const { candidate, snapshot } = sighting;
   if (snapshot === null) return null;
   const full = await findOnDisk(downloadsDir, candidate.path);
   if (full === null) return null;
   let sha256: string;
   try {
-    sha256 = candidate.kind === "archive" ? await hashFile(full) : (await hashFolder(full)).sha256;
+    sha256 =
+      candidate.kind === "archive"
+        ? await hashFile(full, signal)
+        : (await hashFolder(full, signal)).sha256;
   } catch (error) {
     if (isInFlux(error)) return null;
     throw error;

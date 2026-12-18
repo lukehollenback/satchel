@@ -5,9 +5,12 @@ import { join } from "node:path";
 
 import { isArchiveLeftover, normalizeRelPath } from "../paths.ts";
 
-/** The sha256 of a file as lowercase hex, streamed so large files are never held in memory. */
-export async function hashFile(path: string): Promise<string> {
-  return (await digestFile(path)).sha256;
+/**
+ * The sha256 of a file as lowercase hex, streamed so large files are never held in memory. An
+ * aborted `signal` stops the read at once and rejects with its `AbortError`.
+ */
+export async function hashFile(path: string, signal?: AbortSignal): Promise<string> {
+  return (await digestFile(path, signal)).sha256;
 }
 
 /**
@@ -16,12 +19,16 @@ export async function hashFile(path: string): Promise<string> {
  * because macOS adds them when someone only looks at a folder. Links and other special files are
  * skipped because `copyFolderPack` refuses them.
  */
-export async function hashFolder(path: string): Promise<{ sha256: string; size: number }> {
+export async function hashFolder(
+  path: string,
+  signal?: AbortSignal,
+): Promise<{ sha256: string; size: number }> {
   const lines: string[] = [];
   let total = 0;
   for await (const file of walkRegularFiles(path, "")) {
+    signal?.throwIfAborted();
     if (isArchiveLeftover(file)) continue;
-    const { sha256, size } = await digestFile(join(path, file));
+    const { sha256, size } = await digestFile(join(path, file), signal);
     total += size;
     lines.push(`${normalizeRelPath(file)}\0${size}\0${sha256}\n`);
   }
@@ -30,10 +37,14 @@ export async function hashFolder(path: string): Promise<{ sha256: string; size: 
 }
 
 /** The size is that of the bytes hashed, so the two agree even if the file is being changed. */
-async function digestFile(path: string): Promise<{ sha256: string; size: number }> {
+async function digestFile(
+  path: string,
+  signal?: AbortSignal,
+): Promise<{ sha256: string; size: number }> {
   const hash = createHash("sha256");
   let size = 0;
-  for await (const chunk of createReadStream(path) as AsyncIterable<Buffer>) {
+  const stream = createReadStream(path, signal === undefined ? {} : { signal });
+  for await (const chunk of stream as AsyncIterable<Buffer>) {
     hash.update(chunk);
     size += chunk.length;
   }
