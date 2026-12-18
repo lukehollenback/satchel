@@ -330,7 +330,7 @@ A sidecar whose `archive.sha256` is set and differs from the archive is still ap
 **Licenses and groups.** The license of an asset is its own, or else its pack's, together with the state (§7). The pack's license from the sidecar is applied first.
 
 1. Files under different licenses are never put into one asset, neither by an entry nor by the automatic rules. Such an entry is not applied. It is listed as ignored, with a warning that names the licenses, and other entries can still use its files.
-2. Files under the same license may be grouped. The group takes the lowest state among them, and its asset stores the license when any of them had one of its own. A person's choice stays protected at the lower state, and the report asks for a new confirmation.
+2. Files under the same license may be grouped. The group takes the lowest state among them, and its asset stores the license when any of them had one of its own. A license that a person chose or confirmed stays protected at the lower state, whatever its provenance says, and the report asks for a new confirmation.
 3. No license at all, own or the pack's, is different from any license.
 4. No regrouping raises the license state of any file, or moves a file to another license.
 
@@ -396,7 +396,7 @@ A license is a reusable record with structured terms. An entitlement is a person
 
 **Policies.** A policy lists the acceptable values (`yes`, `no`) for each term it cares about, and ignores terms it does not mention. A rule cannot list `unknown`. A license that is not `confirmed` fails every policy unless the policy sets `allow_unconfirmed`. Policies are created and edited only by people.
 
-**License proposals.** A sidecar assigns its license to the pack with the state `proposed`. An agent's `propose_license` only moves the state from `unknown` to `proposed` → the license, and any draft terms, stay in the proposal until a person acts. Confirming a proposal creates the license record if it is a draft, assigns it and confirms it, in one step that shows the terms and evidence. Other open license proposals for that pack are then rejected. Rejecting the last open proposal returns the state to `unknown`, unless a license is assigned.
+**License proposals.** A sidecar assigns its license to the pack with the state `proposed`. An agent's `propose_license` only moves the state from `unknown` to `proposed` → the license, and any draft terms, stay in the proposal until a person acts. Confirming a proposal creates the license record if it is a draft, assigns it and confirms it, in one step that shows the terms and evidence. Confirming always records the person in the provenance of the license. Other open license proposals for that pack are then rejected. Rejecting the last open proposal returns the state to `unknown`, unless a license is assigned.
 
 **Bulk confirmation.** A person can select a license and confirm it for every pack that has it proposed, by sidecar or by an agent. The dialog shows the pack count, the terms and the evidence. It can narrow the list to packs whose license file is identical, and it lists packs with no license evidence separately and unselected.
 

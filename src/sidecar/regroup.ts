@@ -1,7 +1,7 @@
 import { type Context, IMPORTER, withActor } from "../context.ts";
 import { type AssetDraft, planAssets, toNewAsset } from "../plan-assets.ts";
 import { insertAssets } from "../query/assets.ts";
-import { copyProvenance, writeFields } from "../query/fields.ts";
+import { copyProvenance, markAccepted, writeFields } from "../query/fields.ts";
 import { type LicenseState, setAssetLicense } from "../query/licenses.ts";
 import { lowestStatus, type PackStatus } from "../query/packs.ts";
 import {
@@ -290,12 +290,15 @@ async function carryLicense(
   }
   // A person's choice stays protected, also when the state it had is gone.
   const decided = origins.find((origin) => contents.licenseOf(origin).isDecided);
-  const source = decided ?? first;
+  const confirmed = origins.find((origin) => contents.licenseOf(origin).state === "confirmed");
+  const source = decided ?? confirmed ?? first;
   const owner = ownLicense(source)
     ? ({ entity: "asset", id: source.id } as const)
     : ({ entity: "pack", id: contents.packId } as const);
   if (owner.id !== assetId) await copyProvenance(importer, owner, assetId, "license");
-  if (state === "confirmed" || !states.includes("confirmed")) return [];
+  if (state === "confirmed" || !confirmed) return [];
+  // Only a person can confirm a license, so it was accepted even if the record does not say so.
+  if (!decided) await markAccepted(importer, assetId, "license");
   return [
     `The license of "${memberPaths(draft)[0]}" must be confirmed again, because the sidecar put files into its asset for which nobody confirmed it.`,
   ];

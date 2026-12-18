@@ -187,6 +187,24 @@ export async function copyProvenance(
 }
 
 /**
+ * Protects a value of an asset that a person is known to have accepted, when the record of it does
+ * not show that. To accept a value for a person, use `acceptFields`.
+ */
+export async function markAccepted(ctx: Context, assetId: string, field: string): Promise<void> {
+  const accept = () =>
+    ctx.db
+      .updateTable("provenance")
+      .set({ accepted_at: ctx.now().toISOString(), ...touchStamp(ctx) })
+      .where("entity", "=", "asset")
+      .where("entity_id", "=", assetId)
+      .where("field", "=", field)
+      .executeTakeFirst();
+  if ((await accept()).numUpdatedRows > 0n) return;
+  await recordProvenance(ctx, "asset", [assetId], [field]);
+  await accept();
+}
+
+/**
  * Moves what a person wrote or accepted on one asset to another, before the first one is removed.
  * Returns the fields that could not move, because a person had decided about them there too.
  */

@@ -50,7 +50,7 @@ async function effectiveLicenses({ db }: Context, packId: string) {
   );
 }
 
-/** Gives a pack and some of its assets licenses in any state. A person is behind a confirmed one. */
+/** Gives a pack and some of its assets licenses in any state. */
 async function assignLicenses(ctx: Context, packId: string, random: () => number): Promise<void> {
   const none = { license_id: null, license_state: "unknown" };
   await ctx.db.updateTable("packs").set(none).where("id", "=", packId).execute();
@@ -69,7 +69,8 @@ async function assignLicenses(ctx: Context, packId: string, random: () => number
     const values = { license_id: pick(random, licenses).id, license_state: state };
     const table = entity === "pack" ? "packs" : "assets";
     await ctx.db.updateTable(table).set(values).where("id", "=", id).execute();
-    if (state !== "confirmed") return;
+    // The rules must hold on the state alone, whatever is recorded about who confirmed it.
+    if (state !== "confirmed" || random() < 0.5) return;
     const at = ctx.now().toISOString();
     await ctx.db
       .insertInto("provenance")

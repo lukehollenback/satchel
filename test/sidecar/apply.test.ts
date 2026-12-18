@@ -620,6 +620,32 @@ test("AC-S11 a group under one license takes the lowest state of its files", () 
     assert.deepEqual((await licensesOf(lib)).Lower, ["mit", "proposed"]);
   }));
 
+test("AC-S11 a lowered license stays held, also when no person was recorded for it", async () => {
+  // The confirmed one is the pack's, or the first or the second asset's own.
+  for (const confirmed of ["pack", ["A"], ["B"]] as const) {
+    await withImportLibrary(async (lib) => {
+      await importPack(lib, dats("a", "b"));
+      await setLicense(lib, ["A", "B"], "mit", "proposed");
+      if (confirmed === "pack") {
+        await lib.ctx.db
+          .updateTable("assets")
+          .set({ license_id: null })
+          .where("name", "=", "A")
+          .execute();
+      }
+      await setLicense(lib, confirmed, "mit", "confirmed");
+      await lib.ctx.db.deleteFrom("provenance").where("field", "=", "license").execute();
+      const entry = { name: "Both", files: ["a.dat", "b.dat"], license: { name: "CC0 1.0" } };
+      // The second time, nothing but the record says that it was ever confirmed.
+      for (const round of [1, 2]) {
+        await applyTo(lib, sidecarJson({}, [entry]));
+        const context = `${confirmed}, round ${round}`;
+        assert.deepEqual(await licensesOf(lib), { Both: ["mit", "proposed"] }, context);
+      }
+    });
+  }
+});
+
 test("a license follows its files into a new asset", () =>
   withImportLibrary(async (lib) => {
     await importPack(lib, await frames(6));
