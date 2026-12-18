@@ -4,6 +4,7 @@ import { type TestContext, test } from "node:test";
 import type { Page } from "playwright-core";
 
 import { openSite, type Site, type SiteOptions } from "../support/browser.ts";
+import { deferred } from "../support/deferred.ts";
 import { launchBrowser } from "../support/launch-browser.ts";
 import { makePng } from "../support/media.ts";
 
@@ -11,6 +12,11 @@ const TEST_TIMEOUT = { timeout: 60_000 };
 const PASSWORD = "correct horse";
 /** How often a page asks for the activity. */
 const POLL_MS = 5000;
+/** How long it waits for that answer. */
+const ACTIVITY_LIMIT_MS = 10_000;
+const ACTIVITY = "**/api/v1/activity";
+/** Longer than the search waits for the next letter. */
+const SEARCH_MS = 200;
 const DARK_GROUND = "rgb(35, 41, 56)";
 const LIGHT_GROUND = "rgb(230, 233, 239)";
 const REFUSED = /401 \(Unauthorized\)/;
@@ -276,6 +282,136 @@ test("AC-U22 a hidden page asks for nothing", TEST_TIMEOUT, async (t) => {
   assert.equal(asked, 0);
   await Promise.all([answer(), become("visible")]);
   await Promise.all([answer(), page.clock.fastForward(POLL_MS)]);
+});
+
+test("AC-U42 a server that never answers is told, and asked again", TEST_TIMEOUT, async (t) => {
+  const site = await openLibrary(t);
+  const page = await site.open("/");
+  await waitForPacks(page, ["Castle", "Forest"]);
+  const asked = () => page.waitForRequest(ACTIVITY);
+  await page.route(ACTIVITY, () => {});
+  await Promise.all([asked(), page.clock.fastForward(POLL_MS)]);
+  await page.clock.fastForward(ACTIVITY_LIMIT_MS);
+  const line = page.getByText("Satchel cannot be reached.");
+  await line.waitFor();
+  await waitForPacks(page, ["Castle", "Forest"]);
+  await Promise.all([asked(), page.clock.fastForward(POLL_MS)]);
+  await page.unroute(ACTIVITY);
+  await page.clock.fastForward(ACTIVITY_LIMIT_MS);
+  await page.clock.fastForward(POLL_MS);
+  await line.waitFor({ state: "detached" });
+});
+
+test("AC-U43 logging out clears every tab of the browser", TEST_TIMEOUT, async (t) => {
+  const site = await openLibrary(t, { env: { UI_PASSWORD: PASSWORD } });
+  const first = await site.open("/?query=wall", { expected: [REFUSED] });
+  const login = (page: Page) => page.getByRole("dialog", { name: "Log In" });
+  const logOut = (page: Page) => page.getByRole("button", { name: "Log Out" }).click();
+  const assertCleared = async (page: Page): Promise<void> => {
+    await page.waitForURL(`${site.address}/`);
+    await login(page).getByText("This library asks for a password.").waitFor();
+    assert.doesNotMatch(await page.content(), /Castle|wall/);
+  };
+  await logIn(first, PASSWORD);
+  await waitForPacks(first, ["Castle"]);
+  const second = await first.context().newPage();
+  await second.goto("/?query=wall");
+  await waitForPacks(second, ["Castle"]);
+  // Its own poll must not be what tells it.
+  await second.route(ACTIVITY, () => {});
+  await logOut(first);
+  await assertCleared(first);
+  await assertCleared(second);
+  await second.unroute(ACTIVITY);
+
+  // A session that only ended keeps both, until a person logs out in the one that knows nothing.
+  await second.reload();
+  await logIn(second, PASSWORD);
+  await login(second).waitFor({ state: "hidden" });
+  for (const page of [first, second]) {
+    await page.goto("/?query=wall");
+    await waitForPacks(page, ["Castle"]);
+  }
+  const refusal = deferred();
+  await second.route("**/api/v1/logout", async (route) => {
+    await refusal.promise;
+    await route.continue();
+  });
+  // The time of both goes on together.
+  await second.route(ACTIVITY, () => {});
+  await first.context().clearCookies();
+  await first.clock.fastForward(POLL_MS);
+  await login(first).getByText("Your session has ended.").waitFor();
+  await logOut(second);
+  assert.match(await first.content(), /Castle/);
+  assert.match(await second.content(), /Castle/);
+  refusal.resolve();
+  await assertCleared(second);
+  await assertCleared(first);
+});
+
+test("AC-U44 a list that arrives late is offered anew", TEST_TIMEOUT, async (t) => {
+  const site = await openLibrary(t);
+  const page = await site.open("/licenses");
+  await heading(page, "Licenses").waitFor();
+  const late = deferred();
+  const read = deferred();
+  let reads = 0;
+  const lists = /\/api\/v1\/(shelves|facets)/;
+  await page.route(lists, async (route) => {
+    const response = await route.fetch();
+    reads += 1;
+    if (reads === 2) read.resolve();
+    await late.promise;
+    await route.fulfill({ response });
+  });
+  await page.getByRole("navigation").getByRole("link", { name: "Library" }).click();
+  await read.promise;
+  await site.add("harbor.zip", { "Boat.png": await makePng(8, 8) });
+  await Promise.all([page.waitForResponse(ACTIVITY), page.clock.fastForward(POLL_MS)]);
+  late.resolve();
+  await waitForPacks(page, ["Castle", "Forest"]);
+  await page.unroute(lists);
+  await page.getByRole("button", { name: "Show Changes" }).click();
+  await waitForPacks(page, ["Castle", "Forest", "Harbor"]);
+});
+
+test("AC-U45 what a person opens right after typing stays open", TEST_TIMEOUT, async (t) => {
+  const site = await openLibrary(t);
+  const page = await site.open("/");
+  await waitForPacks(page, ["Castle", "Forest"]);
+  // Nothing passes by itself from here, so the search cannot start before the click.
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await search(page).fill("wall");
+  await page.getByRole("link", { name: "Settings" }).click();
+  await heading(page, "Settings").waitFor();
+  await page.clock.runFor(SEARCH_MS);
+  assert.equal(pathOf(page), "/settings");
+  await page.locator("input[type=search][value='']").waitFor();
+
+  await page.goBack();
+  await heading(page, "Library").waitFor();
+  await search(page).fill("wall");
+  // As a filter beside the list does it.
+  await page.evaluate(`{
+    history.pushState(null, "", "/?kind=sprite");
+    dispatchEvent(new PopStateEvent("popstate"));
+  }`);
+  await page.clock.runFor(SEARCH_MS);
+  assert.equal(pathOf(page), "/?query=wall&kind=sprite");
+  assert.equal(await search(page).inputValue(), "wall");
+});
+
+test("AC-U47 a browser that blocks the data of sites shows the page", TEST_TIMEOUT, async (t) => {
+  const site = await openLibrary(t);
+  const page = await site.open("about:blank", { colorScheme: "dark" });
+  await page.addInitScript(`Object.defineProperty(window, "localStorage", {
+    get() { throw new DOMException("Access is denied for this document.", "SecurityError"); },
+  })`);
+  await page.goto("/");
+  await waitForPacks(page, ["Castle", "Forest"]);
+  await page.getByRole("button", { name: "Light Theme" }).click();
+  await page.getByRole("button", { name: "Dark Theme" }).waitFor();
 });
 
 test("without a browser the tests fail and name the variable", async () => {

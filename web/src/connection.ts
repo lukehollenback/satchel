@@ -9,6 +9,8 @@ export interface ConnectionState {
 class Connection {
   #state: ConnectionState = { isOffline: false, login: "none" };
   #hadAccess = false;
+  /** How often the login opened or closed. */
+  #turn = 0;
   readonly #listeners = new Set<() => void>();
 
   readonly get = (): ConnectionState => this.#state;
@@ -19,13 +21,21 @@ class Connection {
     return () => void this.#listeners.delete(listener);
   };
 
-  gotAccess(): void {
-    this.#hadAccess = true;
-    this.#set({ isOffline: false, login: "none" });
+  /**
+   * To be called before a request, and to be given back with its answer. What an answer says about
+   * the session counts only when the login did not open or close in between (AC-U46).
+   */
+  startRequest(): number {
+    return this.#turn;
   }
 
-  needsLogin(): void {
-    this.#set({ isOffline: false, login: this.#hadAccess ? "expired" : "first" });
+  gotAccess(turn: number): void {
+    this.#hadAccess = true;
+    this.#answered(turn, "none");
+  }
+
+  needsLogin(turn: number): void {
+    this.#answered(turn, this.#hadAccess ? "expired" : "first");
   }
 
   /** Satchel said no for a reason that has nothing to do with the session. */
@@ -37,9 +47,14 @@ class Connection {
     this.#set({ ...this.#state, isOffline: true });
   }
 
+  #answered(turn: number, login: ConnectionState["login"]): void {
+    this.#set({ isOffline: false, login: turn === this.#turn ? login : this.#state.login });
+  }
+
   #set(state: ConnectionState): void {
     const { isOffline, login } = this.#state;
     if (state.isOffline === isOffline && state.login === login) return;
+    if (state.login !== login) this.#turn += 1;
     this.#state = state;
     for (const listener of this.#listeners) listener();
   }

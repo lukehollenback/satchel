@@ -62,19 +62,22 @@ export async function readBuiltPages(folder: string): Promise<Pages> {
   const paths = entries
     .filter((entry) => entry.isFile())
     .map((entry) => join(entry.parentPath, entry.name))
-    .filter((path) => path !== join(folder, INDEX));
+    .map((path) => `/${relative(folder, path).split(sep).join("/")}`)
+    // An operating system puts hidden files into folders that a person opens (AC-A27).
+    .filter((path) => path !== `/${INDEX}` && !path.includes("/."));
   const files = await Promise.all(
-    paths.map(
-      async (path) =>
-        [`/${relative(folder, path).split(sep).join("/")}`, await readPageFile(path)] as const,
-    ),
+    paths.map(async (path) => [path, await readPageFile(join(folder, path))] as const),
   );
   return { index, files: new Map(files) };
 }
 
 async function readPageFile(path: string): Promise<PageFile> {
   const type = TYPES[extname(path)];
-  if (type === undefined) throw new Error(`Satchel does not know the type of ${path}.`);
+  if (type === undefined) {
+    throw new Error(
+      `${path} is not a file that the pages have. Run npm run build in the folder of Satchel, which clears the folder and builds them again.`,
+    );
+  }
   return { type, body: new Uint8Array(await readFile(path)) };
 }
 
