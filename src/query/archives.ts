@@ -41,11 +41,13 @@ const ARCHIVE_COLUMNS = [
   "state",
   "error",
   "failure",
+  "failed_at",
   "kept_folders",
   "sidecar_path",
   "sidecar_sha256",
   "sidecar_pending",
   "sidecar_listed",
+  "sidecar_noted_at",
   "sidecar_refused",
   "sidecar_error",
   "pack_id",
@@ -156,10 +158,8 @@ export async function replaceArchiveContent(
         ...seenColumns(seen),
         kind: seen.kind,
         state: "queued",
-        error: null,
-        failure: null,
         possible_update_of: null,
-        ...NOT_HELD,
+        ...NO_VERDICT,
         ...touchStamp(tx),
       })
       .where("id", "=", id)
@@ -234,8 +234,14 @@ export interface PossibleUpdate {
   readonly files: number;
 }
 
-/** What an archive has that is not held. */
-const NOT_HELD = { held_files: null, held_same_files: null } as const;
+/** What an archive has that is neither failed nor held. */
+const NO_VERDICT = {
+  error: null,
+  failure: null,
+  failed_at: null,
+  held_files: null,
+  held_same_files: null,
+} as const;
 
 /**
  * The imported pack an archive may be a new version of, or null (spec §5.1). It matches on the
@@ -305,8 +311,7 @@ export async function markArchiveImported(
     .updateTable("archives")
     .set({
       state: "imported",
-      error: null,
-      failure: null,
+      ...NO_VERDICT,
       report: JSON.stringify(outcome.report),
       possible_update_of: outcome.possibleUpdateOf,
       ...touchStamp(ctx),
@@ -355,9 +360,11 @@ export async function markArchiveFailed(
 ): Promise<void> {
   await inTransaction(ctx, async (tx) => {
     await endUnfinished(tx, target, {
+      ...NO_VERDICT,
       state: "failed",
       error: failure.message,
       failure: failure.reason,
+      failed_at: tx.now().toISOString(),
     });
     await moveRootPath(tx, target.packId, rootPath);
     await tx.events.record(tx, {
@@ -378,9 +385,8 @@ export async function holdArchive(
 ): Promise<void> {
   await inTransaction(ctx, async (tx) => {
     await endUnfinished(tx, target, {
+      ...NO_VERDICT,
       state: "held",
-      error: null,
-      failure: null,
       possible_update_of: possibleUpdateOf,
       held_files: files,
       held_same_files: sameFiles,
@@ -399,14 +405,10 @@ export async function holdArchive(
 async function endUnfinished(
   ctx: Context,
   target: ImportTarget,
-  values: {
-    readonly state: ArchiveState;
-    readonly error: string | null;
-    readonly failure: ImportFailure["reason"];
-    readonly possible_update_of?: string;
-    readonly held_files?: number;
-    readonly held_same_files?: number;
-  },
+  values: { readonly state: ArchiveState; readonly possible_update_of?: string } & Pick<
+    ArchiveRow,
+    keyof typeof NO_VERDICT
+  >,
 ): Promise<void> {
   const current = await getImportTarget(ctx, target.id);
   if (!isUnfinished(current)) {
@@ -439,7 +441,7 @@ async function changeState(
 ): Promise<void> {
   const result = await ctx.db
     .updateTable("archives")
-    .set({ state: to, error: null, failure: null, ...NOT_HELD, ...touchStamp(ctx) })
+    .set({ state: to, ...NO_VERDICT, ...touchStamp(ctx) })
     .where("id", "=", id)
     .where("state", "in", from)
     .executeTakeFirst();

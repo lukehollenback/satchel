@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdir, rename } from "node:fs/promises";
 import { test } from "node:test";
 
 import { auditStamp, type Context, IMPORTER, withActor } from "../../src/context.ts";
@@ -75,7 +76,12 @@ async function setVendor({ db }: Context, packId: string, vendor: string): Promi
 }
 
 /** Stores that a page could not be saved, as the job that reads it does. */
-async function failAttempt(ctx: Context, licenseId: string, reason: string): Promise<void> {
+async function failAttempt(
+  ctx: Context,
+  licenseId: string,
+  reason: string,
+  state: "failed" | "refused" = "refused",
+): Promise<void> {
   await ctx.db.deleteFrom("license_copy_attempts").where("license_id", "=", licenseId).execute();
   await ctx.db
     .insertInto("license_copy_attempts")
@@ -83,7 +89,7 @@ async function failAttempt(ctx: Context, licenseId: string, reason: string): Pro
       id: ctx.newId(),
       license_id: licenseId,
       url: "https://example.com/license",
-      state: "refused",
+      state,
       reason,
       tried_at: "2026-01-01T00:00:00.000Z",
       ...auditStamp(ctx),
@@ -243,6 +249,24 @@ test("AC-U10 a license whose page is still to be read is not in the Inbox", () =
     assert.equal((await onlyItem(ctx, "license-copy")).reason, null, "Nothing will read it now.");
   }));
 
+test("AC-U15 a dismissed license copy comes back only for another address or another kind of failure", () =>
+  withContext(async (ctx) => {
+    const { licenseId } = await packWithAddress(ctx);
+    await failAttempt(ctx, licenseId, "The page answered 503.", "failed");
+    await dismiss(ctx, "license-copy");
+    await failAttempt(ctx, licenseId, "The page took too long.", "failed");
+    assert.deepEqual(await itemsOf(ctx, "license-copy"), [], "It failed as before.");
+
+    await failAttempt(ctx, licenseId, "The page answered 403.", "refused");
+    await dismiss(ctx, "license-copy");
+    await ctx.db
+      .updateTable("licenses")
+      .set({ url: "https://example.com/other" })
+      .where("id", "=", licenseId)
+      .execute();
+    assert.equal((await onlyItem(ctx, "license-copy")).url, "https://example.com/other");
+  }));
+
 test("AC-U12 a held archive shows how much is the same, until it is imported or ignored", () =>
   withImportLibrary(async (lib) => {
     await addZip(lib, "forest_v1.zip", { "a.dat": "a", "b.dat": "b" });
@@ -296,27 +320,46 @@ test("a failed import shows its reason and the folders that were left alone, unt
     assert.deepEqual(await itemsOf(lib.ctx, "failed-import"), []);
   }));
 
-test("AC-U8 a dismissed failure comes back when the archive fails again after it changed", () =>
+test("AC-U8 a dismissed failure comes back each time the archive fails again", () =>
   withImportLibrary(async (lib) => {
     const importBadly = async () => {
       await scan(lib);
       await runJobs({ ...lib, config: { ...lib.config, extractMaxFiles: 0 } });
     };
-    await addZip(lib, "pack.zip", { "a.dat": "a" });
+    const first = { "a.dat": "a" };
+    await addZip(lib, "pack.zip", first);
     await importBadly();
     const { key } = await onlyItem(lib.ctx, "failed-import");
+    const { sha256 } = await only(lib);
     await dismiss(lib.ctx, "failed-import");
-    assert.deepEqual(await itemsOf(lib.ctx, "failed-import"), []);
-
-    await retryFailedArchive(lib.ctx, (await only(lib)).id);
     await importBadly();
-    assert.deepEqual(await itemsOf(lib.ctx, "failed-import"), [], "Nothing about it changed.");
+    assert.deepEqual(await itemsOf(lib.ctx, "failed-import"), [], "The scan found nothing new.");
 
     await addZip(lib, "pack.zip", { "a.dat": "a", "b.dat": "b" });
     await importBadly();
     assert.equal((await onlyItem(lib.ctx, "failed-import")).key, key);
+    await addZip(lib, "pack.zip", first);
+    await importBadly();
+    assert.equal((await only(lib)).sha256, sha256, "It is what was dismissed.");
+    await onlyItem(lib.ctx, "failed-import");
+
     await dismiss(lib.ctx, "failed-import");
-    assert.deepEqual(await itemsOf(lib.ctx, "failed-import"), [], "It can be dismissed again.");
+    await retryFailedArchive(lib.ctx, (await only(lib)).id);
+    await importBadly();
+    assert.equal((await onlyItem(lib.ctx, "failed-import")).key, key, "The person just asked.");
+  }));
+
+test("a dismissed failure stays away when its archive only moved", () =>
+  withImportLibrary(async (lib) => {
+    await addZip(lib, "pack.zip", {});
+    await scanAndImport(lib);
+    await dismiss(lib.ctx, "failed-import");
+    await mkdir(await lib.inDownloads("more"), { recursive: true });
+    await rename(await lib.inDownloads("pack.zip"), await lib.inDownloads("more/pack.zip"));
+    await scanAndImport(lib);
+    const { path, state } = await only(lib);
+    assert.deepEqual([path, state], ["more/pack.zip", "failed"]);
+    assert.deepEqual(await itemsOf(lib.ctx, "failed-import"), []);
   }));
 
 /** A library with one imported pack of `oak.dat`, whose sidecar was applied. */
@@ -348,9 +391,24 @@ test("AC-U13 a changed sidecar is listed until it is applied, and a dismissed on
 
     await change("Three");
     assert.equal((await onlyItem(lib.ctx, "sidecar")).key, item.key);
+    await change("Two");
+    assert.equal((await onlyItem(lib.ctx, "sidecar")).key, item.key, "It is what was dismissed.");
     await requestSidecar(lib.ctx, item.archiveId);
     await runJobs(lib);
     assert.deepEqual(await itemsOf(lib.ctx, "sidecar"), []);
+  }));
+
+test("AC-U13 a dismissed sidecar that cannot be used comes back with the same content", () =>
+  withSidecar({ format: "other" }, async (lib) => {
+    const { detail } = await onlyItem(lib.ctx, "sidecar");
+    await dismiss(lib.ctx, "sidecar");
+    await scanAndImport(lib);
+    assert.deepEqual(await itemsOf(lib.ctx, "sidecar"), [], "It did not change.");
+    await writeSidecar(lib, "pack.zip", "{ broken");
+    await scanAndImport(lib);
+    await writeSidecar(lib, "pack.zip", { format: "other" });
+    await scanAndImport(lib);
+    assert.equal((await onlyItem(lib.ctx, "sidecar")).detail, detail);
   }));
 
 test("a sidecar that cannot be used is listed with its error, until it is corrected", () =>

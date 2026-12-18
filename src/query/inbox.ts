@@ -20,7 +20,7 @@ const MAX_PATHS_NAMED = 3;
 interface InboxItemBase {
   /** Stays the same for as long as the item is about the same thing. */
   readonly key: string;
-  /** Changes when the thing does. A dismissal names the one that the person saw. */
+  /** Changes when the thing does or happens again. A dismissal names the one that the person saw. */
   readonly fingerprint: string;
   /** False for optional work, which does not count. */
   readonly needsPerson: boolean;
@@ -109,8 +109,8 @@ export function countInbox(ctx: Context): Promise<number> {
 }
 
 /**
- * Takes an item out of the Inbox until the thing that it is about changes (AC-U8). `fingerprint` is
- * the one that the person saw. Dismissing the same item again changes nothing.
+ * Takes this occurrence of an item out of the Inbox (AC-U8, AC-U13, AC-U15). `fingerprint` is the
+ * one that the person saw. Dismissing the same item again changes nothing.
  */
 export async function dismissInboxItem(
   ctx: Context,
@@ -271,7 +271,7 @@ async function findMissingCopies(
   const rows = await db
     .selectFrom("licenses")
     .leftJoin("license_copy_attempts as attempts", "attempts.license_id", "licenses.id")
-    .select(["licenses.id", "licenses.name", "licenses.url", "attempts.reason"])
+    .select(["licenses.id", "licenses.name", "licenses.url", "attempts.state", "attempts.reason"])
     .where((eb) =>
       eb.not(
         eb.exists(
@@ -296,13 +296,14 @@ async function findMissingCopies(
     )
     .execute();
   return sortNaturally(rows, (row) => row.name).flatMap(
-    ({ id, name, url, reason }): InboxItem[] => {
+    ({ id, name, url, state, reason }): InboxItem[] => {
       if (!url || !used.has(id)) return [];
       return [
         {
           type: "license-copy",
           key: `license-copy:${id}`,
-          fingerprint: revisionOf([url, reason]),
+          // Satchel tries a page again by itself, so neither the time nor the reason is part of it.
+          fingerprint: revisionOf([url, state]),
           needsPerson: true,
           canDismiss: true,
           licenseId: id,
@@ -349,6 +350,7 @@ async function findFailedImports({ db }: Context): Promise<readonly InboxItem[]>
       "archives.path",
       "archives.sha256",
       "archives.error",
+      "archives.failed_at",
       "archives.kept_folders",
       "packs.root_path",
     ])
@@ -363,7 +365,7 @@ async function findFailedImports({ db }: Context): Promise<readonly InboxItem[]>
     return {
       type: "failed-import",
       key: `failed-import:${row.id}`,
-      fingerprint: revisionOf([row.sha256, reason, keptFolders]),
+      fingerprint: revisionOf([row.sha256, reason, keptFolders, row.failed_at]),
       needsPerson: true,
       canDismiss: true,
       archiveId: row.id,
@@ -386,6 +388,7 @@ async function findSidecarProblems({ db }: Context): Promise<readonly InboxItem[
       "path",
       "sidecar_pending",
       "sidecar_listed",
+      "sidecar_noted_at",
       "sidecar_refused",
       "sidecar_error",
       "sidecar_sha256",
@@ -405,7 +408,7 @@ async function findSidecarProblems({ db }: Context): Promise<readonly InboxItem[
     ): InboxItem => ({
       type: "sidecar",
       key: `sidecar:${row.id}`,
-      fingerprint: revisionOf([problem, content, detail]),
+      fingerprint: revisionOf([problem, content, detail, row.sidecar_noted_at]),
       needsPerson: true,
       canDismiss: true,
       archiveId: row.id,

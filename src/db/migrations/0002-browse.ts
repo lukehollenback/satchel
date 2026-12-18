@@ -36,6 +36,9 @@ const STATEMENTS: readonly string[] = [
   "ALTER TABLE archives ADD COLUMN held_files INTEGER",
   "ALTER TABLE archives ADD COLUMN held_same_files INTEGER",
   "ALTER TABLE archives ADD COLUMN sidecar_listed TEXT",
+  // They tell one occurrence in the Inbox from the next one with the same content (spec §11.1).
+  "ALTER TABLE archives ADD COLUMN sidecar_noted_at TEXT",
+  "ALTER TABLE archives ADD COLUMN failed_at TEXT",
 
   // The unique index starts with the asset, so finding the assets of a tag would read every row.
   "CREATE INDEX asset_tags_tag_id ON asset_tags (tag_id, asset_id)",
