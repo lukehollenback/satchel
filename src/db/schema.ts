@@ -193,6 +193,8 @@ export interface LicenseEvidenceTable extends Audited {
   file_id: string | null;
   url: string | null;
   note: string | null;
+  /** 1 for a license file that holds one web address and nothing else. */
+  is_address_only: Generated<number>;
 }
 
 /** A text of a license as it was at one time (spec §7.1). Rows are only ever added. */

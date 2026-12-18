@@ -3,6 +3,8 @@ import { z } from "zod";
 import { shorten } from "../archive/source.ts";
 import { ASSET_KINDS } from "../rules/kinds.ts";
 import { LICENSE_TERMS, type LicenseTermKey } from "../rules/license-terms.ts";
+import { cleanText } from "../rules/plain-text.ts";
+import { webAddressSchema as url } from "../rules/web-address.ts";
 
 // Anyone can write a sidecar (spec §6.4), so every string and list has a limit. They leave room
 // for packs far larger than any seen, and keep a hostile file from filling the memory.
@@ -15,12 +17,10 @@ const MAX_TAGS = 100;
 const MAX_LICENSES = 100;
 const MAX_LABEL = 300;
 const MAX_PROSE = 10_000;
-const MAX_URL = 2048;
+const MAX_RECEIPT = 2048;
 /** Longer than any extracted path, because another tool may have kept wrapper folders. */
 const MAX_PATH = 2048;
 const MAX_PROBLEMS_SHOWN = 5;
-
-const INVALID_URL = "Expected an http or https address.";
 
 /** A sidecar that cannot be used. The message names each field and what is wrong with it. */
 export class SidecarError extends Error {
@@ -32,7 +32,6 @@ export class SidecarError extends Error {
 
 const BREAKS = /[\t\n\v\f\r\x85\u2028\u2029]+/g;
 const CONTROLS = /\p{Cc}/gu;
-const CONTROLS_IN_PROSE = /(?![\t\n\r])\p{Cc}/gu;
 
 /**
  * Text for people on one line, so breaks become spaces and other control characters go. Half of a
@@ -47,13 +46,8 @@ const line = (max: number) =>
 const prose = z
   .string()
   .max(MAX_PROSE)
-  .overwrite((value) => value.toWellFormed().replace(CONTROLS_IN_PROSE, "").trim());
+  .overwrite((value) => cleanText(value).trim());
 const label = line(MAX_LABEL).min(1);
-const url = z
-  .string()
-  .max(MAX_URL)
-  .regex(/^https?:\/\/[^\s\p{Cc}]+$/u, { error: INVALID_URL, abort: true })
-  .refine((value) => URL.canParse(value), INVALID_URL);
 const path = z.string().min(1).max(MAX_PATH);
 const tags = z.array(label).max(MAX_TAGS);
 const status = z.enum(["imported", "analyzed", "reviewed", "ignored"]);
@@ -97,7 +91,7 @@ const entitlementSchema = z.strictObject({
   order_ref: line(MAX_LABEL).nullish(),
   purchased_at: line(MAX_LABEL).nullish(),
   seats: z.int().min(1).nullish(),
-  receipt: line(MAX_URL).nullish(),
+  receipt: line(MAX_RECEIPT).nullish(),
   notes: prose.nullish(),
 });
 

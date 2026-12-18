@@ -568,10 +568,12 @@ function collectEvidence(
 ): readonly NewEvidence[] {
   const evidence: NewEvidence[] = [];
   const seenUrls = new Set<string>();
-  for (const { path, urls } of files) {
+  for (const { path, urls, isAddressOnly } of files) {
     const fileId = fileIds.get(path);
     if (fileId === undefined) continue;
-    if (isLicenseFile(path)) evidence.push({ kind: "license_file", fileId, url: null });
+    if (isLicenseFile(path)) {
+      evidence.push({ kind: "license_file", fileId, url: null, isAddressOnly });
+    }
     for (const url of urls) {
       if (seenUrls.has(url)) continue;
       seenUrls.add(url);

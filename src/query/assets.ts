@@ -125,6 +125,8 @@ export interface NewEvidence {
   /** Null for the address that a sidecar gives for the license of the pack. */
   readonly fileId: string | null;
   readonly url: string | null;
+  /** For a license file → whether it holds one web address and nothing else (spec §7). */
+  readonly isAddressOnly?: boolean;
 }
 
 /** Stores what may prove a pack's source or license. It never sets a license (spec §5.3). */
@@ -138,12 +140,13 @@ export async function insertEvidence(
     await ctx.db
       .insertInto("license_evidence")
       .values(
-        chunk.map(({ kind, fileId, url }) => ({
+        chunk.map(({ kind, fileId, url, isAddressOnly = false }) => ({
           id: ctx.newId(),
           pack_id: packId,
           kind,
           file_id: fileId,
           url,
+          is_address_only: isAddressOnly ? 1 : 0,
           ...stamp,
         })),
       )

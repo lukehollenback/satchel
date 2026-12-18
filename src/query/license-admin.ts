@@ -9,8 +9,9 @@ import {
   type LicenseTermValue,
 } from "../rules/license-terms.ts";
 import { naturalSortKey } from "../rules/search-words.ts";
+import { isWebAddress } from "../rules/web-address.ts";
 import { inChunks } from "./chunks.ts";
-import { NotFoundError } from "./errors.ts";
+import { InvalidInputError, NotFoundError } from "./errors.ts";
 import { recordProvenance } from "./fields.ts";
 import { type LicenseCopyView, listLicenseCopies, listNewestCopyIds } from "./license-copies.ts";
 import { moveToLocalCopy } from "./license-local-copy.ts";
@@ -142,6 +143,7 @@ export async function createLicense(
   { name, url, terms = {} }: LicenseInput,
 ): Promise<string> {
   assertHuman(ctx, "create a license");
+  assertWebAddress(url);
   return inTransaction(ctx, async (tx) => {
     const existing = await findLicenseByName(tx, name);
     if (existing) {
@@ -158,6 +160,14 @@ export async function createLicense(
     });
     return id;
   });
+}
+
+/** Refuses what no sidecar could give either. None and an empty one mean that there is none. */
+function assertWebAddress(url: string | null | undefined): void {
+  if (!url || isWebAddress(url)) return;
+  throw new InvalidInputError(
+    "The address has to start with http:// or https:// and be at most 2,048 characters long.",
+  );
 }
 
 /**

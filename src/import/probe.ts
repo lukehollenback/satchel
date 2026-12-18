@@ -7,9 +7,10 @@ import { z } from "zod";
 
 import { hashFile } from "../archive/hash.ts";
 import { normalizeRelPath, toSafeRelPath } from "../paths.ts";
-import { extractUrls } from "../rules/evidence.ts";
+import { extractUrls, findOnlyAddress } from "../rules/evidence.ts";
 import type { GroupingFile } from "../rules/grouping.ts";
 import { mediaClassOf, splitPath } from "../rules/path-parts.ts";
+import { decodeText } from "../rules/plain-text.ts";
 
 /** One extracted file and what its content says. Everything here came from untrusted input. */
 export interface ProbedFile extends GroupingFile {
@@ -20,6 +21,8 @@ export interface ProbedFile extends GroupingFile {
   readonly frameCount: number | null;
   /** Web addresses in a text or shortcut file. They are kept as evidence and never followed. */
   readonly urls: readonly string[];
+  /** Whether the file holds one web address and nothing else (spec §7). */
+  readonly isAddressOnly: boolean;
 }
 
 export interface ProbeResult {
@@ -97,7 +100,10 @@ const SHARP_EXTENSIONS: ReadonlySet<string> = new Set(
 const TEXT_EXTENSIONS: ReadonlySet<string> = new Set("txt md url webloc html htm rtf".split(" "));
 
 type Findings = Partial<
-  Pick<ProbedFile, "width" | "height" | "durationMs" | "frameCount" | "references" | "urls">
+  Pick<
+    ProbedFile,
+    "width" | "height" | "durationMs" | "frameCount" | "references" | "urls" | "isAddressOnly"
+  >
 > & { readonly isCut?: boolean };
 
 /** Hashes a file under `root` and reads what its type allows. Only a disk error rejects. */
@@ -132,6 +138,7 @@ export async function probeFile(
       frameCount: null,
       references: [],
       urls: [],
+      isAddressOnly: false,
       ...found,
     },
     warning,
@@ -188,7 +195,8 @@ async function readAudio(full: string, timeoutMs: number): Promise<Findings> {
 }
 
 function readUrls(bytes: Buffer): Findings {
-  const text = decodeText(bytes)
+  const content = decodeText(bytes);
+  const text = content
     // The document type of every `.webloc` and many web pages names an address of the format itself.
     .replace(/<!DOCTYPE[^<>]*>/gi, " ")
     // A binary `.webloc` has no separator after the address except control bytes.
@@ -200,14 +208,8 @@ function readUrls(bytes: Buffer): Findings {
     // A copy, because a part of a string keeps the whole text in memory.
     urls.push(Buffer.from(url).toString());
   }
-  return { urls };
-}
-
-/** UTF-8, unless a byte order mark says UTF-16, which Windows editors still write. */
-function decodeText(bytes: Buffer): string {
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
-  return new TextDecoder().decode(bytes);
+  // An address that was too long to keep leaves the file without the mark.
+  return { urls, isAddressOnly: urls.length === 1 && findOnlyAddress(content) === urls[0] };
 }
 
 const TOO_MUCH_TEXT = "Its description is over 1 MiB, so its textures were not matched.";

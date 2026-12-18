@@ -32,6 +32,10 @@ const STATEMENTS: readonly string[] = [
   "ALTER TABLE assets ADD COLUMN confirmed_copy_id TEXT REFERENCES license_copies(id)",
   "ALTER TABLE assets ADD COLUMN grouped_by TEXT CHECK (grouped_by IN ('human'))",
 
+  // Evidence from before was not looked at for this, so it is not marked.
+  `ALTER TABLE license_evidence ADD COLUMN is_address_only INTEGER NOT NULL DEFAULT 0
+    CHECK (is_address_only IN (0, 1))`,
+
   // The unique index starts with the asset, so finding the assets of a tag would read every row.
   "CREATE INDEX asset_tags_tag_id ON asset_tags (tag_id, asset_id)",
 

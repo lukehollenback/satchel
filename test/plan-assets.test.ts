@@ -15,6 +15,7 @@ function file(path: string, extra: Partial<ProbedFile> = {}): ProbedFile {
     frameCount: null,
     references: [],
     urls: [],
+    isAddressOnly: false,
     ...extra,
   };
 }
