@@ -517,7 +517,7 @@ async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly
 }
 
 /** The names of the tags of each asset and of its pack. */
-async function loadTags(
+export async function loadTags(
   ctx: Context,
   ids: readonly string[],
 ): Promise<ReadonlyMap<string, readonly string[]>> {
