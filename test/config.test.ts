@@ -67,3 +67,44 @@ test("rejects an extract size that is zero or too large to count exactly, naming
     );
   }
 });
+
+test("reads the address to listen at", () => {
+  const bind = (BIND: string) => loadConfig({ LIBRARY_ROOT: "/library", BIND }).bind;
+  assert.deepEqual(loadConfig({ LIBRARY_ROOT: "/library" }).bind, {
+    host: "127.0.0.1",
+    port: 8480,
+  });
+  assert.deepEqual(bind("0.0.0.0:80"), { host: "0.0.0.0", port: 80 });
+  assert.deepEqual(bind("[::1]:0"), { host: "::1", port: 0 });
+  assert.deepEqual(bind("nas.local:8480"), { host: "nas.local", port: 8480 });
+  for (const value of ["8480", ":8480", "::1:8480", "[nas]:80", "127.0.0.1", "a:65536", "a:b"]) {
+    assert.throws(() => bind(value), /BIND/, value);
+  }
+});
+
+test("reads the address that people use, and refuses one that is no web address", () => {
+  const read = (PUBLIC_BASE_URL: string) =>
+    loadConfig({ LIBRARY_ROOT: "/library", PUBLIC_BASE_URL }).publicBaseUrl;
+  assert.equal(loadConfig({ LIBRARY_ROOT: "/library" }).publicBaseUrl, "http://localhost:8480");
+  assert.equal(read("https://Assets.example.test/"), "https://assets.example.test");
+  for (const value of [
+    "assets.example.test",
+    "ftp://assets.example.test",
+    "https://user:secret@assets.example.test",
+    "https://assets.example.test?x=1",
+    "https://assets.example.test#x",
+  ]) {
+    assert.throws(() => read(value), /PUBLIC_BASE_URL/, value);
+  }
+});
+
+test("a secret that is too short is refused without showing it, and an empty password is none", () => {
+  const env = { LIBRARY_ROOT: "/library" };
+  assert.throws(
+    () => loadConfig({ ...env, SIGNING_SECRET: "hunter2" }),
+    (error: Error) => /SIGNING_SECRET/.test(error.message) && !error.message.includes("hunter2"),
+  );
+  const { signingSecret, uiPassword } = loadConfig({ ...env, UI_PASSWORD: "" });
+  assert.deepEqual([signingSecret, uiPassword], [null, null]);
+  assert.equal(loadConfig({ ...env, UI_PASSWORD: " a " }).uiPassword, " a ");
+});

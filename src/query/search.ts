@@ -5,6 +5,7 @@ import type { AssetKind } from "../rules/kinds.ts";
 import { naturalSortKey, wordRuns } from "../rules/search-words.ts";
 import { foldName } from "../rules/words.ts";
 import { type AssetCard, loadCards } from "./asset-cards.ts";
+import { selectCopyMark, toCopyMark } from "./copy-mark.ts";
 import {
   comparePlaces,
   decodeCursor,
@@ -44,6 +45,8 @@ export interface Shelf {
   readonly licenseId: string | null;
   readonly licenseName: string | null;
   readonly licenseState: LicenseState;
+  /** Whether the license has a saved copy of its text, or null without a license. */
+  readonly hasLicenseCopy: boolean | null;
   /** How many assets of the pack match. */
   readonly total: number;
   readonly assets: readonly AssetCard[];
@@ -505,10 +508,18 @@ async function describePacks(
       "packs.license_id as licenseId",
       "licenses.name as licenseName",
       "packs.license_state as licenseState",
+      selectCopyMark(sql.ref("packs.license_id")).as("copyMark"),
     ])
     .where("packs.id", "in", packIds)
     .execute();
   return new Map(
-    rows.map((row) => [row.packId, { ...row, licenseState: row.licenseState as LicenseState }]),
+    rows.map(({ copyMark, ...row }) => [
+      row.packId,
+      {
+        ...row,
+        licenseState: row.licenseState as LicenseState,
+        hasLicenseCopy: toCopyMark(copyMark),
+      },
+    ]),
   );
 }

@@ -1,6 +1,6 @@
 import { type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
-import { getArchiveReport, getImportTarget } from "./archives.ts";
+import { ArchiveStateError, getArchiveReport, getImportTarget } from "./archives.ts";
 import { enqueueJob, restartJobCount } from "./jobs.ts";
 
 export const APPLY_SIDECAR_JOB = "apply-sidecar";
@@ -18,7 +18,9 @@ function sidecarKey(archiveId: string): string {
 export async function requestSidecar(ctx: Context, archiveId: string): Promise<void> {
   const { state } = await getImportTarget(ctx, archiveId);
   if (state !== "imported") {
-    throw new Error(`The archive "${archiveId}" is not imported, so it cannot take a sidecar.`);
+    throw new ArchiveStateError(
+      `The archive "${archiveId}" is not imported, so it cannot take a sidecar.`,
+    );
   }
   await inTransaction(ctx, async (tx) => {
     await enqueueSidecar(tx, archiveId);

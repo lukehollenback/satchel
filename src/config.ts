@@ -1,3 +1,4 @@
+import { isIPv6 } from "node:net";
 import { join, resolve } from "node:path";
 
 import { z } from "zod";
@@ -10,6 +11,21 @@ export interface Config {
   readonly extractMaxBytes: number;
   readonly extractMaxFiles: number;
   readonly sevenZipPath: string | null;
+  readonly ffmpegPath: string | null;
+  readonly blenderPath: string | null;
+  readonly bind: BindAddress;
+  /** Without a slash at the end. */
+  readonly publicBaseUrl: string;
+  /** Null when Satchel makes its own and keeps it in `dataDir`. */
+  readonly signingSecret: string | null;
+  readonly uiPassword: string | null;
+}
+
+export interface BindAddress {
+  /** A name or an address, without the brackets of IPv6. */
+  readonly host: string;
+  /** 0 lets the system choose. */
+  readonly port: number;
 }
 
 const SIZE_UNITS: Readonly<Record<string, number>> = {
@@ -34,6 +50,26 @@ const countSchema = z
   .regex(/^[1-9]\d*$/, "Expected a positive whole number.")
   .transform(Number);
 
+const bindSchema = z.string().transform((text, issues): BindAddress => {
+  const [, address, name, digits] = /^(?:\[([^\]]+)\]|([^:[\]\s]+)):(\d{1,5})$/.exec(text) ?? [];
+  const host = address ?? name ?? "";
+  const port = Number(digits);
+  if (host !== "" && port <= 65_535 && (address === undefined || isIPv6(address))) {
+    return { host, port };
+  }
+  issues.addIssue("Expected an address and a port, such as 127.0.0.1:8480 or [::1]:8480.");
+  return z.NEVER;
+});
+
+const baseUrlSchema = z
+  .string()
+  .refine((text) => {
+    const url = URL.parse(text);
+    const isWeb = url?.protocol === "http:" || url?.protocol === "https:";
+    return isWeb && url.username === "" && url.password === "" && !/[?#]/.test(text);
+  }, "Expected an http or https address, such as https://assets.example.com.")
+  .transform((text) => new URL(text).href.replace(/\/+$/, ""));
+
 const envSchema = z.object({
   LIBRARY_ROOT: z.string({ error: "Is required." }).min(1, "Is required."),
   DATA_DIR: z.string().min(1),
@@ -41,6 +77,12 @@ const envSchema = z.object({
   EXTRACT_MAX_BYTES: sizeSchema,
   EXTRACT_MAX_FILES: countSchema,
   SEVENZIP_PATH: z.string().optional(),
+  FFMPEG_PATH: z.string().optional(),
+  BLENDER_PATH: z.string().optional(),
+  BIND: bindSchema,
+  PUBLIC_BASE_URL: baseUrlSchema,
+  SIGNING_SECRET: z.string().min(32, "Expected at least 32 characters.").optional(),
+  UI_PASSWORD: z.string().optional(),
 });
 
 /** Reads the environment into a typed config, failing fast and naming each bad variable. */
@@ -52,6 +94,12 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     EXTRACT_MAX_BYTES: env.EXTRACT_MAX_BYTES ?? "20GiB",
     EXTRACT_MAX_FILES: env.EXTRACT_MAX_FILES ?? "200000",
     SEVENZIP_PATH: env.SEVENZIP_PATH || undefined,
+    FFMPEG_PATH: env.FFMPEG_PATH || undefined,
+    BLENDER_PATH: env.BLENDER_PATH || undefined,
+    BIND: env.BIND || "127.0.0.1:8480",
+    PUBLIC_BASE_URL: env.PUBLIC_BASE_URL || "http://localhost:8480",
+    SIGNING_SECRET: env.SIGNING_SECRET || undefined,
+    UI_PASSWORD: env.UI_PASSWORD || undefined,
   });
   if (!parsed.success) {
     const problems = parsed.error.issues
@@ -69,5 +117,11 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     extractMaxBytes: values.EXTRACT_MAX_BYTES,
     extractMaxFiles: values.EXTRACT_MAX_FILES,
     sevenZipPath: values.SEVENZIP_PATH ?? null,
+    ffmpegPath: values.FFMPEG_PATH ?? null,
+    blenderPath: values.BLENDER_PATH ?? null,
+    bind: values.BIND,
+    publicBaseUrl: values.PUBLIC_BASE_URL,
+    signingSecret: values.SIGNING_SECRET ?? null,
+    uiPassword: values.UI_PASSWORD ?? null,
   };
 }

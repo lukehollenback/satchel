@@ -3,6 +3,9 @@ import { inTransaction } from "../db/database.ts";
 import type { AssetKind } from "../rules/kinds.ts";
 import { loadTags } from "./asset-cards.ts";
 
+/** The event that a preview could not be made. Nothing in the library changed then. */
+export const PREVIEW_FAILED = "preview.failed";
+
 export interface PreviewAssetFile {
   /** Relative to the pack. */
   readonly path: string;
@@ -77,7 +80,7 @@ export async function recordPreviewFailure(
       .executeTakeFirstOrThrow();
     if (numInsertedOrUpdatedRows === 0n) return;
     await tx.events.record(tx, {
-      type: "preview.failed",
+      type: PREVIEW_FAILED,
       entity: "asset",
       entityId: assetId,
       payload: { key, reason },

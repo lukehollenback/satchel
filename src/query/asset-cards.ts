@@ -1,7 +1,10 @@
+import { sql } from "kysely";
+
 import type { Context } from "../context.ts";
 import type { AssetKind } from "../rules/kinds.ts";
 import { choosePreviewFile, isPixelArt } from "../rules/previews.ts";
 import { inChunks } from "./chunks.ts";
+import { selectCopyMark, toCopyMark } from "./copy-mark.ts";
 import type { LicenseState } from "./licenses.ts";
 
 export interface AssetCard {
@@ -19,6 +22,8 @@ export interface AssetCard {
   readonly previewKey: string | null;
   /** That of the license that applies, the asset's own or its pack's. */
   readonly licenseState: LicenseState;
+  /** Whether that license has a saved copy of its text, or null without a license. */
+  readonly hasLicenseCopy: boolean | null;
   /** True when an agent chose the name and no person has accepted it. */
   readonly isAgentNamed: boolean;
 }
@@ -40,9 +45,12 @@ export async function loadCards(
   return assets.flatMap(({ id }) => cards.get(id) ?? []);
 }
 
+const APPLIED_LICENSE_ID = sql<string | null>`coalesce(assets.license_id, packs.license_id)`;
+
 async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly AssetCard[]> {
   const rows = await ctx.db
     .selectFrom("assets")
+    .innerJoin("packs", "packs.id", "assets.pack_id")
     .innerJoin("asset_search", "asset_search.asset_id", "assets.id")
     .innerJoin("files", "files.id", "assets.primary_file_id")
     .leftJoin("provenance", (join) =>
@@ -65,6 +73,7 @@ async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly
       "files.height",
       "provenance.source",
       "provenance.accepted_at",
+      selectCopyMark(APPLIED_LICENSE_ID).as("copyMark"),
     ])
     .where("assets.id", "in", ids)
     .execute();
@@ -93,6 +102,7 @@ async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly
       isPixelArt: isPixelArt({ width, height, style: row.style, tags: own, path }),
       previewKey: preview?.sha256 ?? null,
       licenseState: row.licenseState as LicenseState,
+      hasLicenseCopy: toCopyMark(row.copyMark),
       isAgentNamed: row.source === "agent" && row.accepted_at === null,
     };
   });

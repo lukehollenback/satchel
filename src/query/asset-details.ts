@@ -1,0 +1,93 @@
+import type { Context } from "../context.ts";
+import { type AssetCard, loadCards } from "./asset-cards.ts";
+import {
+  type AppliedLicenseView,
+  listAssetTags,
+  listProvenance,
+  loadAppliedLicense,
+  type ProvenanceView,
+  type TagView,
+} from "./detail-parts.ts";
+import { NotFoundError } from "./errors.ts";
+import type { PackStatus } from "./packs.ts";
+
+export interface AssetFileView {
+  readonly id: string;
+  /** Relative to the pack. */
+  readonly path: string;
+  readonly size: number;
+  readonly mime: string | null;
+  readonly width: number | null;
+  readonly height: number | null;
+  readonly durationMs: number | null;
+  readonly frameCount: number | null;
+  readonly frameIndex: number | null;
+  readonly form: string | null;
+  readonly isPrimary: boolean;
+  /** Whether the last look at the disk did not find it. */
+  readonly isMissing: boolean;
+}
+
+/** Everything that the page of one asset shows. */
+export interface AssetDetails extends AssetCard {
+  readonly packName: string;
+  readonly description: string | null;
+  readonly style: string | null;
+  readonly status: PackStatus;
+  readonly license: AppliedLicenseView | null;
+  /** Whether the license is the asset's own and not its pack's. */
+  readonly hasOwnLicense: boolean;
+  readonly tags: readonly TagView[];
+  readonly provenance: readonly ProvenanceView[];
+  /** The primary file first, then frames in their order, then the others by path. */
+  readonly files: readonly AssetFileView[];
+}
+
+export async function getAsset(ctx: Context, id: string): Promise<AssetDetails> {
+  const asset = await ctx.db
+    .selectFrom("assets")
+    .innerJoin("packs", "packs.id", "assets.pack_id")
+    .select(["packs.name as packName", "assets.description", "assets.style", "assets.status"])
+    .select(["assets.primary_file_id", "assets.license_id", "packs.license_id as packLicenseId"])
+    .where("assets.id", "=", id)
+    .executeTakeFirst();
+  const [card] = await loadCards(ctx, [{ id }]);
+  // An import can remove an asset between the two.
+  if (!asset || !card) throw new NotFoundError("asset", id);
+  const licenseId = asset.license_id ?? asset.packLicenseId;
+  return {
+    ...card,
+    packName: asset.packName,
+    description: asset.description,
+    style: asset.style,
+    status: asset.status as PackStatus,
+    license: await loadAppliedLicense(ctx, licenseId, card.licenseState),
+    hasOwnLicense: asset.license_id !== null,
+    tags: await listAssetTags(ctx, id, card.packId),
+    provenance: await listProvenance(ctx, "asset", id),
+    files: await listAssetFiles(ctx, id, asset.primary_file_id),
+  };
+}
+
+async function listAssetFiles(
+  { db }: Context,
+  assetId: string,
+  primaryId: string | null,
+): Promise<readonly AssetFileView[]> {
+  const rows = await db
+    .selectFrom("files")
+    .select(["id", "rel_path as path", "size", "mime", "width", "height", "form", "missing"])
+    .select(["duration_ms as durationMs", "frame_count as frameCount"])
+    .select("frame_index as frameIndex")
+    .where("asset_id", "=", assetId)
+    .orderBy((eb) => eb("id", "=", primaryId), "desc")
+    .orderBy((eb) => eb("frame_index", "is", null))
+    .orderBy("frame_index")
+    .orderBy("rel_path")
+    .execute();
+  return rows.map(({ missing, ...file }) => ({
+    ...file,
+    isPrimary: file.id === primaryId,
+    isMissing: missing === 1,
+  }));
+}

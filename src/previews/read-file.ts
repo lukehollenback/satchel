@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
-import { lstat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { type FileHandle, lstat, open } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 
 import { findOnDisk, isNotFound, readAtMost } from "../library-files.ts";
 
 /**
- * The file on the disk is not the one that was imported. A person may put it back, so this says
- * nothing about the asset and is never recorded (AC-Q12).
+ * The file on the disk is gone or not the one that was imported. A person may put it back, so this
+ * says nothing about the asset and is never recorded (AC-Q12).
  */
 export class FileChangedError extends Error {
   constructor(path: string, problem: string, options?: ErrorOptions) {
@@ -28,15 +29,51 @@ export interface ImportedFile {
  */
 export async function readImportedFile(libraryRoot: string, file: ImportedFile): Promise<Buffer> {
   const { path } = file;
-  try {
-    const full = await findOnDisk(libraryRoot, path);
-    if (full === null) throw new FileChangedError(path, "is missing.");
-    await assertNoLink(libraryRoot, full, path);
+  return withFileAt(libraryRoot, path, async (full) => {
     const { size } = await lstat(full);
     if (size === file.size) {
       const bytes = await readAtMost(full, size);
       if (createHash("sha256").update(bytes).digest("hex") === file.sha256) return bytes;
     }
+    throw new FileChangedError(path, "was changed after it was imported.");
+  });
+}
+
+export interface OpenFile {
+  readonly handle: FileHandle;
+  readonly size: number;
+  readonly mtimeMs: number;
+}
+
+/**
+ * Opens a file of the library as it is now, also when a person changed it since the import. The
+ * caller closes it. `path` is relative to the library.
+ */
+export async function openLibraryFile(libraryRoot: string, path: string): Promise<OpenFile> {
+  return withFileAt(libraryRoot, path, async (full) => {
+    // A link put there after the check is refused by the system. Windows has no such flag.
+    const handle = await open(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      const { size, mtimeMs } = await handle.stat();
+      return { handle, size, mtimeMs };
+    } catch (error) {
+      await handle.close();
+      throw error;
+    }
+  });
+}
+
+/** Finds a file that is really inside the library, and says for a person when it is not. */
+async function withFileAt<T>(
+  libraryRoot: string,
+  path: string,
+  work: (full: string) => Promise<T>,
+): Promise<T> {
+  try {
+    const full = await findOnDisk(libraryRoot, path);
+    if (full === null) throw new FileChangedError(path, "is missing.");
+    await assertNoLink(libraryRoot, full, path);
+    return await work(full);
   } catch (cause) {
     if (isNotFound(cause)) throw new FileChangedError(path, "is missing.", { cause });
     // The system's answer to opening a link that was put there after the check.
@@ -45,7 +82,6 @@ export async function readImportedFile(libraryRoot: string, file: ImportedFile):
     }
     throw cause;
   }
-  throw new FileChangedError(path, "was changed after it was imported.");
 }
 
 /** Looks at each folder on the way too, because a link there leads out of the library as well. */

@@ -218,7 +218,7 @@ test("an asset without a file that can be shown says so, and nothing is recorded
   assert.deepEqual(await get(await addAsset({ "a.wav": Buffer.from("sound") })), failed);
   assert.deepEqual(await get(await addAsset({ "a.woff2": Buffer.from("font") })), failed);
   assert.deepEqual([requests, await failures(ctx)], [[], []]);
-  await assert.rejects(get("01UNKNOWN"), /There is no asset with the id "01UNKNOWN"/);
+  await assert.rejects(get("01UNKNOWN"), /The asset "01UNKNOWN" does not exist/);
 });
 
 test("two assets with equal content share one file", async (t) => {

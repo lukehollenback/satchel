@@ -4,10 +4,19 @@ import { auditStamp, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import type { ArchivesTable } from "../db/schema.ts";
 import { isVersionVariant } from "../rules/updates.ts";
+import { NotFoundError } from "./errors.ts";
 import { enqueueJob, restartJobCount } from "./jobs.ts";
 import { createStagedPack, moveRootPath, setPackStatus, unreservedRootPath } from "./packs.ts";
 
 export const IMPORT_JOB = "import-archive";
+
+/** The archive is in a state in which a person cannot decide this about it. Nothing was changed. */
+export class ArchiveStateError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ArchiveStateError";
+  }
+}
 
 export type ArchiveKind = "archive" | "folder";
 export type ArchiveState = "queued" | "held" | "imported" | "ignored" | "failed";
@@ -198,7 +207,7 @@ export async function getImportTarget(ctx: Context, archiveId: string): Promise<
     .where("id", "=", archiveId)
     .executeTakeFirst();
   if (!archive) {
-    throw new Error(`The archive "${archiveId}" does not exist.`);
+    throw new NotFoundError("archive", archiveId);
   }
   const pack = await ctx.db
     .selectFrom("packs")
@@ -417,7 +426,9 @@ async function changeState(
     .where("state", "in", from)
     .executeTakeFirst();
   if (result.numUpdatedRows === 0n) {
-    throw new Error(`The archive "${id}" is not ${from.join(" or ")}.`);
+    // Tells an id that nothing has from an archive that is past this decision.
+    await getImportTarget(ctx, id);
+    throw new ArchiveStateError(`The archive "${id}" is not ${from.join(" or ")}.`);
   }
 }
 

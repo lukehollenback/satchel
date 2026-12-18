@@ -2,6 +2,7 @@ import { auditStamp, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import { slugify } from "../paths.ts";
 import { inChunks } from "./chunks.ts";
+import { NotFoundError } from "./errors.ts";
 import { writeFields } from "./fields.ts";
 
 /** The library folder that holds unfinished imports, one folder per archive id. */
@@ -153,6 +154,11 @@ export async function getPackLicensing(ctx: Context, packId: string): Promise<Pa
     entitlementId: pack.entitlement_id,
     hasImportedEntitlement: decided.get("entitlement") === false,
   };
+}
+
+export async function assertPackExists({ db }: Context, id: string): Promise<void> {
+  const pack = await db.selectFrom("packs").select("id").where("id", "=", id).executeTakeFirst();
+  if (!pack) throw new NotFoundError("pack", id);
 }
 
 /** The names of these packs, by id. */

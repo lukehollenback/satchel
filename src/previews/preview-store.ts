@@ -3,12 +3,14 @@ import { dirname } from "node:path";
 
 import type { Context } from "../context.ts";
 import { isNotFound } from "../library-files.ts";
+import { NotFoundError } from "../query/errors.ts";
 import {
   findPreviewFailure,
   loadPreviewAsset,
   type PreviewAsset,
   recordPreviewFailure,
 } from "../query/previews.ts";
+import { splitPath } from "../rules/path-parts.ts";
 import { draftPath, previewPath, removeDrafts } from "./cache-files.ts";
 import { FileChangedError, readImportedFile } from "./read-file.ts";
 import {
@@ -39,6 +41,11 @@ export interface PreviewStore {
    * the disk or the machine is the problem.
    */
   get(assetId: string, size: PreviewSize, signal: AbortSignal): Promise<PreviewResult>;
+  /**
+   * Whether a browser should take a picture of this asset: a model that it can open, and that has
+   * none from a browser yet. Until then it is shown by its texture, or not at all.
+   */
+  wantsCapture(assetId: string): Promise<boolean>;
   /** Keeps the picture that a browser took of a model. Rejects with `CaptureRefusedError`. */
   putCaptured(assetId: string, png: Buffer): Promise<void>;
 }
@@ -49,6 +56,8 @@ export interface PreviewStoreOptions {
   readonly cacheDir: string;
   /** How many previews are drawn at once. */
   readonly concurrency: number;
+  /** Reads with another connection, so that a preview need not wait for an import to commit. */
+  readonly reading?: Context;
   readonly renderer?: Renderer;
 }
 
@@ -60,6 +69,8 @@ export class CaptureRefusedError extends Error {
   }
 }
 
+/** The formats that the model viewer of the page opens. */
+const VIEWABLE_MODELS = new Set(["glb", "gltf"]);
 const MAX_SOURCE_BYTES = 128 * 1024 * 1024;
 const MAX_CAPTURED_BYTES = 2 * 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from("\x89PNG\r\n\x1a\n", "latin1");
@@ -73,6 +84,7 @@ interface Drawing {
 
 export function createPreviewStore(ctx: Context, options: PreviewStoreOptions): PreviewStore {
   const { libraryRoot, cacheDir, concurrency, renderer = createRenderer() } = options;
+  const reading = options.reading ?? ctx;
   const slots = new Slots(concurrency);
   const drawings = new Map<string, Drawing>();
   // They are never served, so a disk that cannot be cleaned now is no reason to show no previews.
@@ -85,8 +97,8 @@ export function createPreviewStore(ctx: Context, options: PreviewStoreOptions): 
   });
 
   async function loadAsset(assetId: string): Promise<PreviewAsset> {
-    const asset = await loadPreviewAsset(ctx, assetId);
-    if (!asset) throw new Error(`There is no asset with the id "${assetId}".`);
+    const asset = await loadPreviewAsset(reading, assetId);
+    if (!asset) throw new NotFoundError("asset", assetId);
     return asset;
   }
 
@@ -128,7 +140,7 @@ export function createPreviewStore(ctx: Context, options: PreviewStoreOptions): 
   ): Promise<PreviewResult> {
     const cached = await findCached(key);
     if (cached) return cached;
-    const known = await findPreviewFailure(ctx, key);
+    const known = await findPreviewFailure(reading, key);
     if (known !== null) return { failed: known };
     const { recipe, isPixelArt } = plan;
     const result = await slots.run(signal, async () => {
@@ -208,6 +220,16 @@ export function createPreviewStore(ctx: Context, options: PreviewStoreOptions): 
           if (!shared) return { failed: error.message };
         }
       }
+    },
+
+    async wantsCapture(assetId) {
+      const asset = await loadAsset(assetId);
+      if (asset.kind !== "model") return false;
+      if (!asset.files.some((file) => VIEWABLE_MODELS.has(splitPath(file.path).ext))) return false;
+      const found = await Promise.all(
+        PREVIEW_SIZES.map((size) => findCached(capturedKey(asset, size))),
+      );
+      return found.includes(null);
     },
 
     async putCaptured(assetId, png) {
