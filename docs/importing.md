@@ -20,7 +20,7 @@ Everything you want in the library goes into one folder, `downloads/`, inside yo
 ```
 
 - Put in `.zip`, `.7z` and `.rar` files, or folders. Subfolders are fine.
-- One archive is one pack. A folder is one pack too, unless it only holds archives. Then it only sorts them, and each archive inside is its own pack. Satchel decides this once, when it first imports something from the folder. A file that you add later does not turn a folder of archives into one pack, and Satchel lists it as loose instead. To have a folder decided again, rename it. If you copy in a folder that mixes archives with other files, copy it under a name that starts with a dot and rename it when the copy is done, so that Satchel sees all of it at once.
+- One archive is one pack. A folder is one pack too, unless it only holds archives. Then it only sorts them, and each archive inside is its own pack. Satchel decides this once, when it first imports something from the folder. A file that you add later does not turn a folder of archives into one pack, and Satchel lists it as loose instead. To have a folder decided again, rename it. If a renamed folder holds both archives and loose files, it becomes one pack, and archives in it that were already imported are imported a second time inside that pack. If you copy in a folder that mixes archives with other files, copy it under a name that starts with a dot and rename it when the copy is done, so that Satchel sees all of it at once.
 - A file that is still being copied is picked up when it stops growing. Hidden files, `.part`, `.crdownload` and `.tmp` files are skipped.
 - A loose file at the top of `downloads/`, such as a text file, is not imported. Satchel lists it so you can see it was left out.
 - `.7z` and `.rar` files need the 7-Zip program. The Docker image has it. With Node, set `SEVENZIP_PATH` to the official `7zz` program. The one that comes with Debian cannot read rar.
@@ -161,7 +161,7 @@ The word appears in two places, and in both of them nothing is lost.
 
 ### Loose file, or could not be read
 
-A loose file in `downloads/` is not an archive and not part of a folder pack, so it is not imported. Put it into a folder of its own if it should be a pack. Something that could not be read is skipped, most often because Satchel has no permission for it, and is tried again at every scan. A pack folder in the library that could not be read keeps its files in the catalog, and Satchel only cannot tell whether some are gone.
+A loose file in `downloads/` is not an archive and not part of a folder pack, so it is not imported. Put it into a folder of its own if it should be a pack. A sidecar whose archive has not arrived yet is listed as loose too. That is nothing to worry about: it is used as soon as its archive is there. Something that could not be read is skipped, most often because Satchel has no permission for it, and is tried again at every scan. A pack folder in the library that could not be read keeps its files in the catalog, and Satchel only cannot tell whether some are gone.
 
 `watch` prints each of these once. `status` shows those in `downloads/` at any time.
 

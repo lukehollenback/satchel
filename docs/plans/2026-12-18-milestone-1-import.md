@@ -484,3 +484,24 @@ export class DownloadsWatcher {
 ## Not in this plan
 
 Previews are milestone 2. Splitting and merging in the UI (AC-I10) and upload (AC-I8) are milestone 2. Export, trusted restore and bulk confirmation (AC-S3, AC-S9, AC-L*) are milestone 3.
+
+## Carried into later milestones
+
+Found while building and reviewing milestone 1, and left out on purpose.
+
+**Milestone 2**
+
+- A person's split or merge must be recorded and protected from a late sidecar (AC-I10).
+- Many assets in one pack share a name, and only the path tells them apart. Decide how the UI shows them. Judge the grouping of background pairs there too.
+- List the folders that a failed import kept because they held files Satchel did not write.
+- Flush extracted files to disk before they are recorded, so that a power loss cannot leave short files behind. Add a way to check a pack and extract it again.
+- An import that waited long in the queue can meet a sidecar that is being written at that moment, and then refuses it.
+- `watch` and `status` call a sidecar a loose file while its archive is missing. Give it its own wording.
+- A capped list of warnings counts the line about the rest as a warning and not the true number.
+- `satchel status | head` ends with an `EPIPE` stack trace.
+- A 7z or rar import that is killed leaves a small folder with a link in the system's temp folder.
+
+**Milestone 3**
+
+- Confirming a license must record the person in `provenance`.
+- A license that grouping lowered can keep another asset's agent as its source, when the confirmed one had no provenance.
