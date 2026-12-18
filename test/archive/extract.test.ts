@@ -437,14 +437,20 @@ describe("copyFolderPack", () => {
   }
 
   test("copies a folder with the same wrapper, leftover and name rules", async () => {
+    // Two names that a disk of this system tells apart, and that are equal once made safe. Windows
+    // cannot hold the first one, and macOS cannot tell the last two apart.
+    const [first, second, safe] =
+      process.platform === "win32"
+        ? ["e\u0301.png", "\u00e9.png", "\u00e9"]
+        : ["a?.png", "a_.png", "a_"];
     const source = await makeSource({
-      "Pack/a?.png": "A",
-      "Pack/a_.png": "B",
+      [`Pack/${first}`]: "A",
+      [`Pack/${second}`]: "B",
       "Pack/._a.png": "junk",
     });
     const out = `${source}-out`;
     await copyFolderPack(source, out, OPTIONS);
-    assert.deepEqual(await tree(out), { "a_.png": "A", "a_~2.png": "B" });
+    assert.deepEqual(await tree(out), { [`${safe}.png`]: "A", [`${safe}~2.png`]: "B" });
   });
 
   test("refuses a symbolic link with link_entry and removes the destination", async () => {

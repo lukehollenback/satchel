@@ -50,14 +50,19 @@ export interface ScanResult {
   /** Folders of imported packs that could not be checked for missing files. */
   readonly unreadablePacks: readonly string[];
   readonly looseFiles: readonly string[];
+  readonly waitingSidecars: readonly string[];
 }
+
+/** Another program keeps a sidecar from being read, so nothing is known about it for now. */
+const HELD = Symbol("held");
+/** The fingerprint of a sidecar, or null without one. */
+type SidecarLook = string | null | typeof HELD;
 
 /** A candidate as it looked when the scan first saw it. */
 interface Sighting {
   readonly candidate: Candidate;
   readonly snapshot: ArchiveStats | null;
-  /** The fingerprint of its sidecar, or null without one. */
-  readonly sidecar: string | null;
+  readonly sidecar: SidecarLook;
 }
 
 type Outcome = "queued" | "known" | "moved";
@@ -132,7 +137,9 @@ export async function scanDownloads(
     if (now === undefined) continue;
     // Its import will need the whole sidecar, because the names in it decide the folder.
     const isSettled =
-      isSameSnapshot(sighting.snapshot, now.snapshot) && sighting.sidecar === now.sidecar;
+      isSameSnapshot(sighting.snapshot, now.snapshot) &&
+      now.sidecar !== HELD &&
+      sighting.sidecar === now.sidecar;
     if (isSettled) settled.push(sighting);
     else unsettled.push(sighting.candidate.path);
   }
@@ -158,12 +165,16 @@ export async function scanDownloads(
   for (const { id, sighting, action } of await listSidecarWork(importer, sightings)) {
     signal?.throwIfAborted();
     const { path, sidecarPath } = sighting.candidate;
-    if ((await lookAtSidecar(downloadsDir, sighting.candidate)) !== sighting.sidecar) {
-      unsettled.push(sidecarPath ?? path);
-      continue;
-    }
-    const isQueued = await takeSidecarAction(importer, config, { id, path, sidecarPath }, action);
-    if (isQueued) outcomes.set(path, "queued");
+    const isSettled =
+      action !== "wait" &&
+      (await lookAtSidecar(downloadsDir, sighting.candidate)) === sighting.sidecar;
+    const isQueued = isSettled
+      ? await unlessHeld(() =>
+          takeSidecarAction(importer, config, { id, path, sidecarPath }, action),
+        )
+      : HELD;
+    if (isQueued === HELD) unsettled.push(sidecarPath ?? path);
+    else if (isQueued) outcomes.set(path, "queued");
   }
 
   const count = (outcome: Outcome): number =>
@@ -177,6 +188,7 @@ export async function scanDownloads(
     unreadablePacks:
       options.checkMissing === false ? [] : await refreshMissingFiles(importer, config),
     looseFiles: discovery.looseFiles,
+    waitingSidecars: discovery.waitingSidecars,
   };
 }
 
@@ -204,15 +216,26 @@ function recordedPaths(rows: readonly ArchiveRow[]): RecordedPaths {
 async function lookAtSidecar(
   downloadsDir: string,
   { path, sidecarPath }: Candidate,
-): Promise<string | null> {
+): Promise<SidecarLook> {
   if (sidecarPath === null) return null;
-  return (await readSidecarFile(downloadsDir, path))?.fingerprint ?? null;
+  return unlessHeld(async () => (await readSidecarFile(downloadsDir, path))?.fingerprint ?? null);
+}
+
+/** Gives `HELD` when another program keeps the sidecar that `work` reads first (AC-S15). */
+async function unlessHeld<T>(work: () => Promise<T>): Promise<T | typeof HELD> {
+  try {
+    return await work();
+  } catch (error) {
+    if (isInFlux(error)) return HELD;
+    throw error;
+  }
 }
 
 interface SidecarWork {
   readonly id: string;
   readonly sighting: Sighting;
-  readonly action: SidecarAction;
+  /** `wait` leaves a sidecar that is held to the next scan. */
+  readonly action: SidecarAction | "wait";
 }
 
 /**
@@ -229,9 +252,20 @@ async function listSidecarWork(
     const row = rowsByPath
       .get(path)
       ?.find((other) => other.kind === kind && matchesRow(other, sighting.snapshot));
-    const action = row && chooseSidecarAction(row, sidecarPath, sighting.sidecar);
+    if (row === undefined) return [];
+    const action = chooseSidecarWork(row, sidecarPath, sighting.sidecar);
     return action ? [{ id: row.id, sighting, action }] : [];
   });
+}
+
+function chooseSidecarWork(
+  row: ArchiveRow,
+  sidecarPath: string | null,
+  look: SidecarLook,
+): SidecarWork["action"] | null {
+  if (look !== HELD) return chooseSidecarAction(row, sidecarPath, look);
+  // An import that is still to come waits for the sidecar itself.
+  return row.state === "imported" || row.state === "held" ? "wait" : null;
 }
 
 /**

@@ -4,10 +4,13 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import type { Context } from "../../src/context.ts";
+import { SIDECAR_PAUSE_MS } from "../../src/import/find-sidecar.ts";
 import { createImportHandlers } from "../../src/import/import-archive.ts";
 import { requestSidecar } from "../../src/query/sidecars.ts";
+import { CAN_DENY_READING, denyReading } from "../support/access.ts";
 import { writeZip } from "../support/archives.ts";
 import { dumpLibrary } from "../support/dump.ts";
+import { type FsHook, withFsHook } from "../support/fs-hook.ts";
 import {
   archiveRows,
   assetRows,
@@ -291,6 +294,100 @@ test("AC-I7 a sidecar that is still being written is left for the next scan", ()
     assert.deepEqual(names, ["Forest Tiles", "New"]);
   }));
 
+/**
+ * Imports an archive whose sidecar was cut off after the scan, and runs `write` at each wait of the
+ * import with the number of that wait. Gives how often it waited.
+ */
+async function importWhileWriting(
+  lib: ImportLibrary,
+  write: (path: string, wait: number) => Promise<unknown>,
+  hook: FsHook = {},
+): Promise<number> {
+  await writeZip(await lib.inDownloads("pack.zip"), { "a.dat": "a" });
+  const path = await writeSidecar(lib, "pack.zip", sidecarJson());
+  await scan(lib);
+  await writeFile(path, '{ "format":');
+  let waits = 0;
+  const pause = async (): Promise<void> => {
+    waits += 1;
+    await write(path, waits);
+  };
+  const run = createImportHandlers(lib.ctx, lib.config, { pause })["import-archive"];
+  const { id } = await only(lib);
+  await withFsHook(hook, () => run({ archiveId: id }, { attempts: 1 }));
+  assert.equal((await only(lib)).state, "imported");
+  return waits;
+}
+
+const COMPLETE = JSON.stringify(sidecarJson({ collection: "Tiles" }));
+
+test("AC-S14 an import waits for a sidecar that is still being written, and applies it", () =>
+  withImportLibrary(async (lib) => {
+    const waits = await importWhileWriting(lib, (path, wait) =>
+      writeFile(path, wait === 3 ? COMPLETE : COMPLETE.slice(0, wait * 20)),
+    );
+    assert.equal(waits, 3);
+    assert.equal((await only(lib)).sidecar_error, null);
+    assert.equal((await packRows(lib.ctx))[0]?.root_path, "tiles/forest-tiles");
+  }));
+
+test("AC-S14 an import waits for a sidecar that another program holds", () =>
+  withImportLibrary(async (lib) => {
+    let isHeld = true;
+    const beforeOpen = async (path: string): Promise<void> => {
+      if (!isHeld || !path.endsWith(".satchel.json")) return;
+      throw Object.assign(new Error("EBUSY: open"), { code: "EBUSY" });
+    };
+    const write = async (path: string, wait: number): Promise<void> => {
+      await writeFile(path, COMPLETE);
+      isHeld = wait < 2;
+    };
+    assert.equal(await importWhileWriting(lib, write, { beforeOpen }), 2);
+    assert.equal(await packName(lib), "Forest Tiles");
+  }));
+
+test("AC-S14 a sidecar that stays unusable is refused after one wait, and applied once it changed", () =>
+  withImportLibrary(async (lib) => {
+    assert.equal(await importWhileWriting(lib, async () => {}), 1);
+    assert.match((await only(lib)).sidecar_error ?? "", /not valid JSON/);
+    assert.equal(await packName(lib), "Pack");
+    await writeSidecar(lib, "pack.zip", sidecarJson());
+    await scanAndImport(lib);
+    assert.equal(await packName(lib), "Forest Tiles");
+  }));
+
+test("AC-S14 a sidecar that never stops changing is refused after 30 seconds of waiting", () =>
+  withImportLibrary(async (lib) => {
+    const waits = await importWhileWriting(lib, (path, wait) => writeFile(path, `{ ${wait}`));
+    assert.equal(waits * SIDECAR_PAUSE_MS, 30_000);
+    assert.match((await only(lib)).sidecar_error ?? "", /not valid JSON/);
+  }));
+
+test("AC-S14 a sidecar that another program never lets go is refused, and applied once it is free", () =>
+  withImportLibrary(async (lib) => {
+    const beforeOpen = async (path: string): Promise<void> => {
+      if (!path.endsWith(".satchel.json")) return;
+      throw Object.assign(new Error("EBUSY: open"), { code: "EBUSY" });
+    };
+    const write = (path: string) => writeFile(path, COMPLETE);
+    const waits = await importWhileWriting(lib, write, { beforeOpen });
+    assert.equal(waits * SIDECAR_PAUSE_MS, 30_000);
+    const { sidecar_error, report } = await only(lib);
+    const problem = '"pack.zip.satchel.json" was not applied. Another program is using it.';
+    assert.equal(sidecar_error, problem);
+    assert.deepEqual(JSON.parse(report ?? "").warnings, [problem]);
+    assert.equal(await packName(lib), "Pack");
+    await scanAndImport(lib);
+    assert.equal((await only(lib)).sidecar_error, null);
+    assert.equal(await packName(lib), "Forest Tiles");
+  }));
+
+test("AC-S14 a sidecar that goes away while the import waits is no sidecar", () =>
+  withImportLibrary(async (lib) => {
+    assert.equal(await importWhileWriting(lib, (path) => rm(path)), 1);
+    assert.equal((await only(lib)).sidecar_error, null);
+  }));
+
 test("a sidecar that is a link, too large or unreadable is refused without being read", async (t) => {
   const refused = async (make: (path: string, lib: ImportLibrary) => Promise<void>, why: RegExp) =>
     withPack(async (lib) => {
@@ -323,11 +420,11 @@ test("a sidecar that is a link, too large or unreadable is refused without being
   await t.test("not text", () =>
     refused((path) => writeFile(path, Buffer.from([0x7b, 0xff, 0xfe])), /UTF-8/),
   );
-  if (process.getuid?.() !== 0 && process.platform !== "win32") {
+  if (CAN_DENY_READING) {
     await t.test("no access", () =>
       refused(async (path) => {
         await writeFile(path, "{}");
-        await chmod(path, 0);
+        denyReading(path);
       }, /denied/),
     );
   }

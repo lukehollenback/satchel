@@ -437,19 +437,46 @@ test("AC-A9 a process killed inside a migration leaves nothing, and the next ope
     const file = join(folder, "satchel.sqlite");
     const moduleUrl = (path: string): string =>
       JSON.stringify(new URL(`../../${path}`, import.meta.url).href);
-    const script = `import Database from ${JSON.stringify(import.meta.resolve("better-sqlite3"))};
+    // It stops inside the migration and waits there, because only a kill from outside looks the
+    // same on every system.
+    const script = `import { writeSync } from "node:fs";
+      import Database from ${JSON.stringify(import.meta.resolve("better-sqlite3"))};
       import { openDatabase } from ${moduleUrl("src/db/database.ts")};
       const { prepare } = Database.prototype;
       Database.prototype.prepare = function (text) {
-        if (text.startsWith("CREATE TABLE jobs")) process.kill(process.pid, "SIGKILL");
+        if (text.startsWith("CREATE TABLE jobs")) {
+          writeSync(1, "inside");
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+        }
         return prepare.call(this, text);
       };
       await openDatabase(${JSON.stringify(file)});`;
     const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
-      stdio: "inherit",
+      stdio: ["ignore", "pipe", "inherit"],
     });
-    const [, signal] = await once(child, "exit");
-    assert.equal(signal, "SIGKILL", "It died inside the migration, not before or after it.");
+    const ended = once(child, "exit");
+    const isInside = await Promise.race([
+      once(child.stdout, "data").then(() => true),
+      ended.then(() => false),
+    ]);
+    assert.ok(isInside, "It ended before the migration reached its last table.");
+    child.kill("SIGKILL");
+    const [, signal] = await ended;
+    assert.equal(signal, "SIGKILL", "It died inside the migration, not after it.");
     assert.deepEqual(tablesOnDisk(file), []);
     await assertOpensWhole(file);
   }));
+
+test("AC-I28 a commit is on the disk when it returns, also on macOS", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "satchel-durable-"));
+  const db = await openDatabase(join(folder, "library.sqlite"));
+  t.after(async () => {
+    await db.destroy();
+    await rm(folder, { recursive: true, force: true });
+  });
+  // 2 is FULL. A WAL database opens with 1, which can lose the last commits in a power loss.
+  const synchronous = await sql`PRAGMA synchronous`.execute(db);
+  assert.deepEqual(synchronous.rows, [{ synchronous: 2 }]);
+  const fullfsync = await sql`PRAGMA fullfsync`.execute(db);
+  assert.deepEqual(fullfsync.rows, [{ fullfsync: 1 }]);
+});

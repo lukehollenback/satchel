@@ -32,6 +32,9 @@ export async function openDatabase(file: string): Promise<Kysely<DatabaseSchema>
   const db = openFile(file, {}, (sqlite) => {
     sqlite.pragma("foreign_keys = ON");
     if (file !== ":memory:") sqlite.pragma("journal_mode = WAL");
+    // A commit is on the disk when it returns (spec §2). macOS needs the second one for that.
+    sqlite.pragma("synchronous = FULL");
+    sqlite.pragma("fullfsync = ON");
   });
   try {
     await assertNotNewer(db);

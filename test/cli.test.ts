@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,6 +20,7 @@ import { sql } from "kysely";
 import { runCli } from "../src/cli.ts";
 import { openDatabase } from "../src/db/database.ts";
 import { acquireLibraryLock } from "../src/db/library-lock.ts";
+import { allowReading, CAN_DENY_READING, denyReading } from "./support/access.ts";
 import { markZipEncrypted, writeZip } from "./support/archives.ts";
 import { sidecarJson } from "./support/sidecars.ts";
 
@@ -41,6 +53,25 @@ async function withCli(work: (cli: CliLibrary) => Promise<void>): Promise<void> 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+}
+
+/** Runs the program itself with an output that is closed before it prints anything. */
+async function runUnread(
+  root: string,
+  command: string,
+): Promise<{ readonly code: number | null; readonly errors: string }> {
+  const cli = join(import.meta.dirname, "..", "src", "cli.ts");
+  const child = spawn(process.execPath, [cli, command], {
+    env: { ...process.env, LIBRARY_ROOT: root, DATA_DIR: join(root, "data") },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.destroy();
+  let errors = "";
+  child.stderr.setEncoding("utf8").on("data", (text: string) => {
+    errors += text;
+  });
+  const [code] = (await once(child, "close")) as [number | null];
+  return { code, errors };
 }
 
 /** The id the status output prints for a path. */
@@ -196,6 +227,20 @@ test("the command line", { concurrency: true }, async (t) => {
       }),
     ),
 
+    t.test("AC-I24 warnings that a report left out are counted, and their line is not", () =>
+      withCli(async ({ root, run }) => {
+        const broken = Array.from({ length: 1003 }, (_, n) => [`${n}.png`, "broken"]);
+        await writeZip(join(root, "downloads", "many.zip"), Object.fromEntries(broken));
+        const { output } = await run("import");
+        assert.match(output, /^Contents → 1003 files, .* 1003 warnings\.$/m);
+        assert.match(output, /^ {2}983 more, see satchel status [0-9A-Z]{26}$/m);
+        const status = await run("status", idOf(output, "many.zip"));
+        assert.match(status.output, /^Contents → 1003 files, .* 1003 warnings\.$/m);
+        assert.equal(status.output.match(/^ {2}.*\.png/gm)?.length, 1000);
+        assert.match(status.output, /^ {2}3 more warnings were left out\.$/m);
+      }),
+    ),
+
     t.test(
       "AC-A13 a held archive names the pack it may update, and an ignored one can return",
       () =>
@@ -267,15 +312,14 @@ test("the command line", { concurrency: true }, async (t) => {
             output,
             /^Loose files, not imported:\n {2}early\.txt\n {2}set\/readme\.txt$/m,
           );
-          // Permissions do not stop Windows or root.
-          if (process.getuid?.() !== 0 && process.platform !== "win32") {
-            await chmod(at("locked"), 0);
+          if (CAN_DENY_READING) {
+            denyReading(at("locked"));
             const locked = await run("status");
             assert.match(locked.output, /could not be read in downloads:\n {2}locked$/m);
           }
         } finally {
           lock.release();
-          await chmod(at("locked"), 0o755);
+          allowReading(at("locked"));
         }
         assert.deepEqual(await readFile(database), before);
 
@@ -290,6 +334,48 @@ test("the command line", { concurrency: true }, async (t) => {
           assert.match(output, why);
           assert.match(output, /^Archives → imported 1$/m);
           assert.doesNotMatch(output, /Loose files/);
+        }
+      }),
+    ),
+
+    t.test("AC-A20 a sidecar without its archive is listed as waiting, and then applied", () =>
+      withCli(async ({ root, run }) => {
+        const at = (path: string) => join(root, "downloads", path);
+        const sidecar = JSON.stringify(sidecarJson({ name: "Forest Tiles" }));
+        await writeFile(at("forest.zip.satchel.json"), sidecar);
+        await writeFile(at("notes.txt"), "loose");
+        const waiting =
+          /^Loose files, not imported:\n {2}notes\.txt\nSidecars that wait for their archive:\n {2}forest\.zip\.satchel\.json$/m;
+        assert.match((await run("status")).output, waiting);
+        assert.match((await run("import")).output, waiting);
+        await writeZip(at("forest.zip"), { "a.dat": "a" });
+        const arrived = await run("import");
+        assert.match(arrived.output, /Sidecars → 1 applied/);
+        assert.doesNotMatch(arrived.output, /wait for their archive/);
+        assert.doesNotMatch((await run("status")).output, /wait for their archive/);
+      }),
+    ),
+
+    t.test("AC-A21 a command whose output nobody reads does its work and ends quietly", () =>
+      withCli(async ({ root, run }) => {
+        await writeZip(join(root, "downloads", "forest.zip"), { "a.dat": "a" });
+        assert.deepEqual(await runUnread(root, "import"), { code: 0, errors: "" });
+        assert.match((await run("status")).output, /^Archives → imported 1$/m);
+        assert.deepEqual(await runUnread(root, "status"), { code: 0, errors: "" });
+      }),
+    ),
+
+    t.test("AC-I29 a start removes the folder of a killed 7z import, and status does not", () =>
+      withCli(async ({ root, run }) => {
+        const folder = await mkdtemp(join(tmpdir(), "satchel-7z-"));
+        try {
+          await symlink(join(root, "downloads", "a.7z"), join(folder, "input.7z"), "file");
+          await run("status");
+          assert.deepEqual(await readdir(folder), ["input.7z"]);
+          assert.equal((await run("retry", "--all")).code, 0);
+          await assert.rejects(readdir(folder), { code: "ENOENT" });
+        } finally {
+          await rm(folder, { recursive: true, force: true });
         }
       }),
     ),
@@ -373,8 +459,10 @@ test("text from an archive cannot control the terminal", () =>
     const name = "evil\u001b]0;title\u0007\u202e";
     await writeZip(join(root, "downloads", "bad.zip"), { [`${name}.dat`]: "x" });
     await markZipEncrypted(join(root, "downloads", "bad.zip"));
-    await writeFile(join(root, "downloads", `${name}.txt`), "loose");
-    await writeFile(join(root, "downloads", `${name}.zip`), "not a zip");
+    // Windows allows no control characters in a file name, only the one that reverses text.
+    const onDisk = process.platform === "win32" ? "evil\u202e" : name;
+    await writeFile(join(root, "downloads", `${onDisk}.txt`), "loose");
+    await writeFile(join(root, "downloads", `${onDisk}.zip`), "not a zip");
     for (const command of ["import", "status"]) {
       const { output } = await run(command);
       assert.match(output, /evil.*\.dat" is password protected/);

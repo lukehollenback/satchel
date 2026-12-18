@@ -22,13 +22,32 @@ export interface SevenZipRun {
 }
 
 /**
- * On POSIX, 7-Zip runs in a process group of its own. The terminal sends Ctrl-C to every process
- * of the foreground group, and 7-Zip must not die of it while Satchel finishes the import that is
- * running (spec §2). So Satchel ends the groups itself, when it exits or is stopped by a signal.
+ * 7-Zip must not die of a Ctrl-C while Satchel finishes the import that is running, and it must end
+ * with Satchel (spec §2).
+ *
+ * On POSIX, the terminal sends Ctrl-C to every process of the foreground group, so 7-Zip runs in a
+ * group of its own, and Satchel ends the groups itself, when it exits or is stopped by a signal.
  * SIGKILL of Satchel cannot be answered. 7-Zip then runs on until it next writes to the pipe that
  * nobody reads, which ends it, or until it is done.
+ *
+ * On Windows, Ctrl-C goes to every process of the console, so 7-Zip gets a hidden console of its
+ * own. The system ends it with Satchel, whatever ends Satchel, because Node puts every process that
+ * is not detached into a job that closes with it. So there it must not be detached.
  */
-const OWN_GROUP = process.platform !== "win32";
+const IS_WINDOWS = process.platform === "win32";
+/**
+ * The program is absent, may not be run, is no program, or is a batch file, which Node refuses to
+ * run without a shell. Windows has several errors for a file that is no program, or one for another
+ * processor, and Node has no name for some of them. Any other error is a problem of the machine and
+ * may pass.
+ */
+const UNUSABLE_TOOL: ReadonlySet<string | undefined> = new Set([
+  "ENOENT",
+  "EACCES",
+  "EFTYPE",
+  "EINVAL",
+  "UNKNOWN",
+]);
 const running = new Set<ChildProcess>();
 /**
  * Closing the terminal sends SIGHUP and a quit key sends SIGQUIT. Without a handler they end
@@ -38,7 +57,7 @@ const STOPPING_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const;
 
 function killTool(child: ChildProcess): void {
   try {
-    if (OWN_GROUP && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+    if (!IS_WINDOWS && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
     else child.kill("SIGKILL");
   } catch {
     // It has ended already, and then there is nothing to kill.
@@ -49,7 +68,7 @@ function killAllTools(): void {
   for (const child of running) killTool(child);
 }
 
-/** Added once, when the first 7-Zip starts. */
+/** Added once, when the first 7-Zip starts, and only on POSIX. */
 function watchProcessEnd(): void {
   process.once("exit", killAllTools);
   for (const signal of STOPPING_SIGNALS) {
@@ -70,36 +89,41 @@ function watchProcessEnd(): void {
 
 let isWatching = false;
 
-/**
- * Runs 7-Zip without a shell and gives its output. The output only ends normally when the exit
- * code is 0. Whatever way the caller stops reading, the process is killed and gone afterwards.
- */
-export async function* runSevenZip(run: SevenZipRun): AsyncGenerator<Buffer> {
+/** Resolves once 7-Zip runs. Some failures are thrown by `spawn`, and others arrive as an event. */
+async function startTool(run: SevenZipRun) {
   // A relative tool path means relative to the server, not to the folder the tool runs in.
   const tool = run.tool.includes("/") || run.tool.includes(sep) ? resolve(run.tool) : run.tool;
-  // Without stdin, a question such as a password prompt fails instead of waiting.
-  const child = spawn(tool, [...run.command, "--", run.input], {
-    cwd: run.folder,
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: OWN_GROUP,
-  });
-  const closed = new Promise<number | null>((settle) => child.once("close", settle));
   try {
+    // Without stdin, a question such as a password prompt fails instead of waiting.
+    const child = spawn(tool, [...run.command, "--", run.input], {
+      cwd: run.folder,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: !IS_WINDOWS,
+      windowsHide: true,
+    });
+    const closed = new Promise<number | null>((settle) => child.once("close", settle));
     await once(child, "spawn");
+    return { child, closed };
   } catch (cause) {
-    const code = (cause as NodeJS.ErrnoException).code;
-    // Anything else, such as too many open files, is a problem of the machine and may pass.
-    if (code !== "ENOENT" && code !== "EACCES") throw cause;
+    if (!UNUSABLE_TOOL.has((cause as NodeJS.ErrnoException).code)) throw cause;
     throw new ArchiveError(
       "tool_missing",
       `The 7-Zip binary "${shorten(run.tool)}" cannot be run. Check SEVENZIP_PATH.`,
       { cause },
     );
   }
+}
+
+/**
+ * Runs 7-Zip without a shell and gives its output. The output only ends normally when the exit
+ * code is 0. Whatever way the caller stops reading, the process is killed and gone afterwards.
+ */
+export async function* runSevenZip(run: SevenZipRun): AsyncGenerator<Buffer> {
+  const { child, closed } = await startTool(run);
   // Killing can fail as well, and without a listener that would stop the server.
   child.on("error", () => {});
   running.add(child);
-  if (!isWatching) {
+  if (!IS_WINDOWS && !isWatching) {
     isWatching = true;
     watchProcessEnd();
   }
