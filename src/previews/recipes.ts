@@ -13,17 +13,22 @@ const RECIPE_VERSION = 1;
 
 /** How many frames of an animation a preview plays (spec §8). */
 export const MAX_FRAMES = 60;
+/** Data that is larger is not about the frames of one image. */
+export const MAX_DATA_BYTES = 1024 * 1024;
 
 export type Recipe = "image" | "frames" | "sheet" | "font";
 
 export interface PreviewPlan {
   readonly recipe: Recipe;
   readonly isPixelArt: boolean;
-  /** What the recipe needs, in this order. A sheet has its image and then its frame data. */
+  /** What the recipe needs, in this order. A sheet has its image and then all that may be its frame data. */
   readonly files: readonly PreviewAssetFile[];
 }
 
-/** In this order, when a sheet has data in several formats. */
+/**
+ * In this order, when a sheet has data in several formats. The first that can be read is used, since
+ * a JSON file beside an atlas can also hold a skeleton.
+ */
 const FRAME_DATA = ["json", "atlas", "xml"];
 
 /** Decides what an asset is shown by, or null when none of its files can be drawn (spec §8). */
@@ -48,24 +53,22 @@ export function planPreview(asset: PreviewAsset): PreviewPlan | null {
     .filter((file) => file.frameIndex !== null && choosePreviewFile([file]) !== null)
     .sort((a, b) => (a.frameIndex ?? 0) - (b.frameIndex ?? 0));
   if (frames.length > 1) return plan("frames", frames.slice(0, MAX_FRAMES));
-  const data = asset.kind === "model" ? null : findFrameData(files, shown);
-  return data ? plan("sheet", [shown, data]) : plan("image", [shown]);
+  const data = asset.kind === "model" ? [] : findFrameData(files, shown);
+  return data.length > 0 ? plan("sheet", [shown, ...data]) : plan("image", [shown]);
 }
 
 function findFrameData(
   files: readonly PreviewAssetFile[],
   image: PreviewAssetFile,
-): PreviewAssetFile | null {
+): readonly PreviewAssetFile[] {
   const place = ({ path }: PreviewAssetFile): string => {
     const { folders, base } = splitPath(path);
     return [...folders, base.toLowerCase()].join("/");
   };
-  const beside = files.filter((file) => place(file) === place(image));
-  for (const ext of FRAME_DATA) {
-    const data = beside.find((file) => splitPath(file.path).ext === ext);
-    if (data) return data;
-  }
-  return null;
+  const beside = files.filter(
+    (file) => file.size <= MAX_DATA_BYTES && place(file) === place(image),
+  );
+  return FRAME_DATA.flatMap((ext) => beside.filter((file) => splitPath(file.path).ext === ext));
 }
 
 /** The name of a preview in the cache. It says what is drawn and how, but not for which asset. */

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { MAX_FRAMES } from "./recipes.ts";
+import { MAX_DATA_BYTES, MAX_FRAMES } from "./recipes.ts";
 
 /** One frame of a sprite sheet. Packers cut away empty borders and may turn a frame to save room. */
 export interface SheetFrame {
@@ -20,7 +20,6 @@ export interface SheetFrame {
   readonly delayMs: number | null;
 }
 
-const MAX_DATA_BYTES = 1024 * 1024;
 /** No real frame is larger, and the empty border of one costs memory without being in the file. */
 const MAX_FRAME_SIDE = 4096;
 const MIN_DELAY_MS = 20;
@@ -144,7 +143,7 @@ function toNumber(text: string): number {
   return text.trim() === "" ? Number.NaN : Number(text);
 }
 
-const ATLAS_PROPERTY = /^\s*([a-z]+)\s*:\s*(.*)$/i;
+const ATLAS_PROPERTY = /^[a-z]+$/i;
 
 /** The text format of libGDX, in both its older and its current wording. */
 function parseAtlas(text: string): readonly SheetFrame[] | null {
@@ -154,8 +153,10 @@ function parseAtlas(text: string): readonly SheetFrame[] | null {
   const regions: Map<string, string>[] = [];
   // The first line names the image. The properties after it are those of the image.
   for (const line of lines.slice(1)) {
-    const [, name = "", value = ""] = ATLAS_PROPERTY.exec(line) ?? [];
-    if (name !== "") regions.at(-1)?.set(name, value);
+    // One expression for both parts would take minutes for a line with many spaces.
+    const colon = line.indexOf(":");
+    const name = line.slice(0, Math.max(colon, 0)).trim();
+    if (ATLAS_PROPERTY.test(name)) regions.at(-1)?.set(name, line.slice(colon + 1).trim());
     else if (regions.length === MAX_FRAMES) break;
     else regions.push(new Map());
   }

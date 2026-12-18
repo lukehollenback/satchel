@@ -127,9 +127,13 @@ test("data that is not understood, impossible or about several images gives no f
   assert.equal(parseFrameData(Buffer.alloc(1024 * 1024 + 1, " ")), null);
 });
 
-test("data made of unfinished tags is read in a moment", () => {
+test("AC-Q11 data made of unfinished tags is read in a moment", () => {
   const started = performance.now();
   parse(`<TextureAtlas>${"<SubTexture ".repeat(80_000)}`);
   parse(`<TextureAtlas>${`<SubTexture ${"a ".repeat(900)}>`.repeat(500)}`);
+  // A dot does not match the separator, so an expression would try each of the spaces again.
+  parse(`a.png\na\na:${" ".repeat(120_000)}x\u2028y`);
+  parse(`a.png\n${" ".repeat(500_000)}a`);
+  parse(`{"frames":[${"{},".repeat(300_000)}{}]}`);
   assert.ok(performance.now() - started < 5000);
 });
