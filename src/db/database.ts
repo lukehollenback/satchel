@@ -31,6 +31,7 @@ export async function openDatabase(file: string): Promise<Kysely<DatabaseSchema>
   if (file !== ":memory:") sqlite.pragma("journal_mode = WAL");
   const db = createKysely(sqlite);
   try {
+    await assertNotNewer(db);
     const { error } = await new Migrator({
       db,
       provider: { getMigrations: async () => MIGRATIONS },
@@ -54,7 +55,10 @@ export async function openDatabaseForReading(file: string): Promise<Kysely<Datab
   if (statSync(file, { throwIfNoEntry: false }) === undefined) return null;
   const db = createKysely(new Database(file, { readonly: true, timeout: BUSY_TIMEOUT_MS }));
   try {
-    if (await isSetUp(db)) return db;
+    if ((await listDoneMigrations(db)).length > 0) {
+      await assertNotNewer(db);
+      return db;
+    }
   } catch (error) {
     await db.destroy();
     throw error;
@@ -64,13 +68,24 @@ export async function openDatabaseForReading(file: string): Promise<Kysely<Datab
 }
 
 /** A migration and its record are committed together, so a record means that its tables exist. */
-async function isSetUp(db: Kysely<DatabaseSchema>): Promise<boolean> {
+async function listDoneMigrations(db: Kysely<DatabaseSchema>): Promise<readonly string[]> {
   const table = await sql`
     SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ${DEFAULT_MIGRATION_TABLE}
   `.execute(db);
-  if (table.rows.length === 0) return false;
-  const done = await sql`SELECT 1 FROM ${sql.table(DEFAULT_MIGRATION_TABLE)} LIMIT 1`.execute(db);
-  return done.rows.length > 0;
+  if (table.rows.length === 0) return [];
+  const { rows } = await sql<{ name: string }>`
+    SELECT name FROM ${sql.table(DEFAULT_MIGRATION_TABLE)}
+  `.execute(db);
+  return rows.map((row) => row.name);
+}
+
+/** Refuses a database with migrations that this version does not know (AC-A10). */
+async function assertNotNewer(db: Kysely<DatabaseSchema>): Promise<void> {
+  const done = await listDoneMigrations(db);
+  if (done.every((name) => Object.hasOwn(MIGRATIONS, name))) return;
+  throw new Error(
+    "This library was made by a newer version of Satchel. Update Satchel to use it. Nothing was changed.",
+  );
 }
 
 function createKysely(database: Database.Database): Kysely<DatabaseSchema> {

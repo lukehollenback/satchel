@@ -110,6 +110,7 @@ With bridge networking the proxy is not a loopback client, so `MCP_LOCAL_ONLY` m
 - **AC-A7** The example public routing serves a signed link without OAuth and answers 401 for `/mcp`, `/` and `/api/v1` without it.
 - **AC-A8** Two processes never run jobs on one library at once. The second changes nothing and says why, the lock is free again when its holder is killed, and an import never records fewer files than it extracted. `status` runs at any time, also while a new library is created, and never disturbs an import.
 - **AC-A9** A migration that fails or is killed halfway changes nothing, and the next start completes it.
+- **AC-A10** A database from a newer version is refused unchanged, also by `satchel status`, with a message that says a newer Satchel made it.
 
 ## 3. Data Model
 

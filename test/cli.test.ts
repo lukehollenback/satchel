@@ -207,6 +207,20 @@ test("AC-A1 a missing LIBRARY_ROOT is named and exits 1", async () => {
   assert.match(output, /LIBRARY_ROOT/);
 });
 
+test("AC-A10 a library from a newer version is refused with a sentence that says so", () =>
+  withCli(async ({ root, run }) => {
+    await mkdir(join(root, "data"));
+    const db = await openDatabase(join(root, "data", "satchel.sqlite"));
+    await sql`INSERT INTO kysely_migration (name, timestamp)
+      VALUES ('9999-from-the-future', '2100-01-01T00:00:00.000Z')`.execute(db);
+    await db.destroy();
+    for (const command of ["import", "status"]) {
+      const { code, output } = await run(command);
+      assert.equal(code, 1, command);
+      assert.match(output, /^.*made by a newer version of Satchel.*\n$/, command);
+    }
+  }));
+
 test("text from an archive cannot control the terminal", () =>
   withCli(async ({ root, run }) => {
     const name = "evil\u001b]0;title\u0007\u202e";
