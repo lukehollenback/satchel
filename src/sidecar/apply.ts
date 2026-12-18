@@ -122,7 +122,6 @@ export async function applySidecar(
         groupByPersonAt: (path) => contents.groupByPersonAt(path),
       },
     );
-    warnings.push(...(await explainRefusals(tx, matched, contents)));
     const pack = { packId, firstName: packNameOf(target) };
     warnings.push(...(await regroup(author.ctx, pack, contents, matched)));
 
@@ -130,7 +129,8 @@ export async function applySidecar(
     const licensing = new EntryLicensing(capped, matched, contents.packLicense, licenses);
     warnings.push(
       ...(await describeAssets(author, capped, entries, licensing, packId)),
-      ...(await licensing.explainKept(author.ctx)),
+      ...(await explainRefusals(author.ctx, matched, contents, licensing)),
+      ...(await explainKept(author.ctx, matched, licensing)),
       ...licenses.warnings(),
     );
     await enqueueNewLicenseCopies(tx, { packId }, reading);
@@ -164,6 +164,7 @@ async function explainRefusals(
   ctx: Context,
   { refused }: MatchedSidecar,
   contents: PackContents,
+  licensing: EntryLicensing,
 ): Promise<readonly string[]> {
   if (refused.length === 0) return [];
   const licensesOf = (entry: MatchedEntry): readonly (string | null)[] => [
@@ -171,13 +172,30 @@ async function explainRefusals(
   ];
   const ids = new Set(refused.flatMap(licensesOf).filter((id) => id !== null));
   const names = await listLicenseNames(ctx, [...ids]);
-  return refused.map((entry) => {
+  const warnings: string[] = [];
+  for (const entry of refused) {
     const found = licensesOf(entry).map((id) =>
       id === null ? "no license" : `"${names.get(id)}"`,
     );
     const more = found.length > 2 ? ` and ${found.length - 2} more` : "";
-    return `The files of the entry "${entryLabel(entry)}" were not grouped, because they are under different licenses: ${found.slice(0, 2).join(" and ")}${more}.`;
-  });
+    const reason = `The files of the entry "${entryLabel(entry)}" were not grouped, because they are under different licenses: ${found.slice(0, 2).join(" and ")}${more}.`;
+    warnings.push(reason + (await licensing.explain(ctx, entry)));
+  }
+  return warnings;
+}
+
+/** Says why entries were not applied that would have changed what a person grouped (AC-S16). */
+async function explainKept(
+  ctx: Context,
+  { kept }: MatchedSidecar,
+  licensing: EntryLicensing,
+): Promise<readonly string[]> {
+  const warnings: string[] = [];
+  for (const entry of kept) {
+    const reason = `The entry "${entryLabel(entry)}" was not applied, because a person split or merged the asset of one of its files.`;
+    warnings.push(reason + (await licensing.explain(ctx, entry)));
+  }
+  return warnings;
 }
 
 /** The licenses that one sidecar names, each looked up once however many assets have it. */
@@ -185,6 +203,7 @@ class LicenseShelf {
   readonly #ids = new Map<string, string>();
   readonly #conflicts = new Set<string>();
   readonly #warnings = new Set<string>();
+  readonly #names = new Map<string, string>();
 
   async idOf(ctx: Context, license: SidecarLicense): Promise<string> {
     const key = JSON.stringify(license);
@@ -195,6 +214,16 @@ class LicenseShelf {
     for (const conflict of conflicts) this.#conflicts.add(conflict);
     for (const warning of warnings) this.#warnings.add(warning);
     return licenseId;
+  }
+
+  /** The name that the license has in the library, which can be another one than in the sidecar. */
+  async nameOf(ctx: Context, id: string): Promise<string> {
+    const known = this.#names.get(id);
+    if (known !== undefined) return known;
+    const name = (await listLicenseNames(ctx, [id])).get(id);
+    if (name === undefined) throw new Error(`The license "${id}" is missing.`);
+    this.#names.set(id, name);
+    return name;
   }
 
   conflicts(): readonly string[] {
@@ -379,49 +408,55 @@ class StatusChanges {
   }
 }
 
-/** An entry that names a license. */
-type LicenseEntry = MatchedEntry & { readonly license: SidecarLicense };
+/** The license that an entry names. */
+interface LicenseClaim {
+  readonly entry: MatchedEntry;
+  readonly license: SidecarLicense;
+}
 
-const withLicense = (entry: MatchedEntry): readonly LicenseEntry[] =>
-  entry.asset.license ? [{ ...entry, license: entry.asset.license }] : [];
+const claimsOf = (entry: MatchedEntry | undefined): readonly LicenseClaim[] =>
+  entry?.asset.license ? [{ entry, license: entry.asset.license }] : [];
 
-/** The reasons for which files do not get the license of an entry that was kept out. */
-const KEPT_REASONS = {
+/** The reasons for which files do not get the license of an entry that is no group. */
+const MISSED_REASONS = {
   decided: "because a person chose or confirmed another one",
   mixed: "because an asset keeps its license when it also has files that are not in the entry",
   earlier: "because an earlier entry gives them another one",
 } as const;
 
 /**
- * Gives assets the licenses of the entries (spec §6.3). An entry that was kept out because of what
- * a person split or merged still gives its license to each asset whose files all belong to it.
+ * Gives assets the licenses of the entries (spec §6.3). An entry that is not applied as a group, for
+ * different licenses or for what a person split or merged, still gives its license to each asset
+ * whose files all belong to it.
  */
 class EntryLicensing {
   readonly #packLicense: AppliedLicense;
   readonly #licenses: LicenseShelf;
   /** Where each entry is in the sidecar. */
   readonly #order: ReadonlyMap<unknown, number>;
-  readonly #kept: readonly MatchedEntry[];
-  readonly #keptAt = new Map<string, { entry: LicenseEntry; files: ReadonlySet<string> }[]>();
+  readonly #beaten: ReadonlySet<MatchedEntry>;
+  /** What the entries say about the license of each file that are not applied as a group. */
+  readonly #claimsAt = new Map<string, (LicenseClaim & { files: ReadonlySet<string> })[]>();
   /** The license of each file after the sidecar, and whether a person stands behind it. */
   readonly #resultAt = new Map<string, FileLicense>();
 
   constructor(
     { assets }: Sidecar,
-    { kept }: MatchedSidecar,
+    { kept, refused, beaten }: MatchedSidecar,
     packLicense: AppliedLicense,
     licenses: LicenseShelf,
   ) {
     this.#packLicense = packLicense;
     this.#licenses = licenses;
     this.#order = new Map((assets ?? []).map((asset, index) => [asset, index]));
-    this.#kept = kept;
-    for (const entry of kept.flatMap(withLicense)) {
-      const claim = { entry, files: new Set(entry.files) };
-      for (const file of entry.files) {
-        const claims = this.#keptAt.get(file);
+    this.#beaten = beaten;
+    const ungrouped = [...kept, ...refused].filter((entry) => !beaten.has(entry));
+    for (const named of ungrouped.flatMap(claimsOf)) {
+      const claim = { ...named, files: new Set(named.entry.files) };
+      for (const file of claim.files) {
+        const claims = this.#claimsAt.get(file);
         if (claims) claims.push(claim);
-        else this.#keptAt.set(file, [claim]);
+        else this.#claimsAt.set(file, [claim]);
       }
     }
   }
@@ -437,10 +472,10 @@ class EntryLicensing {
     const applied = ownLicense(asset) ?? this.#packLicense;
     const isHeld = isHeldByPerson(applied);
     const source = this.#findSource(paths, own);
-    const { ctx, origin } = entryAuthor(packAuthor, source);
+    const { ctx, origin } = entryAuthor(packAuthor, source?.entry);
     const wantedId = source && (await this.#licenses.idOf(ctx, source.license));
     const id = isHeld || wantedId === undefined ? applied.id : wantedId;
-    if (this.#kept.length > 0) {
+    if (this.#claimsAt.size > 0) {
       const result: FileLicense = { id, isHeld, assetPaths: paths };
       for (const path of paths) this.#resultAt.set(path, result);
     }
@@ -458,59 +493,56 @@ class EntryLicensing {
       ];
     }
     return [
-      `The license of the entry "${entryLabel(own)}" was left out, because the entry "${entryLabel(source)}" gives its files another one.`,
+      `The license of the entry "${entryLabel(own)}" was left out, because the entry "${entryLabel(source.entry)}" gives its files another one.`,
     ];
   }
 
   /** The first group in the sidecar that gives the asset a license, or else its description. */
-  #findSource(paths: readonly string[], own: MatchedEntry | undefined): LicenseEntry | undefined {
-    const claims = this.#keptAt.get(paths[0] ?? "") ?? [];
-    const groups = claims
-      .filter(({ files }) => paths.every((path) => files.has(path)))
-      .map(({ entry }) => entry);
-    const owns = own ? withLicense(own) : [];
-    if (own && isGroup(own)) groups.push(...owns);
-    const orderOf = (entry: LicenseEntry) => this.#order.get(entry.asset) ?? 0;
-    return groups.sort((a, b) => orderOf(a) - orderOf(b))[0] ?? owns[0];
+  #findSource(paths: readonly string[], own: MatchedEntry | undefined): LicenseClaim | undefined {
+    const claims = this.#claimsAt.get(paths[0] ?? "") ?? [];
+    const groups: LicenseClaim[] = claims.filter(({ files }) =>
+      paths.every((path) => files.has(path)),
+    );
+    const described = claimsOf(own);
+    if (own && isGroup(own)) groups.push(...described);
+    const orderOf = ({ entry }: LicenseClaim) => this.#order.get(entry.asset) ?? 0;
+    return groups.sort((a, b) => orderOf(a) - orderOf(b))[0] ?? described[0];
   }
 
   /**
-   * Says why entries were not applied that would have changed what a person grouped, and what was
-   * done with the license of each (AC-S16). Call it after the license of every asset was applied.
+   * Says what was done with the license of an entry that is no group, or nothing when it has none.
+   * Call it after the license of every asset was applied.
    */
-  async explainKept(ctx: Context): Promise<readonly string[]> {
-    const ids = new Map<MatchedEntry, string>();
-    for (const entry of this.#kept) {
-      if (entry.asset.license) ids.set(entry, await this.#licenses.idOf(ctx, entry.asset.license));
+  async explain(ctx: Context, entry: MatchedEntry): Promise<string> {
+    const license = entry.asset.license;
+    if (!license) return "";
+    if (this.#beaten.has(entry)) {
+      return ` Its license "${license.name}" was left out, because an earlier entry has one of its files.`;
     }
-    const names = await listLicenseNames(ctx, [...new Set(ids.values())]);
-    return this.#kept.map((entry) => {
-      const reason = `The entry "${entryLabel(entry)}" was not applied, because a person split or merged the asset of one of its files.`;
-      const id = ids.get(entry);
-      if (id === undefined) return reason;
-      return `${reason} Its license "${names.get(id)}" ${this.#explainLicense(entry, id)}.`;
-    });
-  }
-
-  #explainLicense(entry: MatchedEntry, id: string): string {
+    const id = await this.#licenses.idOf(ctx, license);
+    const name = await this.#licenses.nameOf(ctx, id);
     const members = new Set(entry.files);
-    const missed = new Map<keyof typeof KEPT_REASONS, string[]>();
+    const missed = new Map<keyof typeof MISSED_REASONS, string[]>();
+    let given = 0;
     for (const file of entry.files) {
       const result = this.#resultAt.get(file);
       if (!result) throw new Error(`The license of "${file}" was not settled.`);
-      if (result.id === id) continue;
+      if (result.id === id) {
+        given += 1;
+        continue;
+      }
       const isMixed = !result.assetPaths.every((path) => members.has(path));
       const reason = result.isHeld ? "decided" : isMixed ? "mixed" : "earlier";
       const files = missed.get(reason);
       if (files) files.push(file);
       else missed.set(reason, [file]);
     }
-    if (missed.size === 0) return "applies to all of its files";
+    if (missed.size === 0) return ` Its license "${name}" applies to all of its files.`;
     const parts = [...missed].map(([reason, [first, ...others]]) => {
       const more = others.length > 0 ? ` and ${others.length} more` : "";
-      return `to "${first}"${more}, ${KEPT_REASONS[reason]}`;
+      return `to "${first}"${more}, ${MISSED_REASONS[reason]}`;
     });
-    return `was not given ${parts.join(", and not ")}`;
+    return ` Its license "${name}" applies to ${given === 0 ? "none" : given} of its ${entry.files.length} files. It was not given ${parts.join(", and not ")}.`;
   }
 }
 
