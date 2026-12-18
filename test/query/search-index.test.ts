@@ -7,6 +7,7 @@ import { sql } from "kysely";
 import type { Context } from "../../src/context.ts";
 import { inTransaction } from "../../src/db/database.ts";
 import { insertPackContents } from "../../src/query/assets.ts";
+import { assignLicense, createLicense } from "../../src/query/license-admin.ts";
 import { createStagedPack } from "../../src/query/packs.ts";
 import { rebuildSearch, refreshPackSearch } from "../../src/query/search-index.ts";
 import { replaceTags } from "../../src/query/tags.ts";
@@ -24,7 +25,8 @@ import {
   withImportLibrary,
 } from "../support/importing.ts";
 import { killWhileOpening } from "../support/killed-process.ts";
-import { openDatabaseFolder } from "../support/library.ts";
+import { openDatabaseFolder, TEST_PERSON } from "../support/library.ts";
+import { confirmShown, editShown, licenseIdOf } from "../support/licenses.ts";
 import { withQueryHook, writtenTable } from "../support/query-hook.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
@@ -112,6 +114,54 @@ test("AC-Q8 the index equals a rebuild after import, sidecar, regroup, tag and l
     });
     const tagged = await assertEqualsRebuild(ctx, "after a new tag");
     assert.notDeepEqual(tagged, described);
+  }));
+
+test("AC-Q8 the index equals a rebuild after licenses are assigned, confirmed and edited", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    for (let n = 0; n < 12; n += 1) {
+      const files = await generatedPack(wordFor(n));
+      await writeZip(await lib.inDownloads(`${wordFor(n)}.zip`), files);
+      await writeSidecar(lib, `${wordFor(n)}.zip`, sidecarFor(n, Object.keys(files), {}));
+    }
+    await scanAndImport(lib);
+    const imported = await assertEqualsRebuild(ctx, "after the import");
+    const statesOf = ({ assets }: typeof imported, packId: string) =>
+      new Set(assets.filter(({ pack }) => pack === packId).map(({ facts }) => facts[2]));
+    const packIds = [...new Set(imported.assets.map(({ pack }) => pack))];
+    const mit = await licenseIdOf(ctx, "mit");
+    const given = packIds.slice(0, 6);
+
+    // The text of a pack can be large, so a change of licenses must not write it again.
+    let texts = 0;
+    const counting = withQueryHook(ctx, {
+      before: (node) => {
+        if (writtenTable(node) === "assets_fts") texts += 1;
+      },
+    });
+    await assignLicense(counting, given, mit);
+    const assigned = await assertEqualsRebuild(ctx, "after an assignment");
+    assert.notDeepEqual(assigned, imported);
+
+    await confirmShown(counting, mit, given);
+    const confirmed = await assertEqualsRebuild(ctx, "after a confirmation");
+    assert.ok(given.every((id) => statesOf(confirmed, id).has("confirmed")));
+    const others = packIds.slice(6);
+    assert.ok(others.every((id) => !statesOf(confirmed, id).has("confirmed")));
+    assert.ok(
+      given.some((id) => statesOf(confirmed, id).size > 1),
+      "Some assets have another license of their own.",
+    );
+
+    const local = await editShown(counting, mit, { ai_training: { value: "no" } });
+    assert.notEqual(local, mit);
+    await createLicense(counting, { name: "Example License" });
+    assert.deepEqual(await assertEqualsRebuild(ctx, "after an edit"), confirmed);
+
+    await assignLicense(counting, given.slice(0, 2), mit);
+    const dropped = await assertEqualsRebuild(ctx, "after a dropped confirmation");
+    assert.notDeepEqual(dropped, confirmed);
+    assert.equal(texts, 0);
   }));
 
 /** Imports one pack and gives the number of times that its text was written to the index. */

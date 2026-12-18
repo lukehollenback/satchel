@@ -1,6 +1,13 @@
-import { auditStamp, type Context, touchStamp } from "../context.ts";
+import type { Insertable } from "kysely";
+
+import { type AuditStamp, auditStamp, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
-import { LICENSE_TERMS } from "../rules/license-terms.ts";
+import type { LicensesTable } from "../db/schema.ts";
+import {
+  LICENSE_TERMS,
+  type LicenseTermKey,
+  type LicenseTermValue,
+} from "../rules/license-terms.ts";
 import { foldName } from "../rules/words.ts";
 import type { SidecarEntitlement, SidecarLicense } from "../sidecar/schema.ts";
 import { findFreeSlug } from "./slugs.ts";
@@ -19,13 +26,11 @@ export interface LicenseMatch {
 export async function ensureLicense(ctx: Context, license: SidecarLicense): Promise<LicenseMatch> {
   return inTransaction(ctx, async (tx) => {
     const existing =
-      (await findLicense(tx, "slug", license.slug)) ??
-      (await findLicense(tx, "name", license.name)) ??
-      // People often write the slug of a well-known license, such as `MIT` or `CC0-1.0`. The slug
-      // of a local license was made from its name, and another name can give the same one.
-      (await findLicense(tx, "slug", license.name.toLowerCase(), { isCurated: true }));
+      (await findLicense(tx, "slug", license.slug)) ?? (await findLicenseByName(tx, license.name));
     if (!existing) {
-      return { licenseId: await createLicense(tx, license), conflicts: [], warnings: [] };
+      const { name, slug, url } = license;
+      const licenseId = await insertLicense(tx, { name, slug, url }, termsOf(license));
+      return { licenseId, conflicts: [], warnings: [] };
     }
     return {
       licenseId: existing.id,
@@ -33,6 +38,19 @@ export async function ensureLicense(ctx: Context, license: SidecarLicense): Prom
       warnings: findNameMismatch(existing, license),
     };
   });
+}
+
+/** The license that a sidecar with this name and no slug means (spec §6.4). */
+export async function findLicenseByName(
+  ctx: Context,
+  name: string,
+): Promise<LicenseRow | undefined> {
+  return (
+    (await findLicense(ctx, "name", name)) ??
+    // People often write the slug of a well-known license, such as `MIT` or `CC0-1.0`. The slug of
+    // a local license was made from its name, and another name can give the same one.
+    (await findLicense(ctx, "slug", name.toLowerCase(), { isCurated: true }))
+  );
 }
 
 /** Only a slug can lead to a license with another name, and then one of the two is a mistake. */
@@ -43,7 +61,7 @@ function findNameMismatch(existing: LicenseRow, { name }: SidecarLicense): reado
   ];
 }
 
-interface LicenseRow {
+export interface LicenseRow {
   readonly id: string;
   readonly slug: string;
   readonly name: string;
@@ -85,10 +103,37 @@ async function findConflicts(
   });
 }
 
-async function createLicense(ctx: Context, license: SidecarLicense): Promise<string> {
+export interface TermStatement {
+  readonly value: LicenseTermValue;
+  readonly note?: string | null | undefined;
+  readonly sourceText?: string | null | undefined;
+}
+
+export type TermStatements = Readonly<Partial<Record<LicenseTermKey, TermStatement>>>;
+
+function termsOf({ terms }: SidecarLicense): TermStatements {
+  return Object.fromEntries(
+    LICENSE_TERMS.flatMap(({ key }) => {
+      const term = terms?.[key];
+      if (!term) return [];
+      return [[key, { value: term.value, note: term.note, sourceText: term.source_quote }]];
+    }),
+  );
+}
+
+type NewLicense = Omit<
+  Insertable<LicensesTable>,
+  "id" | "slug" | "is_curated" | "url" | keyof AuditStamp
+> & { readonly slug?: string | null | undefined; readonly url?: string | null | undefined };
+
+/** Adds a local license. A term that is not given is unknown. A slug that is given must be free. */
+export async function insertLicense(
+  ctx: Context,
+  license: NewLicense,
+  terms: TermStatements,
+): Promise<string> {
   const id = ctx.newId();
   const stamp = auditStamp(ctx);
-  // A given slug is free, or the license would have been found by it.
   const slug =
     license.slug ??
     (await findFreeSlug(
@@ -97,20 +142,20 @@ async function createLicense(ctx: Context, license: SidecarLicense): Promise<str
     ));
   await ctx.db
     .insertInto("licenses")
-    .values({ id, slug, name: license.name, url: license.url ?? null, is_curated: 0, ...stamp })
+    .values({ ...license, id, slug, url: license.url || null, is_curated: 0, ...stamp })
     .execute();
   await ctx.db
     .insertInto("license_terms")
     .values(
       LICENSE_TERMS.map(({ key }) => {
-        const term = license.terms?.[key];
+        const term = terms[key];
         return {
           id: ctx.newId(),
           license_id: id,
           term_key: key,
           value: term?.value ?? "unknown",
           note: term?.note || null,
-          source_text: term?.source_quote || null,
+          source_text: term?.sourceText || null,
           ...stamp,
         };
       }),
@@ -134,6 +179,10 @@ export async function listLicenseNames(
 
 export type LicenseState = "unknown" | "proposed" | "confirmed";
 
+/**
+ * Assigns a license to a pack. It has no confirmed copy afterwards, because that belongs to a
+ * confirmation, which is made by `confirmLicense`.
+ */
 export async function setPackLicense(
   ctx: Context,
   packId: string,
@@ -142,21 +191,35 @@ export async function setPackLicense(
 ): Promise<void> {
   await ctx.db
     .updateTable("packs")
-    .set({ license_id: licenseId, license_state: state, ...touchStamp(ctx) })
+    .set({
+      license_id: licenseId,
+      license_state: state,
+      confirmed_copy_id: null,
+      ...touchStamp(ctx),
+    })
     .where("id", "=", packId)
     .execute();
 }
 
-/** Sets a license that applies to one asset instead of the pack's (spec §7). */
+/**
+ * Sets a license that applies to one asset instead of the pack's (spec §7). `confirmedCopyId` is
+ * for a confirmation that moves here from another asset or the pack.
+ */
 export async function setAssetLicense(
   ctx: Context,
   assetId: string,
   licenseId: string,
   state: LicenseState,
+  confirmedCopyId: string | null = null,
 ): Promise<void> {
   await ctx.db
     .updateTable("assets")
-    .set({ license_id: licenseId, license_state: state, ...touchStamp(ctx) })
+    .set({
+      license_id: licenseId,
+      license_state: state,
+      confirmed_copy_id: confirmedCopyId,
+      ...touchStamp(ctx),
+    })
     .where("id", "=", assetId)
     .execute();
 }

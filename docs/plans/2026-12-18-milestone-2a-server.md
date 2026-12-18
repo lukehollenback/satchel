@@ -42,6 +42,9 @@
 | `src/query/search.ts` | Shelves, assets of a pack, facets, cursors |
 | `src/query/asset-details.ts`, `src/query/pack-details.ts` | What one page shows |
 | `src/query/license-admin.ts` | List, read, edit, assign and confirm licenses |
+| `src/query/license-uses.ts` | Which packs have a license, and the revision of each |
+| `src/query/license-local-copy.ts` | Turns a curated license into a local one |
+| `src/query/license-evidence.ts` | Compares the evidence of packs with a license |
 | `src/query/license-copies.ts` | Store and list copies |
 | `src/licenses/read-page.ts` | Reads one web address safely |
 | `src/licenses/page-text.ts` | Turns a page or file into plain text |
@@ -112,17 +115,21 @@ export function countFacets(ctx, filter): Promise<{ total; packs; kinds; license
 
 ```ts
 export interface LicenseTermView { key; label; question; value: "yes" | "no" | "unknown"; note: string | null; sourceText: string | null }
-export interface LicenseSummary { id; slug; name; url; isCurated; packs: { confirmed; proposed }; hasCopy: boolean; terms: readonly LicenseTermView[] }
-export interface LicenseUse { packId; name; state; evidence: "same" | "different" | "none"; assetOverrides: number }
+export interface LicenseSummary { id; slug; name; url; isCurated; packs: { confirmed; proposed }; hasCopy: boolean; revision: string; terms: readonly LicenseTermView[] }
+export interface LicenseUse { packId; name; state; isPackLicense: boolean; evidence: "same" | "mentioned" | "different" | "none"; assetOverrides: number; revision: string }
 export function listLicenses(ctx): Promise<readonly LicenseSummary[]>;
 export function getLicense(ctx, id): Promise<LicenseSummary & { uses: readonly LicenseUse[]; copies: readonly LicenseCopyView[] }>;
 export function createLicense(ctx, input: { name; url?; terms? }): Promise<string>;
-export function editLicenseTerms(ctx, id, terms: Partial<Record<LicenseTermKey, { value; note? }>>): Promise<string>; // id of the record that now holds them
+export function editLicenseTerms(ctx, { licenseId, revision, terms: Partial<Record<LicenseTermKey, { value; note? }>> }): Promise<string>; // id of the record that now holds them
 export function assignLicense(ctx, packIds, licenseId): Promise<void>;       // state becomes proposed
-export function confirmLicense(ctx, licenseId, packIds): Promise<{ confirmed: number }>;
+export function confirmLicense(ctx, { licenseId, revision, packs: readonly { packId: string; revision: string }[] }): Promise<{ confirmed: number }>;
 ```
 
-- `confirmLicense` also confirms asset overrides of the same license in those packs. It fails as a whole when a pack no longer has this license, and names the pack. It stores `confirmed_copy_id`, the provenance of the person, and one event per pack.
+- `confirmLicense` also confirms asset overrides of the same license in those packs. It fails as a whole when the license has another `revision`, or a pack in its list has, and then names the pack. It stores `confirmed_copy_id`, the provenance of the person, and one event per pack.
+- The `revision` of a license is a hash of what the page shows about it: name, address, all ten terms with notes and sources, the id of the newest copy, and for a curated license whether any pack has it. `editLicenseTerms` refuses another one too (AC-L21).
+- The `revision` of a use is a hash of `isPackLicense`, the sorted ids of the assets that have the license themselves, and `evidence`. `isPackLicense` is false when only single assets have the license.
+- `LicenseConflictError` → 409, and `NotFoundError` for an unknown license or pack → 404. Packs with the status `staged` are a conflict (AC-L22).
+- Only a pack with the evidence `same` may be preselected for a confirmation (AC-L9).
 - A changed term in a curated license makes a local copy and moves its packs there (AC-L6).
 - Saving the same values writes nothing.
 
@@ -212,7 +219,7 @@ export function createPreviewStore(ctx: Context, options: { libraryRoot; cacheDi
 | `GET assets/:id/preview?size=`, `PUT assets/:id/preview` | Preview, captured preview |
 | `GET files/:id/content` | One file, with ranges |
 | `GET licenses`, `POST licenses`, `GET licenses/:id`, `PATCH licenses/:id/terms` | Licenses |
-| `POST licenses/:id/confirmations`, `POST licenses/:id/copies`, `POST licenses/:id/check`, `POST packs/license` | License actions |
+| `POST licenses/:id/confirmations`, `POST licenses/:id/copies`, `POST licenses/:id/check`, `POST packs/license` | License actions. `PATCH licenses/:id/terms` takes `{ revision, terms }` and answers with the id that now holds them. `POST licenses/:id/confirmations` takes `{ revision, packs: { packId, revision }[] }`. Another revision is 409 |
 | `GET inbox`, `POST inbox/dismissals` | Inbox |
 | `GET archives`, `POST archives/:id/{import,ignore,retry,apply-sidecar}`, `GET activity` | Imports. Activity has running and waiting jobs, the last 50 imports and the Inbox count |
 

@@ -121,6 +121,7 @@ export async function refreshPackStatus(ctx: Context, packId: string): Promise<v
 export interface PackLicensing {
   readonly licenseId: string | null;
   readonly licenseState: string;
+  readonly confirmedCopyId: string | null;
   /** True when a person chose or confirmed the license. */
   readonly isLicenseDecided: boolean;
   readonly entitlementId: string | null;
@@ -131,7 +132,7 @@ export interface PackLicensing {
 export async function getPackLicensing(ctx: Context, packId: string): Promise<PackLicensing> {
   const pack = await ctx.db
     .selectFrom("packs")
-    .select(["license_id", "license_state", "entitlement_id"])
+    .select(["license_id", "license_state", "confirmed_copy_id", "entitlement_id"])
     .where("id", "=", packId)
     .executeTakeFirstOrThrow();
   const origins = await ctx.db
@@ -147,6 +148,7 @@ export async function getPackLicensing(ctx: Context, packId: string): Promise<Pa
   return {
     licenseId: pack.license_id,
     licenseState: pack.license_state,
+    confirmedCopyId: pack.confirmed_copy_id,
     isLicenseDecided: decided.get("license") === true,
     entitlementId: pack.entitlement_id,
     hasImportedEntitlement: decided.get("entitlement") === false,

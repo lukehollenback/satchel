@@ -2,6 +2,7 @@ import { type Context, withActor } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import { packNameOf } from "../plan-assets.ts";
 import { getImportTarget, type ImportTarget } from "../query/archives.ts";
+import { setSidecarEvidence } from "../query/assets.ts";
 import { assignCollection } from "../query/collections.ts";
 import { listProtectedFields, recordProvenance, writeFields } from "../query/fields.ts";
 import {
@@ -130,8 +131,11 @@ function checkArchive({ archive }: Sidecar, target: ImportTarget): readonly stri
 }
 
 async function packLicenseOf(ctx: Context, packId: string): Promise<AppliedLicense> {
-  const { licenseId, licenseState, isLicenseDecided } = await getPackLicensing(ctx, packId);
-  return { id: licenseId, state: licenseState, isDecided: isLicenseDecided };
+  const { licenseId, licenseState, confirmedCopyId, isLicenseDecided } = await getPackLicensing(
+    ctx,
+    packId,
+  );
+  return { id: licenseId, state: licenseState, confirmedCopyId, isDecided: isLicenseDecided };
 }
 
 /** Says why entries were not applied that would have moved files to another license (AC-S10). */
@@ -219,6 +223,7 @@ async function describePack(
   let { licenseId } = current;
   if (pack.license) {
     const wantedId = await licenses.idOf(ctx, pack.license);
+    if (pack.license.url) await setSidecarEvidence(ctx, packId, pack.license.url);
     if (current.licenseState !== "confirmed" && !current.isLicenseDecided) {
       licenseId = wantedId;
       await setPackLicense(ctx, packId, wantedId, stateOf(pack.license));

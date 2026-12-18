@@ -80,10 +80,10 @@ const OWNER_ROLE = "owner";
 
 /** Seeds reference data. Safe to run on every start: existing rows are left alone. */
 export async function seedDatabase(ctx: Context): Promise<void> {
-  for (const term of LICENSE_TERMS) {
+  for (const { key, question } of LICENSE_TERMS) {
     await ctx.db
       .insertInto("term_definitions")
-      .values({ id: ctx.newId(), ...term, ...auditStamp(ctx) })
+      .values({ id: ctx.newId(), key, question, ...auditStamp(ctx) })
       .onConflict((conflict) => conflict.column("key").doNothing())
       .execute();
   }

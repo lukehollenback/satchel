@@ -51,6 +51,12 @@ export function actorLabel(actor: Actor): string {
   return `${actor.source}:${actor.name}`;
 }
 
+/** Refuses what only a person may do, wherever the call came from. `action` completes the sentence. */
+export function assertHuman({ actor }: Context, action: string): void {
+  if (actor.source === "human") return;
+  throw new Error(`Only a human can ${action}, but the actor is ${actorLabel(actor)}.`);
+}
+
 /** The four audit columns for a new row, so no query has to spell them out. */
 export function auditStamp(ctx: Context): AuditStamp {
   const at = ctx.now().toISOString();

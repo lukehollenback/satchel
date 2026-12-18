@@ -285,13 +285,19 @@ async function carryLicense(
   if (!first?.licenseId) return [];
   const states = origins.map((origin) => contents.licenseOf(origin).state);
   const state = LICENSE_STATES.find((candidate) => states.includes(candidate)) ?? "unknown";
-  if (existing?.licenseId !== first.licenseId || existing.licenseState !== state) {
-    await setAssetLicense(importer, assetId, first.licenseId, state);
-  }
   // A person's choice stays protected, also when the state it had is gone.
   const decided = origins.find((origin) => contents.licenseOf(origin).isDecided);
   const confirmed = origins.find((origin) => contents.licenseOf(origin).state === "confirmed");
   const source = decided ?? confirmed ?? first;
+  // The record of who confirmed it comes from the same place as the copy that they saw.
+  const copyId = state === "confirmed" ? contents.licenseOf(source).confirmedCopyId : null;
+  if (
+    existing?.licenseId !== first.licenseId ||
+    existing.licenseState !== state ||
+    existing.confirmedCopyId !== copyId
+  ) {
+    await setAssetLicense(importer, assetId, first.licenseId, state, copyId);
+  }
   const owner = ownLicense(source)
     ? ({ entity: "asset", id: source.id } as const)
     : ({ entity: "pack", id: contents.packId } as const);

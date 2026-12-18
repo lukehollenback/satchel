@@ -1,7 +1,12 @@
 import { splitPath } from "./path-parts.ts";
+import { hasAnyWord, splitWords } from "./words.ts";
 
 const LICENSE_PREFIXES = ["license", "licence", "eula", "terms", "copying"];
-const LICENSE_EXTENSIONS = new Set(["", "txt", "md", "rtf", "html", "htm", "pdf"]);
+/** Names such as `Pack_License.txt`. "Terms" counts only at the start, because it is a common word. */
+const LICENSE_WORDS: ReadonlySet<string> = new Set(
+  "license licence licenses licences eula copying".split(" "),
+);
+const LICENSE_EXTENSIONS = new Set(["", ..."txt md rtf html htm pdf doc docx odt".split(" ")]);
 const URL_PATTERN = /https?:\/\/[^\s<>"'`]+/gi;
 const TRAILING_PUNCTUATION = /[.,;:!?]$/;
 const CLOSERS: Readonly<Record<string, string>> = { ")": "(", "]": "[", "}": "{" };
@@ -9,8 +14,23 @@ const CLOSERS: Readonly<Record<string, string>> = { ")": "(", "]": "[", "}": "{"
 /** Looks like a license by name only. It never sets a license (spec §5.3). */
 export function isLicenseFile(path: string): boolean {
   const { base, ext } = splitPath(path);
+  if (!LICENSE_EXTENSIONS.has(ext)) return false;
   const name = base.toLowerCase();
-  return LICENSE_PREFIXES.some((prefix) => name.startsWith(prefix)) && LICENSE_EXTENSIONS.has(ext);
+  return (
+    LICENSE_PREFIXES.some((prefix) => name.startsWith(prefix)) ||
+    hasAnyWord(splitWords(base), LICENSE_WORDS)
+  );
+}
+
+/**
+ * What two spellings of one web address have in common (spec §7), or null when it is none. It is
+ * only for comparing.
+ */
+export function addressKey(url: string): string | null {
+  const parsed = URL.parse(url);
+  if (!parsed) return null;
+  const host = parsed.host.replace(/^www\./, "");
+  return `${host}${parsed.pathname.replace(/\/+$/, "")}${parsed.search}`;
 }
 
 /** Drops trailing punctuation and closing brackets that have no opener, in one pass. */

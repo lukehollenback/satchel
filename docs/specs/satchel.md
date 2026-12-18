@@ -216,7 +216,7 @@ Extraction rejects absolute paths, parent traversal, symbolic and hard links, an
 
 **Flushing.** What the rows describe is on the disk before they are written, so that a power loss cannot leave a recorded pack with short or empty files. The order is fixed → the contents of every extracted file, then the marker and every folder of the pack, then the rename, then the folder that the pack was moved into and the library's root, where that folder may be new, and last the rows. Files are flushed a few at a time. A file that cannot be flushed fails the import like a write error. A folder does too, unless the system cannot flush folders at all. That is so on Windows, where Node can open a folder but the system refuses to flush it (`EPERM`), and on file systems that answer that they do not support it (`EINVAL` or `ENOTSUP`), as some network and container mounts do. There the names of the files are as safe as the file system's own journal makes them, and their contents are flushed all the same.
 
-Every file gets a hash, size and MIME type, plus dimensions, duration and frame count where they apply. Files whose names look like a license are recorded as `license_evidence`. They never set a license. Text and shortcut files are also read for web addresses, which are kept as evidence for the pack's source and license. Many packs ship a license file that holds only a link. Reading a file's content is bounded in size and, for audio, in time. A file that exceeds a limit is cataloged with a warning.
+Every file gets a hash, size and MIME type, plus dimensions, duration and frame count where they apply. Files whose names look like a license are recorded as `license_evidence`. They never set a license. Such a name starts with `license`, `licence`, `eula`, `terms` or `copying`, or has `license`, `licence`, `licenses`, `licences`, `eula` or `copying` as a word anywhere, as in `Pack_License.txt`. The file has no extension or is a text, Markdown, HTML, RTF, PDF, Word or OpenDocument file, so `license-plate.png` is none. Names are judged at import, so a pack that is in the library already gets no new evidence when a later version of Satchel knows more names. Text and shortcut files are also read for web addresses, which are kept as evidence for the pack's source and license. Many packs ship a license file that holds only a link. Reading a file's content is bounded in size and, for audio, in time. A file that exceeds a limit is cataloged with a warning.
 
 **What an archive can make Satchel remember.** A small archive can name far more than it holds, so everything that is kept of a file's content has a limit. At most 50 different web addresses are kept for one file and 500 for one pack. At most 10,000 images are read of one model, and at most 100,000 references from models to files of the pack are kept for one pack, which is more than a real model or pack of models has. Reading stops at the limit of a file, so memory stays bounded as well. The report has one warning for addresses and one for references, however many were left out. A report holds at most 1,000 warnings and then says how many more there were. Wherever warnings are counted, the number is the true one, with those that were left out.
 
@@ -277,6 +277,7 @@ Both have `importer` provenance, so agents and sidecars can replace them.
 - **AC-I27** An archive inside an archive is staged in `.satchel-tmp/<archiveId>` of the library and never in the system's temporary folder. After the import nothing of that folder is left, also when an earlier run was killed.
 - **AC-I28** Before an import writes its rows, it flushes the contents of each extracted file, then each folder of the pack, and after the rename the folder that the pack was moved into. The reservation of the pack's folder is on the disk before the rename, and the rows are before the marker is removed. When a file cannot be flushed, the import fails with the reason, leaves no extracted files and can be retried. A system that cannot flush folders does not stop an import.
 - **AC-I29** The folder that a killed 7z or rar import left in the system's temporary folder is gone after the next start on that library. One that holds anything else, belongs to another library, or is empty and less than a day old stays as it is, and `status` removes nothing.
+- **AC-I30** `Pack_License.txt` and `License.docx` are recorded as evidence for the license, and `license-plate.png` is an asset.
 
 ## 6. Sidecars
 
@@ -362,7 +363,7 @@ A sidecar whose `archive.sha256` is set and differs from the archive is still ap
 **Licenses and groups.** The license of an asset is its own, or else its pack's, together with the state (§7). The pack's license from the sidecar is applied first.
 
 1. Files under different licenses are never put into one asset, neither by an entry nor by the automatic rules. Such an entry is not applied. It is listed as ignored, with a warning that names the licenses, and other entries can still use its files.
-2. Files under the same license may be grouped. The group takes the lowest state among them, and its asset stores the license when any of them had one of its own. A license that a person chose or confirmed stays protected at the lower state, whatever its provenance says, and the report asks for a new confirmation.
+2. Files under the same license may be grouped. The group takes the lowest state among them, and its asset stores the license when any of them had one of its own. A license that a person chose or confirmed stays protected at the lower state, whatever its provenance says, and the report asks for a new confirmation. A license that stays confirmed keeps the record of the copy it was confirmed with.
 3. No license at all, own or the pack's, is different from any license.
 4. No regrouping raises the license state of any file, or moves a file to another license.
 
@@ -436,7 +437,32 @@ The UI shows the values as Yes, No and Not stated, never as a blank, each with i
 
 **License proposals.** A sidecar assigns its license to the pack with the state `proposed`. An agent's `propose_license` only moves the state from `unknown` to `proposed` → the license, and any draft terms, stay in the proposal until a person acts. Confirming a proposal creates the license record if it is a draft, assigns it and confirms it, in one step that shows the terms and evidence. Confirming always records the person in the provenance of the license. Other open license proposals for that pack are then rejected. Rejecting the last open proposal returns the state to `unknown`, unless a license is assigned.
 
-**Bulk confirmation.** A person can select a license and confirm it for every pack that has it proposed, by sidecar or by an agent. It shows the pack count, the terms, the saved copy and the evidence. It can narrow the list to packs whose license file is identical, and it lists packs with no license evidence separately and unselected.
+**Bulk confirmation.** A person can select a license and confirm it for every pack that has it proposed, by sidecar or by an agent. It shows the pack count, the terms, the saved copy and the evidence. It can narrow the list to packs whose license file is identical, and it preselects only packs whose evidence is `same`. Those with `mentioned`, `different` and `none` are listed apart and unselected. A person confirms only what the page showed. So the request names the revision of the license and of each pack in its list, as they were shown. When any of them is different now, nothing is confirmed, and the error names the packs or says that the license changed.
+
+- The revision of a license covers its name, its address, all terms with their notes and sources, and the newest copy. For a curated license it also covers whether any pack has it, because an edit makes a local copy and takes the packs along.
+- The revision of a pack in the list covers whether the license is the pack's own, which of its assets have it themselves, and the evidence. Its state is not part of it, so the same request can be sent twice.
+
+**Which packs have a license.** A pack has a license when it is the pack's own or when one of its assets has it as an override. Such a pack counts as confirmed only when every one of these is confirmed, and otherwise as proposed. The list says when only single assets have it. Confirming covers the pack's own license and the overrides with the same license, and never another license in the same pack. So a pack that got another license is refused, also when some of its assets still have the old one, and so is a pack in which other assets have the license now than were shown. Confirming again changes nothing, unless there is a newer copy or no person is recorded yet.
+
+**Packs that are not imported yet.** A pack with the status `staged` can neither be given a license by a person nor be confirmed, because its files are not there yet and nobody can have seen them.
+
+**Assigning.** A person can give packs another license. Its state is then `proposed`, also when the pack had the same license confirmed, and the person is recorded, so no sidecar replaces it. Overrides of single assets and the entitlement stay, because the entitlement says which license was bought.
+
+**Editing.** Only the given terms change. The note stays when none is given, and an empty one removes it. The quoted source stays with its value. When the value changes, the quote is removed, because it supported the old one, and the event keeps it. Saving the same values writes nothing and makes no local copy. An edit names the revision of the license that was shown, like a confirmation, and is refused when it is another one now. So an old page can neither undo a newer edit nor make a second local copy of a license whose packs have moved.
+
+- The local copy of a curated license takes over its details, terms and saved copies, and is called "… (local copy)", with a number when that name is taken. Packs, asset overrides and entitlements of the curated license move to it with their states. A confirmation then points to the same text as before.
+- A new license needs a name that no sidecar would already match (§6.4), because the two could not be told apart.
+
+**Evidence.** A pack's evidence is each of its license files, and each web address in its files or given for its license by its sidecar, when that is the address of a license in the catalog or of a saved copy of one. A pack keeps the address from the sidecar that was applied last and gave one. When that is the address it has already, nothing is written. An address that a sidecar gives for the license of a single asset is no evidence for the pack. Any other address, such as a store page, says nothing about a license. Addresses are the same when they differ only in `http` or `https`, `www.`, the case of the host, the part after `#` or a slash at the end.
+
+| Evidence | When |
+| --- | --- |
+| `same` | At least one license file belongs to this license, and nothing speaks for `different` |
+| `mentioned` | There is no license file. The address of this license is found elsewhere, such as in a readme or the sidecar, and nothing speaks for `different`. The text beside it may say anything, so a person has to look |
+| `different` | Any piece belongs to another license, or is a license file that cannot be tied to this one |
+| `none` | There is none |
+
+An address belongs to the license that has it. A license file belongs to the license with a saved copy of the same content. Without one, it belongs to the license whose address it holds, but only when it holds nothing else: it has at most 5 bytes more than the address as it was found, for a byte order mark and one line end. The address itself can carry words too, so in a license file it must have no user name or password, and its part after `#` must be absent or the same as in the license's own address. Any other text can have terms of its own, even a short one, so it cannot be tied to the license. An empty license file holds no address, so it cannot be tied to one either. So `same` means a license file with a text or an address that the license page has, and no pack can vouch for itself by being imported later (§7.1). These rules read no text, so they are a help for the person and no proof. In doubt they say `different`, also when a license file repeats an address that another file of the pack already names, because the import stores each address once.
 
 **Seeds.**
 
@@ -451,13 +477,13 @@ A web page can change or vanish, and an archive often holds only a link to its l
 
 | Source | When |
 | --- | --- |
-| `pack_file` | At import. A file in the pack whose name says that it is a license is evidence for the pack, and its text becomes a copy of the pack's license. Files with equal content make one copy. |
+| `pack_file` | At import. A file in the pack whose name says that it is a license is evidence for the pack. Its text becomes a copy of the pack's license only when that license has no copy at all yet. |
 | `web_page` | After import, by a job, once for each license that has an address and not once for each pack. |
 | `person` | When a person pastes the text or uploads a file on the license page. |
 | `sidecar` | When a sidecar carries copies. They keep their date and address. |
 
 - A license file that holds nothing but a web address is not a copy. Its address becomes the license's address when that has none.
-- A pack's own license file never changes a curated license. When it differs from the copies of the pack's license, the license page names the packs that have another text, and bulk confirmation lists them apart.
+- A pack's own license file never changes a curated license. Once a license has a copy, whatever its source, the file of a later pack is not added to it either. It stays in the pack as its evidence. A person can still add its text by hand. When the file differs from the copies of the pack's license, the license page names the packs that have another text, and bulk confirmation lists them apart.
 - Satchel saves the text and never interprets it. Terms come from a sidecar, an agent's proposal or a person.
 - Satchel asks for a page openly, as itself. It sends no cookies, runs no scripts and does not try to get past a site that refuses. Then the Inbox asks a person to open the page and paste the text.
 - The address can come from an untrusted file. So only `http` and `https` are followed, only to public addresses, which is checked for the address that is really connected to and again after each redirect. A page is at most 2 MiB and 15 seconds.
@@ -478,7 +504,7 @@ A web page can change or vanish, and an archive often holds only a link to its l
 - **AC-L6** Editing a seeded license leaves the seeded record unchanged and points its packs at the local copy.
 - **AC-L7** Each result reports pass or fail for the active policy and the terms that block it.
 - **AC-L8** A draft license from an agent does not appear in the license catalog until a person confirms it.
-- **AC-L9** Packs with no license evidence are never preselected in bulk confirmation.
+- **AC-L9** Only packs with a license file that belongs to the license, and with no evidence for anything else, are preselected in bulk confirmation. Packs with no evidence, and packs that only mention the address of the license, are told apart from them.
 - **AC-L10** Importing many packs under one license asks for its page once, and makes one copy.
 - **AC-L11** A license address that leads to a private, loopback or link-local address, directly or by a redirect, is not read.
 - **AC-L12** When a page refuses or fails, the import still succeeds, no copy is stored, and the Inbox asks for the text with the address.
@@ -487,6 +513,12 @@ A web page can change or vanish, and an archive often holds only a link to its l
 - **AC-L15** Markup and scripts in a copy are shown as text.
 - **AC-L16** Every term of a license is shown as Yes, No or Not stated, with its note.
 - **AC-L17** The license page shows the whole text of the newest copy and its source. Without a copy it shows "Copy missing" and takes the text in the same place.
+- **AC-L18** A person confirms only what the page showed. When the license changed since, nothing is confirmed. The same holds when one of the chosen packs no longer has the license in the way that was shown, on the same assets and with the same evidence, and the error names the pack.
+- **AC-L19** Giving packs another license makes it `proposed` and leaves the overrides of their assets as they are. A sidecar does not replace it.
+- **AC-L20** A pack whose license file has another text than the copies of its license is told apart from packs with the same text, and its file is not added to the copies.
+- **AC-L21** Terms that are saved from a page that is out of date are refused, and nothing changes.
+- **AC-L22** A license is neither given to nor confirmed for a pack that is not imported yet.
+- **AC-L23** A license file that holds more than the address of a license is not taken as that license.
 
 ## 8. Search & Previews
 
@@ -499,7 +531,7 @@ Full-text search covers asset name, description, tags, pack and collection names
 - **Order of shelves** → without a query by the pack's name, and with one by the best match in the pack. Numbers in names sort in natural order, so "Pack 2" comes before "Pack 12". A query with more than 100,000 matches keeps the order of names, because a word that so many assets have does not say which is better.
 - **Order in a pack** → the best match first, or by name without a query. The assets on a shelf are the first ones of that list.
 - **Facets** → each list of choices is counted without its own filter, so a person sees what another choice would give.
-- **Index** → it changes in the same transaction as the library, once for each pack that changed. When a newer Satchel indexes differently, it builds the index again at its start. Words are also indexed by their first letter and their first two, because a person who begins to type matches most of the library.
+- **Index** → it changes in the same transaction as the library, once for each pack that changed. A change of licenses alone writes only the license states. When a newer Satchel indexes differently, it builds the index again at its start. Words are also indexed by their first letter and their first two, because a person who begins to type matches most of the library.
 - **Counting** → the shelves and the facets of a search are added up from one count of its matches. It is kept until anything in the library changes, so another kind, license state, collection or page needs no new count.
 - **Preview file** → the preview of an asset is made from its primary file if that is a PNG, JPEG, WebP, GIF, SVG, TIFF or AVIF image or a font, otherwise from its first such image by path, otherwise from its first font. An asset without one has no preview.
 - **Pixel art** → an image whose larger side is at most 128 px, and every asset whose style or tags say "pixel art".

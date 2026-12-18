@@ -65,6 +65,8 @@ export interface PackAsset {
   /** Null when the pack's license applies. */
   readonly licenseId: string | null;
   readonly licenseState: string | null;
+  /** The copy of the asset's own license that a person confirmed it with. */
+  readonly confirmedCopyId: string | null;
   /** Every field that still has another value than the importer's first one. */
   readonly written: ReadonlyMap<string, ValueOrigin>;
 }
@@ -72,7 +74,13 @@ export interface PackAsset {
 export async function listPackAssets(ctx: Context, packId: string): Promise<readonly PackAsset[]> {
   const assets = await ctx.db
     .selectFrom("assets")
-    .select(["id", "status", "license_id as licenseId", "license_state as licenseState"])
+    .select([
+      "id",
+      "status",
+      "license_id as licenseId",
+      "license_state as licenseState",
+      "confirmed_copy_id as confirmedCopyId",
+    ])
     .where("pack_id", "=", packId)
     .execute();
   const rows = await ctx.db

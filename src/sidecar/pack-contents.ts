@@ -11,6 +11,8 @@ import {
 export interface AppliedLicense {
   readonly id: string | null;
   readonly state: string;
+  /** The copy of the license that a person confirmed it with, when there was one. */
+  readonly confirmedCopyId: string | null;
   /** True when a person chose or confirmed it. */
   readonly isDecided: boolean;
 }
@@ -84,6 +86,7 @@ export function ownLicense(asset: PackAsset): AppliedLicense | null {
   return {
     id: asset.licenseId,
     state: asset.licenseState ?? "unknown",
+    confirmedCopyId: asset.confirmedCopyId,
     isDecided: isDecided(asset, "license"),
   };
 }

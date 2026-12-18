@@ -1,10 +1,11 @@
 import type { ExpressionBuilder, Updateable } from "kysely";
 
-import { actorLabel, auditStamp, type Context, touchStamp } from "../context.ts";
+import { actorLabel, assertHuman, auditStamp, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import type { AssetsTable, DatabaseSchema, PacksTable } from "../db/schema.ts";
 import { slugify } from "../paths.ts";
 import { inChunks } from "./chunks.ts";
+import { NotFoundError } from "./errors.ts";
 
 export type FieldEntity = "pack" | "asset";
 
@@ -74,9 +75,7 @@ export async function writeFields(
  * person can accept a value, so any other actor is refused.
  */
 export async function acceptFields(ctx: Context, entity: FieldEntity, id: string): Promise<void> {
-  if (ctx.actor.source !== "human") {
-    throw new Error(`Only a human can accept metadata, but the actor is ${actorLabel(ctx.actor)}.`);
-  }
+  assertHuman(ctx, "accept metadata");
   await inTransaction(ctx, async (tx) => {
     const at = tx.now().toISOString();
     const result = await tx.db
@@ -263,6 +262,6 @@ async function updateEntity(
           .where("id", "=", id)
           .executeTakeFirst();
   if (result.numUpdatedRows === 0n) {
-    throw new Error(`The ${entity} "${id}" does not exist.`);
+    throw new NotFoundError(entity, id);
   }
 }
