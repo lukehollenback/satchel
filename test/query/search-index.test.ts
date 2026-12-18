@@ -222,6 +222,9 @@ function removeIndex(file: string): void {
     ALTER TABLE packs DROP COLUMN confirmed_copy_id;
     ALTER TABLE assets DROP COLUMN confirmed_copy_id;
     ALTER TABLE assets DROP COLUMN grouped_by;
+    ALTER TABLE archives DROP COLUMN held_files;
+    ALTER TABLE archives DROP COLUMN held_same_files;
+    ALTER TABLE archives DROP COLUMN sidecar_listed;
     DROP TABLE license_copies;
     DROP INDEX asset_tags_tag_id;
     DELETE FROM kysely_migration WHERE name = '0002-browse';

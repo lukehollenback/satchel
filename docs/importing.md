@@ -136,7 +136,7 @@ An import can have warnings, for example about an image that is damaged or an ar
 
 ### Held
 
-Satchel thinks the archive may be a newer version of a pack you already have: it has the same name, or a name that differs by a version or a date, or most of its files have the same names and sizes. It waits for you, because it cannot know whether you want both. `status` lists held archives with their ids, and each with the pack that it may update.
+Satchel thinks the archive may be a newer version of a pack you already have: it has the same name, or a name that differs by a version or a date, or most of its files have the same names and sizes. It waits for you, because it cannot know whether you want both. `status` lists held archives with their ids, and each with the pack that it may update and how many of its files are the same there.
 
 - Want both? `satchel held import <id>`. The archive becomes a pack of its own.
 - Want only the one you have? `satchel held ignore <id>`. The archive stays in `downloads/`, and Satchel stops asking. If you change your mind, `status` still lists it, and `held import <id>` imports it.
