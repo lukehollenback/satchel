@@ -13,6 +13,8 @@ export const DEFAULT_RESCAN_MS = 10 * 60 * 1000;
 export const DEFAULT_RETRY_MS = 60 * 1000;
 /** The longest that steady changes may hold back a scan. */
 export const DEFAULT_MAX_WAIT_MS = 10 * 1000;
+/** The longest pause that a long scan makes the next change wait for. */
+const MAX_PAUSE_MS = 60 * 1000;
 
 /** What a scan is told when it starts. */
 export interface ScanRequest {
@@ -63,6 +65,12 @@ interface Plan {
   readonly kind: "change" | "timed";
 }
 
+interface EndedScan {
+  readonly startedAt: number;
+  readonly isFull: boolean;
+  readonly failed: boolean;
+}
+
 /**
  * Runs `onChange` once at startup, again right after, after changes under `downloads/` have
  * settled, and on a timer for the cases where no event comes. A change during a scan causes
@@ -80,7 +88,12 @@ export class DownloadsWatcher {
   #firstChangeAt: number | null = null;
   /** The longest delay that was asked for by changes during the scan that is running. */
   #delayDuringScan = 0;
-  #lastFullAt = Number.NEGATIVE_INFINITY;
+  /** When the next full scan is due, for a rescan or a retry. Null before the first scan. */
+  #fullDueAt: number | null = null;
+  /** When the timer runs a full scan, unless a change brings one forward. */
+  #timedAt = Number.POSITIVE_INFINITY;
+  /** No scan that a change caused starts before this. */
+  #pauseEndsAt = Number.NEGATIVE_INFINITY;
   #stopped = false;
 
   readonly #now: () => number;
@@ -121,8 +134,8 @@ export class DownloadsWatcher {
 
   /**
    * Plans a scan `delayMs` from now. It never delays a scan that is planned for a timer, and it
-   * delays one that changes planned by at most `maxWaitMs` since the first change. Does nothing
-   * after `stop()`.
+   * delays one that changes planned by at most `maxWaitMs` since the first change, or until the
+   * pause after the last scan is over. Does nothing after `stop()`.
    */
   request(delayMs: number): void {
     if (this.#stopped) return;
@@ -149,8 +162,11 @@ export class DownloadsWatcher {
     const latest = (this.#firstChangeAt ?? now) + (this.#options.maxWaitMs ?? DEFAULT_MAX_WAIT_MS);
     let at = Math.min(now + delayMs, latest);
     if (this.#plan?.kind === "change") at = Math.min(Math.max(at, this.#plan.at), latest);
-    else if (this.#plan !== null && this.#plan.at <= at) return;
-    this.#arm({ at, kind: "change" });
+    // Without the pause, scans that take longer than the maximum wait would never stop while
+    // changes keep coming.
+    at = Math.max(at, this.#pauseEndsAt);
+    if (this.#timedAt <= at) this.#arm({ at: this.#timedAt, kind: "timed" });
+    else this.#arm({ at, kind: "change" });
   }
 
   #arm(plan: Plan): void {
@@ -169,13 +185,13 @@ export class DownloadsWatcher {
     this.#clearTimer();
     this.#firstChangeAt = null;
     this.#delayDuringScan = 0;
-    const isFull =
-      isTimed || this.#now() - this.#lastFullAt >= (this.#options.rescanMs ?? DEFAULT_RESCAN_MS);
+    const isFull = isTimed || this.#fullDueAt === null;
+    const startedAt = this.#now();
     const running = (async () => {
       const failed = await this.#scan(isFull);
       // Cleared before anything is planned, so no request can fall between the two.
       this.#running = null;
-      this.#planAfterScan(failed);
+      this.#planAfterScan({ startedAt, isFull, failed });
     })();
     this.#running = running;
     return running;
@@ -185,7 +201,6 @@ export class DownloadsWatcher {
   async #scan(isFull: boolean): Promise<boolean> {
     try {
       await this.#options.onChange({ signal: this.#abort.signal, isFull });
-      if (isFull) this.#lastFullAt = this.#now();
       return false;
     } catch (error) {
       // A scan that was stopped by `stop()` is the answer to a request, not a failure.
@@ -195,21 +210,23 @@ export class DownloadsWatcher {
     }
   }
 
-  #planAfterScan(failed: boolean): void {
+  /**
+   * The next full scan is due an interval after the last one that worked, or the retry time after
+   * one that failed, whatever scans changes cause in between. A failed scan of the other kind is
+   * also tried again after the retry time, as a full one.
+   */
+  #planAfterScan(last: EndedScan): void {
     if (this.#stopped) return;
-    const now = this.#now();
-    if (this.#firstChangeAt !== null) {
-      this.#planChange(now, this.#delayDuringScan);
-      return;
-    }
     const { rescanMs = DEFAULT_RESCAN_MS, retryMs = DEFAULT_RETRY_MS } = this.#options;
-    // The full scan is due an interval after the last full one, and not after this scan, which a
-    // change may have caused. One that is overdue is planned for now. A failed scan waits for the
-    // retry time, unless a change arrives during or after it, which plans a scan of its own.
-    const due = Number.isFinite(this.#lastFullAt)
-      ? Math.max(now, this.#lastFullAt + rescanMs)
-      : now + rescanMs;
-    this.#arm({ at: failed ? now + retryMs : due, kind: "timed" });
+    const now = this.#now();
+    this.#pauseEndsAt = now + Math.min(now - last.startedAt, MAX_PAUSE_MS);
+    if (last.isFull || this.#fullDueAt === null) {
+      this.#fullDueAt = now + (last.failed ? retryMs : rescanMs);
+    }
+    const due = Math.max(now, this.#fullDueAt);
+    this.#timedAt = last.failed ? Math.min(due, now + retryMs) : due;
+    if (this.#firstChangeAt === null) this.#arm({ at: this.#timedAt, kind: "timed" });
+    else this.#planChange(now, this.#delayDuringScan);
   }
 
   #reportWatchError(cause: unknown): void {

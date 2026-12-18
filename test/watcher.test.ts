@@ -598,6 +598,96 @@ test(
     }),
 );
 
+test("a scan that changes cause leaves a pause as long as the last scan took", TEST_TIMEOUT, (t) =>
+  withClock(t, async ({ watcher: create, tick, gate: openGate }) => {
+    const starts: number[] = [];
+    let gate = openGate();
+    const watcher = create({
+      rescanMs: LONG_MS,
+      onChange: async () => {
+        starts.push(Date.now());
+        await gate.promise;
+      },
+    });
+    /** Ends the scan that is running, at the current time. */
+    const endScan = async () => {
+      gate.resolve();
+      await tick(0);
+      gate = openGate();
+    };
+    /** Lets time pass with a change in every step, as while many files are copied. */
+    const changeFor = async (ms: number, step: number) => {
+      for (let passed = 0; passed < ms; passed += step) {
+        watcher.request(50);
+        await tick(step);
+      }
+    };
+    watcher.request(0);
+    await tick(0);
+    await changeFor(1_000, 100);
+    await endScan();
+    await changeFor(990, 10);
+    assert.deepEqual(starts, [0], "the maximum wait is over, but not the pause");
+    await changeFor(10, 10);
+    assert.deepEqual(starts, [0, 2_000]);
+
+    // However long a scan takes, the next change waits for a minute at most.
+    await changeFor(600_000, 100_000);
+    await endScan();
+    await changeFor(59_000, 1_000);
+    assert.equal(starts.length, 2);
+    await changeFor(1_000, 1_000);
+    assert.deepEqual(starts, [0, 2_000, 662_000]);
+  }),
+);
+
+test("after a failed full scan, only the retry is a full one", TEST_TIMEOUT, (t) =>
+  withClock(t, async ({ watcher: create, tick }) => {
+    const scans: { at: number; isFull: boolean }[] = [];
+    const watcher = create({
+      onChange: async ({ isFull }) => {
+        scans.push({ at: Date.now(), isFull });
+        if (scans.length === 1) throw new Error("Not mounted.");
+      },
+      onError: () => {},
+    });
+    watcher.request(0);
+    await tick(0);
+    watcher.request(30);
+    await tick(30);
+    assert.deepEqual(scans, [
+      { at: 0, isFull: true },
+      { at: 30, isFull: false },
+    ]);
+    // Changes that keep coming hold back neither the retry nor what it checks.
+    for (let at = 30; at < 100; at += 10) {
+      watcher.request(50);
+      await tick(10);
+    }
+    assert.deepEqual(scans.slice(2), [{ at: 100, isFull: true }]);
+    watcher.request(30);
+    await tick(30);
+    assert.equal(scans.at(-1)?.isFull, false);
+  }),
+);
+
+test("stop waits for the scan that is running", TEST_TIMEOUT, (t) =>
+  withClock(t, async ({ watcher: create, tick, gate: openGate }) => {
+    const gate = openGate();
+    const watcher = create({ onChange: () => gate.promise });
+    watcher.request(0);
+    await tick(0);
+    let isStopped = false;
+    const stopped = watcher.stop().then(() => {
+      isStopped = true;
+    });
+    await tick(0);
+    assert.equal(isStopped, false);
+    gate.resolve();
+    await stopped;
+  }),
+);
+
 test("a scan that takes longer than the rescan time is not followed at once", TEST_TIMEOUT, (t) =>
   withClock(t, async ({ watcher: create, tick, gate: openGate }) => {
     let scans = 0;
