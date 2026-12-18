@@ -29,7 +29,7 @@ Satchel is a self-hosted game asset library. People browse it in a web UI, agent
 | Asset version history | A possible update is flagged for the person, not versioned. |
 | Hosted offering, curated catalog service | Outside self-hosting. |
 | Vendor-specific or library-specific code | The product must treat every library alike (§5.1). A person with an existing index converts it to sidecars (§6) outside this repo. |
-| Store scrapers and store downloaders | They break when a store changes its pages, and downloading needs the person's store login. An agent with web access reads the store page instead and proposes what it finds (§10). |
+| Store scrapers and store downloaders | They break when a store changes its pages, and downloading needs the person's store login. An agent with web access reads the store page instead and proposes what it finds (§10). Saving a copy of the one page that a license names as its address is not scraping (§7.1). |
 
 ### 1.3 Anti-goals
 
@@ -82,6 +82,7 @@ Every npm dependency is declared at an exact version and installed with `npm ci`
 | `EXTRACT_MAX_BYTES` | `20GiB` | Limit on the extracted size of one archive |
 | `EXTRACT_MAX_FILES` | `200000` | Limit on the file count of one archive |
 | `FFMPEG_PATH`, `SEVENZIP_PATH`, `BLENDER_PATH` | unset | Optional tools |
+| `LICENSE_FETCH` | `true` | Whether Satchel may visit the address of a license to save a copy (§7.1) |
 | `UI_PASSWORD` | unset | Optional password for the web UI and API |
 | `MCP_LOCAL_ONLY` | `false` | `/mcp` accepts only loopback connections |
 
@@ -134,6 +135,7 @@ The pack is the unit of purchase and license. The asset is the unit people and a
 | `provenance` | Who set each field and how | entity, field, source, actor, confidence, evidence, set_at, accepted_at |
 | `proposals` | Suggested changes awaiting review | entity, payload, actor, confidence, evidence, state |
 | `licenses`, `license_terms`, `term_definitions` | Licenses and their terms | §7 |
+| `license_copies` | Saved copies of license texts (§7.1) | license_id, source, url, file_id, sha256, media_type, text, taken_at, taken_by |
 | `entitlements`, `license_evidence` | A person's grant of a license, and the proof | §7 |
 | `policies` | Named rule sets | name, rules, allow_unconfirmed, is_default |
 | `projects`, `project_assets` | Game projects and the assets fetched into them | name, path, policy_id; fetched_at, actor |
@@ -305,7 +307,7 @@ A sidecar sits beside its archive as `<archive filename>.satchel.json`, or is up
 }
 ```
 
-Only `format`, `version`, `archive.name` and `pack.name` are required. An asset entry also needs `files`, and may have `primary_file`, `standalone`, `style`, `status` and `license`. A pack may have an `entitlement`, and a license a `slug`. A value that is null, empty or absent says nothing. Files a sidecar does not mention go through normal grouping, and an asset it does not describe keeps what the importer derived. An exported sidecar also carries entitlements, per-field provenance and group membership, so a round trip loses nothing.
+Only `format`, `version`, `archive.name` and `pack.name` are required. An asset entry also needs `files`, and may have `primary_file`, `standalone`, `style`, `status` and `license`. A pack may have an `entitlement`, and a license a `slug` and `copies`, each with its text, source, address and date (§7.1). A value that is null, empty or absent says nothing. Files a sidecar does not mention go through normal grouping, and an asset it does not describe keeps what the importer derived. An exported sidecar also carries entitlements, per-field provenance and group membership, so a round trip loses nothing.
 
 A sidecar is untrusted input. A file over 32 MiB, or one that is not a regular file, such as a symbolic link, is refused unread. One with more than 100,000 assets, 500,000 paths and tags or 100 different asset licenses, with a string over its limit, with an unknown field, or with an address that is not `http` or `https`, is refused once it is read, before anything in it is used. Control characters are removed from all of its text. A name or any other text of one line gets a space in place of a line break or tab, and descriptions, notes and quotes keep both. Nothing in a sidecar is used as a path on disk. File paths are only compared with the pack's own, and the names of the pack and its collection become folder names as plain lowercase words.
 
@@ -396,20 +398,22 @@ A license named in a sidecar is matched to an existing record by slug, then by e
 
 A license is a reusable record with structured terms. An entitlement is a person's grant of it. A policy decides which assets an agent may see and fetch. Every term is `yes`, `no` or `unknown`, with an optional note and quoted source text.
 
-| Term key | Question it answers |
-| --- | --- |
-| `commercial_use` | Can it ship in a commercial product? |
-| `modification` | Can it be modified? |
-| `attribution_required` | Must the creator be credited? (`yes` is an obligation) |
-| `redistribute_source` | Can the raw files be redistributed, for example in a public repo? |
-| `resale_as_asset` | Can it be resold inside another asset pack or template? |
-| `ai_training` | Can it be used to train AI models? |
-| `ai_generation_input` | Can it be used as input or reference for AI generation? |
-| `engine_restricted` | Is use limited to particular engines? (the note names them) |
-| `seat_limited` | Is the license per seat? |
-| `project_limited` | Is it limited to a number of projects? |
+| Term key | Label in the UI | Question it answers |
+| --- | --- | --- |
+| `commercial_use` | Allows Commercial Use | Can it ship in a commercial product? |
+| `modification` | Allows Changes | Can it be modified? |
+| `attribution_required` | Requires Attribution | Must the creator be credited? (`yes` is an obligation) |
+| `redistribute_source` | Allows Sharing Raw Files | Can the raw files be redistributed, for example in a public repo? |
+| `resale_as_asset` | Allows Resale as Assets | Can it be resold inside another asset pack or template? |
+| `ai_training` | Allows AI Training | Can it be used to train AI models? |
+| `ai_generation_input` | Allows Use as AI Input | Can it be used as input or reference for AI generation? |
+| `engine_restricted` | Limited to Some Engines | Is use limited to particular engines? (the note names them) |
+| `seat_limited` | Limited per Person | Is the license per seat? |
+| `project_limited` | Limited Number of Projects | Is it limited to a number of projects? |
 
 **Records.** `licenses` hold slug, name, version, publisher, SPDX id, URL, full text, credit text, `is_curated` and `catalog_version`. Editing a curated license creates a local copy. `entitlements` hold license, store, account, order reference, purchase date, seats, receipt and notes. `license_evidence` holds files or URLs supporting an assignment, and who added each.
+
+The UI shows the values as Yes, No and Not stated, never as a blank, each with its note and source. The same terms appear on the license, the pack and the asset.
 
 **Effective terms.** An asset uses its own license when set, otherwise its pack's. License state is `unknown`, `proposed` or `confirmed`, and travels with whichever license applies. Editing the terms of a license keeps existing confirmations, because only a person can edit them.
 
@@ -417,7 +421,7 @@ A license is a reusable record with structured terms. An entitlement is a person
 
 **License proposals.** A sidecar assigns its license to the pack with the state `proposed`. An agent's `propose_license` only moves the state from `unknown` to `proposed` → the license, and any draft terms, stay in the proposal until a person acts. Confirming a proposal creates the license record if it is a draft, assigns it and confirms it, in one step that shows the terms and evidence. Confirming always records the person in the provenance of the license. Other open license proposals for that pack are then rejected. Rejecting the last open proposal returns the state to `unknown`, unless a license is assigned.
 
-**Bulk confirmation.** A person can select a license and confirm it for every pack that has it proposed, by sidecar or by an agent. The dialog shows the pack count, the terms and the evidence. It can narrow the list to packs whose license file is identical, and it lists packs with no license evidence separately and unselected.
+**Bulk confirmation.** A person can select a license and confirm it for every pack that has it proposed, by sidecar or by an agent. It shows the pack count, the terms, the saved copy and the evidence. It can narrow the list to packs whose license file is identical, and it lists packs with no license evidence separately and unselected.
 
 **Seeds.**
 
@@ -426,7 +430,28 @@ A license is a reusable record with structured terms. An entitlement is a person
 
 The UI states that term values are a convenience, not legal advice.
 
-### 7.1 Acceptance criteria
+### 7.1 Saved copies
+
+A web page can change or vanish, and an archive often holds only a link to its license. So Satchel keeps its own copy of each license text, with the date it was taken. A copy is never changed or deleted by Satchel, and a newer one is added beside it.
+
+| Source | When |
+| --- | --- |
+| `pack_file` | At import. A file in the pack whose name says that it is a license is evidence for the pack, and its text becomes a copy of the pack's license. Files with equal content make one copy. |
+| `web_page` | After import, by a job, once for each license that has an address and not once for each pack. |
+| `person` | When a person pastes the text or uploads a file on the license page. |
+| `sidecar` | When a sidecar carries copies. They keep their date and address. |
+
+- A license file that holds nothing but a web address is not a copy. Its address becomes the license's address when that has none.
+- A pack's own license file never changes a curated license. When it differs from the copies of the pack's license, the license page names the packs that have another text, and bulk confirmation lists them apart.
+- Satchel saves the text and never interprets it. Terms come from a sidecar, an agent's proposal or a person.
+- Satchel asks for a page openly, as itself. It sends no cookies, runs no scripts and does not try to get past a site that refuses. Then the Inbox asks a person to open the page and paste the text.
+- The address can come from an untrusted file. So only `http` and `https` are followed, only to public addresses, which is checked for the address that is really connected to and again after each redirect. A page is at most 2 MiB and 15 seconds.
+- A copy is shown as plain text, never as a page.
+- Satchel does not look for changes on its own. "Check for Changes" on the license page takes a new copy, and shows the difference when there is one. A new copy changes neither terms nor confirmations.
+- Confirming a license records which copy was the newest at that time. A license without a copy can be confirmed, and the page says that there is none.
+- With `LICENSE_FETCH=false` nothing is fetched, and the Inbox asks for the text instead.
+
+### 7.2 Acceptance criteria
 
 - **AC-L1** A term that is `unknown` blocks every policy that mentions it.
 - **AC-L2** An asset whose license is not `confirmed` fails every policy without `allow_unconfirmed`, even when all terms match.
@@ -437,6 +462,13 @@ The UI states that term values are a convenience, not legal advice.
 - **AC-L7** Each result reports pass or fail for the active policy and the terms that block it.
 - **AC-L8** A draft license from an agent does not appear in the license catalog until a person confirms it.
 - **AC-L9** Packs with no license evidence are never preselected in bulk confirmation.
+- **AC-L10** Importing many packs under one license asks for its page once, and makes one copy.
+- **AC-L11** A license address that leads to a private, loopback or link-local address, directly or by a redirect, is not read.
+- **AC-L12** When a page refuses or fails, the import still succeeds, no copy is stored, and the Inbox asks for the text with the address.
+- **AC-L13** A later copy leaves the earlier ones, the terms and the confirmations as they are.
+- **AC-L14** A license file that holds only an address is not stored as a copy.
+- **AC-L15** Markup and scripts in a copy are shown as text.
+- **AC-L16** Every term of a license is shown as Yes, No or Not stated, with its note.
 
 ## 8. Search & Previews
 
@@ -460,7 +492,7 @@ Full-text search covers asset name, description, tags, pack and collection names
 - **AC-Q4** With 400,000 synthetic assets, a first page with facets returns in under 500 ms on the development machine.
 - **AC-Q5** Ignored assets never appear unless the status filter asks for them.
 - **AC-Q6** A preview is generated once and served from the cache. A failed preview falls back to the kind icon and records the reason.
-- **AC-Q7** An `animation` asset plays in the library grid on hover and on its asset page.
+- **AC-Q7** An `animation` asset plays in the library on hover and on its asset page.
 
 ## 9. MCP Server
 
@@ -502,11 +534,11 @@ Twelve tools. Results are compact by default. Asset bytes never pass through MCP
 
 ## 10. Agent Indexing & Review
 
-Proposals collect in the Review Queue, grouped by pack. A person accepts, edits or rejects each field, or accepts a whole pack. Accepting writes `human` provenance for edited fields and keeps the agent's provenance, marked as accepted, for the rest. Both are then protected (§3).
+Proposals collect in the Inbox (§11.1), grouped by pack. A person accepts, edits or rejects each field, or accepts a whole pack. Accepting writes `human` provenance for edited fields and keeps the agent's provenance, marked as accepted, for the rest. Both are then protected (§3).
 
 An agent can describe a group before anyone accepts it, by passing the group's proposal id to `propose_metadata`. Accepting the metadata accepts the group first, and rejecting the group rejects the metadata that depends on it. So one review covers both.
 
-A pack that arrived with a sidecar has no proposals. The queue lists it as ready for review, and a person can mark one pack or many as reviewed, which marks their fields as accepted. This is optional → `analyzed` assets are already searchable and, once their license is confirmed, usable.
+A pack that arrived with a sidecar has no proposals. The Inbox lists it as ready for review, and a person can mark one pack or many as reviewed, which marks their fields as accepted. This is optional → `analyzed` assets are already searchable and, once their license is confirmed, usable.
 
 `agent_auto_accept` is off by default. When on, metadata and grouping proposals at or above the confidence threshold (default 0.8) apply at once and mark the asset `reviewed`.
 
@@ -541,13 +573,11 @@ Navigation, buttons and headings use Title Case. Body text uses sentence case.
 
 | Page | What it does |
 | --- | --- |
-| Library | Preview grid, facet sidebar, policy switcher |
-| Asset | Large preview, files, effective terms, provenance markers, projects, split and merge |
-| Packs | Packs with status and license state; detail with assets, entitlement, evidence, archive |
-| Inbox | Upload of archives, folders and sidecars; job progress; failures with retry; possible updates; changed sidecars and unmatched entries; trusted restore |
-| Review Queue | Proposals grouped by pack, and packs ready for review without proposals |
-| Licenses | License catalog, term editor, source quotes, entitlements, bulk confirmation |
-| Policies | Policy editor with a live count of passing assets |
+| Library | One shelf per pack: name, vendor, license and the first assets that match, with "Show All". Filters at the side. Policy switcher |
+| Pack | All assets of one pack; license and its terms, entitlement, evidence, archive, store link |
+| Asset | Opens beside the shelf or pack: large preview, files, effective terms, provenance markers, projects, split and merge |
+| Inbox | Everything that needs a person (§11.1); upload of archives, folders and sidecars; job progress and recent imports; trusted restore |
+| Licenses | License catalog, term editor, saved copies, source quotes, link to the original, entitlements, confirmation for all packs; policy editor with a live count of passing assets |
 | Projects | Projects, fetched assets, credits export |
 | Settings | Paths, detected tools, auto-accept, tag and style vocabulary, export |
 
@@ -555,12 +585,38 @@ The API is JSON under `/api/v1`, uses the query layer and zod schemas that MCP u
 
 Without `UI_PASSWORD`, anyone who can reach the port can take human-only actions, including an agent with network access. Settings and the deployment docs say so.
 
-### 11.1 Acceptance criteria
+A shelf exists so that a pack with thousands of icons cannot bury a pack with ten. Large images take more cells than small ones. There is no view that mixes the assets of all packs.
 
-- **AC-U1** The grid stays responsive while scrolling a library of 400,000 synthetic assets, because only visible cells render.
+Every asset whose license is not confirmed is marked wherever it is shown, in the shelf too.
+
+### 11.1 Inbox
+
+The Inbox is the one place for work that only a person can do. There is no other queue and no separate notification list. The navigation shows how many items need a person.
+
+| Item | One item for each | Leaves when |
+| --- | --- | --- |
+| Confirm a license | License, whatever the number of packs | It is confirmed for all its packs, or they get another one |
+| Choose a license | Vendor with packs that have none | Each pack has one |
+| Save a license copy | License with an address and without a copy | A copy exists, or the person dismisses it |
+| Possible update | Held archive | It is imported or ignored |
+| Failed import | Archive | A retry succeeds, or the person dismisses it |
+| Changed or invalid sidecar, unmatched entries | Archive | It is applied, or the person dismisses it |
+| Proposals from agents | Pack | Each is accepted or rejected |
+| Packs ready for review | All of them together | They are reviewed |
+
+- Items come from the state of the library and are not stored, so one can never be out of date. Only a dismissal is stored, and it ends when the thing it was about changes.
+- Packs ready for review are optional work (§10). They are listed last and do not count.
+
+### 11.2 Acceptance criteria
+
+- **AC-U1** Shelves over 400,000 synthetic assets, and one pack of 50,000, stay responsive while scrolling, because only visible cells render.
 - **AC-U2** Every page can be used by keyboard alone, and images have text alternatives.
 - **AC-U3** Upload shows progress per file, and an interrupted upload leaves nothing in `downloads/`.
 - **AC-U4** Changing the policy switcher updates pass and fail markers and counts without a page reload.
+- **AC-U5** A search shows only the packs with a match, each with its matching assets and their true number, the best match first.
+- **AC-U6** Packs that share an unconfirmed license make one Inbox item, and confirming it there removes the item and the markers of all its packs.
+- **AC-U7** The number in the navigation equals the items in the Inbox that need a person, and is absent when there are none.
+- **AC-U8** A dismissed failure comes back when the same archive fails again after it changed.
 
 ## 12. Free Core & Team Tier
 
@@ -586,10 +642,10 @@ A later Tauri app will run this server as a sidecar process. v1 therefore keeps 
 Each ends in something usable.
 
 1. **Foundation and import** → config, schema, query layer, job runner, `downloads/` watcher, safe extraction, cataloging, grouping, sidecar import, Docker image. *Done when* a folder of archives with sidecars imports from the command line with a clean report.
-2. **Browse** → search, HTTP API, Library, Asset, Packs and Inbox pages, upload, previews. *Done when* an imported library is browsable on the LAN.
-3. **Licenses** → term editor, entitlements, evidence, bulk confirmation, marking packs reviewed, policies, sidecar export and trusted restore. *Done when* policy filtering works and an export restores into an empty library.
+2. **Browse and licenses** → search, HTTP API, Library, Pack, Asset, Inbox and Licenses pages, upload, previews, terms, evidence, saved copies and confirmation. *Done when* an imported library is browsable on the LAN, and one person can confirm its licenses from the Inbox.
+3. **Policies and backup** → policies and the switcher, entitlements, marking packs reviewed, sidecar export and trusted restore. *Done when* policy filtering works and an export restores into an empty library.
 4. **MCP** → discovery and use tools, signed downloads, projects, credits, stdio, auth proxy in compose. *Done when* a remote agent finds an asset, checks its license and downloads it into a project.
-5. **Agent indexing** → indexing tools, proposals, Review Queue, the skill. *Done when* a new pack goes from upload to `reviewed` through an agent and one review session.
+5. **Agent indexing** → indexing tools, proposals in the Inbox, the skill. *Done when* a new pack goes from upload to `reviewed` through an agent and one review session.
 
 ## Appendix A. Approaches Considered
 
@@ -599,7 +655,7 @@ How an existing library, with metadata from another tool, gets into Satchel.
 | --- | --- | --- |
 | Sidecar files that import and export share | Adds a format to maintain, but it also provides backup and restore | **Chosen** |
 | Import archives only, and let agents index them | Simplest, but loses existing links, grouping and descriptions | Rejected |
-| A script that drives the API and submits proposals | No new format, but fills the Review Queue with thousands of items | Rejected |
+| A script that drives the API and submits proposals | No new format, but fills the review list with thousands of items | Rejected |
 | A built-in importer for one index format | Ties the product to one library | Rejected |
 
 ## Appendix B. Resolved Decisions
@@ -619,5 +675,9 @@ How an existing library, with metadata from another tool, gets into Satchel.
 | One license per pack, with per-asset override | Dual licensing is recorded by choosing the license in use and noting the other |
 | Possible updates import separately or not at all | Replacing files in place needs versioning, which v1 leaves out |
 | Downloads bypass the auth proxy | The proxy requires OAuth on every path, and the link already carries a short-lived token |
+| Shelves by pack are the only library view | A library has many packs, and one grid lets the largest pack bury the others |
+| One Inbox instead of a Review Queue and notifications | A person looks in one place, and nothing is missed or listed twice |
+| Satchel keeps license texts and never refreshes them by itself | The text at the time of import is what a person confirmed, and pages change or vanish |
+| No way around sites that refuse automatic reading | It would be dishonest toward the site. Pasting the text takes a minute, once per license |
 | rar only through `7zz` | No maintained built-in extractor; zip always works |
 | Elastic License 2.0 | Free to self-host, blocks hosted resale |
