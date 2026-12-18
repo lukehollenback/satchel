@@ -6,7 +6,7 @@ import type { Kysely } from "kysely";
 import type { Context } from "../../src/context.ts";
 import type { DatabaseSchema } from "../../src/db/schema.ts";
 import { type JobHandler, JobRunner } from "../../src/jobs/job-runner.ts";
-import { claimNextJob, enqueueJob, finishJob, retryJob } from "../../src/query/jobs.ts";
+import { claimNextJob, enqueueJob, failJob, finishJob, retryJob } from "../../src/query/jobs.ts";
 import { openTestLibrary } from "../support/library.ts";
 
 interface Deferred {
@@ -35,12 +35,17 @@ function jobRow(ctx: Context, id: string) {
   return ctx.db.selectFrom("jobs").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
 }
 
+/** For runners whose test expects no fatal error: one turns into an unhandled failure. */
+function failOnFatal(error: Error): void {
+  throw error;
+}
+
 async function runToIdle(
   ctx: Context,
   handlers: Readonly<Record<string, JobHandler>>,
   concurrency = 1,
 ): Promise<void> {
-  const runner = new JobRunner({ ctx, handlers, concurrency });
+  const runner = new JobRunner({ ctx, handlers, concurrency, onFatal: failOnFatal });
   await runner.start();
   await runner.idle();
   await runner.stop();
@@ -83,7 +88,12 @@ test("never runs more handlers at once than the concurrency", () =>
     for (let n = 0; n < 5; n += 1) {
       await enqueueJob(ctx, "work", n, `key-${n}`);
     }
-    const runner = new JobRunner({ ctx, handlers: { work: handler }, concurrency: 2 });
+    const runner = new JobRunner({
+      ctx,
+      handlers: { work: handler },
+      concurrency: 2,
+      onFatal: failOnFatal,
+    });
     await runner.start();
     await started(2);
     for (let n = 0; n < 5; n += 1) {
@@ -192,6 +202,7 @@ test("idle resolves only after a job enqueued by a handler has finished", () =>
     const runner: JobRunner = new JobRunner({
       ctx,
       concurrency: 1,
+      onFatal: failOnFatal,
       handlers: {
         parent: async () => {
           await enqueueJob(ctx, "child", null, "child");
@@ -213,6 +224,7 @@ test("a job enqueued while the runner sleeps runs after wake", () =>
     const runner = new JobRunner({
       ctx,
       concurrency: 1,
+      onFatal: failOnFatal,
       handlers: {
         work: async () => {
           runs += 1;
@@ -236,6 +248,7 @@ test("a job enqueued while every worker is busy runs when one frees up", () =>
     const runner = new JobRunner({
       ctx,
       concurrency: 1,
+      onFatal: failOnFatal,
       handlers: {
         slow: async () => {
           entered.resolve();
@@ -264,6 +277,7 @@ test("stop waits for the running handler and claims nothing more", () =>
     const runner = new JobRunner({
       ctx,
       concurrency: 1,
+      onFatal: failOnFatal,
       handlers: {
         work: async () => {
           entered.resolve();
@@ -344,9 +358,11 @@ test("a job with a corrupt payload is failed and the queue moves on", () =>
 test("a database error during a claim rejects idle and stop with that error", () =>
   withLibrary(async (ctx) => {
     const flaky = breakable(ctx);
+    const fatal: string[] = [];
     const pending = deferred();
     const runner = new JobRunner({
       ctx: flaky.ctx,
+      onFatal: (error) => void fatal.push(error.message),
       concurrency: 1,
       handlers: {
         work: async () => {
@@ -363,15 +379,18 @@ test("a database error during a claim rejects idle and stop with that error", ()
     await outcome;
     await assert.rejects(runner.idle(), /Injected database failure/);
     await assert.rejects(runner.stop(), /Injected database failure/);
+    assert.deepEqual(fatal, ["Injected database failure."]);
   }));
 
 test("a failure while finishing a job is fatal, and stop waits for other handlers first", () =>
   withLibrary(async (ctx) => {
     const flaky = breakable(ctx);
+    const fatal: string[] = [];
     const gate = deferred();
     const slowEntered = deferred();
     const runner = new JobRunner({
       ctx: flaky.ctx,
+      onFatal: (error) => void fatal.push(error.message),
       concurrency: 2,
       handlers: {
         slow: async () => {
@@ -401,13 +420,16 @@ test("a failure while finishing a job is fatal, and stop waits for other handler
     assert.equal(settled, false);
     gate.resolve();
     await stopping;
+    assert.deepEqual(fatal, ["Injected database failure."]);
   }));
 
 test("a failure while failing a job is fatal too", () =>
   withLibrary(async (ctx) => {
     const flaky = breakable(ctx);
+    const fatal: string[] = [];
     const runner = new JobRunner({
       ctx: flaky.ctx,
+      onFatal: (error) => void fatal.push(error.message),
       concurrency: 1,
       handlers: {
         work: async () => {
@@ -420,6 +442,7 @@ test("a failure while failing a job is fatal too", () =>
     await runner.start();
     await assert.rejects(runner.idle(), /Injected database failure/);
     await assert.rejects(runner.stop(), /Injected database failure/);
+    assert.deepEqual(fatal, ["Injected database failure."]);
   }));
 
 test("a handler that throws synchronously or rejects with a non-Error fails only its job", () =>
@@ -440,7 +463,7 @@ test("a handler that throws synchronously or rejects with a non-Error fails only
 
 test("the runner lifecycle is strict", () =>
   withLibrary(async (ctx) => {
-    const options = { ctx, handlers: {}, concurrency: 1 };
+    const options = { ctx, handlers: {}, concurrency: 1, onFatal: failOnFatal };
 
     const early = new JobRunner(options);
     await assert.rejects(early.idle(), /not been started/);
@@ -456,4 +479,60 @@ test("the runner lifecycle is strict", () =>
     await stopping;
     await assert.rejects(twice.start(), /once/);
     await twice.idle();
+  }));
+
+test(
+  "two fatal errors are reported once, without anyone waiting on the runner",
+  {
+    timeout: 5000,
+  },
+  () =>
+    withLibrary(async (ctx) => {
+      const flaky = breakable(ctx);
+      const fatal: string[] = [];
+      const reported = deferred();
+      const gate = deferred();
+      const bothEntered = deferred();
+      let entered = 0;
+      const work: JobHandler = async () => {
+        entered += 1;
+        if (entered === 2) bothEntered.resolve();
+        await gate.promise;
+      };
+      await enqueueJob(ctx, "work", null, "one");
+      await enqueueJob(ctx, "work", null, "two");
+      const runner = new JobRunner({
+        ctx: flaky.ctx,
+        concurrency: 2,
+        handlers: { work },
+        onFatal: (error) => {
+          fatal.push(error.message);
+          reported.resolve();
+        },
+      });
+      await runner.start();
+      await bothEntered.promise;
+      flaky.arm("UpdateQueryNode");
+      gate.resolve();
+      await reported.promise;
+      await assert.rejects(runner.stop(), /Injected database failure/);
+      assert.deepEqual(fatal, ["Injected database failure."]);
+    }),
+);
+
+test("retrying a job whose work is already queued or running is refused in plain words", () =>
+  withLibrary(async (ctx) => {
+    const failed = await enqueueJob(ctx, "work", null, "same");
+    await claimNextJob(ctx);
+    await failJob(ctx, failed, "It broke.");
+    const newer = await enqueueJob(ctx, "work", null, "same");
+    const refusal = new RegExp(`"${failed}" cannot be retried.*"${newer}"`);
+    await assert.rejects(retryJob(ctx, failed), refusal);
+    await claimNextJob(ctx);
+    await assert.rejects(retryJob(ctx, failed), refusal);
+    assert.equal((await jobRow(ctx, failed)).state, "failed");
+
+    await finishJob(ctx, newer);
+    await retryJob(ctx, failed);
+    assert.equal((await jobRow(ctx, failed)).state, "queued");
   }));

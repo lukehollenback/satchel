@@ -13,6 +13,8 @@ export interface JobRunnerOptions {
   readonly ctx: Context;
   readonly handlers: Readonly<Record<string, JobHandler>>;
   readonly concurrency: number;
+  /** Called once, with the first fatal error, so a dead runner is never silent. */
+  readonly onFatal: (error: Error) => void;
 }
 
 interface IdleWaiter {
@@ -26,19 +28,20 @@ interface IdleWaiter {
  * and which the runner invokes itself whenever a handler finishes.
  *
  * A handler that throws only fails its own job. A database error in the runner's own bookkeeping
- * is fatal: the runner records the first one, claims nothing more, and rejects `idle()` and
- * `stop()` with it, after letting running handlers settle.
+ * is fatal: the runner reports the first one to `onFatal`, claims nothing more, and rejects
+ * `idle()` and `stop()` with it, after letting running handlers settle.
  */
 export class JobRunner {
   readonly #ctx: Context;
   readonly #handlers: Readonly<Record<string, JobHandler>>;
   readonly #concurrency: number;
+  readonly #onFatal: (error: Error) => void;
   readonly #running = new Set<Promise<void>>();
   #idleWaiters: IdleWaiter[] = [];
   #loop: Promise<void> | null = null;
   #stopping: Promise<void> | null = null;
   #sleeper: (() => void) | null = null;
-  #fatal: { readonly error: unknown } | null = null;
+  #fatal: Error | null = null;
   // Set by wake(), cleared at the start of each pass. A wake that lands while a pass is still
   // reading the queue is therefore seen before the loop goes to sleep, never lost.
   #woken = false;
@@ -49,6 +52,7 @@ export class JobRunner {
     this.#ctx = options.ctx;
     this.#handlers = options.handlers;
     this.#concurrency = options.concurrency;
+    this.#onFatal = options.onFatal;
   }
 
   /** Requeues jobs a crash left running, then starts processing in the background. */
@@ -85,7 +89,7 @@ export class JobRunner {
       throw new Error("The job runner has not been started.");
     }
     if (this.#fatal) {
-      throw this.#fatal.error;
+      throw this.#fatal;
     }
     if (this.#stopped) {
       return;
@@ -116,7 +120,7 @@ export class JobRunner {
     // Launched work never rejects, so this waits for every handler without stopping early.
     await Promise.all(this.#running);
     if (this.#fatal) {
-      throw this.#fatal.error;
+      throw this.#fatal;
     }
   }
 
@@ -173,12 +177,18 @@ export class JobRunner {
     await finishJob(this.#ctx, job.id);
   }
 
-  /** Keeps the first fatal error, stops claiming, and fails everything waiting on `idle()`. */
+  /**
+   * Keeps the first fatal error, stops claiming, and fails everything waiting on `idle()`. The
+   * report comes last, so a callback that throws cannot leave a waiter hanging.
+   */
   #recordFatal(error: unknown): void {
-    this.#fatal ??= { error };
+    const isFirst = this.#fatal === null;
+    const fatal = error instanceof Error ? error : new Error(String(error));
+    this.#fatal ??= fatal;
     this.#stopped = true;
     this.#settleIdleWaiters();
     this.wake();
+    if (isFirst) this.#onFatal(fatal);
   }
 
   #settleIdleWaiters(): void {
@@ -186,7 +196,7 @@ export class JobRunner {
     this.#idleWaiters = [];
     for (const waiter of waiters) {
       if (this.#fatal) {
-        waiter.reject(this.#fatal.error);
+        waiter.reject(this.#fatal);
       } else {
         waiter.resolve();
       }

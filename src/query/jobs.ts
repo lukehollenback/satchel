@@ -115,17 +115,37 @@ export async function requeueInterruptedJobs(ctx: Context): Promise<number> {
   return Number(result.numUpdatedRows);
 }
 
-/** Queues a failed job again. Any other state is a mistake worth failing loudly on. */
+/**
+ * Queues a failed job again. Any other state is a mistake worth failing loudly on, and so is a
+ * retry of work that a newer job already covers. The caller must wake the runner afterwards.
+ */
 export async function retryJob(ctx: Context, id: string): Promise<void> {
-  const result = await ctx.db
-    .updateTable("jobs")
-    .set({ state: "queued", error: null, ...touch(ctx) })
-    .where("id", "=", id)
-    .where("state", "=", "failed")
-    .executeTakeFirst();
-  if (result.numUpdatedRows === 0n) {
-    throw new Error(`The job "${id}" is not a failed job, so it cannot be retried.`);
-  }
+  await inTransaction(ctx, async (tx) => {
+    const job = await tx.db
+      .selectFrom("jobs")
+      .select(["state", "dedupe_key"])
+      .where("id", "=", id)
+      .executeTakeFirst();
+    if (job?.state !== "failed") {
+      throw new Error(`The job "${id}" is not a failed job, so it cannot be retried.`);
+    }
+    const active = await tx.db
+      .selectFrom("jobs")
+      .select("id")
+      .where("dedupe_key", "=", job.dedupe_key)
+      .where("state", "in", ["queued", "running"])
+      .executeTakeFirst();
+    if (active) {
+      throw new Error(
+        `The job "${id}" cannot be retried, because the job "${active.id}" is already doing the same work.`,
+      );
+    }
+    await tx.db
+      .updateTable("jobs")
+      .set({ state: "queued", error: null, ...touch(tx) })
+      .where("id", "=", id)
+      .execute();
+  });
 }
 
 function touch(ctx: Context): { updated_at: string; updated_by: string } {
