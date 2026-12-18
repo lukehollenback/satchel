@@ -173,12 +173,15 @@ test("the watch command", { concurrency: true }, async (t) => {
     }),
   );
 
-  await t.test("AC-A15 an import says how many warnings it had", TEST_TIMEOUT, (t) =>
+  await t.test("AC-A15 AC-I24 an import says how many warnings it had", TEST_TIMEOUT, (t) =>
     withWatch(t, async ({ lib, output }) => {
       await arrive(lib, "models.zip", { "a.gltf": "not a model", "b.gltf": "nor this" });
       await output.waitFor(
         /^Imported → models\.zip \(2 files, 2 assets\), with 2 warnings, see satchel status [0-9A-Z]{26}$/,
       );
+      const broken = Array.from({ length: 1003 }, (_, n) => [`${n}.png`, "broken"]);
+      await arrive(lib, "images.zip", Object.fromEntries(broken));
+      await output.waitFor(/^Imported → images\.zip .*, with 1003 warnings,/);
     }),
   );
 

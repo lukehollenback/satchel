@@ -495,7 +495,6 @@ Found while building and reviewing milestone 1, and left out on purpose.
 - Many assets in one pack share a name, and only the path tells them apart. Decide how the UI shows them. Judge the grouping of background pairs there too.
 - List the folders that a failed import kept because they held files Satchel did not write.
 - Add a way to check a pack and extract it again.
-- A capped list of warnings counts the line about the rest as a warning and not the true number.
 - `satchel status | head` ends with an `EPIPE` stack trace.
 - A 7z or rar import that is killed leaves a small folder with a link in the system's temp folder.
 

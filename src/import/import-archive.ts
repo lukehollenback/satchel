@@ -68,14 +68,18 @@ import { flushFiles, flushFolders } from "./flush.ts";
 import { holdsOnlyMarkedFiles, markerName, removeMarker, writeMarker } from "./import-marker.ts";
 import { applyLateSidecar, type SidecarOutcome } from "./late-sidecar.ts";
 import { mapConcurrent } from "./map-concurrent.ts";
-import { limitWarnings, PackFindings } from "./pack-findings.ts";
+import {
+  countWarnings,
+  type LimitedWarnings,
+  limitWarnings,
+  PackFindings,
+} from "./pack-findings.ts";
 import { type ProbedFile, probeFile } from "./probe.ts";
 import { isStillRecorded } from "./snapshot.ts";
 
 /** What one import did. It is stored on the archive and shown to the person. */
-export interface ImportReport extends AssetCounts {
+export interface ImportReport extends AssetCounts, LimitedWarnings {
   readonly files: number;
-  readonly warnings: readonly string[];
   /** Null when the pack has no sidecar, or one that could not be used. */
   readonly sidecar: SidecarReport | null;
 }
@@ -297,7 +301,7 @@ async function runImport(run: ImportRun): Promise<string> {
     const report: ImportReport = {
       files: files.length,
       ...(await countPackAssets(tx, target.packId)),
-      warnings: limitWarnings([
+      ...limitWarnings([
         ...keptFolders.map(keptFolderWarning),
         ...(found?.sidecar === null ? [found.problem] : []),
         ...extraction.warnings,
@@ -312,7 +316,7 @@ async function runImport(run: ImportRun): Promise<string> {
       type: "pack.imported",
       entity: "pack",
       entityId: target.packId,
-      payload: { files: report.files, assets: report.assets, warnings: report.warnings.length },
+      payload: { files: report.files, assets: report.assets, warnings: countWarnings(report) },
     });
   });
   return rootPath;

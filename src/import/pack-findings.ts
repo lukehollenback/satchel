@@ -77,11 +77,22 @@ export class PackFindings {
   }
 }
 
-/** Keeps the first warnings of a report, and says how many were left out. */
-export function limitWarnings(warnings: readonly string[]): readonly string[] {
-  const more = warnings.length - MAX_WARNINGS;
-  if (more <= 0) return warnings;
-  return [...warnings.slice(0, MAX_WARNINGS), `${count(more)} more warnings were left out.`];
+/** The warnings that a report keeps, and how many more there were (AC-I24). */
+export interface LimitedWarnings {
+  readonly warnings: readonly string[];
+  readonly omittedWarnings: number;
+}
+
+/** Keeps the first warnings of a report. */
+export function limitWarnings(warnings: readonly string[]): LimitedWarnings {
+  return {
+    warnings: warnings.slice(0, MAX_WARNINGS),
+    omittedWarnings: Math.max(0, warnings.length - MAX_WARNINGS),
+  };
+}
+
+export function countWarnings({ warnings, omittedWarnings }: LimitedWarnings): number {
+  return warnings.length + omittedWarnings;
 }
 
 function count(value: number): string {

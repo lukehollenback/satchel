@@ -14,16 +14,24 @@ export function listUnder(line: PrintLine, title: string, items: readonly string
   for (const item of items) line(`  ${item}`);
 }
 
-/** The first items, and then how many more there are. */
-export function cutShort(items: readonly string[], limit: number, hint = ""): readonly string[] {
-  if (items.length <= limit) return items;
-  return [...items.slice(0, limit), `${items.length - limit} more${hint}`];
+/** The first items, and then how many more there are. `total` counts those not in `items` too. */
+export function cutShort(
+  items: readonly string[],
+  limit: number,
+  hint = "",
+  total = items.length,
+): readonly string[] {
+  if (total <= limit) return items;
+  return [...items.slice(0, limit), `${total - limit} more${hint}`];
 }
 
 /** What the import of an archive found, or null when it was not imported. */
 export async function readReport(ctx: Context, id: string): Promise<ImportReport | null> {
   const text = await getArchiveReport(ctx, id);
-  return text === null ? null : (JSON.parse(text) as ImportReport);
+  if (text === null) return null;
+  const report = JSON.parse(text) as ImportReport;
+  // A report that was stored before this number existed does not have it.
+  return { ...report, omittedWarnings: report.omittedWarnings ?? 0 };
 }
 
 /** The command that shows everything about an archive. */

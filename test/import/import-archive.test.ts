@@ -22,6 +22,7 @@ import { auditStamp, type Context } from "../../src/context.ts";
 import { createContext, openDatabase } from "../../src/db/database.ts";
 import {
   createImportHandlers,
+  type ImportReport,
   importArchive,
   releaseHeldArchive,
 } from "../../src/import/import-archive.ts";
@@ -146,6 +147,7 @@ test("AC-I1 an archive becomes a folder, one pack, files, groups and a report", 
       animations: 1,
       ignored: 1,
       warnings: [],
+      omittedWarnings: 0,
       sidecar: null,
     });
     assert.deepEqual(await filesUnder(lib.inLibrary(".satchel-tmp")), []);
@@ -1407,12 +1409,22 @@ test("AC-I24 a report holds at most 1,000 warnings, and says how many more there
     await addZip(lib, "full.zip", broken(1000, "broken"));
     await addZip(lib, "over.zip", broken(1003, "broken too"));
     await scanAndImport(lib);
-    const full = await warningsOf(lib.ctx, "full.zip");
-    assert.equal(full.length, 1000);
-    assert.match(full[999] ?? "", /"0999\.png"/);
-    const over = await warningsOf(lib.ctx, "over.zip");
-    assert.equal(over.length, 1001);
-    assert.equal(over[1000], "3 more warnings were left out.");
+    for (const [path, omitted] of [
+      ["full.zip", 0],
+      ["over.zip", 3],
+    ] as const) {
+      const { id, report } = await archiveAt(lib.ctx, path);
+      const { warnings, omittedWarnings } = JSON.parse(report ?? "") as ImportReport;
+      assert.deepEqual([warnings.length, omittedWarnings], [1000, omitted], path);
+      assert.match(warnings[999] ?? "", /"0999\.png"/);
+      const event = await lib.ctx.db
+        .selectFrom("events")
+        .select("payload")
+        .where("type", "=", "pack.imported")
+        .where("entity_id", "=", (await getImportTarget(lib.ctx, id)).packId)
+        .executeTakeFirstOrThrow();
+      assert.equal(JSON.parse(event.payload ?? "").warnings, 1000 + omitted);
+    }
   }));
 
 test("AC-D3 equal files in different packs stay separate rows", () =>
@@ -1488,6 +1500,7 @@ test("a pack of 8,500 files imports with one asset each", () =>
       animations: 0,
       ignored: 0,
       warnings: [],
+      omittedWarnings: 0,
       sidecar: null,
     });
     assert.equal((await fileRows(lib.ctx)).length, count);

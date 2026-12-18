@@ -197,6 +197,20 @@ test("the command line", { concurrency: true }, async (t) => {
       }),
     ),
 
+    t.test("AC-I24 warnings that a report left out are counted, and their line is not", () =>
+      withCli(async ({ root, run }) => {
+        const broken = Array.from({ length: 1003 }, (_, n) => [`${n}.png`, "broken"]);
+        await writeZip(join(root, "downloads", "many.zip"), Object.fromEntries(broken));
+        const { output } = await run("import");
+        assert.match(output, /^Contents → 1003 files, .* 1003 warnings\.$/m);
+        assert.match(output, /^ {2}983 more, see satchel status [0-9A-Z]{26}$/m);
+        const status = await run("status", idOf(output, "many.zip"));
+        assert.match(status.output, /^Contents → 1003 files, .* 1003 warnings\.$/m);
+        assert.equal(status.output.match(/^ {2}.*\.png/gm)?.length, 1000);
+        assert.match(status.output, /^ {2}3 more warnings were left out\.$/m);
+      }),
+    ),
+
     t.test(
       "AC-A13 a held archive names the pack it may update, and an ignored one can return",
       () =>

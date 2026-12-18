@@ -2,6 +2,7 @@ import { describeHeld, type PrintLine, readReport, statusHint } from "./command-
 import type { Config } from "./config.ts";
 import type { Context } from "./context.ts";
 import { createImportHandlers } from "./import/import-archive.ts";
+import { countWarnings } from "./import/pack-findings.ts";
 import { scanDownloads } from "./import/scan.ts";
 import { type JobHandler, JobRunner } from "./jobs/job-runner.ts";
 import { toPrintable } from "./printable.ts";
@@ -214,7 +215,7 @@ async function describeFinished(
   }
   const report = await readReport(ctx, archiveId);
   const counts = report === null ? "" : ` (${report.files} files, ${report.assets} assets)`;
-  const count = report?.warnings.length ?? 0;
+  const count = report === null ? 0 : countWarnings(report);
   const warnings =
     count === 0
       ? ""

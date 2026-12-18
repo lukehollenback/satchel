@@ -32,6 +32,7 @@ import {
   type ImportReport,
   releaseHeldArchive,
 } from "./import/import-archive.ts";
+import { countWarnings } from "./import/pack-findings.ts";
 import { scanDownloads } from "./import/scan.ts";
 import { type JobHandler, JobRunner } from "./jobs/job-runner.ts";
 import { toPrintable } from "./printable.ts";
@@ -287,8 +288,9 @@ async function reportJobs({ ctx, line }: Session, handled: HandledArchives): Pro
     .filter(([id, error]) => error === null && !reports.has(id))
     .flatMap(([id]) => rows.get(id) ?? []);
   printTotals(line, imports.size, held.length, [...reports.values()]);
-  for (const [id, { warnings }] of reports) {
-    const shown = cutShort(warnings, MAX_ITEMS_SHOWN, statusHint(id));
+  for (const [id, report] of reports) {
+    const total = countWarnings(report);
+    const shown = cutShort(report.warnings, MAX_ITEMS_SHOWN, statusHint(id), total);
     listUnder(line, `Warnings of ${id} ${pathOf(id)}`, shown);
   }
 
@@ -343,7 +345,7 @@ function printTotals(
       assets: total((report) => report.assets),
       animations: total((report) => report.animations),
       ignored: total((report) => report.ignored),
-      warnings: total((report) => report.warnings.length),
+      warnings: total(countWarnings),
     }),
   );
 }
