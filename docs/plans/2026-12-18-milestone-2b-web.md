@@ -41,7 +41,7 @@ The mockup was approved and is not in the repository, so its rules are here.
 | line | `#b9c1ce` | `#465069` |
 | ink / quiet | `#1b2233` / `#55607a` | `#eef1f7` / `#a9b3c9` |
 | act / text on act | `#2c4fc4` / `#ffffff` | `#93aaff` / `#182040` |
-| warn / warn fill | `#9a6500` / `#e0a526` | `#f0bf55` / `#e0a526` |
+| warn / warn fill | `#8f5e00` / `#e0a526` | `#f0bf55` / `#e0a526` |
 | ok / no | `#24734f` / `#b02e2e` | `#7fd0a8` / `#ff9d93` |
 
 - Type → `"Avenir Next", "Segoe UI", system-ui, sans-serif`, 15 px on 1.45. Nothing is downloaded for it.

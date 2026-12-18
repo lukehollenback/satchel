@@ -57,3 +57,11 @@
     max-width: none;
   }
 }
+
+/* The name and the theme share the first line, because the pages need one of their own. */
+@media (max-width: 520px) {
+  .header nav {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
