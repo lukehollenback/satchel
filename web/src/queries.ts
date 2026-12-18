@@ -1,4 +1,12 @@
-import { QueryClient, type UseQueryResult, useQuery } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  keepPreviousData,
+  QueryClient,
+  type UseInfiniteQueryResult,
+  type UseQueryResult,
+  useInfiniteQuery,
+  useQuery,
+} from "@tanstack/react-query";
 
 import { readJson } from "./api.ts";
 import { noteReads } from "./live.ts";
@@ -36,15 +44,51 @@ export function createQueryClient(): QueryClient {
   return client;
 }
 
+export interface ReadOptions {
+  readonly isLive?: boolean;
+  /** Goes on showing the answer to the last question until there is one to the new question. */
+  readonly keepsLast?: boolean;
+}
+
 /** Reads one address of the API. `T` is the answer that the contract has for it. */
 export function useRead<T>(
   path: string,
   params: URLSearchParams = new URLSearchParams(),
-  options: { readonly isLive?: boolean } = {},
+  { isLive = false, keepsLast = false }: ReadOptions = {},
 ): UseQueryResult<T> {
   return useQuery({
     queryKey: [path, params.toString()],
     queryFn: ({ signal }) => readJson<T>(path, params, signal),
-    meta: options,
+    meta: { isLive },
+    ...(keepsLast ? { placeholderData: keepPreviousData } : {}),
+  });
+}
+
+/** A part of a list, with what tells which list it belongs to. */
+export type PartOf<T> = T & {
+  /** The parameters that the list was asked for with. */
+  readonly list: string;
+};
+
+/**
+ * Reads a list part by part. Until a new list is there, the last one stays, so `list` says which of
+ * them is shown.
+ */
+export function useReadParts<T extends { readonly nextCursor: string | null }>(
+  path: string,
+  params: URLSearchParams,
+): UseInfiniteQueryResult<InfiniteData<PartOf<T>>> {
+  const list = params.toString();
+  return useInfiniteQuery({
+    queryKey: [path, list, "parts"],
+    queryFn: async ({ signal, pageParam }): Promise<PartOf<T>> => {
+      const asked = new URLSearchParams(params);
+      if (pageParam !== null) asked.set("cursor", pageParam);
+      const part = await readJson<T>(path, asked, signal);
+      return { ...part, list };
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: ({ nextCursor }) => nextCursor,
+    placeholderData: keepPreviousData,
   });
 }

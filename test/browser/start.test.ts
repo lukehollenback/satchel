@@ -6,6 +6,7 @@ import type { Page } from "playwright-core";
 import { openSite, type Site, type SiteOptions } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { launchBrowser } from "../support/launch-browser.ts";
+import { waitForPacks } from "../support/library-page.ts";
 import { makePng } from "../support/media.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -34,15 +35,6 @@ async function openLibrary(t: TestContext, options: SiteOptions = {}): Promise<S
 const search = (page: Page) => page.getByRole("searchbox");
 const heading = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
 const pathOf = (page: Page): string => page.url().replace(/^http:\/\/[^/]+/, "");
-
-/** Waits until the library shows exactly these packs. */
-async function waitForPacks(page: Page, names: readonly string[]): Promise<void> {
-  const links = page.getByRole("list", { name: "Packs" }).getByRole("link");
-  if (names.length > 0) await links.nth(names.length - 1).waitFor();
-  await links.nth(names.length).waitFor({ state: "detached" });
-  for (const name of names) await links.getByText(name, { exact: true }).waitFor();
-  assert.deepEqual((await links.allTextContents()).sort(), [...names].sort());
-}
 
 async function logIn(page: Page, password: string): Promise<void> {
   await page.getByLabel("Password").fill(password);
@@ -412,6 +404,10 @@ test("AC-U47 a browser that blocks the data of sites shows the page", TEST_TIMEO
   await waitForPacks(page, ["Castle", "Forest"]);
   await page.getByRole("button", { name: "Light Theme" }).click();
   await page.getByRole("button", { name: "Dark Theme" }).waitFor();
+  const size = page.getByRole("slider", { name: "Size" });
+  const before = await size.inputValue();
+  await size.press("ArrowRight");
+  assert.equal(Number(await size.inputValue()), Number(before) + 1);
 });
 
 test("without a browser the tests fail and name the variable", async () => {

@@ -1,0 +1,28 @@
+import { useEffect } from "react";
+
+import type { Address } from "../address.ts";
+import { go } from "../navigation.tsx";
+
+/** Where a person types text, so that `/` is a letter and Escape belongs to the field. */
+const TYPING_IN = 'textarea, [contenteditable], input:not([type="range"], [type="checkbox"])';
+
+/** The keys of the library and of a pack: `/` for the search, Escape for the open asset (AC-U25). */
+export function useLibraryKeys(address: Address): void {
+  useEffect(() => {
+    const press = (event: KeyboardEvent): void => {
+      const isTyping = event.target instanceof Element && event.target.matches(TYPING_IN);
+      const hasModifier = event.ctrlKey || event.metaKey || event.altKey;
+      // What lies over the page, such as the login, has the keys for itself.
+      const isBelow = document.querySelector(":modal, :popover-open") !== null;
+      if (event.defaultPrevented || isTyping || hasModifier || isBelow) return;
+      if (event.key === "/") {
+        event.preventDefault();
+        document.querySelector<HTMLInputElement>("input[type=search]")?.focus();
+      }
+      const { asset, ...others } = address;
+      if (event.key === "Escape" && asset !== undefined) go(others);
+    };
+    addEventListener("keydown", press);
+    return () => removeEventListener("keydown", press);
+  }, [address]);
+}

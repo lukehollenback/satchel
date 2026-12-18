@@ -90,7 +90,8 @@ export const facetsQuerySchema = z.strictObject({
 export const shelvesQuerySchema = facetsQuerySchema.extend({
   cursor: cursorField,
   limit: numberUpTo(50).default(20),
-  perShelf: numberUpTo(50).default(12),
+  /** A wide screen with small cells holds nearly 200 in the 3 rows of a shelf. */
+  perShelf: numberUpTo(200).default(12),
 });
 export const packAssetsQuerySchema = z.strictObject({
   ...filterFields,

@@ -31,7 +31,7 @@ Nothing. They stay in `downloads/` with their own names, and Satchel never moves
 
 ## Running it
 
-You can run Satchel with Node or with Docker. Either way, `serve` is the command to leave running. It answers requests over HTTP at `http://localhost:8480`, where you open it in a browser. The pages are at their beginning and only list packs and licenses. `watch` does the same without the server. Both import what is in `downloads/` when they start, and then everything that arrives. They print one line for each archive that is imported, held or failed, and for each sidecar that is applied later. They also tell you once about each loose file, each sidecar without its archive and each folder that they cannot read, and they say when a scan failed or a folder cannot be watched.
+You can run Satchel with Node or with Docker. Either way, `serve` is the command to leave running. It answers requests over HTTP at `http://localhost:8480`, where you open it in a browser. The library shows a shelf for each pack, with search and filters. The other pages are at their beginning. `watch` does the same without the server. Both import what is in `downloads/` when they start, and then everything that arrives. They print one line for each archive that is imported, held or failed, and for each sidecar that is applied later. They also tell you once about each loose file, each sidecar without its archive and each folder that they cannot read, and they say when a scan failed or a folder cannot be watched.
 
 ### With Node
 

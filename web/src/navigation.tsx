@@ -3,6 +3,11 @@ import { type ComponentProps, type MouseEvent, useMemo, useSyncExternalStore } f
 import { type Address, readAddress, writeAddress } from "./address.ts";
 
 const listeners = new Set<() => void>();
+/** Whether the browser's own back or forward led to the address that is shown. */
+let isFromHistory = false;
+addEventListener("popstate", () => {
+  isFromHistory = true;
+});
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
@@ -24,6 +29,11 @@ export function useAddress(): Address {
   return useMemo(() => readAddress(new URL(href)), [href]);
 }
 
+/** True after back and forward, when a person expects the place that they left. */
+export function cameFromHistory(): boolean {
+  return isFromHistory;
+}
+
 export interface GoOptions {
   /** Takes the place of the address that is shown, so that back does not lead to it. */
   readonly isReplacing?: boolean;
@@ -34,6 +44,7 @@ export function go(address: Address, { isReplacing = false }: GoOptions = {}): v
   if (path === `${location.pathname}${location.search}`) return;
   if (isReplacing) history.replaceState(null, "", path);
   else history.pushState(null, "", path);
+  isFromHistory = false;
   for (const listener of listeners) listener();
 }
 

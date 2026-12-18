@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { withStorage } from "./storage.ts";
+
 export type Theme = "light" | "dark";
 
 const KEY = "satchel.theme";
@@ -13,16 +15,6 @@ showChoice();
 function readChoice(): Theme | null {
   const stored = withStorage((storage) => storage.getItem(KEY));
   return stored === "light" || stored === "dark" ? stored : null;
-}
-
-/** A browser that blocks the data of sites refuses even to name the storage (AC-U47). */
-function withStorage<T>(use: (storage: Storage) => T): T | null {
-  try {
-    return use(localStorage);
-  } catch {
-    // The theme is then the one of the system at each load, and everything else works.
-    return null;
-  }
 }
 
 /** The styles do the rest, also for a system that changes its theme in the evening. */

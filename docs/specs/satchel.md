@@ -638,7 +638,7 @@ Full-text search covers asset name, description, tags, pack and collection names
 - **AC-Q4** With 400,000 synthetic assets, a first page with facets returns in under 500 ms on the development machine. Its statements read indexes and no whole table, and count the matches once.
 - **AC-Q5** Ignored assets never appear unless the status filter asks for them.
 - **AC-Q6** A preview is generated once and served from the cache. A failed preview falls back to the kind icon and records the reason.
-- **AC-Q7** An `animation` asset plays in the library on hover and on its asset page.
+- **AC-Q7** An animated preview plays in the library while the pointer or the focus is on its cell, and on its asset page. Otherwise the cell shows its first frame. When the system asks for less motion, it never plays in a cell.
 - **AC-Q8** After an import, a sidecar, a regrouping, a split, a merge, and a change of tags, licenses or names, the index equals one that is built anew. An import indexes its pack once. A library from before the index gets one at the next start, also when that start is interrupted and tried again.
 - **AC-Q9** Quotes, stars, brackets and operators in a query are plain text and never cause an error.
 - **AC-Q10** A shelf shows the first assets of the list that its pack shows for the same search.
@@ -766,7 +766,16 @@ The API is JSON under `/api/v1`, uses the query layer and zod schemas that MCP u
 
 Without `UI_PASSWORD`, anyone who can reach the port can take human-only actions, including an agent with network access. Settings and the deployment docs say so.
 
-A shelf exists so that a pack with thousands of icons cannot bury a pack with ten. Large images take more cells than small ones. There is no view that mixes the assets of all packs.
+A shelf exists so that a pack with thousands of icons cannot bury a pack with ten. The shelves are the only overview, and there is no view that mixes the assets of all packs.
+
+- **Shelf** → a line with the name, vendor, number of matching assets and license of the pack, and below it at most 3 rows of cells. When not all assets fit, "Show All" with their number takes the last two cells and opens the pack with the same search and filters. An asset that does not fit into the place that is left is skipped, and smaller ones after it fill it. What is still free then is filled with the skipped ones, made smaller, so a shelf has no hole while its pack has more assets.
+- **Cells** → squares of one size. An icon, and an asset without a picture, takes one. Another image takes 1 to 4 along its longer side, for up to 64, 192 and 512 px and above, and a background always 4, each in its own proportions. Each asset takes the first free place in the order of the list, so small ones fill the gaps that large ones leave. More assets never move those that are there. A slider sets the size of a cell from 52 to 132 px, and the browser remembers it.
+- **Pictures** → a cell shows the preview (§8). It shows the kind and the file name when there is none. Names, vendors and paths are shown as text, in the direction of their writing, and are cut off where their place ends. The whole name is in the text alternative.
+- **Loading** → shelves are read 30 at a time, the next ones before a person reaches the end. Only shelves and cells within 400 px of the view are in the page, and the one that has the focus.
+- **Place** → back from a pack, the library shows the same shelves at the same place. A change of the window or of the cell size, and "Show Changes", keep the shelf that is at the top of the view. A new search or filter starts at the top.
+- **Filters** → kind, license state and collection, each with its counts, and tags. Several kinds or states are either of them. Several tags are all of them, unless a person chooses any. The choices are those that the library has, so one without a match under the present search is dimmed and not removed. The line above the shelves says how many assets in how many packs match. "Clear Search and Filters" shows all again. Below 900 px the filters open with a button.
+- **Nothing to show** → a library without assets says how to add the first pack. A search without a match says that nothing matches.
+- **Keyboard** → each shelf is one stop for Tab, and the arrow keys go from cell to cell and on to the next shelf. `/` goes to the search. Escape closes the open asset.
 
 Every asset whose license is not confirmed is marked wherever it is shown, in the shelf too.
 
@@ -831,6 +840,12 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U21** A server that cannot be reached is told in one line, once, while the page keeps what it shows. The line goes away by itself when the server answers again.
 - **AC-U22** A hidden page asks the server for nothing, and asks again as soon as it can be seen.
 - **AC-U23** "Log Out" is shown only when a password is set. After it the login is open, the page holds nothing of the library, and the session of this browser is gone.
+- **AC-U24** No two cells overlap, none leaves its columns, and none covers "Show All". A shelf has no free cell while its pack has more assets. More assets move no cell that is there.
+- **AC-U25** The arrow keys reach every cell of a shelf and the next shelf. `/` goes to the search, except while a person types, and Escape closes the open asset.
+- **AC-U26** Back from a pack, the library shows the same shelves at the same place, also when it had read more of them. A new search starts at the top.
+- **AC-U27** A choice without a match is dimmed and stays. Clearing the search and the filters shows all again. An answer to an older search never replaces that of a newer one.
+- **AC-U28** A library without any asset says how to add the first pack. A search without a match says that nothing matches, and clears with one button.
+- **AC-U29** A name that is 300 characters long, looks like HTML or is written from right to left is shown as text and stays inside its box.
 - **AC-U36** The Inbox groups its items as "Licenses", "Imports" and "When You Have Time" in the order of §11.1, and each has one main action and at most one other. An item that appears or is settled while the page is open is shown or leaves without a reload. Without any the page says that nothing needs the person.
 - **AC-U37** "Choose License" gives a license from the catalog or a new one to the packs that were left selected, and to no others. A pack that arrives or gets a license meanwhile is not changed, and what was typed is still there after a refusal.
 - **AC-U38** A held archive names the pack that it may update. It shows how many files are the same, says that it waits because of its name when none are, and says nothing about files when the numbers are missing.
