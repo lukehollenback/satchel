@@ -1,0 +1,297 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import {
+  assetDetailsSchema,
+  facetsSchema,
+  type LicenseDetailsView,
+  licenseDetailsSchema,
+  licensesSchema,
+  packAssetsSchema,
+  packDetailsSchema,
+  shelvesSchema,
+} from "../../src/api/contract.ts";
+import { inTransaction } from "../../src/db/database.ts";
+import { assertRefused, openTestApi } from "../support/api.ts";
+import { writeZip } from "../support/archives.ts";
+import { deferred } from "../support/deferred.ts";
+import { scanAndImport } from "../support/importing.ts";
+import {
+  addPack as addLicensedPack,
+  insertCopy,
+  licenseIdOf,
+  propose,
+} from "../support/licenses.ts";
+import { makePng } from "../support/media.ts";
+import { addPack } from "../support/searchable-packs.ts";
+import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
+
+const UNKNOWN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+
+test("shelves, facets and the assets of a pack are the same search", async (t) => {
+  const api = await openTestApi(t);
+  const walls = ["Wall 1", "Wall 2", "Wall 10"].map((name) => ({ name, tags: ["stone", "old"] }));
+  const sounds = [{ name: "Wall hit", kind: "audio_sfx", tags: ["old"] }] as const;
+  const castle = await addPack(api.ctx, "Castle", walls, { collection: "Buildings" });
+  await addPack(api.ctx, "Sounds", sounds, { license: "proposed" });
+
+  const first = await api.read("/shelves?limit=1&perShelf=2", shelvesSchema);
+  assert.deepEqual(
+    first.items.map(({ name, total, assets }) => [name, total, assets.map((a) => a.name)]),
+    [["Castle", 3, ["Wall 1", "Wall 2"]]],
+  );
+  const cursor = encodeURIComponent(first.nextCursor ?? assert.fail("There is another page."));
+  const next = await api.read(`/shelves?limit=1&perShelf=2&cursor=${cursor}`, shelvesSchema);
+  assert.deepEqual([next.items.map((shelf) => shelf.name), next.nextCursor], [["Sounds"], null]);
+  await assertRefused(await api.send(`/shelves?query=door&cursor=${cursor}`), 400, "bad_request");
+
+  const facets = await api.read("/facets?query=wall", facetsSchema);
+  assert.deepEqual([facets.total, facets.packs], [4, 2]);
+  assert.deepEqual(
+    [...facets.kinds].sort((a, b) => b.count - a.count),
+    [
+      { value: "sprite", count: 3 },
+      { value: "audio_sfx", count: 1 },
+    ],
+  );
+
+  const total = async (search: string) => (await api.read(`/facets?${search}`, facetsSchema)).total;
+  assert.equal(await total("tag=old&tag=stone"), 3);
+  assert.equal(await total("tag=old&tag=stone&tagMode=any"), 4);
+  assert.equal(await total("kind=audio_sfx&kind=sprite"), 4);
+  assert.equal(await total("licenseState=proposed"), 1);
+  assert.equal(await total("status=ignored"), 0);
+  assert.equal(await total(`packId=${castle}`), 3);
+  assert.equal(await total(`collectionId=${facets.collections[0]?.value}`), 3);
+
+  const page = await api.read(`/packs/${castle}/assets?limit=2`, packAssetsSchema);
+  assert.deepEqual(
+    page.items.map((asset) => asset.name),
+    ["Wall 1", "Wall 2"],
+  );
+  const rest = await api.read(
+    `/packs/${castle}/assets?limit=2&cursor=${encodeURIComponent(page.nextCursor ?? "")}`,
+    packAssetsSchema,
+  );
+  assert.deepEqual(
+    rest.items.map((asset) => asset.name),
+    ["Wall 10"],
+  );
+});
+
+test("an unknown id is 404 and a malformed one is 400", async (t) => {
+  const api = await openTestApi(t);
+  const routes = api.app.routes.filter(({ method, path }) => method !== "ALL" && /:id/.test(path));
+  assert.ok(routes.length >= 12, `${routes.length} routes`);
+  const body = (path: string): unknown => {
+    if (path.endsWith("/terms")) return { revision: "x", terms: {} };
+    if (!path.endsWith("/confirmations")) return {};
+    return { revision: "x", packs: [{ packId: UNKNOWN_ID, revision: "x" }] };
+  };
+  for (const { method, path } of routes) {
+    const ask = (id: string) => {
+      const full = path
+        .replace("/api/v1", "")
+        .replace(":id", id)
+        .replace(/:path.*/, "a.png");
+      if (method === "GET") return api.send(full);
+      if (method !== "PUT") return api.post(full, body(path), method);
+      const headers = { "content-type": "image/png" };
+      return api.send(full, { method, headers, body: "png" });
+    };
+    await assertRefused(await ask(UNKNOWN_ID), 404, "not_found");
+    await assertRefused(await ask("nonsense"), 400, "bad_request", /id/);
+    await assertRefused(await ask("%2e%2e%2f"), 400, "bad_request", /id/);
+  }
+  await assertRefused(await api.send("/nothing"), 404, "not_found");
+});
+
+test("a pack and an asset tell everything about them", async (t) => {
+  const api = await openTestApi(t);
+  await writeZip(join(api.config.downloadsDir, "forest.zip"), {
+    "trees/oak.png": await makePng(32, 48),
+    "trees/fir.png": await makePng(32, 32),
+    "LICENSE.txt": "MIT License",
+    "docs/Read Me.txt": "Hello",
+    "docs/thread message.txt": "no readme",
+  });
+  await writeSidecar(
+    { inDownloads: async (path) => join(api.config.downloadsDir, path) },
+    "forest.zip",
+    sidecarJson(
+      {
+        name: "Forest Tiles",
+        vendor: "Vendor",
+        description: "Trees.",
+        tags: ["green"],
+        collection: "Nature",
+        license: { name: "MIT License" },
+      },
+      [{ files: ["trees/oak.png"], name: "Old Oak", tags: ["oak"], description: "A tree." }],
+    ),
+  );
+  await scanAndImport(api);
+
+  const shelf = (await api.read("/shelves", shelvesSchema)).items[0];
+  const pack = await api.read(`/packs/${shelf?.packId}`, packDetailsSchema);
+  assert.deepEqual(
+    [pack.name, pack.vendor, pack.description, pack.collection?.name],
+    ["Forest Tiles", "Vendor", "Trees.", "Nature"],
+  );
+  assert.deepEqual([pack.assets, pack.files], [2, 5]);
+  assert.deepEqual(
+    pack.documents.map(({ path, kind }) => [path, kind]),
+    [
+      ["LICENSE.txt", "license"],
+      ["docs/Read Me.txt", "readme"],
+    ],
+  );
+  assert.equal(pack.moreDocuments, 0);
+  const text = await api.send(`/files/${pack.documents[0]?.fileId}/content`);
+  assert.equal(await text.text(), "MIT License");
+  assert.deepEqual(
+    pack.archives.map(({ path, state }) => [path, state]),
+    [["forest.zip", "imported"]],
+  );
+  assert.deepEqual(
+    pack.tags.map(({ name, isFromPack }) => [name, isFromPack]),
+    [["green", false]],
+  );
+  assert.deepEqual([pack.license?.name, pack.license?.state], ["MIT License", "proposed"]);
+  assert.equal(pack.license?.terms.length, 10);
+  assert.ok(pack.provenance.some(({ field }) => field === "name"));
+
+  const card = shelf?.assets.find(({ name }) => name === "Old Oak");
+  const asset = await api.read(`/assets/${card?.id}`, assetDetailsSchema);
+  const { packName, description, hasOwnLicense, wantsCapture, files, ...rest } = asset;
+  assert.deepEqual(
+    { packName, description, hasOwnLicense, wantsCapture },
+    { packName: "Forest Tiles", description: "A tree.", hasOwnLicense: false, wantsCapture: false },
+  );
+  assert.deepEqual(
+    files.map(({ path, width, height, isPrimary, isMissing }) => [
+      path,
+      width,
+      height,
+      isPrimary,
+      isMissing,
+    ]),
+    [["trees/oak.png", 32, 48, true, false]],
+  );
+  assert.deepEqual(
+    rest.tags.map(({ name, isFromPack }) => [name, isFromPack]),
+    [
+      ["oak", false],
+      ["green", true],
+    ],
+  );
+  assert.equal(rest.license?.id, pack.license?.id);
+  for (const [key, value] of Object.entries(card ?? {})) {
+    assert.deepEqual((rest as Record<string, unknown>)[key], value, key);
+  }
+});
+
+test("a pack with many documents tells how many more there are, licenses first", async (t) => {
+  const api = await openTestApi(t);
+  const entries = Object.fromEntries(
+    Array.from({ length: 60 }, (_, n) => [`${n}/readme.txt`, `readme ${n}`]),
+  );
+  const archive = join(api.config.downloadsDir, "many.zip");
+  await writeZip(archive, { ...entries, "z/LICENSE.txt": "MIT License", "a.dat": "a" });
+  await scanAndImport(api);
+  const id = (await api.read("/shelves", shelvesSchema)).items[0]?.packId ?? "";
+  const pack = await api.read(`/packs/${id}`, packDetailsSchema);
+  assert.deepEqual([pack.documents.length, pack.moreDocuments], [50, 11]);
+  assert.equal(pack.documents[0]?.path, "z/LICENSE.txt");
+});
+
+test("shelves, packs and assets say whether their license has a saved copy", async (t) => {
+  const api = await openTestApi(t);
+  const { ctx } = api;
+  const [mit, own] = [await licenseIdOf(ctx, "mit"), await licenseIdOf(ctx, "cc0-1.0")];
+  const packId = await addLicensedPack(ctx, "Licensed", ["Oak", "Fir"]);
+  await addLicensedPack(ctx, "Without");
+  await propose(ctx, packId, mit);
+  await propose(ctx, packId, own, ["Fir"]);
+  const marks = async () => {
+    const { items } = await api.read("/shelves", shelvesSchema);
+    return items.map((shelf) => [
+      shelf.hasLicenseCopy,
+      ...shelf.assets.map((asset) => asset.hasLicenseCopy),
+    ]);
+  };
+  assert.deepEqual(await marks(), [
+    [false, false, false],
+    [null, null],
+  ]);
+  await insertCopy(ctx, own, { text: "CC0", takenAt: "2026-01-01T00:00:00.000Z" });
+  assert.deepEqual((await marks())[0], [false, true, false]);
+  await insertCopy(ctx, mit, { text: "MIT", takenAt: "2026-01-01T00:00:00.000Z" });
+  assert.deepEqual((await marks())[0], [true, true, true]);
+  const pack = await api.read(`/packs/${packId}`, packDetailsSchema);
+  assert.equal(pack.hasLicenseCopy, true);
+});
+
+test("AC-L18 AC-L21 a license is edited, given and confirmed only as it was shown", async (t) => {
+  const api = await openTestApi(t);
+  const packId = await addLicensedPack(api.ctx, "Forest");
+  const get = (id: string): Promise<LicenseDetailsView> =>
+    api.read(`/licenses/${id}`, licenseDetailsSchema);
+
+  const created = await api.post("/licenses", {
+    name: "  House License ",
+    url: "https://license.example.test/terms",
+    terms: { commercial_use: { value: "yes", note: "Also in games." } },
+  });
+  assert.equal(created.status, 201);
+  const { id } = (await created.json()) as { id: string };
+  await assertRefused(await api.post("/licenses", { name: "House License" }), 409, "conflict");
+  const { items } = await api.read("/licenses", licensesSchema);
+  assert.ok(items.some((license) => license.id === id && license.name === "House License"));
+
+  const given = await api.post("/packs/license", { licenseId: id, packIds: [packId] });
+  assert.equal(given.status, 204);
+  const shown = await get(id);
+  const [use] = shown.uses;
+  assert.deepEqual([use?.packId, use?.state, use?.documents], [packId, "proposed", []]);
+
+  const terms = { modification: { value: "no" } };
+  const edit = { revision: shown.revision, terms };
+  const edited = await api.post(`/licenses/${id}/terms`, edit, "PATCH");
+  assert.deepEqual([edited.status, await edited.json()], [200, { id }]);
+  await assertRefused(await api.post(`/licenses/${id}/terms`, edit, "PATCH"), 409, "conflict");
+
+  const packs = [{ packId, revision: use?.revision }];
+  const path = `/licenses/${id}/confirmations`;
+  await assertRefused(
+    await api.post(path, { revision: shown.revision, packs }),
+    409,
+    "conflict",
+    /changed/,
+  );
+  const now = await get(id);
+  const confirmed = await api.post(path, {
+    revision: now.revision,
+    packs: now.uses.map((row) => ({ packId: row.packId, revision: row.revision })),
+  });
+  assert.deepEqual([confirmed.status, await confirmed.json()], [200, { confirmed: 1 }]);
+  assert.equal((await get(id)).uses[0]?.state, "confirmed");
+});
+
+test("a request that reads does not wait for a transaction", { timeout: 10_000 }, async (t) => {
+  const api = await openTestApi(t);
+  await addPack(api.ctx, "Castle", [{ name: "Wall" }]);
+  const [inside, finish] = [deferred(), deferred()];
+  const importing = inTransaction(api.ctx, async (tx) => {
+    await tx.db.updateTable("packs").set({ name: "Half done" }).execute();
+    inside.resolve();
+    await finish.promise;
+  });
+  await inside.promise;
+  const during = await api.read("/shelves", shelvesSchema);
+  assert.equal(during.items[0]?.name, "Castle", "Only what is committed is shown.");
+  finish.resolve();
+  await importing;
+  assert.equal((await api.read("/shelves", shelvesSchema)).items[0]?.name, "Half done");
+});

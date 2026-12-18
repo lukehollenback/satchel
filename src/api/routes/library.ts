@@ -1,0 +1,83 @@
+import type { Hono } from "hono";
+import type { z } from "zod";
+
+import { getAsset } from "../../query/asset-details.ts";
+import { getPack } from "../../query/pack-details.ts";
+import { assertPackExists } from "../../query/packs.ts";
+import {
+  type AssetFilter,
+  countFacets,
+  listPackAssets,
+  searchShelves,
+} from "../../query/search.ts";
+import type { RouteOptions } from "../app.ts";
+import {
+  type AssetDetailsView,
+  type FacetsView,
+  facetsQuerySchema,
+  noQuerySchema,
+  type PackAssets,
+  type PackDetailsView,
+  packAssetsQuerySchema,
+  type Shelves,
+  shelvesQuerySchema,
+} from "../contract.ts";
+import { readId, readQuery } from "../requests.ts";
+
+export function addLibraryRoutes(api: Hono, { reading, previews }: RouteOptions): void {
+  api.get("/shelves", async (c) => {
+    const { cursor, limit, perShelf, ...filter } = readQuery(c, shelvesQuerySchema);
+    const page = { limit, perShelf, ...(cursor === undefined ? {} : { cursor }) };
+    return c.json((await searchShelves(reading, toFilter(filter), page)) satisfies Shelves);
+  });
+
+  api.get("/facets", async (c) => {
+    const filter = toFilter(readQuery(c, facetsQuerySchema));
+    return c.json((await countFacets(reading, filter)) satisfies FacetsView);
+  });
+
+  api.get("/packs/:id", async (c) => {
+    readQuery(c, noQuerySchema);
+    return c.json((await getPack(reading, readId(c))) satisfies PackDetailsView);
+  });
+
+  api.get("/packs/:id/assets", async (c) => {
+    const packId = readId(c);
+    const { cursor, limit, ...filter } = readQuery(c, packAssetsQuerySchema);
+    const page = { limit, ...(cursor === undefined ? {} : { cursor }) };
+    // An empty list would say that the pack is there and has nothing that matches.
+    await assertPackExists(reading, packId);
+    const found = await listPackAssets(reading, { ...toFilter(filter), packId }, page);
+    return c.json(found satisfies PackAssets);
+  });
+
+  api.get("/assets/:id", async (c) => {
+    readQuery(c, noQuerySchema);
+    const asset = await getAsset(reading, readId(c));
+    const wantsCapture = await previews.wantsCapture(asset.id);
+    return c.json({ ...asset, wantsCapture } satisfies AssetDetailsView);
+  });
+}
+
+/** The names in an address are in the singular, because each is given once for each value. */
+function toFilter({
+  query,
+  kind,
+  packId,
+  collectionId,
+  tag,
+  tagMode,
+  licenseState,
+  status,
+}: z.output<typeof facetsQuerySchema>): AssetFilter {
+  return {
+    ...(query === undefined ? {} : { query }),
+    ...(kind === undefined ? {} : { kinds: kind }),
+    ...(packId === undefined ? {} : { packId }),
+    ...(collectionId === undefined ? {} : { collectionId }),
+    ...(tag === undefined ? {} : { tags: tag }),
+    ...(tagMode === undefined ? {} : { tagMode }),
+    ...(licenseState === undefined ? {} : { licenseStates: licenseState }),
+    ...(status === undefined ? {} : { statuses: status }),
+  };
+}

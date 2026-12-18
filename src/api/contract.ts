@@ -1,0 +1,510 @@
+import { z } from "zod";
+
+import { ASSET_KINDS } from "../rules/kinds.ts";
+import { LICENSE_TERMS } from "../rules/license-terms.ts";
+import { cleanText } from "../rules/plain-text.ts";
+import { webAddressSchema } from "../rules/web-address.ts";
+
+// What the API takes and gives (spec §2.4 and §11). The web page uses these types too, so nothing
+// here may need Node. Every answer is strict, so a test that parses one finds each field that was
+// added to it and not to the contract.
+
+const MAX_QUERY = 300;
+const MAX_LABEL = 300;
+const MAX_NOTE = 10_000;
+const MAX_TAGS = 20;
+const MAX_PASSWORD = 1000;
+/** Far more packs than any library seen, and still less than the body of a request may have. */
+const MAX_PACKS = 10_000;
+/** Holds the sort key of a name, in which numbers are longer than they were. */
+const MAX_CURSOR = 8192;
+const MAX_PATH = 4096;
+
+const LICENSE_STATES = ["unknown", "proposed", "confirmed"] as const;
+const STATUSES = ["staged", "imported", "analyzed", "reviewed", "ignored"] as const;
+const ACTOR_SOURCES = ["human", "agent", "importer"] as const;
+const ARCHIVE_STATES = ["queued", "held", "imported", "ignored", "failed"] as const;
+const COPY_SOURCES = ["pack_file", "web_page", "person", "sidecar"] as const;
+const EVIDENCE = ["same", "mentioned", "different", "none"] as const;
+const TERM_VALUES = ["yes", "no", "unknown"] as const;
+
+/** Every id in the library is a ULID. */
+export const idSchema = z
+  .string()
+  .regex(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/, "Expected an id of 26 letters and digits.");
+
+const revisionSchema = z.string().min(1).max(100);
+
+// Requests.
+
+/** One line for people. A name that looks like another one because of a hidden character is refused. */
+const lineSchema = z
+  .string()
+  .trim()
+  .min(1, "Is required.")
+  .max(MAX_LABEL)
+  .regex(/^[^\p{Cc}\u2028\u2029]*$/u, "Expected one line without control characters.")
+  .refine((text) => text.isWellFormed(), "Expected valid text.");
+
+/** In the address of a request every value is a list, because a name can be there more than once. */
+const once = <T extends z.ZodType>(schema: T) =>
+  z
+    .array(z.string())
+    .length(1, "Can be given only once.")
+    .transform(([value = ""]) => value)
+    // Checked while it runs, because the type of a choice does not take any text.
+    .pipe(schema as unknown as z.ZodType<z.output<T>, string>);
+
+const several = <T extends z.ZodType>(schema: T, max: number) => z.array(schema).max(max);
+
+const numberUpTo = (max: number) =>
+  once(
+    z
+      .string()
+      .regex(/^[1-9]\d{0,5}$/, "Expected a whole number above zero.")
+      .transform(Number)
+      .pipe(z.number().max(max)),
+  );
+
+const filterFields = {
+  query: once(z.string().max(MAX_QUERY)).optional(),
+  kind: several(z.enum(ASSET_KINDS), ASSET_KINDS.length).optional(),
+  collectionId: once(idSchema).optional(),
+  tag: several(z.string().min(1).max(MAX_LABEL), MAX_TAGS).optional(),
+  tagMode: once(z.enum(["all", "any"])).optional(),
+  licenseState: several(z.enum(LICENSE_STATES), LICENSE_STATES.length).optional(),
+  status: several(z.enum(STATUSES), STATUSES.length).optional(),
+};
+const cursorField = once(z.string().min(1).max(MAX_CURSOR)).optional();
+
+/** `kind`, `tag`, `licenseState` and `status` can be there several times. */
+export const facetsQuerySchema = z.strictObject({
+  ...filterFields,
+  packId: once(idSchema).optional(),
+});
+export const shelvesQuerySchema = facetsQuerySchema.extend({
+  cursor: cursorField,
+  limit: numberUpTo(50).default(20),
+  perShelf: numberUpTo(50).default(12),
+});
+export const packAssetsQuerySchema = z.strictObject({
+  ...filterFields,
+  cursor: cursorField,
+  limit: numberUpTo(500).default(100),
+});
+export const previewQuerySchema = z.strictObject({
+  size: once(
+    z.enum(["256", "1024"]).transform((size): 256 | 1024 => (size === "256" ? 256 : 1024)),
+  ).default(256),
+});
+/** For routes that take nothing, so that a mistyped name is told and not ignored. */
+export const noQuerySchema = z.strictObject({});
+export const noBodySchema = z.strictObject({});
+
+export const packFilePathSchema = z.string().min(1).max(MAX_PATH);
+
+export const loginRequestSchema = z.strictObject({ password: z.string().max(MAX_PASSWORD) });
+
+const termChangesSchema = z.partialRecord(
+  z.enum(LICENSE_TERMS.map(({ key }) => key)),
+  z.strictObject({
+    value: z.enum(TERM_VALUES),
+    /** Left out, the note stays. Null or an empty one removes it. */
+    note: z
+      .string()
+      .max(MAX_NOTE)
+      .transform((text) => cleanText(text).trim())
+      .nullish(),
+  }),
+);
+
+export const createLicenseRequestSchema = z.strictObject({
+  name: lineSchema,
+  url: webAddressSchema.nullish(),
+  terms: termChangesSchema.optional(),
+});
+export const editTermsRequestSchema = z.strictObject({
+  revision: revisionSchema,
+  terms: termChangesSchema,
+});
+export const confirmLicenseRequestSchema = z.strictObject({
+  revision: revisionSchema,
+  packs: z
+    .array(z.strictObject({ packId: idSchema, revision: revisionSchema }))
+    .min(1)
+    .max(MAX_PACKS),
+});
+export const assignLicenseRequestSchema = z.strictObject({
+  licenseId: idSchema,
+  packIds: z.array(idSchema).min(1).max(MAX_PACKS),
+});
+
+export type LoginRequest = z.input<typeof loginRequestSchema>;
+export type CreateLicenseRequest = z.input<typeof createLicenseRequestSchema>;
+export type EditTermsRequest = z.input<typeof editTermsRequestSchema>;
+export type ConfirmLicenseRequest = z.input<typeof confirmLicenseRequestSchema>;
+export type AssignLicenseRequest = z.input<typeof assignLicenseRequestSchema>;
+
+// Answers.
+
+const text = z.string();
+const maybeText = z.string().nullable();
+const count = z.int().min(0);
+const maybeCount = count.nullable();
+/** ISO 8601 in UTC. */
+const time = z.iso.datetime();
+
+export const errorSchema = z.strictObject({
+  error: z.strictObject({
+    code: z.enum([
+      "bad_request",
+      "login_required",
+      "wrong_password",
+      "wrong_origin",
+      "not_found",
+      "no_preview",
+      "conflict",
+      "file_gone",
+      "too_large",
+      "unsupported_type",
+      "range_not_satisfiable",
+      "wrong_host",
+      "capture_refused",
+      "too_many_tries",
+      "internal",
+    ]),
+    /** A sentence for a person. */
+    message: text.min(1),
+  }),
+});
+export type ApiError = z.infer<typeof errorSchema>;
+export type ErrorCode = ApiError["error"]["code"];
+
+export const sessionSchema = z.strictObject({ hasPassword: z.boolean() });
+export type SessionView = z.infer<typeof sessionSchema>;
+
+export const createdSchema = z.strictObject({ id: idSchema });
+export type Created = z.infer<typeof createdSchema>;
+
+const pageOf = <T extends z.ZodType>(item: T) =>
+  z.strictObject({
+    items: z.array(item).readonly(),
+    /** Null when nothing follows. */
+    nextCursor: maybeText,
+  });
+
+const assetCardSchema = z.strictObject({
+  id: idSchema,
+  packId: idSchema,
+  name: text,
+  kind: z.enum(ASSET_KINDS),
+  /** Of the primary file, in the pack. */
+  path: text,
+  width: maybeCount,
+  height: maybeCount,
+  isPixelArt: z.boolean(),
+  /** Another one means another picture. Null when no file can give a preview. */
+  previewKey: maybeText,
+  licenseState: z.enum(LICENSE_STATES),
+  /** Whether the license that applies has a saved copy, or null without a license. */
+  hasLicenseCopy: z.boolean().nullable(),
+  isAgentNamed: z.boolean(),
+});
+export type AssetCardView = z.infer<typeof assetCardSchema>;
+
+export const shelvesSchema = pageOf(
+  z.strictObject({
+    packId: idSchema,
+    name: text,
+    vendor: maybeText,
+    licenseId: idSchema.nullable(),
+    licenseName: maybeText,
+    licenseState: z.enum(LICENSE_STATES),
+    hasLicenseCopy: z.boolean().nullable(),
+    total: count,
+    assets: z.array(assetCardSchema).readonly(),
+  }),
+);
+export type Shelves = z.infer<typeof shelvesSchema>;
+
+export const packAssetsSchema = pageOf(assetCardSchema);
+export type PackAssets = z.infer<typeof packAssetsSchema>;
+
+const facet = <T extends z.ZodType>(value: T) =>
+  z.array(z.strictObject({ value, count })).readonly();
+
+export const facetsSchema = z.strictObject({
+  total: count,
+  packs: count,
+  kinds: facet(z.enum(ASSET_KINDS)),
+  licenseStates: facet(z.enum(LICENSE_STATES)),
+  collections: z.array(z.strictObject({ value: idSchema, name: text, count })).readonly(),
+});
+export type FacetsView = z.infer<typeof facetsSchema>;
+
+const termSchema = z.strictObject({
+  key: z.enum(LICENSE_TERMS.map((term) => term.key)),
+  label: text,
+  question: text,
+  value: z.enum(TERM_VALUES),
+  note: maybeText,
+  sourceText: maybeText,
+});
+
+/** The license that applies to a pack or an asset, with its state there. */
+const appliedLicenseSchema = z.strictObject({
+  id: idSchema,
+  name: text,
+  url: maybeText,
+  state: z.enum(LICENSE_STATES),
+  hasCopy: z.boolean(),
+  terms: z.array(termSchema).readonly(),
+});
+
+const tagSchema = z.strictObject({
+  name: text,
+  source: z.enum(ACTOR_SOURCES),
+  confidence: z.number().nullable(),
+  /** Whether an asset has it only because its pack does. */
+  isFromPack: z.boolean(),
+});
+
+const provenanceSchema = z.strictObject({
+  field: text,
+  source: z.enum(ACTOR_SOURCES),
+  actor: text,
+  confidence: z.number().nullable(),
+  evidence: maybeText,
+  setAt: time,
+  acceptedAt: time.nullable(),
+});
+
+const documentsSchema = {
+  /** License files and readmes of the pack, the license files first. */
+  documents: z
+    .array(
+      z.strictObject({
+        fileId: idSchema,
+        path: text,
+        size: count,
+        kind: z.enum(["license", "readme"]),
+      }),
+    )
+    .readonly(),
+  /** How many there are besides those. */
+  moreDocuments: count,
+};
+
+export const packDetailsSchema = z.strictObject({
+  id: idSchema,
+  name: text,
+  description: maybeText,
+  vendor: maybeText,
+  sourceUrl: maybeText,
+  version: maybeText,
+  status: z.enum(STATUSES),
+  collection: z.strictObject({ id: idSchema, name: text }).nullable(),
+  assets: count,
+  files: count,
+  license: appliedLicenseSchema.nullable(),
+  hasLicenseCopy: z.boolean().nullable(),
+  entitlement: z
+    .strictObject({
+      store: maybeText,
+      account: maybeText,
+      orderRef: maybeText,
+      purchasedAt: maybeText,
+      seats: maybeCount,
+      receipt: maybeText,
+      notes: maybeText,
+    })
+    .nullable(),
+  tags: z.array(tagSchema).readonly(),
+  provenance: z.array(provenanceSchema).readonly(),
+  archives: z
+    .array(
+      z.strictObject({
+        id: idSchema,
+        path: text,
+        kind: z.enum(["archive", "folder"]),
+        size: count,
+        state: z.enum(ARCHIVE_STATES),
+      }),
+    )
+    .readonly(),
+  ...documentsSchema,
+});
+export type PackDetailsView = z.infer<typeof packDetailsSchema>;
+
+export const assetDetailsSchema = assetCardSchema.extend({
+  packName: text,
+  description: maybeText,
+  style: maybeText,
+  status: z.enum(STATUSES),
+  license: appliedLicenseSchema.nullable(),
+  /** Whether the license is the asset's own and not its pack's. */
+  hasOwnLicense: z.boolean(),
+  tags: z.array(tagSchema).readonly(),
+  provenance: z.array(provenanceSchema).readonly(),
+  files: z
+    .array(
+      z.strictObject({
+        id: idSchema,
+        path: text,
+        size: count,
+        mime: maybeText,
+        width: maybeCount,
+        height: maybeCount,
+        durationMs: z.number().min(0).nullable(),
+        frameCount: maybeCount,
+        frameIndex: maybeCount,
+        form: maybeText,
+        isPrimary: z.boolean(),
+        /** Whether the last look at the disk did not find it. */
+        isMissing: z.boolean(),
+      }),
+    )
+    .readonly(),
+  /** Whether the browser should take a picture of the model and send it (spec §8). */
+  wantsCapture: z.boolean(),
+});
+export type AssetDetailsView = z.infer<typeof assetDetailsSchema>;
+
+const licenseSummarySchema = z.strictObject({
+  id: idSchema,
+  slug: text,
+  name: text,
+  url: maybeText,
+  isCurated: z.boolean(),
+  packs: z.strictObject({ confirmed: count, proposed: count }),
+  hasCopy: z.boolean(),
+  revision: revisionSchema,
+  terms: z.array(termSchema).readonly(),
+});
+export const licensesSchema = z.strictObject({ items: z.array(licenseSummarySchema).readonly() });
+export type Licenses = z.infer<typeof licensesSchema>;
+
+export const licenseDetailsSchema = licenseSummarySchema.extend({
+  uses: z
+    .array(
+      z.strictObject({
+        packId: idSchema,
+        name: text,
+        state: z.enum(["proposed", "confirmed"]),
+        isPackLicense: z.boolean(),
+        evidence: z.enum(EVIDENCE),
+        assetOverrides: count,
+        revision: revisionSchema,
+        ...documentsSchema,
+      }),
+    )
+    .readonly(),
+  copies: z
+    .array(
+      z.strictObject({
+        id: idSchema,
+        source: z.enum(COPY_SOURCES),
+        url: maybeText,
+        fileId: idSchema.nullable(),
+        mediaType: text,
+        /** To be shown as text and never as a page (AC-L15). */
+        text: maybeText,
+        takenAt: time,
+        takenBy: text,
+      }),
+    )
+    .readonly(),
+});
+export type LicenseDetailsView = z.infer<typeof licenseDetailsSchema>;
+
+export const confirmedSchema = z.strictObject({
+  /** In how many of the packs something changed. */
+  confirmed: count,
+});
+export type Confirmed = z.infer<typeof confirmedSchema>;
+
+export const archivesSchema = z.strictObject({
+  items: z
+    .array(
+      z.strictObject({
+        id: idSchema,
+        path: text,
+        kind: z.enum(["archive", "folder"]),
+        size: count,
+        state: z.enum(ARCHIVE_STATES),
+        error: maybeText,
+        firstSeenAt: time,
+        packId: idSchema.nullable(),
+        /** The pack that a held archive may be a new version of. */
+        possibleUpdateOf: z.strictObject({ id: idSchema, name: text }).nullable(),
+        sidecar: z
+          .strictObject({
+            path: text,
+            /** Whether it changed and waits for `apply-sidecar`. */
+            isPending: z.boolean(),
+            error: maybeText,
+          })
+          .nullable(),
+      }),
+    )
+    .readonly(),
+});
+export type Archives = z.infer<typeof archivesSchema>;
+
+export const activitySchema = z.strictObject({
+  /** Another one after each change of the library that a page can show. */
+  libraryVersion: text,
+  running: z
+    .array(
+      z.strictObject({
+        id: idSchema,
+        type: text,
+        /** Null for work that is about no archive. */
+        archive: z.strictObject({ id: idSchema, path: text }).nullable(),
+        startedAt: time,
+      }),
+    )
+    .readonly(),
+  waiting: count,
+  /** The last 50, the newest first. */
+  imports: z
+    .array(
+      z.strictObject({
+        archiveId: idSchema,
+        path: text,
+        state: z.enum(ARCHIVE_STATES),
+        finishedAt: time,
+        error: maybeText,
+        packId: idSchema.nullable(),
+        packName: maybeText,
+        /** Null when the archive was not imported. */
+        files: maybeCount,
+        assets: maybeCount,
+        /** At most 20 of them. */
+        warnings: z.array(text).readonly(),
+        warningCount: count,
+      }),
+    )
+    .readonly(),
+});
+export type Activity = z.infer<typeof activitySchema>;
+
+export const settingsSchema = z.strictObject({
+  libraryRoot: text,
+  downloadsDir: text,
+  dataDir: text,
+  publicBaseUrl: text,
+  hasPassword: z.boolean(),
+  tools: z
+    .array(
+      z.strictObject({
+        name: text,
+        /** The environment variable that says where the tool is. */
+        variable: text,
+        path: maybeText,
+        isFound: z.boolean(),
+      }),
+    )
+    .readonly(),
+});
+export type Settings = z.infer<typeof settingsSchema>;

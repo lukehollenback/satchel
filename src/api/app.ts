@@ -1,0 +1,93 @@
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+
+import type { Config } from "../config.ts";
+import type { Context } from "../context.ts";
+import type { PreviewStore } from "../previews/preview-store.ts";
+import type { ApiError } from "./contract.ts";
+import { RequestFailure, toFailure } from "./failures.ts";
+import { createGuard } from "./guard.ts";
+import { addArchiveRoutes } from "./routes/archives.ts";
+import { addFileRoutes } from "./routes/files.ts";
+import { addLibraryRoutes } from "./routes/library.ts";
+import { addLicenseRoutes } from "./routes/licenses.ts";
+import { addSessionRoutes } from "./routes/session.ts";
+import { addSettingsRoutes } from "./routes/settings.ts";
+import { Sessions } from "./sessions.ts";
+
+const API = "/api/v1";
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+
+export interface ApiOptions {
+  readonly config: Config;
+  /** For requests that only read. It has a connection of its own, so no import holds them up. */
+  readonly reading: Context;
+  /** For requests that change something. Its actor is the person at the page. */
+  readonly writing: Context;
+  readonly signingSecret: string;
+  readonly previews: PreviewStore;
+  /** Called after work was queued. */
+  readonly onQueued: () => void;
+  /** Told of every error that nobody expected, because the answer does not say what it was. */
+  readonly reportError: (request: string, error: unknown) => void;
+}
+
+/** What each group of routes needs. */
+export type RouteOptions = Omit<ApiOptions, "reportError" | "signingSecret">;
+
+/** Everything that the server answers (spec §2.4 and §11). The contract says in which form. */
+export function createApp(options: ApiOptions): Hono {
+  const { config, writing, reportError } = options;
+  const sessions = new Sessions({
+    password: config.uiPassword,
+    signingSecret: options.signingSecret,
+    publicBaseUrl: config.publicBaseUrl,
+    now: writing.now,
+  });
+  const app = new Hono();
+
+  app.use(async (c, next) => {
+    await next();
+    // No other site may show an answer, and no browser may take it for another type than it says.
+    c.res.headers.set("Cross-Origin-Resource-Policy", "same-origin");
+    c.res.headers.set("X-Content-Type-Options", "nosniff");
+    if (!c.res.headers.has("Cache-Control")) c.res.headers.set("Cache-Control", "no-store");
+  });
+  app.use(createGuard(config.publicBaseUrl));
+  app.use(`${API}/*`, async (c, next) => {
+    if (c.req.path !== `${API}/login`) await sessions.assertLoggedIn(c);
+    await next();
+  });
+  app.use(
+    bodyLimit({
+      maxSize: MAX_BODY_BYTES,
+      onError: () => {
+        throw new RequestFailure(413, "too_large", "The request has more than 2 MiB.");
+      },
+    }),
+  );
+
+  const api = app.basePath(API);
+  addSessionRoutes(api, sessions);
+  addLibraryRoutes(api, options);
+  addFileRoutes(api, options);
+  addLicenseRoutes(api, options);
+  addArchiveRoutes(api, options);
+  addSettingsRoutes(api, options);
+
+  app.notFound(() => {
+    throw new RequestFailure(404, "not_found", "There is nothing at this address.");
+  });
+  app.onError((error, c) => {
+    const failure = toFailure(error);
+    if (failure) {
+      const { status, code, message, headers } = failure;
+      return c.json({ error: { code, message } } satisfies ApiError, status, headers);
+    }
+    // Nobody waits for this answer any more, and what stopped was asked to.
+    if (!c.req.raw.signal.aborted) reportError(`${c.req.method} ${c.req.path}`, error);
+    const message = "Something went wrong in Satchel. What it printed says more.";
+    return c.json({ error: { code: "internal", message } } satisfies ApiError, 500);
+  });
+  return app;
+}
