@@ -24,7 +24,7 @@ import {
 import { listFilePresence, setFilesMissing } from "../query/assets.ts";
 import { listImportedPacks } from "../query/packs.ts";
 import { readSidecarFile } from "../sidecar/sidecar-file.ts";
-import { type Candidate, discoverCandidates } from "./discover.ts";
+import { type Candidate, discoverCandidates, type RecordedPaths } from "./discover.ts";
 import { markerName, removeMarker } from "./import-marker.ts";
 import { chooseSidecarAction, type SidecarAction, takeSidecarAction } from "./late-sidecar.ts";
 import { isInFlux, isSameSnapshot, matchesRow, takeSnapshot } from "./snapshot.ts";
@@ -89,7 +89,7 @@ export async function scanDownloads(
   if (!(await pathExists(libraryRoot))) {
     throw new Error(`The LIBRARY_ROOT folder "${libraryRoot}" does not exist or is not mounted.`);
   }
-  const discovery = await discoverCandidates(downloadsDir);
+  const discovery = await discoverCandidates(downloadsDir, recordedPaths(await listArchives(ctx)));
   const unreadable = [...discovery.unreadable];
   /** Runs a look at one candidate. One that the disk refuses is reported and gives undefined. */
   const unlessRefused = async <T>(path: string, work: () => Promise<T>): Promise<T | undefined> => {
@@ -176,6 +176,13 @@ export async function scanDownloads(
       options.checkMissing === false ? [] : await refreshMissingFiles(importer, config),
     looseFiles: discovery.looseFiles,
   };
+}
+
+/** What decides which folders of `downloads/` stay packs and which stay organizers (spec §5.1). */
+export function recordedPaths(rows: readonly ArchiveRow[]): RecordedPaths {
+  const pathsOf = (kind: ArchiveRow["kind"]): string[] =>
+    rows.filter((row) => row.kind === kind).map((row) => row.path);
+  return { archives: pathsOf("archive"), folders: pathsOf("folder") };
 }
 
 async function lookAtSidecar(

@@ -4,23 +4,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { discoverCandidates } from "../../src/import/discover.ts";
+import { discoverCandidates, type RecordedPaths } from "../../src/import/discover.ts";
 import { writeTree } from "../support/importing.ts";
 
-async function discover(paths: readonly string[], prepare?: (root: string) => Promise<void>) {
+const NOTHING: RecordedPaths = { archives: [], folders: [] };
+
+async function discover(
+  paths: readonly string[],
+  prepare?: (root: string) => Promise<void>,
+  recorded = NOTHING,
+  cleanUp?: () => Promise<void>,
+) {
   const root = await mkdtemp(join(tmpdir(), "satchel-discover-"));
   try {
     await writeTree(root, Object.fromEntries(paths.map((path) => [path, "x"])));
     await prepare?.(root);
-    return await discoverCandidates(root);
+    return await discoverCandidates(root, recorded);
   } finally {
+    await cleanUp?.();
     await rm(root, { recursive: true, force: true });
   }
 }
 
 /** Candidates as `kind path`, with the sidecar appended when there is one. */
-async function found(paths: readonly string[]): Promise<string[]> {
-  const { candidates } = await discover(paths);
+async function found(paths: readonly string[], recorded = NOTHING): Promise<string[]> {
+  const { candidates } = await discover(paths, undefined, recorded);
   return candidates.map(({ kind, path, sidecarPath }) =>
     sidecarPath === null ? `${kind} ${path}` : `${kind} ${path} + ${sidecarPath}`,
   );
@@ -49,6 +57,84 @@ test("AC-I11 a folder with its own sidecar is one pack, and so are folders besid
     ["archive set/a.zip", "folder set/tiles + set/tiles.satchel.json"],
     "a folder pack with a sidecar does not turn its parent into a pack",
   );
+});
+
+test("AC-I25 a folder with a recorded archive at any depth stays an organizer", async () => {
+  const recorded = { archives: ["set/inner/a.zip"], folders: [] };
+  const paths = [
+    "set/b.zip",
+    "set/b.zip.satchel.json",
+    "set/readme.txt",
+    "set/inner/a.zip",
+    "set/inner/notes.txt",
+    "set/art/hero.png",
+    "set/more/c.zip",
+    "set/lost.zip.satchel.json",
+    "set.satchel.json",
+    "other/a.zip",
+    "other/readme.txt",
+  ];
+  assert.deepEqual(await found(paths, recorded), [
+    "folder other",
+    "folder set/art",
+    "archive set/b.zip + set/b.zip.satchel.json",
+    "archive set/inner/a.zip",
+    "archive set/more/c.zip",
+  ]);
+  const { looseFiles } = await discover(paths, undefined, recorded);
+  assert.deepEqual(looseFiles, [
+    "set.satchel.json",
+    "set/inner/notes.txt",
+    "set/lost.zip.satchel.json",
+    "set/readme.txt",
+  ]);
+});
+
+test("AC-I25 a folder that no longer holds a recorded archive is decided anew", async () => {
+  const recorded = { archives: ["set/gone.zip"], folders: [] };
+  assert.deepEqual(await found(["set/b.zip", "set/readme.txt"], recorded), ["folder set"]);
+});
+
+test("AC-I25 a folder that holds a recorded folder pack stays an organizer too", async () => {
+  const recorded = { archives: [], folders: ["set/tiles"] };
+  assert.deepEqual(await found(["set/tiles/grass.png", "set/readme.txt"], recorded), [
+    "folder set/tiles",
+  ]);
+});
+
+test("AC-I25 a recorded archive that the disk hides still keeps its folder an organizer", async () => {
+  if (process.getuid?.() === 0 || process.platform === "win32") return;
+  let locked = "";
+  const { candidates, unreadable } = await discover(
+    ["set/b.zip", "set/readme.txt", "set/inner/a.zip"],
+    async (root) => {
+      locked = join(root, "set/inner");
+      await chmod(locked, 0);
+    },
+    { archives: ["set/inner/a.zip"], folders: [] },
+    () => chmod(locked, 0o755),
+  );
+  assert.deepEqual(
+    candidates.map(({ path }) => path),
+    ["set/b.zip"],
+  );
+  assert.deepEqual(unreadable, ["set/inner"]);
+});
+
+test("AC-I25 a recorded folder pack stays one when only archives are left in it", async () => {
+  const recorded = { archives: [], folders: ["bundle", "set/inner", "empty"] };
+  const paths = ["bundle/a.zip", "bundle/more/b.zip", "set/inner/c.zip", "set/d.zip"];
+  assert.deepEqual(await found(paths, recorded), [
+    "folder bundle",
+    "archive set/d.zip",
+    "folder set/inner",
+  ]);
+  const { candidates } = await discover(
+    [],
+    async (root) => void (await mkdir(join(root, "empty/inner"), { recursive: true })),
+    recorded,
+  );
+  assert.deepEqual(candidates, [], "an empty folder is no pack, also when it was one");
 });
 
 test("a folder with loose files deeper down is one pack", async () => {
@@ -99,7 +185,7 @@ test("an empty folder gives nothing", async () => {
 });
 
 test("a missing downloads folder is an error that says what to check", async () => {
-  await assert.rejects(discoverCandidates("/nonexistent/downloads"), /LIBRARY_ROOT/);
+  await assert.rejects(discoverCandidates("/nonexistent/downloads", NOTHING), /LIBRARY_ROOT/);
 });
 
 test("a folder that cannot be read is reported and does not hide the others", async () => {
@@ -115,7 +201,7 @@ test("a folder that cannot be read is reported and does not hide the others", as
       "art/locked/e.zip": "x",
     });
     for (const folder of locked) await chmod(folder, 0);
-    const result = await discoverCandidates(root);
+    const result = await discoverCandidates(root, NOTHING);
     assert.deepEqual(
       result.candidates.map((candidate) => candidate.path),
       // `art` holds loose files, so it is one pack. `bundle` could be one pack or several.

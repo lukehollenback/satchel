@@ -201,6 +201,44 @@ test("a queued archive whose job was lost is queued again", () =>
     assert.equal((await archiveRows(lib.ctx))[0]?.state, "imported");
   }));
 
+async function packNames(lib: ImportLibrary): Promise<readonly string[]> {
+  return (await packRows(lib.ctx)).map((pack) => pack.name);
+}
+
+test("AC-I25 a loose file in a folder of imported archives changes nothing about them", () =>
+  withImportLibrary(async (lib) => {
+    await writeZip(await lib.inDownloads("bundle/a.zip"), { "a.dat": "a" });
+    await scanAndImport(lib);
+    await writeZip(await lib.inDownloads("bundle/b.zip"), { "b.dat": "bb" });
+    await writeFile(await lib.inDownloads("bundle/readme.txt"), "Hello.");
+    const result = await scanAndImport(lib);
+    assert.deepEqual([result.queued, result.known], [1, 1]);
+    assert.deepEqual(result.looseFiles, ["bundle/readme.txt"]);
+    assert.deepEqual(await packNames(lib), ["A", "B"]);
+    assert.deepEqual(
+      (await fileRows(lib.ctx)).map((row) => row.rel_path),
+      ["a.dat", "b.dat"],
+    );
+  }));
+
+test("AC-I25 a folder pack that loses its loose files stays one pack", () =>
+  withImportLibrary(async (lib) => {
+    await writeZip(await lib.inDownloads("bundle/a.zip"), { "a.dat": "a" });
+    await writeFile(await lib.inDownloads("bundle/hero.dat"), "hero");
+    await scanAndImport(lib);
+    await rm(await lib.inDownloads("bundle/hero.dat"));
+    await scanAndImport(lib);
+    const rows = await archiveRows(lib.ctx);
+    assert.deepEqual(
+      rows.map((row) => [row.path, row.kind, row.state]),
+      [
+        ["bundle", "folder", "imported"],
+        ["bundle", "folder", "held"],
+      ],
+      "its new content may be an update of it, and its archive is no pack of its own",
+    );
+  }));
+
 test("AC-D2 a rescan flags a deleted file as missing and clears the flag when it returns", () =>
   withImportLibrary(async (lib) => {
     await writeZip(await lib.inDownloads("pack.zip"), { "a.txt": "a", "sub/b.txt": "b" });

@@ -174,6 +174,8 @@ Archives and folders arrive in `downloads/` by web upload or by copying them in.
 
 **What counts as a pack.** Each archive is one pack, at any depth in `downloads/`. A folder is one pack, unless everything in it is archives, sidecars, junk or more such folders. Then it only organizes, and each archive inside is its own pack. A folder that has its own sidecar is always one pack. Loose files at the top level are not imported, and the Inbox lists them.
 
+**What a folder is, is decided once.** A folder that holds a recorded archive or folder pack at its recorded path, at any depth, stays an organizer whatever is added to it, also a sidecar. Its loose files are listed like those at the top level, and each of its other subfolders is decided on its own. A folder that is recorded as a folder pack stays one, also when only archives are left in it. So nothing that is imported can become a part of another pack. To have a folder decided again, a person renames it.
+
 **What is new.** Satchel decides by content hash, never by filename. A folder's hash is computed over its sorted relative paths and file hashes. A file still being copied is not picked up until its size has been stable for a short settle period.
 
 **What is tried again.** An import that failed only because its archive was missing, or changed between the scan and the import, is queued again when a scan finds its content. Any other failure waits for a person to retry it, or for new content at the same path. So does an import that was interrupted 3 times (§2).
@@ -251,6 +253,7 @@ Both have `importer` provenance, so agents and sidecars can replace them.
 - **AC-I22** `PNG/background/5.png` and `PNG/without background/5.png` in an icon pack become one `icon` asset with two labeled files. `Background/Day/1.png` with no such twin stays a `background`.
 - **AC-I23** A person's folder at a pack's destination is never removed or changed, even when the pack's import crashed, failed or is running. The same holds for a pack folder of an unfinished import once a person has added anything to it or changed a file's size. Only Satchel's own marker is removed from it, and the report names the folder.
 - **AC-I24** At most 50 addresses of one file and 500 of one pack become evidence, and the models of a pack keep at most 10,000 references each and 100,000 together. One warning for each kind says that something was left out. A report holds at most 1,000 warnings and says how many more there were.
+- **AC-I25** After `bundle/a.zip` is imported, adding `b.zip` and `readme.txt` to `bundle/` gives one new pack for `b.zip`, changes nothing about the first, and lists `bundle/readme.txt` as loose. A folder pack that loses its loose files stays one pack, and the archives left in it become no packs of their own.
 - **AC-I17** A web address in a pack's text file appears as evidence, and changes neither the license nor its state.
 
 ## 6. Sidecars

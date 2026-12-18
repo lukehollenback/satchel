@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 import { isNotFound } from "../library-files.ts";
+import { foldersAbove } from "../paths.ts";
 import type { PathAndSize } from "../query/archives.ts";
 
 /**
@@ -38,7 +39,7 @@ export async function holdsOnlyMarkedFiles(folder: string, archiveId: string): P
   const listed = await readMarker(folder, archiveId);
   if (listed === null) return false;
   const sizes = new Map(listed.map((file) => [file.path, file.size]));
-  const parents = new Set(listed.flatMap((file) => parentsOf(file.path)));
+  const parents = new Set(listed.flatMap((file) => foldersAbove(file.path)));
 
   const isListed = async (relative: string): Promise<boolean> => {
     for (const entry of await readdir(join(folder, relative), { withFileTypes: true })) {
@@ -92,9 +93,4 @@ async function isOfType(path: string, type: "isFile" | "isDirectory"): Promise<b
     if (isNotFound(error)) return false;
     throw error;
   }
-}
-
-function parentsOf(path: string): string[] {
-  const segments = path.split("/").slice(0, -1);
-  return segments.map((_, n) => segments.slice(0, n + 1).join("/"));
 }

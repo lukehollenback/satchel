@@ -14,6 +14,12 @@ export function normalizeRelPath(path: string): string {
   return result;
 }
 
+/** The folders that a stored path is in, from the outermost one. */
+export function foldersAbove(path: string): string[] {
+  const segments = path.split("/").slice(0, -1);
+  return segments.map((_, n) => segments.slice(0, n + 1).join("/"));
+}
+
 /**
  * A path that any common file system can hold. Windows rules apply everywhere so that a pack
  * extracted on Linux still copies cleanly to a Windows or macOS disk later.
