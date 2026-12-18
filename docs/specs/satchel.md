@@ -303,7 +303,10 @@ A sidecar is untrusted input. A file over 32 MiB, or one that is not a regular f
 
 ### 6.2 Matching files
 
-A sidecar path is compared with the extracted files after Unicode and separator normalization. An exact match wins. Otherwise Satchel accepts a single file whose path ends with the sidecar path, or the reverse, which covers wrapper folders that another tool kept or dropped. Case is ignored only when that still leaves a single match. Anything ambiguous or absent is reported as unmatched and never guessed.
+A sidecar path is compared with the extracted files after Unicode and separator normalization. A path spelled like a file wins, and that file is then not available to any other path. Otherwise Satchel accepts a single file whose path ends with the sidecar path, or the reverse, which covers wrapper folders that another tool kept or dropped. Case is ignored only when that still leaves a single match. Anything ambiguous or absent is reported and never guessed. Two cases are ambiguous even with a single candidate:
+
+- Two different paths reach the same file, and neither is spelled like it.
+- The path differs from the file in case or characters, and the file has a twin with a `~2` suffix or higher, which extraction gives to names that collide (§5.2). `hero.png` could then mean `Hero.png` or `hero~2.png`.
 
 A sidecar whose `archive.sha256` is set and differs from the archive is still applied, with a warning.
 
@@ -316,9 +319,28 @@ A sidecar whose `archive.sha256` is set and differs from the archive is still ap
 - A late sidecar never moves a pack on disk. Everything it changes is written in one transaction.
 - A sidecar that changes later is listed in the Inbox and by `satchel status`, and a person chooses to apply it, also with `satchel apply-sidecar`. A file Satchel exported itself is recognized and ignored.
 - Applying never changes a protected field, lowers a status, or replaces a confirmed license. It does replace other values.
-- When applying regroups files, the asset that holds the new group's first file keeps its id. If several new groups start in one asset, the one with most of its files does. Project records of absorbed assets move to it, and their open proposals close.
-- Only groups that the sidecar makes, and groups that lose files to them, change. What a person wrote about an absorbed asset moves to the group where nothing of theirs is in the way, and is reported otherwise.
-- An asset's own license follows its files into a new asset. If a group adds files for which that license was not confirmed, its state goes back to `proposed`, and the report says so.
+- `ignored` lowers a status too. A late sidecar sets only assets aside that are still `imported`.
+- An entry for an asset without a license of its own does not replace the pack's license if a person chose or confirmed that. The entry's license is left out with a warning, unless it is the same one.
+- When applying regroups files, the asset that holds the new group's first file keeps its id. Project records of absorbed assets move to it, and their open proposals close.
+- If several new groups start in one asset, the one with most of its files keeps the id and every value that an agent, a person or an earlier sidecar wrote. On a tie it is the one with the old primary file, or else the one whose first path sorts first. The other groups start with derived values.
+- Only groups that the sidecar makes, and groups that lose files to them, change. What a person wrote about an absorbed asset moves to the group where nothing of theirs is in the way. An agent's values do not move.
+- A warning names each asset whose values from an agent or a person no longer cover all the files they were written for.
+- A group takes the lowest status among the assets its files came from, where an ignored one counts as `imported` unless all of them are ignored. The sidecar's own status may then raise it. So `reviewed` never spreads to a file that nobody reviewed.
+
+**Licenses and groups.** The license of an asset is its own, or else its pack's, together with the state (§7). The pack's license from the sidecar is applied first.
+
+1. Files under different licenses are never put into one asset, neither by an entry nor by the automatic rules. Such an entry is not applied. It is listed as ignored, with a warning that names the licenses, and other entries can still use its files.
+2. Files under the same license may be grouped. The group takes the lowest state among them, and its asset stores the license when any of them had one of its own. A person's choice stays protected at the lower state, and the report asks for a new confirmation.
+3. No license at all, own or the pack's, is different from any license.
+4. No regrouping raises the license state of any file, or moves a file to another license.
+
+**Where a late sidecar gives another result.** Without changes in between, it gives the same library as a sidecar from the start, except for ids and folders (AC-S2). It differs only where a person, an agent or an earlier sidecar did something first:
+
+- A protected field, or a license that a person chose or confirmed, keeps its value.
+- Values that the sidecar does not mention stay as they were written.
+- Files that meanwhile are under different licenses are not grouped.
+- A status that is already higher stays, and work on an asset keeps it from being ignored.
+- Groups from an earlier sidecar stay until the new one names one of their files.
 
 ### 6.4 Trust
 
@@ -335,12 +357,12 @@ Values without provenance in the sidecar get the source `importer` and the actor
 
 Trusted restore is an action a person takes in the UI for chosen packs. It has no MCP tool. It replaces current values, including newer edits by a person, so it first shows what would change.
 
-A license named in a sidecar is matched to an existing record by slug, then by exact name, then by a name that is itself a slug, such as `MIT`. Otherwise a new local license is created, and any term the sidecar does not give is `unknown`. Two sidecars naming the same license share one record. When a later sidecar gives different terms for an existing license, the existing terms are kept and the difference is reported.
+A license named in a sidecar is matched to an existing record by slug, then by exact name, then by a name that is itself the slug of a curated license, such as `MIT`. If the slug leads to a license with another name, the slug wins and a warning names both. Otherwise a new local license is created, and any term the sidecar does not give is `unknown`. Two sidecars naming the same license share one record. When a later sidecar gives different terms for an existing license, the existing terms are kept and the difference is reported.
 
 ### 6.5 Acceptance criteria
 
 - **AC-S1** A pack imported with a sidecar takes its metadata and status from it, and `list_unindexed` does not offer it when that status is `analyzed`.
-- **AC-S2** A pack imported without a sidecar, then given one, ends up with the same metadata, groups and statuses as a pack that had it from the start, except for protected fields. Its folder and ids may differ.
+- **AC-S2** A pack imported without a sidecar, then given one, ends up with the same metadata, groups and statuses as a pack that had it from the start, except where §6.3 says otherwise. Its folder and ids may differ.
 - **AC-S3** Export, then trusted restore into an empty library, reproduces packs, assets, groups, tags, licenses, terms, entitlements and provenance.
 - **AC-S4** Without trusted restore, no sidecar yields a `confirmed` license, a `reviewed` status or `human` provenance.
 - **AC-S5** Paths that match only after removing a wrapper folder are matched. Ambiguous paths are reported, not applied.
@@ -348,6 +370,8 @@ A license named in a sidecar is matched to an existing record by slug, then by e
 - **AC-S7** An invalid sidecar fails with the field and reason, and the pack still imports without it.
 - **AC-S8** A sidecar with one entry for `Walk_00.png` leaves the 24-frame animation whole and describes it.
 - **AC-S9** Exporting sidecars changes nothing in the library, including after a rescan and a restart.
+- **AC-S10** No asset ever holds files that were under different licenses before a sidecar was applied. An entry that asks for it is not applied, and the report names the licenses.
+- **AC-S11** Over generated packs and sidecars, no file gets a higher license state by regrouping, and no file leaves a confirmed license.
 
 ## 7. Licensing
 

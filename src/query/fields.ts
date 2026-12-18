@@ -159,24 +159,30 @@ export async function recordProvenance(
   }
 }
 
-/** Gives an asset the same record of where a value came from that another one has. */
+/** Gives an asset the record of where a value came from that its pack or another asset has. */
 export async function copyProvenance(
   ctx: Context,
-  fromId: string,
+  from: { readonly entity: FieldEntity; readonly id: string },
   toId: string,
   field: string,
 ): Promise<void> {
   const row = await ctx.db
     .selectFrom("provenance")
     .selectAll()
-    .where("entity", "=", "asset")
-    .where("entity_id", "=", fromId)
+    .where("entity", "=", from.entity)
+    .where("entity_id", "=", from.id)
     .where("field", "=", field)
     .executeTakeFirst();
   if (!row) return;
   await ctx.db
+    .deleteFrom("provenance")
+    .where("entity", "=", "asset")
+    .where("entity_id", "=", toId)
+    .where("field", "=", field)
+    .execute();
+  await ctx.db
     .insertInto("provenance")
-    .values({ ...row, id: ctx.newId(), entity_id: toId, ...auditStamp(ctx) })
+    .values({ ...row, id: ctx.newId(), entity: "asset", entity_id: toId, ...auditStamp(ctx) })
     .execute();
 }
 

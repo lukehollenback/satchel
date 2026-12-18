@@ -1,6 +1,6 @@
 import { sql } from "kysely";
 
-import { type Context, touchStamp } from "../context.ts";
+import { type ActorSource, type Context, IMPORTER, touchStamp } from "../context.ts";
 import { compareText } from "../rules/path-parts.ts";
 import { inChunks } from "./chunks.ts";
 import { type FieldOrigin, inheritDecisions, recordProvenance } from "./fields.ts";
@@ -53,13 +53,20 @@ export async function listPackFiles(ctx: Context, packId: string): Promise<reado
     );
 }
 
+/** Who wrote a value, and whether a person wrote or accepted it. */
+export interface ValueOrigin {
+  readonly source: ActorSource;
+  readonly isDecided: boolean;
+}
+
 export interface PackAsset {
   readonly id: string;
   readonly status: PackStatus;
+  /** Null when the pack's license applies. */
   readonly licenseId: string | null;
   readonly licenseState: string | null;
-  /** Fields that a person wrote or accepted. */
-  readonly decided: ReadonlySet<string>;
+  /** Every field that still has another value than the importer's first one. */
+  readonly written: ReadonlyMap<string, ValueOrigin>;
 }
 
 export async function listPackAssets(ctx: Context, packId: string): Promise<readonly PackAsset[]> {
@@ -68,23 +75,55 @@ export async function listPackAssets(ctx: Context, packId: string): Promise<read
     .select(["id", "status", "license_id as licenseId", "license_state as licenseState"])
     .where("pack_id", "=", packId)
     .execute();
-  const decisions = await ctx.db
+  const rows = await ctx.db
     .selectFrom("assets")
     .innerJoin("provenance", (join) =>
       join.onRef("provenance.entity_id", "=", "assets.id").on("provenance.entity", "=", "asset"),
     )
-    .select(["assets.id", "provenance.field"])
+    .select(["assets.id", "provenance.field", "provenance.source", "provenance.accepted_at"])
     .where("assets.pack_id", "=", packId)
     .where((eb) =>
-      eb.or([eb("provenance.source", "=", "human"), eb("provenance.accepted_at", "is not", null)]),
+      eb.or([
+        eb("provenance.source", "!=", IMPORTER.source),
+        eb("provenance.actor", "!=", IMPORTER.name),
+        eb("provenance.accepted_at", "is not", null),
+      ]),
     )
     .execute();
-  const fieldsById = Map.groupBy(decisions, (row) => row.id);
+  const rowsById = Map.groupBy(rows, (row) => row.id);
   return assets.map((asset) => ({
     ...asset,
     status: asset.status as PackStatus,
-    decided: new Set(fieldsById.get(asset.id)?.map((row) => row.field)),
+    written: new Map(
+      rowsById.get(asset.id)?.map((row) => [
+        row.field,
+        {
+          source: row.source as ActorSource,
+          isDecided: row.source === "human" || row.accepted_at !== null,
+        },
+      ]),
+    ),
   }));
+}
+
+/** Who gave each asset of a pack its tags. */
+export async function listTagSources(
+  ctx: Context,
+  packId: string,
+): Promise<ReadonlyMap<string, readonly ActorSource[]>> {
+  const rows = await ctx.db
+    .selectFrom("asset_tags")
+    .innerJoin("assets", "assets.id", "asset_tags.asset_id")
+    .select(["assets.id", "asset_tags.source"])
+    .distinct()
+    .where("assets.pack_id", "=", packId)
+    .execute();
+  return new Map(
+    [...Map.groupBy(rows, (row) => row.id)].map(([id, tags]) => [
+      id,
+      tags.map((tag) => tag.source as ActorSource),
+    ]),
+  );
 }
 
 export interface FilePlace {
@@ -132,7 +171,7 @@ export async function setAssetStatus(
 
 /**
  * Removes an asset whose files all went to others, after passing on what a person decided about
- * it. Returns the fields that could not be passed on. Its license is left to the caller.
+ * it. Returns the fields that could not be passed on. Its license and status are up to the caller.
  */
 export async function absorbAsset(
   ctx: Context,
@@ -151,5 +190,5 @@ export async function absorbAsset(
     .where("entity_id", "=", fromId)
     .execute();
   await ctx.db.deleteFrom("assets").where("id", "=", fromId).execute();
-  return lost.filter((field) => field !== "license");
+  return lost;
 }

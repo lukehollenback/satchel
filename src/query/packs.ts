@@ -13,11 +13,11 @@ export type PackStatus = (typeof STATUS_ORDER)[number] | "ignored";
 
 /**
  * The status after something other than a person asks for `wanted`. It never goes down (spec §6.3).
- * What was set aside as no asset can become one, and the reverse, but not once it was reviewed.
+ * What was set aside as no asset can become one, and the reverse as long as nobody worked on it.
  */
 export function raiseStatus(current: PackStatus, wanted: PackStatus): PackStatus {
   if (current === "ignored") return wanted;
-  if (wanted === "ignored") return current === "reviewed" ? current : wanted;
+  if (wanted === "ignored") return current === "imported" ? wanted : current;
   return STATUS_ORDER.indexOf(wanted) > STATUS_ORDER.indexOf(current) ? wanted : current;
 }
 
@@ -79,6 +79,13 @@ export async function moveRootPath(ctx: Context, packId: string, rootPath: strin
     .execute();
 }
 
+/** The status that holds for all of these. Nobody looked at an ignored one, so it counts as new. */
+export function lowestStatus(statuses: readonly PackStatus[]): PackStatus {
+  if (statuses.every((status) => status === "ignored")) return "ignored";
+  if (statuses.includes("ignored")) return "imported";
+  return STATUS_ORDER.find((status) => statuses.includes(status)) ?? "imported";
+}
+
 export async function setPackStatus(
   ctx: Context,
   packId: string,
@@ -113,35 +120,35 @@ export async function refreshPackStatus(ctx: Context, packId: string): Promise<v
 export interface PackLicensing {
   readonly licenseId: string | null;
   readonly licenseState: string;
+  /** True when a person chose or confirmed the license. */
+  readonly isLicenseDecided: boolean;
   readonly entitlementId: string | null;
   /** True when the entitlement came from a sidecar and no person took it over. */
   readonly hasImportedEntitlement: boolean;
 }
 
 export async function getPackLicensing(ctx: Context, packId: string): Promise<PackLicensing> {
-  const row = await ctx.db
+  const pack = await ctx.db
     .selectFrom("packs")
-    .leftJoin("provenance", (join) =>
-      join
-        .onRef("provenance.entity_id", "=", "packs.id")
-        .on("provenance.entity", "=", "pack")
-        .on("provenance.field", "=", "entitlement"),
-    )
-    .select([
-      "packs.license_id",
-      "packs.license_state",
-      "packs.entitlement_id",
-      "provenance.source",
-      "provenance.accepted_at",
-    ])
-    .where("packs.id", "=", packId)
+    .select(["license_id", "license_state", "entitlement_id"])
+    .where("id", "=", packId)
     .executeTakeFirstOrThrow();
+  const origins = await ctx.db
+    .selectFrom("provenance")
+    .select(["field", "source", "accepted_at"])
+    .where("entity", "=", "pack")
+    .where("entity_id", "=", packId)
+    .where("field", "in", ["license", "entitlement"])
+    .execute();
+  const decided = new Map(
+    origins.map((row) => [row.field, row.source === "human" || row.accepted_at !== null]),
+  );
   return {
-    licenseId: row.license_id,
-    licenseState: row.license_state,
-    entitlementId: row.entitlement_id,
-    hasImportedEntitlement:
-      row.source !== null && row.source !== "human" && row.accepted_at === null,
+    licenseId: pack.license_id,
+    licenseState: pack.license_state,
+    isLicenseDecided: decided.get("license") === true,
+    entitlementId: pack.entitlement_id,
+    hasImportedEntitlement: decided.get("entitlement") === false,
   };
 }
 

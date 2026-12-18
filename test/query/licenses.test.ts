@@ -65,12 +65,35 @@ test("a new license is local and has all ten terms, unknown where not given", ()
 
 test("a seeded license is reused by its slug, its exact name, or a name that is its slug", () =>
   withContext(async (ctx) => {
-    const names = [{ name: "Whatever", slug: "cc0-1.0" }, { name: "CC0 1.0" }, { name: "CC0-1.0" }];
+    const names = [{ name: "cc0-1.0", slug: "cc0-1.0" }, { name: "CC0 1.0" }, { name: "CC0-1.0" }];
     for (const license of names) {
       const { licenseId } = await ensureLicense(ctx, license);
       assert.equal((await licenseRow(ctx, licenseId)).slug, "cc0-1.0");
     }
     assert.equal((await ctx.db.selectFrom("licenses").select("id").execute()).length, 5);
+  }));
+
+test("a slug wins over the name, and a name that says another license is reported", () =>
+  withContext(async (ctx) => {
+    const { licenseId, warnings } = await ensureLicense(ctx, { name: "CC0 1.0", slug: "mit" });
+    assert.equal((await licenseRow(ctx, licenseId)).slug, "mit");
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0] ?? "", /"MIT License".*"CC0 1\.0"/);
+    for (const name of ["MIT License", "mit license", "MIT"]) {
+      assert.deepEqual((await ensureLicense(ctx, { name, slug: "mit" })).warnings, []);
+    }
+  }));
+
+test("a name never reaches a local license through the slug that was made for it", () =>
+  withContext(async (ctx) => {
+    const plus = await ensureLicense(ctx, {
+      name: "Pro+",
+      terms: { ai_training: { value: "yes" } },
+    });
+    assert.equal((await licenseRow(ctx, plus.licenseId)).slug, "pro");
+    const plain = await ensureLicense(ctx, { name: "Pro" });
+    assert.notEqual(plain.licenseId, plus.licenseId);
+    assert.equal((await termsOf(ctx, plain.licenseId)).ai_training, "unknown");
   }));
 
 test("a shared name shares a record, and each different term is reported and not applied", () =>

@@ -6,6 +6,7 @@ import { assignCollection } from "../query/collections.ts";
 import { listProtectedFields, recordProvenance, writeFields } from "../query/fields.ts";
 import {
   ensureLicense,
+  listLicenseNames,
   setAssetLicense,
   setPackEntitlement,
   setPackLicense,
@@ -20,7 +21,14 @@ import {
   setPrimaryFile,
 } from "../query/regroup.ts";
 import { replaceTags, type TagAssignment } from "../query/tags.ts";
-import { entryLabel, type MatchedEntry, matchEntries } from "./match.ts";
+import { entryLabel, type MatchedEntry, type MatchedSidecar, matchEntries } from "./match.ts";
+import {
+  type AppliedLicense,
+  isDecided,
+  isHeldByPerson,
+  ownLicense,
+  PackContents,
+} from "./pack-contents.ts";
 import { regroup } from "./regroup.ts";
 import type { Sidecar, SidecarLicense, SidecarPack, SidecarProvenance } from "./schema.ts";
 import { capUntrustedClaims } from "./trust.ts";
@@ -31,7 +39,7 @@ export interface SidecarReport {
   readonly matchedEntries: number;
   readonly unmatchedPaths: readonly string[];
   readonly ambiguousPaths: readonly string[];
-  /** The first path of each entry that lost to another one for the same asset. */
+  /** The first path of each entry that lost to another one, or that spans different licenses. */
   readonly ignoredEntries: readonly string[];
   readonly licenseConflicts: readonly string[];
   readonly warnings: readonly string[];
@@ -58,8 +66,8 @@ function authorOf(ctx: Context, provenance: SidecarProvenance): Author {
 /**
  * Applies a sidecar to a pack whose files are cataloged (spec §6). An import calls it after it
  * wrote the plain rows, and a late sidecar comes through here too, so both give the same library
- * (AC-S2). It is one transaction, or a part of the caller's, and applying the same sidecar again
- * changes nothing. Claims of a person's authority are always lowered.
+ * (AC-S2). It is one transaction, or a part of the caller's. Claims of a person's authority are
+ * always lowered.
  */
 export async function applySidecar(
   ctx: Context,
@@ -70,25 +78,31 @@ export async function applySidecar(
   return inTransaction(ctx, async (tx) => {
     const author = authorOf(tx, capped.provenance ?? DEFAULT_PROVENANCE);
     const target = await getImportTarget(tx, archiveId);
-    const files = await listPackFiles(tx, target.packId);
-    if (files.length === 0) throw new Error(`The archive "${archiveId}" is not imported yet.`);
+    const { packId } = target;
     const licenses = new LicenseShelf();
-    const matched = matchEntries(
-      capped,
-      files.map((file) => file.path),
-    );
     const warnings = [
       ...checkArchive(capped, target),
-      ...(await regroup(
-        author.ctx,
-        { packId: target.packId, firstName: packNameOf(target) },
-        matched,
-      )),
-      ...(await describePack(author, target.packId, capped.pack, licenses)),
+      ...(await describePack(author, packId, capped.pack, licenses)),
     ];
+    // The pack's license is settled first, because most files are under it.
+    const contents = await PackContents.load(author.ctx, packId, await packLicenseOf(tx, packId));
+    if (contents.files.length === 0) {
+      throw new Error(`The archive "${archiveId}" is not imported yet.`);
+    }
+    const matched = matchEntries(
+      capped,
+      contents.files.map((file) => file.path),
+      (path) => contents.licenseOf(contents.assetOf(path)).id,
+    );
+    warnings.push(...(await explainRefusals(tx, matched, contents)));
+    const pack = { packId, firstName: packNameOf(target) };
+    warnings.push(...(await regroup(author.ctx, pack, contents, matched)));
 
-    const entries = await findEntries(author.ctx, target.packId, matched);
-    warnings.push(...(await describeAssets(author, target.packId, capped, entries, licenses)));
+    const entries = await findEntries(author.ctx, packId, matched);
+    warnings.push(
+      ...(await describeAssets(author, capped, entries, contents.packLicense, licenses, packId)),
+      ...licenses.warnings(),
+    );
     await refreshPackStatus(author.ctx, target.packId);
     const report: SidecarReport = {
       matchedEntries: entries.byAsset.size,
@@ -113,23 +127,55 @@ function checkArchive({ archive }: Sidecar, target: ImportTarget): readonly stri
   return ["The sidecar was made for a different archive, because the sha256 in it does not match."];
 }
 
+async function packLicenseOf(ctx: Context, packId: string): Promise<AppliedLicense> {
+  const { licenseId, licenseState, isLicenseDecided } = await getPackLicensing(ctx, packId);
+  return { id: licenseId, state: licenseState, isDecided: isLicenseDecided };
+}
+
+/** Says why entries were not applied that would have moved files to another license (AC-S10). */
+async function explainRefusals(
+  ctx: Context,
+  { refused }: MatchedSidecar,
+  contents: PackContents,
+): Promise<readonly string[]> {
+  if (refused.length === 0) return [];
+  const licensesOf = (entry: MatchedEntry): readonly (string | null)[] => [
+    ...new Set(contents.assetsOf(entry.files).map((asset) => contents.licenseOf(asset).id)),
+  ];
+  const ids = new Set(refused.flatMap(licensesOf).filter((id) => id !== null));
+  const names = await listLicenseNames(ctx, [...ids]);
+  return refused.map((entry) => {
+    const found = licensesOf(entry).map((id) =>
+      id === null ? "no license" : `"${names.get(id)}"`,
+    );
+    const more = found.length > 2 ? ` and ${found.length - 2} more` : "";
+    return `The files of the entry "${entryLabel(entry)}" were not grouped, because they are under different licenses: ${found.slice(0, 2).join(" and ")}${more}.`;
+  });
+}
+
 /** The licenses that one sidecar names, each looked up once however many assets have it. */
 class LicenseShelf {
   readonly #ids = new Map<string, string>();
   readonly #conflicts = new Set<string>();
+  readonly #warnings = new Set<string>();
 
   async idOf(ctx: Context, license: SidecarLicense): Promise<string> {
     const key = JSON.stringify(license);
     const known = this.#ids.get(key);
     if (known !== undefined) return known;
-    const { licenseId, conflicts } = await ensureLicense(ctx, license);
+    const { licenseId, conflicts, warnings } = await ensureLicense(ctx, license);
     this.#ids.set(key, licenseId);
     for (const conflict of conflicts) this.#conflicts.add(conflict);
+    for (const warning of warnings) this.#warnings.add(warning);
     return licenseId;
   }
 
   conflicts(): readonly string[] {
     return [...this.#conflicts];
+  }
+
+  warnings(): readonly string[] {
+    return [...this.#warnings];
   }
 }
 
@@ -171,7 +217,7 @@ async function describePack(
   let { licenseId } = current;
   if (pack.license) {
     const wantedId = await licenses.idOf(ctx, pack.license);
-    if (current.licenseState !== "confirmed" && !locked.has("license")) {
+    if (current.licenseState !== "confirmed" && !current.isLicenseDecided) {
       licenseId = wantedId;
       await setPackLicense(ctx, packId, wantedId, stateOf(pack.license));
       await recordProvenance(ctx, "pack", [packId], ["license"], origin);
@@ -204,7 +250,7 @@ interface AssetEntries {
 async function findEntries(
   ctx: Context,
   packId: string,
-  matched: ReturnType<typeof matchEntries>,
+  matched: MatchedSidecar,
 ): Promise<AssetEntries> {
   const files = await listPackFiles(ctx, packId);
   const assetAt = new Map(files.map((file) => [file.path, file.assetId]));
@@ -223,10 +269,11 @@ async function findEntries(
 
 async function describeAssets(
   packAuthor: Author,
-  packId: string,
   { pack }: Sidecar,
   { byAsset }: AssetEntries,
+  packLicense: AppliedLicense,
   licenses: LicenseShelf,
+  packId: string,
 ): Promise<readonly string[]> {
   const files = new Map((await listPackFiles(packAuthor.ctx, packId)).map((f) => [f.path, f]));
   const warnings: string[] = [];
@@ -238,14 +285,14 @@ async function describeAssets(
       ? authorOf(packAuthor.ctx, entry.asset.provenance)
       : packAuthor;
     if (entry) {
-      warnings.push(...(await describeAsset(author, asset, entry, files, licenses)));
+      warnings.push(...(await describeAsset(author, asset, entry, files, packLicense, licenses)));
       if (entry.asset.tags?.length) {
         const { source } = author.ctx.actor;
         const { confidence } = author;
         tags.push({ id: asset.id, tags: entry.asset.tags, source, confidence });
       }
     }
-    if (asset.decided.has("status")) continue;
+    if (isDecided(asset, "status")) continue;
     if (entry?.asset.status) {
       statuses.add(author, asset, entry.asset.status);
     } else if (pack.status && asset.status !== "ignored") {
@@ -263,6 +310,7 @@ async function describeAsset(
   current: PackAsset,
   { asset, primary }: MatchedEntry,
   files: ReadonlyMap<string, PackFile>,
+  packLicense: AppliedLicense,
   licenses: LicenseShelf,
 ): Promise<readonly string[]> {
   const fields = statedFields(asset, ["name", "kind", "description", "style"]);
@@ -271,8 +319,10 @@ async function describeAsset(
   if (primaryFile && !primaryFile.isPrimary) await setPrimaryFile(ctx, current.id, primaryFile.id);
   if (!asset.license) return [];
   const licenseId = await licenses.idOf(ctx, asset.license);
-  if (current.licenseState === "confirmed" || current.decided.has("license")) {
-    if (current.licenseId === licenseId) return [];
+  // An asset without a license of its own would otherwise leave the one a person chose for its pack.
+  const applied = ownLicense(current) ?? packLicense;
+  if (isHeldByPerson(applied)) {
+    if (applied.id === licenseId) return [];
     return [
       `The asset of "${asset.files[0]}" keeps its license, because a person chose or confirmed it.`,
     ];

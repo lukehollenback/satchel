@@ -16,34 +16,110 @@ interface Finding {
 }
 
 /**
- * Finds the file that each sidecar path means (spec §6.2). An exact match wins. Otherwise one path
- * may end with the other, which covers wrapper folders that another tool kept or dropped, and case
- * is ignored last. More than one candidate is never settled by guessing (AC-S5).
+ * Finds the file that each sidecar path means (spec §6.2). A path that is spelled like a file wins,
+ * and that file is then taken. Otherwise the name may have been changed by extraction, or one path
+ * may end with the other, which covers wrapper folders that another tool kept or dropped. Case is
+ * ignored last. Whatever could mean more than one file is never settled by guessing (AC-S5).
  */
 export function matchSidecarPaths(
   sidecarPaths: readonly string[],
   filePaths: readonly string[],
 ): PathMatch {
-  // Extraction made the pack's paths safe, so a sidecar path only matches after the same change.
-  const files = new Map(filePaths.map((file) => [toSafeRelPath(file), file]));
-  const wanted = new Map([...new Set(sidecarPaths)].map((path) => [path, toSafeRelPath(path)]));
-  const open = new Set([...wanted.values()].filter((path) => !files.has(path)));
-  const bySuffix = findBySuffix(open, files, (path) => path);
-  const stillOpen = new Set([...open].filter((path) => !bySuffix.has(path)));
-  const ignoringCase = findBySuffix(stillOpen, files, (path) => path.toLowerCase());
+  // Two spellings with other separators are one path, so they cannot compete for a file.
+  const spellings = new Map([...new Set(sidecarPaths)].map((path) => [path, toSpelling(path)]));
+  const stored = new Set(filePaths);
+  const exact = new Set([...spellings.values()].filter((spelling) => stored.has(spelling)));
+  const loose = findLoosely(
+    new Set([...spellings.values()].filter((spelling) => !exact.has(spelling))),
+    filePaths.filter((file) => !exact.has(file)),
+  );
+  const isRenamed = findRenamed(filePaths);
+  const claims = Map.groupBy(
+    [...loose].filter(([, finding]) => finding.isOnly),
+    ([, finding]) => finding.file,
+  );
 
   const matched = new Map<string, string>();
   const unmatched: string[] = [];
   const ambiguous: string[] = [];
-  for (const [original, path] of wanted) {
-    const exact = files.get(path);
-    const finding = bySuffix.get(path) ?? ignoringCase.get(path);
-    if (exact !== undefined) matched.set(original, exact);
-    else if (finding === undefined) unmatched.push(original);
-    else if (finding.isOnly) matched.set(original, finding.file);
-    else ambiguous.push(original);
+  for (const [original, spelling] of spellings) {
+    const finding = loose.get(spelling);
+    if (exact.has(spelling)) {
+      matched.set(original, spelling);
+    } else if (finding === undefined) {
+      unmatched.push(original);
+    } else if (
+      finding.isOnly &&
+      claims.get(finding.file)?.length === 1 &&
+      (isSameButForFolders(spelling, finding.file) || !isRenamed(finding.file))
+    ) {
+      matched.set(original, finding.file);
+    } else {
+      ambiguous.push(original);
+    }
   }
   return { matched, unmatched, ambiguous };
+}
+
+/** A path as it is written, whatever separators it has. */
+function toSpelling(path: string): string {
+  return path.replaceAll("\\", "/").replace(/^(\.\/)+/, "");
+}
+
+/** Finds the files for paths that are not spelled like any file. */
+function findLoosely(
+  spellings: ReadonlySet<string>,
+  filePaths: readonly string[],
+): ReadonlyMap<string, Finding> {
+  // Extraction made the pack's paths safe, so a sidecar path only matches after the same change.
+  const files = new Map(filePaths.map((file) => [toSafeRelPath(file), file]));
+  const wanted = new Map([...spellings].map((spelling) => [spelling, toSafeRelPath(spelling)]));
+  const open = new Set([...wanted.values()].filter((path) => !files.has(path)));
+  const bySuffix = findBySuffix(open, files, (path) => path);
+  const stillOpen = new Set([...open].filter((path) => !bySuffix.has(path)));
+  const ignoringCase = findBySuffix(stillOpen, files, (path) => path.toLowerCase());
+  return new Map(
+    [...wanted].flatMap(([spelling, path]): [string, Finding][] => {
+      const file = files.get(path);
+      const finding =
+        file === undefined
+          ? (bySuffix.get(path) ?? ignoringCase.get(path))
+          : { file, isOnly: true };
+      return finding === undefined ? [] : [[spelling, finding]];
+    }),
+  );
+}
+
+/** True when the two differ only in how many folders are around them. */
+function isSameButForFolders(a: string, b: string): boolean {
+  return a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
+}
+
+/**
+ * Says whether a file has a twin that extraction had to rename, such as `hero~2.dat` beside
+ * `Hero.dat`. Another spelling of its name may then have meant the twin. Nothing records what the
+ * archive called it, so a name that had this form from the start counts as well.
+ */
+function findRenamed(filePaths: readonly string[]): (file: string) => boolean {
+  const plainNames = new Set<string>();
+  for (const file of filePaths) {
+    if (!file.includes("~")) continue;
+    for (const path of pathsTo(file.toLowerCase())) {
+      const plain = path.replace(/~\d+(\.[^./]*)?$/, "$1");
+      if (plain !== path) plainNames.add(plain);
+    }
+  }
+  return (file) =>
+    plainNames.size > 0 && pathsTo(file.toLowerCase()).some((path) => plainNames.has(path));
+}
+
+/** A path and every folder above it. */
+function pathsTo(path: string): string[] {
+  const paths = [path];
+  for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) {
+    paths.push(path.slice(0, at));
+  }
+  return paths;
 }
 
 /**
@@ -117,12 +193,22 @@ export interface MatchedSidecar {
   readonly descriptions: ReadonlyMap<string, MatchedEntry>;
   readonly unmatched: readonly string[];
   readonly ambiguous: readonly string[];
-  /** The first path of each entry that lost its file to another entry. */
+  /** Entries that would put files under different licenses into one asset (AC-S10). */
+  readonly refused: readonly MatchedEntry[];
+  /** The first path of each refused entry, and of each that lost its file to another entry. */
   readonly ignored: readonly string[];
 }
 
-/** Sorts the entries of a sidecar into groups and descriptions, by the files they really have. */
-export function matchEntries(sidecar: Sidecar, filePaths: readonly string[]): MatchedSidecar {
+/**
+ * Sorts the entries of a sidecar into groups and descriptions, by the files they really have.
+ * `licenseAt` gives the license that applies to a file now, or null for none. A refused entry
+ * claims nothing, so other entries can still use its files.
+ */
+export function matchEntries(
+  sidecar: Sidecar,
+  filePaths: readonly string[],
+  licenseAt: (path: string) => string | null = () => null,
+): MatchedSidecar {
   const assets = sidecar.assets ?? [];
   const { matched, unmatched, ambiguous } = matchSidecarPaths(
     assets.flatMap((asset) => asset.files),
@@ -134,9 +220,12 @@ export function matchEntries(sidecar: Sidecar, filePaths: readonly string[]): Ma
     return files.length === 0 ? [] : [{ asset, files, primary }];
   });
 
+  const refused = entries.filter((entry) => new Set(entry.files.map(licenseAt)).size > 1);
+  const refusals = new Set(refused);
   const grouped = new Set<string>();
   const groups = entries.filter((entry) => {
-    if (!isGroup(entry) || entry.files.some((file) => grouped.has(file))) return false;
+    if (!isGroup(entry) || refusals.has(entry)) return false;
+    if (entry.files.some((file) => grouped.has(file))) return false;
     for (const file of entry.files) grouped.add(file);
     return true;
   });
@@ -148,7 +237,7 @@ export function matchEntries(sidecar: Sidecar, filePaths: readonly string[]): Ma
   }
   const used = new Set([...groups, ...descriptions.values()]);
   const ignored = entries.filter((entry) => !used.has(entry)).map(entryLabel);
-  return { groups, descriptions, unmatched, ambiguous, ignored };
+  return { groups, descriptions, unmatched, ambiguous, refused, ignored };
 }
 
 function isGroup(entry: MatchedEntry): boolean {

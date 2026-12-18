@@ -63,6 +63,46 @@ test("separators, Unicode forms and characters that extraction replaced make no 
   assert.deepEqual(match(["./oak.png"], ["oak.png"]), found("./oak.png", "oak.png"));
 });
 
+test("AC-S5 a name that extraction had to change is never matched to its twin", () => {
+  const files = ["Hero.dat", "hero~2.dat", "aa_b.dat", "aa_b~2.dat", "x/Elm", "x/elm~3"];
+  for (const path of ["hero.dat", "HERO.DAT", "Pack/hero.dat", "aa:b.dat", "x/elm", "ELM"]) {
+    assert.deepEqual(match([path], files), ambiguous(path));
+  }
+  for (const path of ["Hero.dat", "hero~2.dat", "aa_b.dat", "x/Elm"]) {
+    assert.deepEqual(match([path], files), found(path, path));
+  }
+  assert.deepEqual(match(["Pack/Hero.dat"], files), found("Pack/Hero.dat", "Hero.dat"));
+  assert.deepEqual(match(["HERO~2.dat"], files), found("HERO~2.dat", "hero~2.dat"));
+  assert.deepEqual(
+    match(["DIR/oak.dat"], ["dir", "Dir~2/oak.dat", "x~2.dat"]),
+    unmatched("DIR/oak.dat"),
+  );
+});
+
+test("AC-S5 a file that one path names exactly is not there for a looser path", () => {
+  const { matched, ...rest } = match(["old/oak.dat", "oak.dat"], ["oak.dat"]);
+  assert.deepEqual(matched, { "oak.dat": "oak.dat" });
+  assert.deepEqual(rest, { unmatched: ["old/oak.dat"], ambiguous: [] });
+  assert.deepEqual(match(["what?.dat", "what_.dat"], ["what_.dat"]), {
+    matched: { "what_.dat": "what_.dat" },
+    unmatched: ["what?.dat"],
+    ambiguous: [],
+  });
+  assert.deepEqual(match(["a\\oak.dat", "a/oak.dat"], ["a/oak.dat"]).unmatched, []);
+});
+
+test("AC-S5 two looser paths that reach one file are both ambiguous", () => {
+  assert.deepEqual(match(["old/oak.dat", "new/oak.dat", "Elm.dat"], ["oak.dat", "elm.dat"]), {
+    matched: { "Elm.dat": "elm.dat" },
+    unmatched: [],
+    ambiguous: ["old/oak.dat", "new/oak.dat"],
+  });
+  assert.deepEqual(match(["OAK.dat", "x/oak.dat"], ["oak.dat"]).ambiguous, [
+    "OAK.dat",
+    "x/oak.dat",
+  ]);
+});
+
 test("a path that leaves the pack is only text to compare", () => {
   assert.deepEqual(match(["../../etc/passwd"], ["a.png"]), unmatched("../../etc/passwd"));
   assert.deepEqual(match(["__proto__"], ["a.png"]), unmatched("__proto__"));
@@ -127,5 +167,37 @@ test("a file belongs to the first group that names it, and later claims are igno
     [["a.png", "b.png"]],
   );
   assert.equal(result.descriptions.size, 0);
-  assert.deepEqual(result.ignored, ["a.png", "x/a.png", "b.png"]);
+  assert.deepEqual(result.ignored, ["a.png", "b.png"]);
+  assert.deepEqual(result.unmatched, ["x/a.png"]);
+});
+
+test("an entry whose exact file another entry names loosely still describes it", () => {
+  const result = entries(
+    [{ files: ["old/oak.dat", "elm.dat"] }, { name: "Oak", files: ["oak.dat"] }],
+    ["oak.dat", "elm.dat"],
+  );
+  assert.equal(result.descriptions.get("oak.dat")?.asset.name, "Oak");
+  assert.deepEqual([result.ignored, result.unmatched], [[], ["old/oak.dat"]]);
+});
+
+test("AC-S10 an entry across licenses is refused whole and claims none of its files", () => {
+  const assets = [
+    { files: ["a.dat", "b.dat"] },
+    { files: ["a.dat", "c.dat"] },
+    { files: ["b.dat"] },
+  ];
+  const sidecar = parseSidecar(JSON.stringify(sidecarJson({}, assets)));
+  const result = matchEntries(sidecar, ["a.dat", "b.dat", "c.dat"], (path) =>
+    path === "b.dat" ? "other" : null,
+  );
+  assert.deepEqual(
+    result.refused.map((entry) => entry.files),
+    [["a.dat", "b.dat"]],
+  );
+  assert.deepEqual(
+    result.groups.map((entry) => entry.files),
+    [["a.dat", "c.dat"]],
+  );
+  assert.deepEqual([...result.descriptions.keys()], ["b.dat"]);
+  assert.deepEqual(result.ignored, ["a.dat"]);
 });

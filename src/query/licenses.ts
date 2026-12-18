@@ -1,32 +1,51 @@
 import { auditStamp, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import { LICENSE_TERMS } from "../rules/license-terms.ts";
+import { foldName } from "../rules/words.ts";
 import type { SidecarEntitlement, SidecarLicense } from "../sidecar/schema.ts";
 import { findFreeSlug } from "./slugs.ts";
 
+export interface LicenseMatch {
+  readonly licenseId: string;
+  /** Each term for which the sidecar says something else than the record. */
+  readonly conflicts: readonly string[];
+  readonly warnings: readonly string[];
+}
+
 /**
  * Finds the license that a sidecar names, or creates a local one (spec §6.4). An existing license
- * keeps its terms, and each term that differs is described in `conflicts`.
+ * keeps its name and terms, and what the sidecar says differently is reported.
  */
-export async function ensureLicense(
-  ctx: Context,
-  license: SidecarLicense,
-): Promise<{ readonly licenseId: string; readonly conflicts: readonly string[] }> {
+export async function ensureLicense(ctx: Context, license: SidecarLicense): Promise<LicenseMatch> {
   return inTransaction(ctx, async (tx) => {
     const existing =
       (await findLicense(tx, "slug", license.slug)) ??
       (await findLicense(tx, "name", license.name)) ??
-      // People often write the slug itself, such as `MIT` or `CC0-1.0`. A slug derived from the
-      // name would not do, because different names can give the same one.
-      (await findLicense(tx, "slug", license.name.toLowerCase()));
-    return existing
-      ? { licenseId: existing.id, conflicts: await findConflicts(tx, existing, license) }
-      : { licenseId: await createLicense(tx, license), conflicts: [] };
+      // People often write the slug of a well-known license, such as `MIT` or `CC0-1.0`. The slug
+      // of a local license was made from its name, and another name can give the same one.
+      (await findLicense(tx, "slug", license.name.toLowerCase(), { isCurated: true }));
+    if (!existing) {
+      return { licenseId: await createLicense(tx, license), conflicts: [], warnings: [] };
+    }
+    return {
+      licenseId: existing.id,
+      conflicts: await findConflicts(tx, existing, license),
+      warnings: findNameMismatch(existing, license),
+    };
   });
+}
+
+/** Only a slug can lead to a license with another name, and then one of the two is a mistake. */
+function findNameMismatch(existing: LicenseRow, { name }: SidecarLicense): readonly string[] {
+  if (foldName(name) === foldName(existing.name) || name.toLowerCase() === existing.slug) return [];
+  return [
+    `The sidecar's slug "${existing.slug}" means the license "${existing.name}", which was used, but its name says "${name}".`,
+  ];
 }
 
 interface LicenseRow {
   readonly id: string;
+  readonly slug: string;
   readonly name: string;
 }
 
@@ -34,12 +53,14 @@ async function findLicense(
   ctx: Context,
   column: "slug" | "name",
   value: string | null | undefined,
+  { isCurated = false } = {},
 ): Promise<LicenseRow | undefined> {
   if (value == null) return undefined;
   return ctx.db
     .selectFrom("licenses")
-    .select(["id", "name"])
+    .select(["id", "slug", "name"])
     .where(column, "=", value)
+    .$if(isCurated, (query) => query.where("is_curated", "=", 1))
     .orderBy("id")
     .executeTakeFirst();
 }
@@ -98,7 +119,20 @@ async function createLicense(ctx: Context, license: SidecarLicense): Promise<str
   return id;
 }
 
-export type LicenseState = "proposed" | "confirmed";
+/** The names of these licenses by id. */
+export async function listLicenseNames(
+  ctx: Context,
+  ids: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  const rows = await ctx.db
+    .selectFrom("licenses")
+    .select(["id", "name"])
+    .where("id", "in", ids)
+    .execute();
+  return new Map(rows.map((row) => [row.id, row.name]));
+}
+
+export type LicenseState = "unknown" | "proposed" | "confirmed";
 
 export async function setPackLicense(
   ctx: Context,

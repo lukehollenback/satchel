@@ -3,7 +3,8 @@ import { test } from "node:test";
 
 import { withActor } from "../../src/context.ts";
 import type { ImportReport } from "../../src/import/import-archive.ts";
-import { acceptFields, writeFields } from "../../src/query/fields.ts";
+import { acceptFields, recordProvenance, writeFields } from "../../src/query/fields.ts";
+import { setAssetStatus } from "../../src/query/regroup.ts";
 import { applySidecar } from "../../src/sidecar/apply.ts";
 import { parseSidecar } from "../../src/sidecar/schema.ts";
 import { writeZip, type ZipEntries } from "../support/archives.ts";
@@ -306,14 +307,14 @@ test("AC-S5 AC-S6 the report counts the entries that matched and lists the paths
         { name: "Two", files: ["Pack/b/2.dat"] },
         { name: "Which", files: ["1.dat"] },
         { name: "Gone", files: ["gone.dat"] },
-        { name: "Again", files: ["b/2.dat"] },
+        { name: "Again", files: ["Pack/b/2.dat"] },
       ]),
     );
     assert.deepEqual(await sidecarReportOf(lib), {
       matchedEntries: 1,
       unmatchedPaths: ["gone.dat"],
       ambiguousPaths: ["1.dat"],
-      ignoredEntries: ["b/2.dat"],
+      ignoredEntries: ["Pack/b/2.dat"],
       licenseConflicts: [],
       warnings: [],
     });
@@ -508,66 +509,264 @@ test("a later sidecar that takes one file of a group leaves the others as if nev
     assert.deepEqual([second?.id, b?.description], [id, null]);
   }));
 
-test("a license that a person confirmed follows its files, or its loss is reported", () =>
+/** Gives the assets with these names, or the pack, a license. Confirming one is a person's act. */
+async function setLicense(
+  { ctx }: ImportLibrary,
+  names: readonly string[] | "pack",
+  slug: string,
+  state: "unknown" | "proposed" | "confirmed",
+): Promise<string> {
+  const { id } = await ctx.db
+    .selectFrom("licenses")
+    .select("id")
+    .where("slug", "=", slug)
+    .executeTakeFirstOrThrow();
+  const values = { license_id: id, license_state: state };
+  if (names === "pack") await ctx.db.updateTable("packs").set(values).execute();
+  else await ctx.db.updateTable("assets").set(values).where("name", "in", names).execute();
+  const rows = names === "pack" ? await packRows(ctx) : await assetRows(ctx);
+  const ids = rows.filter((row) => names === "pack" || names.includes(row.name));
+  if (state === "confirmed") {
+    const entity = names === "pack" ? "pack" : "asset";
+    await recordProvenance(
+      ctx,
+      entity,
+      ids.map((row) => row.id),
+      ["license"],
+    );
+  }
+  return id;
+}
+
+async function licensesOf({ ctx }: ImportLibrary) {
+  const slugs = new Map(
+    (await ctx.db.selectFrom("licenses").select(["id", "slug"]).execute()).map((row) => [
+      row.id,
+      row.slug,
+    ]),
+  );
+  return Object.fromEntries(
+    (await assetRows(ctx)).map((row) => [
+      row.name,
+      row.license_id && [slugs.get(row.license_id), row.license_state],
+    ]),
+  );
+}
+
+test("AC-S10 a file never moves from its own license to the pack's, whatever their states", async () => {
+  for (const state of ["unknown", "proposed", "confirmed"] as const) {
+    await withImportLibrary(async (lib) => {
+      await importPack(lib, dats("a", "b", "c"));
+      await setLicense(lib, "pack", "cc0-1.0", "confirmed");
+      await setLicense(lib, ["B"], "cc-by-4.0", state);
+      const entry = { name: "Both", files: ["a.dat", "b.dat"] };
+      const after = { files: ["a.dat"], name: "Still A" };
+      const report = await applyTo(lib, sidecarJson({}, [entry, after]));
+      assert.deepEqual(await groupsOf(lib), { B: ["b.dat"], C: ["c.dat"], "Still A": ["a.dat"] });
+      assert.deepEqual(await licensesOf(lib), {
+        B: ["cc-by-4.0", state],
+        C: null,
+        "Still A": null,
+      });
+      assert.deepEqual(report.ignoredEntries, ["a.dat"]);
+      assert.equal(report.warnings.length, 1);
+      assert.match(report.warnings[0] ?? "", /different licenses.*"CC0 1\.0".*"CC BY 4\.0"/);
+    });
+  }
+});
+
+test("AC-S10 no license is different from any license", () =>
   withImportLibrary(async (lib) => {
-    await importPack(lib, { ...(await frames(6)), "x.dat": "x", "y.dat": "y" });
-    const { id: licenseId } = await lib.ctx.db
-      .selectFrom("licenses")
-      .select("id")
-      .where("slug", "=", "cc-by-4.0")
-      .executeTakeFirstOrThrow();
-    const confirm = (name: string) =>
-      lib.ctx.db
-        .updateTable("assets")
-        .set({ license_id: licenseId, license_state: "confirmed" })
-        .where("name", "=", name)
-        .execute();
-    await confirm((await assetRows(lib.ctx)).find((row) => row.kind === "animation")?.name ?? "");
-    await confirm("Y");
+    await importPack(lib, dats("a", "b"));
+    await setLicense(lib, ["B"], "mit", "proposed");
+    const report = await applyTo(lib, sidecarJson({}, [{ files: ["b.dat", "a.dat"] }]));
+    assert.deepEqual(report.ignoredEntries, ["b.dat"]);
+    assert.match(report.warnings.join(), /"MIT License" and no license/);
+    assert.equal((await assetRows(lib.ctx)).length, 2);
+  }));
+
+test("AC-S10 the rules do not group across licenses either, after a sidecar frees a file", () =>
+  withImportLibrary(async (lib) => {
+    const uses = (uri: string) => makeGlb({ images: [{ uri }] });
+    await importPack(lib, {
+      "Models/bush.glb": uses("../Maps/bark.png"),
+      "Models/tree.glb": uses("../Maps/bark.png"),
+      "Maps/bark.png": await makePng(8, 8),
+      "x.dat": "x",
+    });
+    assert.deepEqual((await groupsOf(lib)).Bush, ["Maps/bark.png", "Models/bush.glb"]);
+    await setLicense(lib, ["Tree"], "cc-by-4.0", "proposed");
+    await applyTo(lib, sidecarJson({}, [{ name: "Mine", files: ["Models/bush.glb", "x.dat"] }]));
+    assert.deepEqual((await groupsOf(lib)).Tree, ["Models/tree.glb"]);
+  }));
+
+test("AC-S11 a group under one license takes the lowest state of its files", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, dats("a", "b", "c", "d"));
+    await setLicense(lib, "pack", "mit", "confirmed");
+    await setLicense(lib, ["B"], "mit", "proposed");
+    const entries = [
+      { name: "Lower", files: ["a.dat", "b.dat"], license: { name: "CC0 1.0" } },
+      { name: "Same", files: ["c.dat", "d.dat"] },
+    ];
+    const report = await applyTo(lib, sidecarJson({}, entries));
+    assert.deepEqual(await licensesOf(lib), { Lower: ["mit", "proposed"], Same: null });
+    const [lowered, kept, ...rest] = report.warnings;
+    assert.match(lowered ?? "", /"a\.dat".*confirmed again/);
+    assert.match(kept ?? "", /"a\.dat" keeps its license/);
+    assert.deepEqual(rest, []);
+    // What a person confirmed must not become replaceable through the lower state.
+    await applyTo(lib, sidecarJson({}, entries));
+    assert.deepEqual((await licensesOf(lib)).Lower, ["mit", "proposed"]);
+  }));
+
+test("a license follows its files into a new asset", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, await frames(6));
+    const [walk] = await assetRows(lib.ctx);
+    await setLicense(lib, [walk?.name ?? ""], "cc-by-4.0", "confirmed");
+    const entry = { name: "Pose", files: ["Walk_00.png"], standalone: true };
+    const report = await applyTo(lib, sidecarJson({}, [entry]));
+    assert.deepEqual(await licensesOf(lib), {
+      [walk?.name ?? ""]: ["cc-by-4.0", "confirmed"],
+      Pose: ["cc-by-4.0", "confirmed"],
+    });
+    assert.deepEqual(report.warnings, []);
+  }));
+
+test("AC-S4 an entry's license does not replace the confirmed license of its pack", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, dats("a", "b"));
+    await setLicense(lib, "pack", "mit", "confirmed");
+    const open = { name: "Open", terms: { ai_training: { value: "yes" } } };
     const report = await applyTo(
       lib,
       sidecarJson({}, [
-        { name: "Pose", files: ["Walk_00.png"], standalone: true },
-        { name: "Mixed", files: ["x.dat", "y.dat", "Walk_01.png"] },
+        { files: ["a.dat"], license: open },
+        { files: ["b.dat"], license: { name: "MIT" } },
       ]),
     );
-    const states = (await assetRows(lib.ctx)).map((row) => [row.name, row.license_state]);
-    assert.deepEqual(Object.fromEntries(states), {
-      Mixed: null,
-      "Pack Walk": "confirmed",
-      Pose: "confirmed",
-    });
-    const [walk, other, ...rest] = [...report.warnings].sort();
-    assert.match(walk ?? "", /license.*"Walk_01\.png"/);
-    assert.match(other ?? "", /license.*"y\.dat"/);
-    assert.deepEqual(rest, []);
+    assert.deepEqual(await licensesOf(lib), { A: null, B: null });
+    assert.equal(report.warnings.length, 1);
+    assert.match(report.warnings[0] ?? "", /"a\.dat" keeps its license/);
+
+    // A license that nobody decided about can be replaced for one asset.
+    await setLicense(lib, "pack", "mit", "proposed");
+    await lib.ctx.db.deleteFrom("provenance").where("entity", "=", "pack").execute();
+    await applyTo(lib, sidecarJson({}, [{ files: ["a.dat"], license: open }]));
+    assert.deepEqual((await licensesOf(lib)).A, ["open", "proposed"]);
   }));
 
-test("AC-S4 a group cannot bring more files under a license that a person confirmed", () =>
+test("a split keeps all values with the largest part, and reports what they no longer cover", () =>
   withImportLibrary(async (lib) => {
-    await importPack(lib, dats("a", "b", "c"));
-    const { id } = await lib.ctx.db
-      .selectFrom("licenses")
-      .select("id")
-      .where("slug", "=", "mit")
-      .executeTakeFirstOrThrow();
-    await lib.ctx.db
-      .updateTable("assets")
-      .set({ license_id: id, license_state: "confirmed" })
-      .where("name", "!=", "C")
-      .execute();
-    const licenses = async () =>
-      (await assetRows(lib.ctx)).map((row) => [row.name, row.license_id, row.license_state]);
+    await importPack(lib, { ...(await frames(6)), ...dats("x", "y") });
+    const agent = withActor(lib.ctx, { source: "agent", name: "indexer" });
+    const walk = (await assetRows(lib.ctx)).find((row) => row.kind === "animation");
+    const values = { name: "Hero Walk", kind: "sprite", description: "Walks." };
+    await writeFields(agent, "asset", walk?.id ?? "", values);
+    await setAssetStatus(agent, [walk?.id ?? ""], "analyzed");
+    const report = await applyTo(
+      lib,
+      sidecarJson({}, [
+        { files: ["Walk_00.png"], standalone: true },
+        { files: ["x.dat", "y.dat"] },
+      ]),
+    );
+    const assets = await assetRows(lib.ctx);
+    const kept = assets.find((row) => row.id === walk?.id);
+    assert.deepEqual(
+      [kept?.name, kept?.kind, kept?.description, kept?.status],
+      ["Hero Walk", "sprite", "Walks.", "analyzed"],
+    );
+    assert.equal((await groupsOf(lib))["Hero Walk"]?.length, 5);
+    const pose = assets.find((row) => row.id !== walk?.id && row.name !== "X");
+    assert.deepEqual([pose?.description, pose?.status], [null, "analyzed"]);
+    assert.notEqual(pose?.name, "Hero Walk");
+    assert.equal(report.warnings.length, 1, "Nobody wrote anything about the other files.");
+    assert.match(report.warnings[0] ?? "", /name, kind, description.*"Walk_00\.png"/);
+  }));
 
-    const same = await applyTo(lib, sidecarJson({}, [{ name: "AB", files: ["a.dat", "b.dat"] }]));
-    assert.deepEqual(same.warnings, [], "Both files already had the license.");
-    assert.deepEqual((await licenses())[0], ["AB", id, "confirmed"]);
+test("a split into equal parts keeps the values with the old main file", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, dats("a", "b", "c", "d"));
+    const both = { name: "Both", files: ["a.dat", "b.dat"], primary_file: "b.dat" };
+    await applyTo(lib, sidecarJson({}, [both], { provenance: AGENT }));
+    const id = (await assetRows(lib.ctx))[0]?.id;
+    const entries = [{ files: ["a.dat", "c.dat"], name: "Left" }, { files: ["b.dat", "d.dat"] }];
+    const report = await applyTo(lib, sidecarJson({}, entries));
+    const assets = await assetRows(lib.ctx);
+    assert.deepEqual(await groupsOf(lib), { Both: ["b.dat", "d.dat"], Left: ["a.dat", "c.dat"] });
+    assert.equal(assets[0]?.id, id);
+    assert.match(report.warnings.join(), /name.*"b\.dat"/);
+  }));
 
-    const entry = { name: "All", files: ["a.dat", "b.dat", "c.dat"] };
-    const wider = await applyTo(lib, sidecarJson({}, [entry]));
-    assert.deepEqual(await licenses(), [["All", id, "proposed"]]);
-    assert.equal(wider.warnings.length, 1);
-    assert.match(wider.warnings[0] ?? "", /"a\.dat".*confirm/);
+test("an agent's values for an absorbed asset are reported, since the group does not take them", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, dats("a", "b"));
+    const agent = withActor(lib.ctx, { source: "agent", name: "indexer" });
+    const [, b] = await assetRows(lib.ctx);
+    await writeFields(agent, "asset", b?.id ?? "", { description: "An agent's." });
+    const report = await applyTo(lib, sidecarJson({}, [{ files: ["a.dat", "b.dat"] }]));
+    assert.deepEqual(
+      (await assetRows(lib.ctx)).map((row) => [row.name, row.description]),
+      [["A", null]],
+    );
+    assert.equal(report.warnings.length, 1);
+    assert.match(report.warnings[0] ?? "", /description.*"b\.dat"/);
+  }));
+
+test("AC-S4 a group takes the lowest status of its files, and the sidecar may raise it", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, { ...dats("a", "b", "c", "d", "e", "f"), "readme.txt": "r" });
+    const agent = withActor(lib.ctx, { source: "agent", name: "indexer" });
+    const idsOf = async (...names: string[]) =>
+      (await assetRows(lib.ctx)).filter((row) => names.includes(row.name)).map((row) => row.id);
+    await setAssetStatus(lib.ctx, await idsOf("A", "C", "D"), "reviewed");
+    await setAssetStatus(agent, await idsOf("B", "E"), "analyzed");
+    const report = await applyTo(
+      lib,
+      sidecarJson({}, [
+        { name: "Reviewed and analyzed", files: ["a.dat", "b.dat"] },
+        { name: "Reviewed", files: ["c.dat", "d.dat"] },
+        { name: "Analyzed and ignored", files: ["e.dat", "readme.txt"] },
+      ]),
+    );
+    const statuses = async () =>
+      Object.fromEntries((await assetRows(lib.ctx)).map((row) => [row.name, row.status]));
+    assert.deepEqual(await statuses(), {
+      "Analyzed and ignored": "imported",
+      F: "imported",
+      Reviewed: "reviewed",
+      "Reviewed and analyzed": "analyzed",
+    });
+    assert.equal(report.warnings.length, 1);
+    assert.match(report.warnings[0] ?? "", /"a\.dat".*reviewed again/);
+    await applyTo(lib, sidecarJson({ status: "reviewed" }));
+    assert.equal((await statuses()).F, "analyzed");
+    assert.equal((await statuses())["Reviewed and analyzed"], "analyzed");
+  }));
+
+test("a late sidecar sets only assets aside that nobody has worked on", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, dats("a", "b"));
+    const agent = withActor(lib.ctx, { source: "agent", name: "indexer" });
+    const [a] = await assetRows(lib.ctx);
+    await setAssetStatus(agent, [a?.id ?? ""], "analyzed");
+    await applyTo(lib, sidecarJson({ status: "ignored" }));
+    assert.deepEqual(
+      (await assetRows(lib.ctx)).map((row) => row.status),
+      ["analyzed", "ignored"],
+    );
+  }));
+
+test("a slug and a name that disagree are reported once per sidecar", () =>
+  withImportLibrary(async (lib) => {
+    const license = { name: "CC0 1.0", slug: "mit" };
+    const assets = ["a", "b"].map((name) => ({ files: [`${name}.dat`], license }));
+    await importPack(lib, dats("a", "b"), sidecarJson({ license }, assets));
+    const { warnings } = await sidecarReportOf(lib);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0] ?? "", /"MIT License".*"CC0 1\.0"/);
   }));
 
 test("a person's tags stay, and the sidecar replaces the others", () =>
