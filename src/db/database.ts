@@ -20,9 +20,9 @@ const SEED_ACTOR: Actor = { source: "importer", name: "seed" };
 const MIGRATIONS = { "0001-initial": initialMigration };
 
 /**
- * Opens (creating if needed), migrates and seeds the database. ":memory:" is allowed. Kysely
- * runs SQLite migrations without a transaction, so two processes must not do this at the same time
- * on a new file. The command line holds the library lock meanwhile (spec §2).
+ * Opens (creating if needed), migrates and seeds the database. ":memory:" is allowed. Migrations
+ * and their records are committed together, so a process that dies on the way leaves a file that
+ * the next start can finish (AC-A9). The command line holds the library lock meanwhile (spec §2).
  */
 export async function openDatabase(file: string): Promise<Kysely<DatabaseSchema>> {
   // The timeout is set as the file is opened, so it covers the pragmas too.
@@ -63,7 +63,7 @@ export async function openDatabaseForReading(file: string): Promise<Kysely<Datab
   return null;
 }
 
-/** A migration is recorded after its last table, so a record means that all of them exist. */
+/** A migration and its record are committed together, so a record means that its tables exist. */
 async function isSetUp(db: Kysely<DatabaseSchema>): Promise<boolean> {
   const table = await sql`
     SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ${DEFAULT_MIGRATION_TABLE}

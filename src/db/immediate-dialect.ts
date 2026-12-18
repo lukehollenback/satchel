@@ -1,14 +1,17 @@
 import {
   CompiledQuery,
   type DatabaseConnection,
+  type DialectAdapter,
   type Driver,
+  SqliteAdapter,
   SqliteDialect,
   type SqliteDialectConfig,
   SqliteDriver,
 } from "kysely";
 
 /**
- * Kysely's SQLite dialect, except that every transaction takes the write lock when it begins.
+ * Kysely's SQLite dialect, except that every transaction takes the write lock when it begins, and
+ * that migrations run in a transaction.
  *
  * Kysely starts one with a plain BEGIN, which takes the write lock at the first write. If another
  * process wrote after this transaction's first read, SQLite then refuses the write at once, since
@@ -25,6 +28,24 @@ export class ImmediateSqliteDialect extends SqliteDialect {
 
   override createDriver(): Driver {
     return new ImmediateSqliteDriver(this.#config);
+  }
+
+  override createAdapter(): DialectAdapter {
+    return new TransactionalDdlAdapter();
+  }
+}
+
+/**
+ * SQLite can roll back schema changes, but Kysely's adapter says that it cannot, and its migrator
+ * then uses no transaction. A process that died inside a migration would leave tables without a
+ * record of them, and every later start would fail on the first table that exists already.
+ *
+ * All pending migrations share one transaction, in which `PRAGMA foreign_keys` has no effect. A
+ * migration that rebuilds a table that others refer to has to allow for that.
+ */
+class TransactionalDdlAdapter extends SqliteAdapter {
+  override get supportsTransactionalDdl(): boolean {
+    return true;
   }
 }
 

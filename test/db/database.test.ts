@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -361,4 +363,67 @@ test("opening a database for reading gives null when nothing is set up, and crea
     half.exec("CREATE TABLE kysely_migration (name TEXT); CREATE TABLE archives (id TEXT)");
     half.close();
     assert.equal(await openDatabaseForReading(join(folder, "half.sqlite")), null);
+  }));
+
+/** Opens the database and checks that it is whole: every table is there and can be used. */
+async function assertOpensWhole(file: string): Promise<void> {
+  const db = await openDatabase(file);
+  try {
+    assert.equal((await userTables(db)).length, 17);
+    assert.equal((await db.selectFrom("licenses").select("id").execute()).length, 5);
+    assert.deepEqual(await db.selectFrom("jobs").selectAll().execute(), []);
+  } finally {
+    await db.destroy();
+  }
+}
+
+/** The tables of a database as it is on disk, without migrating it first. */
+function tablesOnDisk(file: string): unknown[] {
+  const sqlite = new Database(file);
+  try {
+    return sqlite
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'kysely_%'")
+      .pluck()
+      .all();
+  } finally {
+    sqlite.close();
+  }
+}
+
+test("AC-A9 a migration that fails halfway leaves nothing, and the next open succeeds", () =>
+  withFolder(async (folder) => {
+    const file = join(folder, "satchel.sqlite");
+    // The migration creates this table last, so every other one exists by the time it fails.
+    const sqlite = new Database(file);
+    sqlite.exec("CREATE TABLE jobs (id TEXT)");
+    sqlite.close();
+    await assert.rejects(openDatabase(file), /Could not migrate the database/);
+    assert.deepEqual(tablesOnDisk(file), ["jobs"]);
+
+    const repaired = new Database(file);
+    repaired.exec("DROP TABLE jobs");
+    repaired.close();
+    await assertOpensWhole(file);
+  }));
+
+test("AC-A9 a process killed inside a migration leaves nothing, and the next open succeeds", () =>
+  withFolder(async (folder) => {
+    const file = join(folder, "satchel.sqlite");
+    const moduleUrl = (path: string): string =>
+      JSON.stringify(new URL(`../../${path}`, import.meta.url).href);
+    const script = `import Database from ${JSON.stringify(import.meta.resolve("better-sqlite3"))};
+      import { openDatabase } from ${moduleUrl("src/db/database.ts")};
+      const { prepare } = Database.prototype;
+      Database.prototype.prepare = function (text) {
+        if (text.startsWith("CREATE TABLE jobs")) process.kill(process.pid, "SIGKILL");
+        return prepare.call(this, text);
+      };
+      await openDatabase(${JSON.stringify(file)});`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+      stdio: "inherit",
+    });
+    const [, signal] = await once(child, "exit");
+    assert.equal(signal, "SIGKILL", "It died inside the migration, not before or after it.");
+    assert.deepEqual(tablesOnDisk(file), []);
+    await assertOpensWhole(file);
   }));
