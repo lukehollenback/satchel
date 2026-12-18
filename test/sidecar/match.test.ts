@@ -240,9 +240,10 @@ test("AC-S10 an entry across licenses is refused whole and claims none of its fi
     { files: ["b.dat"] },
   ];
   const sidecar = parseSidecar(JSON.stringify(sidecarJson({}, assets)));
-  const result = matchEntries(sidecar, ["a.dat", "b.dat", "c.dat"], (path) =>
-    path === "b.dat" ? "other" : null,
-  );
+  const result = matchEntries(sidecar, ["a.dat", "b.dat", "c.dat"], {
+    licenseAt: (path) => (path === "b.dat" ? "other" : null),
+    groupByPersonAt: () => null,
+  });
   assert.deepEqual(
     result.refused.map((entry) => entry.files),
     [["a.dat", "b.dat"]],
@@ -253,4 +254,28 @@ test("AC-S10 an entry across licenses is refused whole and claims none of its fi
   );
   assert.deepEqual([...result.descriptions.keys()], ["b.dat"]);
   assert.deepEqual(result.ignored, ["a.dat"]);
+});
+
+test("AC-S16 an entry changes no asset that a person grouped, and claims none of its files", () => {
+  const sidecar = parseSidecar(
+    JSON.stringify(
+      sidecarJson({}, [
+        { files: ["a.dat", "c.dat"] },
+        { files: ["b.dat"], standalone: true },
+        { files: ["a.dat", "b.dat"], name: "Both" },
+        { files: ["c.dat", "d.dat"] },
+        { files: ["e.dat"], standalone: true, name: "Alone" },
+      ]),
+    ),
+  );
+  const byPerson = [["b.dat", "a.dat"], ["e.dat"]];
+  const result = matchEntries(sidecar, ["a.dat", "b.dat", "c.dat", "d.dat", "e.dat"], {
+    licenseAt: () => null,
+    groupByPersonAt: (path) => byPerson.find((group) => group.includes(path)) ?? null,
+  });
+  const filesOf = (list: typeof result.groups) => list.map((entry) => entry.files);
+  assert.deepEqual(filesOf(result.kept), [["a.dat", "c.dat"], ["b.dat"]]);
+  assert.deepEqual(filesOf(result.wholeAssets), [["a.dat", "b.dat"], ["e.dat"]]);
+  assert.deepEqual(filesOf(result.groups), [["c.dat", "d.dat"]]);
+  assert.deepEqual(result.ignored, ["a.dat", "b.dat"]);
 });

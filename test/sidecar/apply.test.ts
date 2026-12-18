@@ -5,10 +5,12 @@ import { withActor } from "../../src/context.ts";
 import type { ImportReport } from "../../src/import/import-archive.ts";
 import { acceptFields, recordProvenance, writeFields } from "../../src/query/fields.ts";
 import { setAssetStatus } from "../../src/query/regroup.ts";
+import { replaceTags } from "../../src/query/tags.ts";
 import { applySidecar } from "../../src/sidecar/apply.ts";
 import { parseSidecar } from "../../src/sidecar/schema.ts";
 import { writeZip, type ZipEntries } from "../support/archives.ts";
 import { dumpLibrary } from "../support/dump.ts";
+import { mergeShown, splitShown } from "../support/grouping.ts";
 import {
   archiveRows,
   assetRows,
@@ -660,6 +662,58 @@ test("a license follows its files into a new asset", () =>
     assert.deepEqual(report.warnings, []);
   }));
 
+test("AC-S16 a late sidecar leaves the files of what a person split or merged", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    await importPack(lib, { ...(await frames(6)), ...dats("a", "b", "c", "d", "e", "f") });
+    const ids = Object.fromEntries((await assetRows(ctx)).map((row) => [row.name, row.id]));
+    const walk = (await assetRows(ctx)).find((row) => row.kind === "animation")?.id ?? "";
+    const pose = await splitShown(ctx, walk, ["Walk_03.png"], "Pose");
+    const { A = "", B = "" } = ids;
+    await mergeShown(ctx, A, [B]);
+    const places = async () =>
+      (await fileRows(ctx)).map((row) => [row.rel_path, row.asset_id, row.frame_index]);
+    const mainFiles = async () =>
+      (await ctx.db.selectFrom("assets").select(["id", "primary_file_id"]).execute())
+        .filter(({ id }) => [walk, pose, A].includes(id))
+        .sort((x, y) => (x.id < y.id ? -1 : 1));
+    const isFree = ([path]: readonly unknown[]) => /^[c-f]\.dat$/.test(String(path));
+    const [before, mains] = [await places(), await mainFiles()];
+
+    const all = Object.keys(await frames(6));
+    const report = await applyTo(
+      lib,
+      sidecarJson({}, [
+        { files: all, name: "Whole Walk" },
+        { files: ["a.dat", "c.dat"], name: "Taken" },
+        { files: ["b.dat"], standalone: true, name: "Alone" },
+        { files: ["b.dat", "a.dat"], primary_file: "b.dat", description: "A pair." },
+        { files: ["Walk_03.png"], standalone: true, description: "A pose." },
+        { files: ["Walk_00.png"], description: "It walks." },
+        { files: ["c.dat", "d.dat"], name: "Free" },
+      ]),
+    );
+    const after = await places();
+    const held = (rows: typeof before) => rows.filter((row) => !isFree(row));
+    assert.deepEqual(held(after), held(before));
+    assert.deepEqual(await mainFiles(), mains);
+    assert.deepEqual((await groupsOf(lib)).Free, ["c.dat", "d.dat"]);
+    assert.deepEqual(report.ignoredEntries, ["Walk_00.png", "a.dat", "b.dat"]);
+    assert.equal(report.matchedEntries, 4);
+    assert.equal(report.warnings.length, 3);
+    for (const [index, label] of ["Walk_00.png", "a.dat", "b.dat"].entries()) {
+      const warning = report.warnings[index] ?? "";
+      assert.ok(warning.startsWith(`The entry "${label}" was not applied`), warning);
+      assert.match(warning, /a person split or merged/);
+    }
+    const said = new Map(
+      (await assetRows(ctx)).map((row) => [row.id, [row.name, row.description]]),
+    );
+    assert.deepEqual(said.get(A), ["A", "A pair."]);
+    assert.deepEqual(said.get(pose), ["Pose", "A pose."]);
+    assert.equal(said.get(walk)?.[1], "It walks.");
+  }));
+
 test("AC-S4 an entry's license does not replace the confirmed license of its pack", () =>
   withImportLibrary(async (lib) => {
     await importPack(lib, dats("a", "b"));
@@ -811,6 +865,28 @@ test("a person's tags stay, and the sidecar replaces the others", () =>
     ]);
     await applyTo(lib, sidecarJson({ tags: [], description: "" }));
     assert.equal((await dumpLibrary(lib.ctx)).packs[0]?.tags.length, 2, "Empty says nothing.");
+  }));
+
+test("a person's tag on an absorbed asset stays theirs when the group has it already", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, dats("a", "b"));
+    const [a, b] = await assetRows(lib.ctx);
+    const tag = { tags: ["tree"], confidence: null };
+    await replaceTags(lib.ctx, "asset", [
+      { id: a?.id ?? "", source: "agent", ...tag },
+      { id: b?.id ?? "", source: "human", ...tag },
+    ]);
+    await applyTo(lib, sidecarJson({}, [{ files: ["a.dat", "b.dat"], tags: ["other"] }]));
+    const rows = await lib.ctx.db
+      .selectFrom("asset_tags")
+      .innerJoin("tags", "tags.id", "asset_tags.tag_id")
+      .select(["tags.name", "asset_tags.source"])
+      .orderBy("tags.name")
+      .execute();
+    assert.deepEqual(rows, [
+      { name: "other", source: "importer" },
+      { name: "tree", source: "human" },
+    ]);
   }));
 
 test("sidecars that name one license share it, and each conflict is reported once", () =>

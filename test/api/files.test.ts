@@ -7,6 +7,7 @@ import { type AssetDetailsView, assetDetailsSchema } from "../../src/api/contrac
 import type { Renderer } from "../../src/previews/renderer.ts";
 import { assertRefused, openTestApi, type TestApi } from "../support/api.ts";
 import { writeZip, type ZipEntries } from "../support/archives.ts";
+import { mergeShown, splitShown } from "../support/grouping.ts";
 import { scanAndImport } from "../support/importing.ts";
 import { makeGlb, makeLyingPng, makePng, makeWav, readPicture } from "../support/media.ts";
 
@@ -334,6 +335,45 @@ test("AC-Q15 a browser sends the picture of a model when one is wanted", async (
   const shown = await bytesOf(await api.send(`/assets/${model}/preview?size=1024`));
   const [red = 0, green = 0] = (await readPicture(shown)).at(5, 5);
   assert.ok(red > 200 && green < 50, `${red} ${green}`);
+});
+
+test("AC-Q17 a split and a merge never leave the picture of other files", async (t) => {
+  const { api } = await openWith(t, {
+    "wall.glb": makeGlb({ asset: { version: "2.0" } }),
+    "wall.png": await makePng(300, 300, "#0000ff"),
+    "Walk_0.png": await makePng(300, 300, "#111111"),
+    "Walk_1.png": await makePng(300, 300, "#222222"),
+    "Walk_2.png": await makePng(300, 300, "#333333"),
+  });
+  const { model = "", picture = "" } = await assetIds(api);
+  const wants = async (id: string) =>
+    ((await api.read(`/assets/${id}`, assetDetailsSchema)) as AssetDetailsView).wantsCapture;
+  const etagOf = async (id: string) => {
+    const response = await api.send(`/assets/${id}/preview`);
+    assert.equal(response.status, 200);
+    return response.headers.get("etag");
+  };
+  const capture = await api.send(`/assets/${model}/preview`, {
+    method: "PUT",
+    headers: { "content-type": "image/png" },
+    body: Uint8Array.from(await makePng(600, 600, "#ff0000")),
+  });
+  assert.equal(capture.status, 204);
+  const [captured, animation] = [await etagOf(model), await etagOf(picture)];
+
+  const texture = await splitShown(api.ctx, model, ["wall.png"]);
+  assert.equal(await wants(model), true);
+  const none = await api.send(`/assets/${model}/preview`);
+  await assertRefused(none, 404, "no_preview", /shown/);
+  assert.notEqual(await etagOf(texture), captured);
+  await mergeShown(api.ctx, model, [texture]);
+  assert.deepEqual([await wants(model), await etagOf(model)], [false, captured]);
+
+  const frame = await splitShown(api.ctx, picture, ["Walk_2.png"]);
+  const [rest, single] = [await etagOf(picture), await etagOf(frame)];
+  assert.equal(new Set([animation, rest, single]).size, 3);
+  await mergeShown(api.ctx, picture, [frame]);
+  assert.equal(await etagOf(picture), animation);
 });
 
 test("a browser that goes away stops the drawing of its preview", async (t) => {

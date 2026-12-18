@@ -6,6 +6,12 @@ import { setSidecarEvidence } from "../query/assets.ts";
 import { assignCollection } from "../query/collections.ts";
 import { listProtectedFields, recordProvenance, writeFields } from "../query/fields.ts";
 import {
+  type AppliedLicense,
+  getPackLicense,
+  isDecided,
+  ownLicense,
+} from "../query/group-heritage.ts";
+import {
   fillFromPack,
   NO_LICENSE_FILES,
   type PackLicenseFindings,
@@ -30,13 +36,7 @@ import {
 import { refreshPackSearch } from "../query/search-index.ts";
 import { replaceTags, type TagAssignment } from "../query/tags.ts";
 import { entryLabel, type MatchedEntry, type MatchedSidecar, matchEntries } from "./match.ts";
-import {
-  type AppliedLicense,
-  isDecided,
-  isHeldByPerson,
-  ownLicense,
-  PackContents,
-} from "./pack-contents.ts";
+import { isHeldByPerson, PackContents } from "./pack-contents.ts";
 import { regroup } from "./regroup.ts";
 import type { Sidecar, SidecarLicense, SidecarPack, SidecarProvenance } from "./schema.ts";
 import { capUntrustedClaims } from "./trust.ts";
@@ -47,7 +47,10 @@ export interface SidecarReport {
   readonly matchedEntries: number;
   readonly unmatchedPaths: readonly string[];
   readonly ambiguousPaths: readonly string[];
-  /** The first path of each entry that lost to another one, or that spans different licenses. */
+  /**
+   * The first path of each entry that lost to another one, that spans different licenses, or that
+   * would change what a person split or merged.
+   */
   readonly ignoredEntries: readonly string[];
   readonly licenseConflicts: readonly string[];
   readonly warnings: readonly string[];
@@ -95,7 +98,7 @@ export async function applySidecar(
       ...(await describePack(author, packId, capped.pack, licenses)),
     ];
     // The pack's license is settled first, because most files are under it.
-    const packLicense = await packLicenseOf(tx, packId);
+    const packLicense = await getPackLicense(tx, packId);
     if (capped.pack.license) {
       const licenseId = await licenses.idOf(author.ctx, capped.pack.license);
       if (packLicense.id === licenseId) await fillFromPack(tx, packId, licenseId, licenseFiles);
@@ -107,9 +110,12 @@ export async function applySidecar(
     const matched = matchEntries(
       capped,
       contents.files.map((file) => file.path),
-      (path) => contents.licenseOf(contents.assetOf(path)).id,
+      {
+        licenseAt: (path) => contents.licenseOf(contents.assetOf(path)).id,
+        groupByPersonAt: (path) => contents.groupByPersonAt(path),
+      },
     );
-    warnings.push(...(await explainRefusals(tx, matched, contents)));
+    warnings.push(...(await explainRefusals(tx, matched, contents)), ...explainKept(matched));
     const pack = { packId, firstName: packNameOf(target) };
     warnings.push(...(await regroup(author.ctx, pack, contents, matched)));
 
@@ -144,14 +150,6 @@ function checkArchive({ archive }: Sidecar, target: ImportTarget): readonly stri
   return ["The sidecar was made for a different archive, because the sha256 in it does not match."];
 }
 
-async function packLicenseOf(ctx: Context, packId: string): Promise<AppliedLicense> {
-  const { licenseId, licenseState, confirmedCopyId, isLicenseDecided } = await getPackLicensing(
-    ctx,
-    packId,
-  );
-  return { id: licenseId, state: licenseState, confirmedCopyId, isDecided: isLicenseDecided };
-}
-
 /** Says why entries were not applied that would have moved files to another license (AC-S10). */
 async function explainRefusals(
   ctx: Context,
@@ -171,6 +169,14 @@ async function explainRefusals(
     const more = found.length > 2 ? ` and ${found.length - 2} more` : "";
     return `The files of the entry "${entryLabel(entry)}" were not grouped, because they are under different licenses: ${found.slice(0, 2).join(" and ")}${more}.`;
   });
+}
+
+/** Says why entries were not applied that would have changed what a person grouped (AC-S16). */
+function explainKept({ kept }: MatchedSidecar): readonly string[] {
+  return kept.map(
+    (entry) =>
+      `The entry "${entryLabel(entry)}" was not applied, because a person split or merged the asset of one of its files.`,
+  );
 }
 
 /** The licenses that one sidecar names, each looked up once however many assets have it. */
@@ -276,7 +282,10 @@ async function findEntries(
   const files = await listPackFiles(ctx, packId);
   const assetAt = new Map(files.map((file) => [file.path, file.assetId]));
   const byAsset = new Map(
-    matched.groups.map((entry) => [assetAt.get(entry.files[0] ?? "") ?? "", entry]),
+    [...matched.groups, ...matched.wholeAssets].map((entry) => [
+      assetAt.get(entry.files[0] ?? "") ?? "",
+      entry,
+    ]),
   );
   const ignored: string[] = [];
   for (const file of files) {
@@ -337,7 +346,9 @@ async function describeAsset(
   const fields = statedFields(asset, ["name", "kind", "description", "style"]);
   if (Object.keys(fields).length > 0) await writeFields(ctx, "asset", current.id, fields, origin);
   const primaryFile = files.get(primary ?? "");
-  if (primaryFile && !primaryFile.isPrimary) await setPrimaryFile(ctx, current.id, primaryFile.id);
+  // The main file is a part of what a person decided about the files (AC-S16).
+  if (primaryFile && !primaryFile.isPrimary && !current.isGroupedByPerson)
+    await setPrimaryFile(ctx, current.id, primaryFile.id);
   if (!asset.license) return [];
   const licenseId = await licenses.idOf(ctx, asset.license);
   // An asset without a license of its own would otherwise leave the one a person chose for its pack.

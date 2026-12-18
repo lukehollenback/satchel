@@ -16,6 +16,9 @@ const MAX_TAGS = 20;
 const MAX_PASSWORD = 1000;
 /** Far more packs than any library seen, and still less than the body of a request may have. */
 const MAX_PACKS = 10_000;
+/** As many as the body of a request can name. */
+const MAX_FILES = 50_000;
+const MAX_ASSETS = 10_000;
 /** Holds the sort key of a name, in which numbers are longer than they were. */
 const MAX_CURSOR = 8192;
 const MAX_PATH = 4096;
@@ -141,6 +144,19 @@ export const assignLicenseRequestSchema = z.strictObject({
   packIds: z.array(idSchema).min(1).max(MAX_PACKS),
 });
 
+const shownAssetSchema = z.strictObject({ assetId: idSchema, revision: revisionSchema });
+
+export const splitAssetRequestSchema = z.strictObject({
+  revision: revisionSchema,
+  fileIds: z.array(idSchema).min(1).max(MAX_FILES),
+  /** Of the new asset. */
+  name: lineSchema,
+});
+export const mergeAssetsRequestSchema = z.strictObject({
+  revision: revisionSchema,
+  others: z.array(shownAssetSchema).min(1).max(MAX_ASSETS),
+});
+
 export const saveCopyRequestSchema = z.strictObject({
   /** At most 1 MiB in UTF-8, which is checked when it is saved. */
   text: z.string(),
@@ -154,6 +170,8 @@ export const dismissRequestSchema = z.strictObject({
 
 export type SaveCopyRequest = z.input<typeof saveCopyRequestSchema>;
 export type DismissRequest = z.input<typeof dismissRequestSchema>;
+export type SplitAssetRequest = z.input<typeof splitAssetRequestSchema>;
+export type MergeAssetsRequest = z.input<typeof mergeAssetsRequestSchema>;
 export type LoginRequest = z.input<typeof loginRequestSchema>;
 export type CreateLicenseRequest = z.input<typeof createLicenseRequestSchema>;
 export type EditTermsRequest = z.input<typeof editTermsRequestSchema>;
@@ -382,8 +400,17 @@ export const assetDetailsSchema = assetCardSchema.extend({
     .readonly(),
   /** Whether the browser should take a picture of the model and send it (spec §8). */
   wantsCapture: z.boolean(),
+  /** For a split or a merge, which are refused when it is another one by then. */
+  revision: revisionSchema,
 });
 export type AssetDetailsView = z.infer<typeof assetDetailsSchema>;
+
+export const mergedSchema = z.strictObject({
+  /** The first 50 values of a person that the merged asset does not have. */
+  dropped: z.array(z.strictObject({ assetName: text, field: text, value: text })).readonly(),
+  moreDropped: count,
+});
+export type Merged = z.infer<typeof mergedSchema>;
 
 const licenseSummarySchema = z.strictObject({
   id: idSchema,

@@ -193,19 +193,32 @@ export interface MatchedSidecar {
   readonly ambiguous: readonly string[];
   /** Entries that would put files under different licenses into one asset (AC-S10). */
   readonly refused: readonly MatchedEntry[];
-  /** The first path of each refused entry, and of each that lost its file to another entry. */
+  /** Entries for exactly the files of an asset that a person split or merged. They describe it. */
+  readonly wholeAssets: readonly MatchedEntry[];
+  /** Entries that would change which files such an asset has (AC-S16). */
+  readonly kept: readonly MatchedEntry[];
+  /** The first path of each entry that is refused or kept out, or lost its file to another one. */
   readonly ignored: readonly string[];
 }
 
+/** What holds for a file of the pack before the sidecar is applied. */
+export interface FileFacts {
+  /** The license that applies to it, or null for none. */
+  readonly licenseAt: (path: string) => string | null;
+  /** All files of its asset when a person split or merged that, or null. */
+  readonly groupByPersonAt: (path: string) => readonly string[] | null;
+}
+
+const NO_FACTS: FileFacts = { licenseAt: () => null, groupByPersonAt: () => null };
+
 /**
- * Sorts the entries of a sidecar into groups and descriptions, by the files they really have.
- * `licenseAt` gives the license that applies to a file now, or null for none. A refused entry
- * claims nothing, so other entries can still use its files.
+ * Sorts the entries of a sidecar into groups and descriptions, by the files they really have. An
+ * entry that is refused or kept out claims nothing, so other entries can still use its files.
  */
 export function matchEntries(
   sidecar: Sidecar,
   filePaths: readonly string[],
-  licenseAt: (path: string) => string | null = () => null,
+  { licenseAt, groupByPersonAt }: FileFacts = NO_FACTS,
 ): MatchedSidecar {
   const assets = sidecar.assets ?? [];
   const { matched, unmatched, ambiguous } = matchSidecarPaths(
@@ -221,11 +234,20 @@ export function matchEntries(
   const refused = entries.filter((entry) => new Set(entry.files.map(licenseAt)).size > 1);
   const refusals = new Set(refused);
   const grouped = new Set<string>();
+  const wholeAssets: MatchedEntry[] = [];
+  const kept: MatchedEntry[] = [];
   const groups = entries.filter((entry) => {
     if (!isGroup(entry) || refusals.has(entry)) return false;
+    const byPerson = findGroupByPerson(entry, groupByPersonAt);
+    if (byPerson !== null && !hasSameFiles(entry.files, byPerson)) {
+      kept.push(entry);
+      return false;
+    }
     if (entry.files.some((file) => grouped.has(file))) return false;
     for (const file of entry.files) grouped.add(file);
-    return true;
+    if (byPerson === null) return true;
+    wholeAssets.push(entry);
+    return false;
   });
   const descriptions = new Map<string, MatchedEntry>();
   for (const entry of entries) {
@@ -233,9 +255,27 @@ export function matchEntries(
     if (file === undefined || isGroup(entry)) continue;
     if (!grouped.has(file) && !descriptions.has(file)) descriptions.set(file, entry);
   }
-  const used = new Set([...groups, ...descriptions.values()]);
+  const used = new Set([...groups, ...wholeAssets, ...descriptions.values()]);
   const ignored = entries.filter((entry) => !used.has(entry)).map(entryLabel);
-  return { groups, descriptions, unmatched, ambiguous, refused, ignored };
+  return { groups, descriptions, unmatched, ambiguous, refused, wholeAssets, kept, ignored };
+}
+
+/** The first asset that a person split or merged and that has a file of the entry. */
+function findGroupByPerson(
+  { files }: MatchedEntry,
+  groupByPersonAt: FileFacts["groupByPersonAt"],
+): readonly string[] | null {
+  for (const file of files) {
+    const group = groupByPersonAt(file);
+    if (group !== null) return group;
+  }
+  return null;
+}
+
+/** Both name each file once. */
+function hasSameFiles(a: readonly string[], b: readonly string[]): boolean {
+  const others = new Set(b);
+  return a.length === b.length && a.every((file) => others.has(file));
 }
 
 function isGroup(entry: MatchedEntry): boolean {

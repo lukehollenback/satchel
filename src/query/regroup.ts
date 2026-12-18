@@ -21,36 +21,56 @@ export interface PackFile {
 }
 
 /** A pack's files. Those of one asset come in its order: by frame, the primary file first, then path. */
-export async function listPackFiles(ctx: Context, packId: string): Promise<readonly PackFile[]> {
-  const rows = await ctx.db
-    .selectFrom("files")
-    .innerJoin("assets", "assets.id", "files.asset_id")
-    .select([
-      "files.id",
-      "files.rel_path as path",
-      "files.width",
-      "files.height",
-      "files.duration_ms as durationMs",
-      "files.texture_refs",
-      "files.frame_index as frameIndex",
-      "files.form",
-      "assets.id as assetId",
-      "assets.primary_file_id",
-    ])
-    .where("files.pack_id", "=", packId)
-    .execute();
-  return rows
-    .map(({ texture_refs, primary_file_id, ...file }) => ({
-      ...file,
-      references: texture_refs === null ? [] : (JSON.parse(texture_refs) as string[]),
-      isPrimary: primary_file_id === file.id,
-    }))
-    .sort(
-      (a, b) =>
-        (a.frameIndex ?? 0) - (b.frameIndex ?? 0) ||
-        Number(b.isPrimary) - Number(a.isPrimary) ||
-        compareText(a.path, b.path),
-    );
+export function listPackFiles(ctx: Context, packId: string): Promise<readonly PackFile[]> {
+  return readFiles(ctx, "files.pack_id", [packId]);
+}
+
+/** The files of these assets, in the same order. */
+export function listFilesOf(
+  ctx: Context,
+  assetIds: readonly string[],
+): Promise<readonly PackFile[]> {
+  return readFiles(ctx, "files.asset_id", assetIds);
+}
+
+async function readFiles(
+  ctx: Context,
+  column: "files.pack_id" | "files.asset_id",
+  ids: readonly string[],
+): Promise<readonly PackFile[]> {
+  const files: PackFile[] = [];
+  for (const chunk of inChunks(ids)) {
+    const rows = await ctx.db
+      .selectFrom("files")
+      .innerJoin("assets", "assets.id", "files.asset_id")
+      .select([
+        "files.id",
+        "files.rel_path as path",
+        "files.width",
+        "files.height",
+        "files.duration_ms as durationMs",
+        "files.texture_refs",
+        "files.frame_index as frameIndex",
+        "files.form",
+        "assets.id as assetId",
+        "assets.primary_file_id",
+      ])
+      .where(column, "in", chunk)
+      .execute();
+    for (const { texture_refs, primary_file_id, ...file } of rows) {
+      files.push({
+        ...file,
+        references: texture_refs === null ? [] : (JSON.parse(texture_refs) as string[]),
+        isPrimary: primary_file_id === file.id,
+      });
+    }
+  }
+  return files.sort(
+    (a, b) =>
+      (a.frameIndex ?? 0) - (b.frameIndex ?? 0) ||
+      Number(b.isPrimary) - Number(a.isPrimary) ||
+      compareText(a.path, b.path),
+  );
 }
 
 /** Who wrote a value, and whether a person wrote or accepted it. */
@@ -61,27 +81,48 @@ export interface ValueOrigin {
 
 export interface PackAsset {
   readonly id: string;
+  readonly packId: string;
+  readonly name: string;
+  readonly kind: string;
+  readonly description: string | null;
+  readonly style: string | null;
   readonly status: PackStatus;
   /** Null when the pack's license applies. */
   readonly licenseId: string | null;
   readonly licenseState: string | null;
   /** The copy of the asset's own license that a person confirmed it with. */
   readonly confirmedCopyId: string | null;
+  /** A person split or merged it, so nothing else may change which files it has (spec §5.4). */
+  readonly isGroupedByPerson: boolean;
   /** Every field that still has another value than the importer's first one. */
   readonly written: ReadonlyMap<string, ValueOrigin>;
 }
 
-export async function listPackAssets(ctx: Context, packId: string): Promise<readonly PackAsset[]> {
+export function listPackAssets(ctx: Context, packId: string): Promise<readonly PackAsset[]> {
+  return readAssets(ctx, "pack_id", [packId]);
+}
+
+/** These assets, in any order. One that is gone is left out. */
+export async function listAssets(
+  ctx: Context,
+  ids: readonly string[],
+): Promise<readonly PackAsset[]> {
+  const assets: PackAsset[] = [];
+  for (const chunk of inChunks(ids)) assets.push(...(await readAssets(ctx, "id", chunk)));
+  return assets;
+}
+
+async function readAssets(
+  ctx: Context,
+  column: "id" | "pack_id",
+  values: readonly string[],
+): Promise<readonly PackAsset[]> {
   const assets = await ctx.db
     .selectFrom("assets")
-    .select([
-      "id",
-      "status",
-      "license_id as licenseId",
-      "license_state as licenseState",
-      "confirmed_copy_id as confirmedCopyId",
-    ])
-    .where("pack_id", "=", packId)
+    .select(["id", "pack_id as packId", "name", "kind", "description", "style", "status"])
+    .select(["license_id as licenseId", "license_state as licenseState"])
+    .select(["confirmed_copy_id as confirmedCopyId", "grouped_by"])
+    .where(column, "in", values)
     .execute();
   const rows = await ctx.db
     .selectFrom("provenance")
@@ -89,7 +130,7 @@ export async function listPackAssets(ctx: Context, packId: string): Promise<read
     .where("entity", "=", "asset")
     // As a join, this would start from the provenance of every asset in the library.
     .where("entity_id", "in", (eb) =>
-      eb.selectFrom("assets").select("assets.id").where("pack_id", "=", packId),
+      eb.selectFrom("assets").select("assets.id").where(column, "in", values),
     )
     .where((eb) =>
       eb.or([
@@ -100,9 +141,10 @@ export async function listPackAssets(ctx: Context, packId: string): Promise<read
     )
     .execute();
   const rowsById = Map.groupBy(rows, (row) => row.id);
-  return assets.map((asset) => ({
+  return assets.map(({ grouped_by, ...asset }) => ({
     ...asset,
     status: asset.status as PackStatus,
+    isGroupedByPerson: grouped_by !== null,
     written: new Map(
       rowsById.get(asset.id)?.map((row) => [
         row.field,
@@ -145,11 +187,19 @@ export interface FilePlace {
 /** Puts files into assets. Their old assets may be left without files, for `absorbAsset`. */
 export async function placeFiles(ctx: Context, places: readonly FilePlace[]): Promise<void> {
   const stamp = touchStamp(ctx);
-  for (const { id, assetId, frameIndex, form } of places) {
+  // An animation can have thousands of files, so they are not written one by one.
+  for (const chunk of inChunks(places)) {
+    const list = sql`json_each(${JSON.stringify(chunk)})`.as<"place">(sql.ref("place"));
     await ctx.db
       .updateTable("files")
-      .set({ asset_id: assetId, frame_index: frameIndex, form, ...stamp })
-      .where("id", "=", id)
+      .from(list)
+      .set({
+        asset_id: sql<string>`place.value ->> 'assetId'`,
+        frame_index: sql<number | null>`place.value ->> 'frameIndex'`,
+        form: sql<string | null>`place.value ->> 'form'`,
+        ...stamp,
+      })
+      .where("files.id", "=", sql<string>`place.value ->> 'id'`)
       .execute();
   }
 }
@@ -188,16 +238,65 @@ export async function absorbAsset(
   intoId: string,
 ): Promise<readonly string[]> {
   const lost = await inheritDecisions(ctx, fromId, intoId);
-  await sql`
-    UPDATE OR IGNORE asset_tags SET asset_id = ${intoId}
-    WHERE asset_id = ${fromId} AND source = 'human'
-  `.execute(ctx.db);
-  await ctx.db.deleteFrom("asset_tags").where("asset_id", "=", fromId).execute();
-  await ctx.db
-    .deleteFrom("provenance")
-    .where("entity", "=", "asset")
-    .where("entity_id", "=", fromId)
-    .execute();
-  await ctx.db.deleteFrom("assets").where("id", "=", fromId).execute();
+  await moveTags(ctx, [fromId], intoId, ["human"]);
+  await removeAssets(ctx, [fromId]);
   return lost;
+}
+
+/**
+ * Gives an asset the tags that others have from these sources. Of several records for one tag, a
+ * person's is kept, then the one that the asset has, and then that of the first of the others.
+ */
+export async function moveTags(
+  ctx: Context,
+  fromIds: readonly string[],
+  intoId: string,
+  sources: readonly ActorSource[],
+): Promise<void> {
+  const rows: { id: string; tag_id: string; asset_id: string; source: string }[] = [];
+  for (const [ids, wanted] of [[[intoId], null] as const, [fromIds, sources] as const]) {
+    for (const chunk of inChunks(ids)) {
+      const found = await ctx.db
+        .selectFrom("asset_tags")
+        .select(["id", "tag_id", "asset_id", "source"])
+        .where("asset_id", "in", chunk)
+        .$if(wanted !== null, (query) => query.where("source", "in", wanted ?? []))
+        .execute();
+      rows.push(...found);
+    }
+  }
+  const places = new Map([intoId, ...fromIds].map((id, index) => [id, index]));
+  const rankOf = (row: (typeof rows)[number]): number =>
+    (row.source === "human" ? 0 : places.size) + (places.get(row.asset_id) ?? 0);
+  const best = new Map<string, (typeof rows)[number]>();
+  for (const row of rows) {
+    const rival = best.get(row.tag_id);
+    if (!rival || rankOf(row) < rankOf(rival)) best.set(row.tag_id, row);
+  }
+  const kept = new Set(best.values());
+  const stale = rows.filter((row) => !kept.has(row)).map((row) => row.id);
+  for (const chunk of inChunks(stale)) {
+    await ctx.db.deleteFrom("asset_tags").where("id", "in", chunk).execute();
+  }
+  const moved = [...kept].filter((row) => row.asset_id !== intoId).map((row) => row.id);
+  for (const chunk of inChunks(moved)) {
+    await ctx.db
+      .updateTable("asset_tags")
+      .set({ asset_id: intoId, ...touchStamp(ctx) })
+      .where("id", "in", chunk)
+      .execute();
+  }
+}
+
+/** Removes assets that have no files any more, with their tags and the records of their values. */
+export async function removeAssets(ctx: Context, ids: readonly string[]): Promise<void> {
+  for (const chunk of inChunks(ids)) {
+    await ctx.db.deleteFrom("asset_tags").where("asset_id", "in", chunk).execute();
+    await ctx.db
+      .deleteFrom("provenance")
+      .where("entity", "=", "asset")
+      .where("entity_id", "in", chunk)
+      .execute();
+    await ctx.db.deleteFrom("assets").where("id", "in", chunk).execute();
+  }
 }

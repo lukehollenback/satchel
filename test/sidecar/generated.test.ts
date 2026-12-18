@@ -13,6 +13,7 @@ import {
   seededRandom,
   wordFor,
 } from "../support/generated-packs.ts";
+import { mergeShown, splitShown } from "../support/grouping.ts";
 import { archiveRows, scanAndImport, withImportLibrary } from "../support/importing.ts";
 import { writeSidecar } from "../support/sidecars.ts";
 
@@ -136,6 +137,91 @@ test("AC-S10 AC-S11 no sidecar raises a license state or moves a file to another
           assert.equal(is.license, was.license, context);
           assert.ok(STATES.indexOf(is.state) <= STATES.indexOf(was.state), context);
         }
+      }
+    }
+    assert.ok(Math.min(...Object.values(counts)) > 20, JSON.stringify(counts));
+  }));
+
+/** Splits a random asset of the pack, or merges some. False when that was refused. */
+async function decide(ctx: Context, packId: string, random: () => number): Promise<boolean> {
+  const rows = await ctx.db
+    .selectFrom("files")
+    .select(["asset_id", "rel_path"])
+    .where("pack_id", "=", packId)
+    .orderBy("rel_path")
+    .execute();
+  const groups = [...Map.groupBy(rows, (row) => row.asset_id ?? "")];
+  const [id, files] = pick(random, groups);
+  if (files.length > 1 && random() < 0.5) {
+    const part = files.slice(1 + Math.floor(random() * (files.length - 1)));
+    await splitShown(
+      ctx,
+      id,
+      part.map((file) => file.rel_path),
+    );
+    return true;
+  }
+  const others = [pick(random, groups)[0], pick(random, groups)[0]].filter((other) => other !== id);
+  if (others.length === 0) return false;
+  try {
+    await mergeShown(ctx, id, [...new Set(others)]);
+    return true;
+  } catch (error) {
+    assert.match(String(error), /different licenses/);
+    return false;
+  }
+}
+
+test("AC-S10 AC-S11 AC-S16 splits and merges raise no license state, and sidecars leave them", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    for (let n = 0; n < 40; n += 1) {
+      const word = wordFor(n);
+      await writeZip(await lib.inDownloads(`${word}.zip`), await generatedPack(word));
+    }
+    await scanAndImport(lib);
+    const archives = await archiveRows(ctx);
+    const counts = { decided: 0, refused: 0, lowered: 0, kept: 0, confirmed: 0 };
+    const personGroups = async (packId: string) =>
+      ctx.db
+        .selectFrom("files")
+        .innerJoin("assets", "assets.id", "files.asset_id")
+        .select(["files.rel_path", "files.asset_id", "files.frame_index"])
+        .where("files.pack_id", "=", packId)
+        .where("assets.grouped_by", "is not", null)
+        .orderBy("files.rel_path")
+        .execute();
+    for (let seed = 0; seed < archives.length * 8; seed += 1) {
+      const archive = archives[seed % archives.length];
+      const packId = archive?.pack_id ?? "";
+      const random = seededRandom(5000 + seed);
+      await assignLicenses(ctx, packId, random);
+      for (let round = 0; round < 3; round += 1) {
+        const before = await effectiveLicenses(ctx, packId);
+        const isDone = await decide(ctx, packId, random);
+        counts[isDone ? "decided" : "refused"] += 1;
+        const after = await effectiveLicenses(ctx, packId);
+        for (const [path, was] of before) {
+          const is = after.get(path);
+          const context = `Seed ${seed}, round ${round}, ${path}: ${JSON.stringify({ was, is })}`;
+          assert.ok(is, context);
+          assert.equal(is.license, was.license, context);
+          assert.ok(STATES.indexOf(is.state) <= STATES.indexOf(was.state), context);
+          if (is.state !== was.state) counts.lowered += 1;
+          if (isDone && is.state === "confirmed") counts.confirmed += 1;
+        }
+      }
+
+      const [groups, before] = [await personGroups(packId), await effectiveLicenses(ctx, packId)];
+      const content = generatedSidecar(random, [...before.keys()]);
+      const sidecar = parseSidecar(JSON.stringify(content));
+      const { warnings } = await applySidecar(ctx, archive?.id ?? "", sidecar);
+      counts.kept += warnings.filter((warning) => warning.includes("split or merged")).length;
+      assert.deepEqual(await personGroups(packId), groups, `Seed ${seed}`);
+      for (const [path, is] of await effectiveLicenses(ctx, packId)) {
+        const was = before.get(path);
+        assert.equal(is.license, was?.license, `Seed ${seed}, ${path}`);
+        assert.ok(STATES.indexOf(is.state) <= STATES.indexOf(was?.state ?? "unknown"), path);
       }
     }
     assert.ok(Math.min(...Object.values(counts)) > 20, JSON.stringify(counts));
