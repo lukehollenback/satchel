@@ -13,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { test } from "node:test";
 
 import { hashFolder } from "../../src/archive/hash.ts";
@@ -55,6 +55,7 @@ import { TEST_PERSON } from "../support/library.ts";
 import { makeGlb, makePng, makeWav } from "../support/media.ts";
 import { withQueryHook, writtenTable } from "../support/query-hook.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
+import { withSlashes } from "../support/workspace.ts";
 
 async function addZip(lib: ImportLibrary, path: string, entries: ZipEntries): Promise<void> {
   await writeZip(await lib.inDownloads(path), entries);
@@ -461,9 +462,12 @@ async function importWithCrashesAt(
       const died = new Promise<void>((resolve) => {
         die = resolve;
       });
+      let isDead = false;
       const reach = async (step: Step): Promise<void> => {
-        steps.push(step);
-        if (steps.length !== crash) return;
+        if (!isDead) steps.push(step);
+        if (!isDead && steps.length !== crash) return;
+        // Nothing of a dead process goes on, also not what ran beside the step it died at.
+        isDead = true;
         die();
         await new Promise(() => {});
       };
@@ -987,6 +991,107 @@ for (const [moment, isMoment] of [
       await assertOnePack(lib);
     }));
 }
+
+/** Imports an archive with files at two depths, and gives each step that matters for a power loss. */
+async function traceFlushes(lib: ImportLibrary): Promise<readonly string[]> {
+  await addZip(lib, "pack.zip", { "a.dat": "a", "deep/er/b.dat": "b", "in.zip": NESTED_ZIP });
+  await scan(lib);
+  const { id } = await archiveAt(lib.ctx, "pack.zip");
+  const trace: string[] = [];
+  const note = (step: string, path: string): void => {
+    const shown = withSlashes(relative(lib.config.libraryRoot, path)).replaceAll(id, "ID");
+    trace.push(`${step} ${shown.replace(".satchel-tmp/ID/pack", "TEMP")}`.trim());
+  };
+  const watched = withQueryHook(lib.ctx, {
+    before: (node) => {
+      if (writtenTable(node) === "files") trace.push("rows");
+    },
+  });
+  const after = async (call: FsCall, path: string): Promise<void> => {
+    if (call === "rename") note("rename", path);
+    if (call === "writeFile") note("marker", path);
+  };
+  const before = async (call: FsCall, path: string): Promise<void> => {
+    if (call === "sync") note("flush", path);
+  };
+  await withFsHook({ before, after }, () => importArchive(watched, lib.config, id));
+  return trace;
+}
+
+const NESTED_ZIP = rawZip([{ name: "c.dat", data: "c" }]);
+
+test("AC-I28 files, folders, the move and the folder above are flushed in order before the rows", () =>
+  withImportLibrary(async (lib) => {
+    const trace = await traceFlushes(lib);
+    const files = ["flush TEMP/a.dat", "flush TEMP/deep/er/b.dat", "flush TEMP/in/c.dat"];
+    const folders = ["flush TEMP", "flush TEMP/deep", "flush TEMP/deep/er", "flush TEMP/in"];
+    assert.deepEqual(trace.slice(0, 3).toSorted(), files);
+    assert.equal(trace[3], "marker TEMP/.satchel-import-ID");
+    assert.deepEqual(trace.slice(4, 8).toSorted(), folders);
+    assert.equal(trace[8], "rename TEMP");
+    assert.deepEqual(trace.slice(9, 11).toSorted(), ["flush", "flush unsorted"]);
+    assert.equal(trace[11], "rows");
+  }));
+
+/** Runs the import of a small pack in which flushing `path` fails. An empty one is the library. */
+async function importWithFailingFlush(
+  lib: ImportLibrary,
+  name: string,
+  path: string,
+  code: string,
+): Promise<string> {
+  await addZip(lib, `${name}.zip`, { [`sub/${name}.dat`]: name, "top.dat": name });
+  await scan(lib);
+  const { id } = await archiveAt(lib.ctx, `${name}.zip`);
+  let isReached = false;
+  const before = async (call: FsCall, at: string): Promise<void> => {
+    if (call !== "sync" || at !== lib.inLibrary(path.replace("TEMP", `.satchel-tmp/${id}/pack`))) {
+      return;
+    }
+    isReached = true;
+    throw Object.assign(new Error(`${code}: fsync`), { code, syscall: "fsync" });
+  };
+  await withFsHook({ before }, () => importArchive(lib.ctx, lib.config, id)).catch(() => {});
+  assert.ok(isReached, `${path} was not flushed.`);
+  return id;
+}
+
+test("AC-I28 a flush that fails fails the import, leaves nothing behind and can be retried", () =>
+  withImportLibrary(async (lib) => {
+    const cases = [
+      ["file", "TEMP/sub/file.dat", "EIO", /disk reported an error \(EIO\)/],
+      ["full", "TEMP/sub/full.dat", "ENOSPC", /disk is full/],
+      ["odd", "TEMP/sub/odd.dat", "EINVAL", /disk reported an error \(EINVAL\)/],
+      ["folder", "TEMP/sub", "EIO", /disk reported an error \(EIO\)/],
+      ["moved", "unsorted", "EIO", /disk reported an error \(EIO\)/],
+    ] as const;
+    for (const [name, path, code, reason] of cases) {
+      const id = await importWithFailingFlush(lib, name, path, code);
+      const { state, error } = await archiveAt(lib.ctx, `${name}.zip`);
+      assert.equal(state, "failed", name);
+      assert.match(error ?? "", reason);
+      assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), []);
+      assert.deepEqual(await readdir(lib.inLibrary(".satchel-tmp")), []);
+      await retryFailedArchive(lib.ctx, id);
+      await runJobs(lib);
+      const files = [`${name}/sub/${name}.dat`, `${name}/top.dat`];
+      assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), files);
+      await rm(lib.inLibrary(`unsorted/${name}`), { recursive: true });
+    }
+  }));
+
+test("AC-I28 a file system that cannot flush folders does not stop an import", () =>
+  withImportLibrary(async (lib) => {
+    for (const [name, path, code] of [
+      ["one", "TEMP/sub", "EINVAL"],
+      ["two", "TEMP", "ENOTSUP"],
+      ["three", "unsorted", "EINVAL"],
+      ["four", "", "ENOTSUP"],
+    ] as const) {
+      await importWithFailingFlush(lib, name, path, code);
+      assert.equal((await archiveAt(lib.ctx, `${name}.zip`)).state, "imported", name);
+    }
+  }));
 
 test("AC-I27 nested archives are staged in the import's own folder of the library", () =>
   withImportLibrary(async (lib) => {

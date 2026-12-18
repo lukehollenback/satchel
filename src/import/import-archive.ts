@@ -18,7 +18,13 @@ import { type Context, IMPORTER, withActor } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import type { JobHandler, JobStart } from "../jobs/job-runner.ts";
 import { findOnDisk, pathExists, removeFolderInside, walkFiles } from "../library-files.ts";
-import { ARCHIVE_EXTENSIONS, normalizeRelPath, slugify, toSafeRelPath } from "../paths.ts";
+import {
+  ARCHIVE_EXTENSIONS,
+  foldersAbove,
+  normalizeRelPath,
+  slugify,
+  toSafeRelPath,
+} from "../paths.ts";
 import { planAssets, toNewAsset } from "../plan-assets.ts";
 import {
   addReportWarning,
@@ -58,6 +64,7 @@ import { isLicenseFile } from "../rules/evidence.ts";
 import { applySidecar, type SidecarReport } from "../sidecar/apply.ts";
 import { type Sidecar, SidecarError } from "../sidecar/schema.ts";
 import { openSidecar, readSidecarFile, type SidecarFile } from "../sidecar/sidecar-file.ts";
+import { flushFiles, flushFolders } from "./flush.ts";
 import { holdsOnlyMarkedFiles, markerName, removeMarker, writeMarker } from "./import-marker.ts";
 import { applyLateSidecar, type SidecarOutcome } from "./late-sidecar.ts";
 import { mapConcurrent } from "./map-concurrent.ts";
@@ -134,7 +141,7 @@ interface ImportRun {
  * 3. Extract into `.satchel-tmp/<archiveId>/pack`, then hash, probe and plan there. Archives found
  *    inside the archive are staged beside `pack`.
  * 4. Put a marker file that lists the pack's files into that folder, and rename the folder to the
- *    reserved path.
+ *    reserved path. What the rows will describe is flushed to the disk before and after the rename.
  * 5. Write every row, apply the sidecar, and write the report in one transaction.
  * 6. Remove the marker file, and the rest of `.satchel-tmp/<archiveId>`.
  *
@@ -470,20 +477,33 @@ async function probeFiles(
   return { files, warnings: findings.warnings() };
 }
 
-/** Marks the extracted folder and renames it to the reserved path, or to the next free one. */
+/**
+ * Marks the extracted folder and renames it to the reserved path, or to the next free one. All of it
+ * is on the disk when this ends, so that no power loss can leave rows without their files (spec
+ * §5.3, AC-I28).
+ */
 async function moveIntoPlace(
   run: ImportRun,
   wantedPath: string,
   extracted: readonly PathAndSize[],
 ): Promise<string> {
+  const { packFolder } = run;
+  const { libraryRoot } = run.config;
+  const folders = new Set(extracted.flatMap(({ path }) => foldersAbove(path)));
+  await flushFiles(extracted.map(({ path }) => join(packFolder, path)));
   for (;;) {
     const rootPath = run.rootPath ?? (await reserveFolder(run, wantedPath));
     run.rootPath = rootPath;
-    const destination = join(run.config.libraryRoot, rootPath);
+    const destination = join(libraryRoot, rootPath);
     await mkdir(dirname(destination), { recursive: true });
     if (!isDeepStrictEqual(await listExtracted(run), extracted)) throw filesChanged();
-    await writeMarker(run.packFolder, run.target.id, extracted);
-    if (await tryRename(run.packFolder, destination)) return rootPath;
+    await writeMarker(packFolder, run.target.id, extracted);
+    await flushFolders([packFolder, ...[...folders].map((folder) => join(packFolder, folder))]);
+    if (await tryRename(packFolder, destination)) {
+      // The folder above may be new as well, and then its own name is in the library's root.
+      await flushFolders([dirname(destination), libraryRoot]);
+      return rootPath;
+    }
     run.rootPath = null;
   }
 }

@@ -494,7 +494,7 @@ Found while building and reviewing milestone 1, and left out on purpose.
 - A person's split or merge must be recorded and protected from a late sidecar (AC-I10).
 - Many assets in one pack share a name, and only the path tells them apart. Decide how the UI shows them. Judge the grouping of background pairs there too.
 - List the folders that a failed import kept because they held files Satchel did not write.
-- Flush extracted files to disk before they are recorded, so that a power loss cannot leave short files behind. Add a way to check a pack and extract it again.
+- Add a way to check a pack and extract it again.
 - An import that waited long in the queue can meet a sidecar that is being written at that moment, and then refuses it.
 - `watch` and `status` call a sidecar a loose file while its archive is missing. Give it its own wording.
 - A capped list of warnings counts the line about the rest as a warning and not the true number.
