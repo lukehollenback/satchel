@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -575,6 +576,8 @@ const CHANGED_FOLDERS: Readonly<
     await writeFile(marker, "{}");
   },
   "a marker of another shape": (_, marker) => writeFile(marker, '{"files":[]}'),
+  "a marker over the size limit": (_, marker) =>
+    writeFile(marker, `${JSON.stringify(MARKED_FILES)}${" ".repeat(64 * 1024 * 1024)}`),
   "a marker with a wrong entry": (_, marker) =>
     writeFile(marker, JSON.stringify([...MARKED_FILES, { path: 1, size: "1" }])),
 };
@@ -594,6 +597,30 @@ for (const [name, change] of Object.entries(CHANGED_FOLDERS)) {
       );
       await assertPackAt(lib, "unsorted/pack-2");
       assert.deepEqual(await warningsOf(lib.ctx, "pack.zip"), [KEPT_WARNING]);
+    }));
+}
+
+for (const [name, path] of [
+  ["marker", (id: string) => `unsorted/pack/.satchel-import-${id}`],
+  ["subfolder", (_: string) => "unsorted/pack/sub"],
+] as const) {
+  test(`AC-I23 a moved folder with a ${name} that cannot be read is kept, and blocks nothing`, () =>
+    withImportLibrary(async (lib) => {
+      const id = await leaveMovedFolder(lib);
+      await mkdir(lib.inLibrary("unsorted/pack/sub"));
+      const marked = [...MARKED_FILES, { path: "sub/c.dat", size: 1 }];
+      await writeFile(lib.inLibrary(`unsorted/pack/.satchel-import-${id}`), JSON.stringify(marked));
+      // Permissions do not stop Windows or root.
+      if (process.getuid?.() === 0 || process.platform === "win32") return;
+      await chmod(lib.inLibrary(path(id)), 0);
+      try {
+        await importArchive(lib.ctx, lib.config, id);
+        await assertPackAt(lib, "unsorted/pack-2");
+        assert.deepEqual(await warningsOf(lib.ctx, "pack.zip"), [KEPT_WARNING]);
+        assert.equal(await readFile(lib.inLibrary("unsorted/pack/a.dat"), "utf8"), "a");
+      } finally {
+        if (name === "subfolder") await chmod(lib.inLibrary(path(id)), 0o755);
+      }
     }));
 }
 
@@ -661,6 +688,22 @@ test("AC-I23 the report names every folder that was kept", () =>
       KEPT_WARNING,
       KEPT_WARNING.replace("unsorted/pack", "unsorted/pack-2"),
     ]);
+  }));
+
+test("AC-I23 the report leaves out kept folders that are gone, and the pack's own folder", () =>
+  withImportLibrary(async (lib) => {
+    const id = await leaveMovedFolder(lib);
+    const kept = ["unsorted/pack", "unsorted/gone", "unsorted/pack-2"];
+    await lib.ctx.db
+      .updateTable("archives")
+      .set({ kept_folders: JSON.stringify(kept) })
+      .execute();
+    // The person emptied the first one and used it again, so the pack takes the second name, which
+    // was once given up too.
+    await writeFile(lib.inLibrary("unsorted/pack/mine.txt"), "keep me");
+    await importArchive(lib.ctx, lib.config, id);
+    await assertPackAt(lib, "unsorted/pack-2");
+    assert.deepEqual(await warningsOf(lib.ctx, "pack.zip"), [KEPT_WARNING]);
   }));
 
 test("AC-I23 a file added while the rows are written is kept when that write fails", () =>

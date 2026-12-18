@@ -2,7 +2,7 @@ import { lstat, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { z } from "zod";
-import { isNotFound } from "../library-files.ts";
+import { isAccessError, isNotFound } from "../library-files.ts";
 import { foldersAbove } from "../paths.ts";
 import type { PathAndSize } from "../query/archives.ts";
 
@@ -14,6 +14,9 @@ import type { PathAndSize } from "../query/archives.ts";
 const markerSchema = z.array(
   z.strictObject({ path: z.string().min(1), size: z.number().int().nonnegative() }),
 );
+
+/** Room for hundreds of thousands of files. Reading any file whole could exhaust the memory. */
+const MAX_MARKER_BYTES = 64 * 1024 * 1024;
 
 export function markerName(archiveId: string): string {
   return `.satchel-import-${archiveId}`;
@@ -32,7 +35,7 @@ export async function writeMarker(
 /**
  * True when the folder holds nothing beyond the files its marker lists, each with its listed
  * size. Listed files may be absent. Links, empty folders and special files are never listed, so
- * any of them means that someone else used the folder.
+ * any of them means that someone else used the folder. What cannot be read proves nothing either.
  */
 export async function holdsOnlyMarkedFiles(folder: string, archiveId: string): Promise<boolean> {
   if (!(await isOfType(folder, "isDirectory"))) return false;
@@ -53,7 +56,12 @@ export async function holdsOnlyMarkedFiles(folder: string, archiveId: string): P
     }
     return true;
   };
-  return isListed("");
+  try {
+    return await isListed("");
+  } catch (error) {
+    if (isAccessError(error)) return false;
+    throw error;
+  }
 }
 
 /** Removes the marker and nothing else. False when it is still there, which does no harm. */
@@ -68,21 +76,23 @@ export async function removeMarker(folder: string, archiveId: string): Promise<b
   }
 }
 
-/** The listed files, or null without a usable marker. A damaged one proves nothing. */
+/**
+ * The listed files, or null without a usable marker. One that is damaged, too large or cannot be
+ * read proves nothing. It never stops an import, which then leaves the folder alone.
+ */
 async function readMarker(
   folder: string,
   archiveId: string,
 ): Promise<readonly PathAndSize[] | null> {
   const marker = join(folder, markerName(archiveId));
-  if (!(await isOfType(marker, "isFile"))) return null;
-  const text = await readFile(marker, "utf8");
-  let content: unknown;
   try {
-    content = JSON.parse(text);
+    const stats = await lstat(marker);
+    if (!stats.isFile() || stats.size > MAX_MARKER_BYTES) return null;
+    const content: unknown = JSON.parse(await readFile(marker, "utf8"));
+    return markerSchema.safeParse(content).data ?? null;
   } catch {
     return null;
   }
-  return markerSchema.safeParse(content).data ?? null;
 }
 
 /** Looks at the path itself and never through a link. */

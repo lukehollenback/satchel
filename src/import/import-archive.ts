@@ -255,6 +255,7 @@ async function runImport(run: ImportRun): Promise<string> {
 
   const drafts = planAssets(files, target.packName);
   const rootPath = await moveIntoPlace(run, wantedPath, extracted);
+  const keptFolders = await findKeptFolders(run, rootPath);
 
   await inTransaction(ctx, async (tx) => {
     await assertImportIsCurrent(tx, target, rootPath);
@@ -269,7 +270,7 @@ async function runImport(run: ImportRun): Promise<string> {
       files: files.length,
       ...(await countPackAssets(tx, target.packId)),
       warnings: limitWarnings([
-        ...(await listKeptFolders(tx, target.id)).map(keptFolderWarning),
+        ...keptFolders.map(keptFolderWarning),
         ...(found?.sidecar === null ? [found.problem] : []),
         ...extraction.warnings,
         ...warnings,
@@ -369,6 +370,21 @@ function collectionFolder(slug: string | null): string {
   if (slug === null) return NO_COLLECTION_FOLDER;
   const folder = slugify(slug);
   return folder === DOWNLOADS_FOLDER ? `${folder}-2` : folder;
+}
+
+/** The folders that imports of this archive gave up and that are still somebody's. */
+async function findKeptFolders(
+  { ctx, config, target }: ImportRun,
+  ownFolder: string,
+): Promise<readonly string[]> {
+  const found: string[] = [];
+  for (const folder of new Set(await listKeptFolders(ctx, target.id))) {
+    // A person may have emptied its place since, and the pack itself may have taken it then.
+    if (folder !== ownFolder && (await pathExists(join(config.libraryRoot, folder)))) {
+      found.push(folder);
+    }
+  }
+  return found;
 }
 
 function keptFolderWarning(folder: string): string {
