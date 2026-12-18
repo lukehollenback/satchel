@@ -252,6 +252,7 @@ Both have `importer` provenance, so agents and sidecars can replace them.
 - **AC-I14** `SkillsIcons/VampireAttack_1.png` to `_4.png` stay four assets. `Icons_Animation/Crystal1.png` to `Crystal12.png` become one.
 - **AC-I15** `PNG/shadow/5.png`, `PNG/without_shadow/5.png` and `PSD/5.psd` become one asset with three labeled files.
 - **AC-I16** Every imported asset has a name that is not only a number, and a kind.
+- **AC-I17** A web address in a pack's text file appears as evidence, and changes neither the license nor its state.
 - **AC-I18** Two unrelated packs with identical file paths but different file sizes are not flagged as updates of each other.
 - **AC-I19** `Hero.png` and `hero.png` in one archive both survive import on a case-insensitive disk.
 - **AC-I20** A collection named "Downloads" never places packs inside `downloads/`.
@@ -262,7 +263,6 @@ Both have `importer` provenance, so agents and sidecars can replace them.
 - **AC-I25** After `bundle/a.zip` is imported, adding `b.zip` and `readme.txt` to `bundle/` gives one new pack for `b.zip`, changes nothing about the first, and lists `bundle/readme.txt` as loose. A folder pack that loses its loose files stays one pack, and the archives left in it become no packs of their own.
 - **AC-I26** A copy of a known archive that looks as it did when it was read costs a scan no read and no wait. When the original goes away, the copy is found as moved.
 - **AC-I27** An archive inside an archive is staged in `.satchel-tmp/<archiveId>` of the library and never in the system's temporary folder. After the import nothing of that folder is left, also when an earlier run was killed.
-- **AC-I17** A web address in a pack's text file appears as evidence, and changes neither the license nor its state.
 
 ## 6. Sidecars
 
@@ -307,7 +307,7 @@ A sidecar sits beside its archive as `<archive filename>.satchel.json`, or is up
 
 Only `format`, `version`, `archive.name` and `pack.name` are required. An asset entry also needs `files`, and may have `primary_file`, `standalone`, `style`, `status` and `license`. A pack may have an `entitlement`, and a license a `slug`. A value that is null, empty or absent says nothing. Files a sidecar does not mention go through normal grouping, and an asset it does not describe keeps what the importer derived. An exported sidecar also carries entitlements, per-field provenance and group membership, so a round trip loses nothing.
 
-A sidecar is untrusted input. A file over 32 MiB, or one that is not a regular file, such as a symbolic link, is refused unread. So is one with more than 100,000 assets, 500,000 paths and tags or 100 different asset licenses, with a string over its limit, with an unknown field, or with an address that is not `http` or `https`. Control characters are removed from all of its text. A name or any other text of one line gets a space in place of a line break or tab, and descriptions, notes and quotes keep both. Nothing in a sidecar is used as a path on disk. File paths are only compared with the pack's own, and the names of the pack and its collection become folder names as plain lowercase words.
+A sidecar is untrusted input. A file over 32 MiB, or one that is not a regular file, such as a symbolic link, is refused unread. One with more than 100,000 assets, 500,000 paths and tags or 100 different asset licenses, with a string over its limit, with an unknown field, or with an address that is not `http` or `https`, is refused once it is read, before anything in it is used. Control characters are removed from all of its text. A name or any other text of one line gets a space in place of a line break or tab, and descriptions, notes and quotes keep both. Nothing in a sidecar is used as a path on disk. File paths are only compared with the pack's own, and the names of the pack and its collection become folder names as plain lowercase words.
 
 ### 6.1 Entries and groups
 
@@ -322,7 +322,7 @@ A sidecar is untrusted input. A file over 32 MiB, or one that is not a regular f
 A sidecar path is compared with the extracted files after Unicode and separator normalization. A path spelled like a file wins, and no other path can then match that file. Two spellings that are equal after the normalization are one path. Otherwise Satchel accepts a single file whose path ends with the sidecar path, or the reverse, which covers wrapper folders that another tool kept or dropped. Case is ignored only when that still leaves a single match. Anything ambiguous or absent is reported and never guessed, also not by elimination → a path that could mean several files stays ambiguous when other paths name some of them exactly, and a path whose only candidate is named exactly by another one is unmatched. Two cases are ambiguous even with a single candidate:
 
 - Two different paths reach the same file, and neither is spelled like it.
-- The path differs from the file in case or characters, and the file has a twin with a `~2` suffix or higher, which extraction gives to names that collide (§5.2). `hero.png` could then mean `Hero.png` or `hero~2.png`.
+- The path differs from the file in case or characters, and the file has a twin with a `~2` suffix or higher, which extraction gives to names that collide (§5.3). `hero.png` could then mean `Hero.png` or `hero~2.png`.
 
 A sidecar whose `archive.sha256` is set and differs from the archive is still applied, with a warning.
 
@@ -433,10 +433,10 @@ The UI states that term values are a convenience, not legal advice.
 - **AC-L3** An asset license override is evaluated instead of the pack license, including its state.
 - **AC-L4** No MCP tool, agent proposal setting or ordinary import produces a `confirmed` license.
 - **AC-L5** Bulk confirmation confirms only the packs shown, and writes one event per pack.
-- **AC-L9** Packs with no license evidence are never preselected in bulk confirmation.
 - **AC-L6** Editing a seeded license leaves the seeded record unchanged and points its packs at the local copy.
-- **AC-L8** A draft license from an agent does not appear in the license catalog until a person confirms it.
 - **AC-L7** Each result reports pass or fail for the active policy and the terms that block it.
+- **AC-L8** A draft license from an agent does not appear in the license catalog until a person confirms it.
+- **AC-L9** Packs with no license evidence are never preselected in bulk confirmation.
 
 ## 8. Search & Previews
 
