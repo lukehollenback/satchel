@@ -1,0 +1,76 @@
+name: Check
+
+on:
+  push:
+  pull_request:
+
+# Nothing here writes to the repository, publishes a package or pushes an image.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      # One system failing must not hide how the others do.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      # Windows would otherwise check out files with CRLF line endings, which the formatter rejects.
+      - name: Keep line endings as they are in the repository
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run check
+
+  image:
+    name: Import through the container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker build --tag satchel:ci .
+      - name: Import a zip and a 7z as a user id that the image does not know
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/satchel"
+          mkdir -p "$work/library/downloads" "$work/data" "$work/source/tiles" "$work/source/sounds"
+          # The image's user is 1000. Any other id must work too, with the root file system read-only.
+          chmod -R a+rwx "$work"
+          printf 'tile' > "$work/source/tiles/grass.txt"
+          printf 'sound' > "$work/source/sounds/step.txt"
+          container() {
+            docker run --rm --user 12345:12345 --read-only --tmpfs /tmp:size=64m,mode=1777 \
+              --cap-drop ALL --security-opt no-new-privileges --memory 2g \
+              --volume "$work/library:/library" --volume "$work/data:/data" \
+              --volume "$work/source:/source" "$@"
+          }
+          # The archives are made by the 7-Zip in the image, which also shows that it runs.
+          container --entrypoint /usr/local/bin/7zz satchel:ci a -tzip /library/downloads/tiles.zip /source/tiles
+          container --entrypoint /usr/local/bin/7zz satchel:ci a -t7z /library/downloads/sounds.7z /source/sounds
+          [ "$(container --entrypoint id satchel:ci -u)" = 12345 ]
+
+          # With pipefail, a command that exits with anything but 0 fails the step despite tee.
+          container satchel:ci import | tee import.log
+          grep --fixed-strings --line-regexp 'Archives → 2 imported, 0 held as possible updates, 0 failed.' import.log
+
+          container satchel:ci status | tee status.log
+          grep --fixed-strings --line-regexp 'Archives → imported 2' status.log
+          [ "$(stat --format %u "$work/data/satchel.sqlite")" = 12345 ]

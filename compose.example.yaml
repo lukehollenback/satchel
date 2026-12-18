@@ -1,0 +1,34 @@
+# Runs Satchel on a NAS or a home server. Copy this file to compose.yaml, set the two variables
+# below in a `.env` file beside it or in the shell, and run `docker compose up -d`.
+#
+#   PUID, PGID   The numeric user and group id that own the folders below. Find yours with `id`.
+#   LIBRARY_PATH The folder that holds `downloads/`. Defaults to ./library.
+#   DATA_PATH    The database and caches. Must be on a local disk, never a network share.
+#
+# Create both folders yourself before the first start, owned by PUID:PGID. Otherwise Docker
+# creates them as root, and Satchel cannot write to them.
+#
+# No ports are published, because there is no server yet. The auth proxy joins in milestone 4.
+services:
+  satchel:
+    build: .
+    user: "${PUID:?Set PUID to the id of the user who owns the folders.}:${PGID:?Set PGID to the id of their group.}"
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # 7-Zip's own memory use is not capped by Satchel, so the container is capped instead. A pack
+    # that is too big for it fails with a reason, and the others go on. The tmpfs below counts
+    # against this limit.
+    mem_limit: 2g
+    # An import that is cut off is recovered at the next start, so this only has to be long
+    # enough for most imports to finish. After it, Docker ends the process.
+    stop_grace_period: 10m
+    volumes:
+      - ${LIBRARY_PATH:-./library}:/library
+      - ${DATA_PATH:-./data}:/data
+    # The only things written to /tmp are archives found inside other archives, one at a time, at
+    # the size of the inner archive. A pack with a larger one fails with "The disk is full."
+    tmpfs:
+      - /tmp:size=512m,mode=1777

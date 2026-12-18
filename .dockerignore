@@ -1,0 +1,6 @@
+# Only what the image copies goes into the build, so nothing else can end up in it.
+*
+!src
+!package.json
+!package-lock.json
+!LICENSE
