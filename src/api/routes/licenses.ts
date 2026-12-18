@@ -60,7 +60,7 @@ export function addLicenseRoutes(
   api.patch("/licenses/:id/terms", async (c) => {
     const licenseId = readId(c);
     const { revision, terms } = await readBody(c, editTermsRequestSchema);
-    const id = await editLicenseTerms(writing, { licenseId, revision, terms });
+    const id = await editLicenseTerms(writing, { licenseId, revision, terms }, config);
     onQueued();
     return c.json({ id } satisfies Created);
   });
@@ -89,7 +89,7 @@ export function addLicenseRoutes(
 
   api.post("/packs/license", async (c) => {
     const { packIds, licenseId } = await readBody(c, assignLicenseRequestSchema);
-    await assignLicense(writing, packIds, licenseId);
+    await assignLicense(writing, packIds, licenseId, config);
     onQueued();
     return c.body(null, 204);
   });

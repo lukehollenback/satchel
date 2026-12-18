@@ -143,7 +143,7 @@ Satchel often runs in a home network without a password, and the people there us
 - **AC-A21** `satchel status | head` ends without an error message and exits 0. An import whose output nobody reads any more is finished all the same.
 - **AC-A22** `satchel serve` imports what arrives and answers requests at the address that it prints. A signal ends the server, the watcher and the runner and exits 0. When its port is taken, it imports nothing, names `BIND` and exits 1. When the search index has to be built first, it says so.
 - **AC-A23** After 5 wrong passwords within a minute, an address gets 429 for the right one too, and another address can still log in. A session ends after 30 days and when the password changes, and a cookie that was made or changed by somebody else is none.
-- **AC-A24** `libraryVersion` is another one after files of a pack are found missing or back, after an archive moved, failed, was held, tried again or released, after a sidecar was applied, refused, listed or is settled, after a license copy was saved, asked for or could not be saved, and after a dismissal. A scan that finds nothing new leaves it.
+- **AC-A24** `libraryVersion` is another one after files of a pack are found missing or back, after an archive moved, failed, was held, tried again or released, after a sidecar was applied, refused, listed or is settled, after a license copy was saved, asked for or could not be saved, after a dismissal, and when a job ended. A scan that finds nothing new leaves it.
 
 ## 3. Data Model
 
@@ -162,7 +162,7 @@ The pack is the unit of purchase and license. The asset is the unit people and a
 | `proposals` | Suggested changes awaiting review | entity, payload, actor, confidence, evidence, state |
 | `licenses`, `license_terms`, `term_definitions` | Licenses and their terms | §7 |
 | `license_copies` | Saved copies of license texts (§7.1) | license_id, source, url, file_id, sha256, media_type, text, taken_at, taken_by |
-| `license_copy_attempts` | The last time that a license's page could not be saved | license_id, url, state, reason, tried_at |
+| `license_copy_attempts` | The last visit to a license's page and how it ended | license_id, url, state (`saved`, `unchanged`, `refused`, `failed`), reason, tried_at |
 | `inbox_dismissals` | Inbox items that a person dismissed (§11.1) | item_key, fingerprint |
 | `preview_failures` | Why a preview could not be made (§8) | content_key, reason |
 | `entitlements`, `license_evidence` | A person's grant of a license, and the proof | §7 |
@@ -544,8 +544,9 @@ A web page can change or vanish, and an archive often holds only a link to its l
 - Every license page has the same "Copy" section, with two fields. "Source" links to the address or names the file in the pack. "Copy" shows the whole text with the date and way it was saved, and older copies can be chosen. Without a copy the same field takes the pasted text.
 - A license without a copy is marked "Copy missing" wherever its state is shown, in the same way as "Not confirmed". The mark says what a person can do about it.
 - Satchel does not look for changes on its own. "Check for Changes" on the license page takes a new copy, and shows the difference when there is one. A new copy changes neither terms nor confirmations.
+- The license page says when the page was last visited and how that ended: a new copy was saved, the text was the same as the newest copy, the site refused, or the visit failed, the last two with the reason. It says so also when the license has a copy, and while a visit waits or runs it says that instead. Only the last visit is kept.
 - Confirming a license records which copy was the newest at that time. A license without a copy can be confirmed, and the page says that there is none.
-- With `LICENSE_FETCH=false` nothing is fetched, and the Inbox asks for the text instead. Nothing is stored about it either, so the pages are read once it is turned on. Asking for a page by hand is refused, and the message names the setting.
+- With `LICENSE_FETCH=false` nothing is fetched and no visit is queued, and the Inbox asks for the text instead. Nothing is stored about it either, so the pages are read once it is turned on. Asking for a page by hand is refused, and the message names the setting.
 - A person can paste a text of at most 1 MiB for any license, with the address that it came from.
 
 ### 7.2 Acceptance criteria
@@ -577,8 +578,9 @@ A web page can change or vanish, and an archive often holds only a link to its l
 - **AC-L25** However many license pages are slow, a new archive is imported as soon as without them. `satchel import` prints the results of the archives before it waits for pages, waits for at most 2 minutes, ends without an error when pages are slow or refuse, and says how many licenses need a person.
 - **AC-L26** Copies in a sidecar keep their date and address. One dated in the future gets the time of the import. They change neither a curated license nor one that has a copy.
 - **AC-L27** Only a person can add a text by hand or ask for a page again. A request that comes while the page is being read leads to one more visit. An empty text and one over 1 MiB are refused.
-- **AC-L28** With `LICENSE_FETCH=false` no page is read, a request for one is refused, and the licenses without a text still count as needing a person.
+- **AC-L28** With `LICENSE_FETCH=false` no page is read, no visit waits for one, a request for one is refused, and the licenses without a text still count as needing a person.
 - **AC-L29** A page that failed is tried again at a start more than a day later. One that refused is only read again when a person asks.
+- **AC-L30** The license page shows the last visit to the page with its time and result, whichever of the four it was, and whether a visit waits or runs. Each result, and the end of each visit, gives another `libraryVersion`.
 - **AC-L31** A merged asset has the lowest license state of its parts. It is confirmed only when all of them were, with the oldest copy that one of them was confirmed with, or with none when one was confirmed without a copy. Assets under different licenses are not merged, and the refusal names the licenses.
 
 ## 8. Search & Previews
@@ -731,7 +733,7 @@ The API is JSON under `/api/v1`, uses the query layer and zod schemas that MCP u
 
 - **Changes** → the activity has a `libraryVersion`, which is another one after every change that is recorded as an event. So every change that a page can show records one (AC-A24). A preview that failed is recorded too, but changes nothing that a page shows, so it does not count. An open page asks for it every few seconds and offers the new state, so it costs one look at the newest events.
 - **Inbox** → the API gives the items of §11.1 in their order, and the activity has the number of those that need a person. A dismissal names the key and the fingerprint of the item that was shown, and gets 409 when the item is something else by now, was settled or cannot be dismissed.
-- **License text** → a person gives a text of at most 1 MiB, with the address that it came from if there is one. The answer says whether it is a new copy. Asking for the page again only queues the visit, and the activity shows when it ended. It gets 400 with the reason when no page can be read for the license (AC-L27, AC-L28).
+- **License text** → a person gives a text of at most 1 MiB, with the address that it came from if there is one. The answer says whether it is a new copy. Asking for the page again only queues the visit. The license has `isVisitPending` until it ended, and then `lastVisit` with the result (AC-L30). It gets 400 with the reason when no page can be read for the license (AC-L27, AC-L28).
 - **Split and merge** → an asset has a `revision`. `POST /assets/:id/split` takes it with the ids of the files and the name, and answers with the id of the new asset. `POST /assets/:id/merge` takes it with the id and revision of each other asset, at most 10,000, and answers with the values of a person that were not kept (§5.4).
 - **Evidence** → a license and a pack name the license files and readmes of each pack with the ids of the files, at most 50 for one pack and how many more there are. Licenses come first, so a person can read them before confirming.
 - **Copies** → shelves, packs and assets say whether the license that applies has a saved copy, or that there is no license.
@@ -759,7 +761,7 @@ The Inbox is the one place for work that only a person can do. There is no other
 | Proposals from agents | Pack | Each is accepted or rejected |
 | Packs ready for review | All of them together | They are reviewed |
 
-- Items come from the state of the library and are not stored, so one can never be out of date. All of them are read from one moment of the library. Only a dismissal is stored, and it is for one occurrence. A failed import that fails again is a new one, also with the same content and reason, because it failed only after a person, a scan or another file asked for it. So is a sidecar that is listed, refused or applied again, also when its content was dismissed before. A scan that finds nothing new ends no dismissal. That of a license copy lasts until the address changes, or until the page is refused instead of failing or the reverse, because Satchel may try a page again by itself.
+- Items come from the state of the library and are not stored, so one can never be out of date. All of them are read from one moment of the library. Only a dismissal is stored, and it is for one occurrence. A failed import that fails again is a new one, also with the same content and reason, because it failed only after a person, a scan or another file asked for it. So is a sidecar that is listed, refused or applied again, also when its content was dismissed before. A scan that finds nothing new ends no dismissal. That of a license copy lasts until the address changes, or until the page is refused instead of failing or the reverse, because Satchel may try a page again by itself. When new terms give a curated license a local copy (§7), the dismissal holds for that one too, because its address and its last visit are the same.
 - The items are in the order of the table. Packs ready for review are optional work (§10). They are the packs with the status `analyzed`, listed last, and they do not count. Proposals from agents come with milestone 5.
 - A pack in which everything is ignored asks for nothing about its license. None is to be confirmed, chosen or saved for it, and it is not in the number of packs. A problem with its sidecar stays in the Inbox.
 - **Confirm a license** → counts the packs in which the license is not confirmed everywhere (§7), and names the pack when there is only one. This is the number to show. The license in the item has numbers of its own, for the catalog, and they include ignored packs.

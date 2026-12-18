@@ -1,5 +1,6 @@
 import { sql } from "kysely";
 
+import type { Config } from "../config.ts";
 import { auditStamp, type Context } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import { enqueueJob, renewJob } from "./jobs.ts";
@@ -7,6 +8,9 @@ import { enqueueJob, renewJob } from "./jobs.ts";
 export const LICENSE_COPY_JOB = "save-license-copy";
 /** The dedupe key of that job is this and the id of the license. */
 export const LICENSE_COPY_KEY = "license-copy:";
+
+/** Whether pages may be read at all. When they may not, nothing is queued (AC-L28). */
+export type PageReading = Pick<Config, "licenseFetch">;
 
 /** The payload of the job that saves the web page of a license (spec §7.1). */
 export interface LicenseCopyRequest {
@@ -40,6 +44,15 @@ export async function enqueueLicenseCopies(ctx: Context, scope: LicenseScope = {
       .execute();
     for (const { id } of rows) await enqueueVisit(tx, { licenseId: id, isRequested: false });
   });
+}
+
+/** Does it for licenses that packs just got, when pages may be read. */
+export async function enqueueNewLicenseCopies(
+  ctx: Context,
+  scope: LicenseScope,
+  { licenseFetch }: PageReading,
+): Promise<void> {
+  if (licenseFetch) await enqueueLicenseCopies(ctx, scope);
 }
 
 /**
@@ -89,20 +102,25 @@ export async function isLicenseUsed(ctx: Context, licenseId: string): Promise<bo
 export interface FailedVisit {
   readonly url: string;
   /** Refused means that asking again gives the same answer. */
-  readonly state: "failed" | "refused";
+  readonly outcome: "failed" | "refused";
   /** A sentence for a person. */
   readonly reason: string;
 }
 
-/** Remembers why a page was not saved, in place of what was remembered before. */
-export async function recordFailedVisit(
+/** How a visit to the page of a license ended. Unchanged means that its newest copy has the text. */
+export type Visit =
+  | FailedVisit
+  | { readonly url: string; readonly outcome: "saved" | "unchanged"; readonly reason: null };
+
+/** Remembers how a visit ended, in place of the one before. */
+export async function recordVisit(
   ctx: Context,
   licenseId: string,
-  { url, state, reason }: FailedVisit,
+  { url, outcome, reason }: Visit,
 ): Promise<void> {
   const stamp = auditStamp(ctx);
   const { updated_at, updated_by } = stamp;
-  const values = { url, state, reason, tried_at: updated_at };
+  const values = { url, state: outcome, reason, tried_at: updated_at };
   await inTransaction(ctx, async (tx) => {
     await tx.db
       .insertInto("license_copy_attempts")
@@ -112,16 +130,48 @@ export async function recordFailedVisit(
       )
       .execute();
     await tx.events.record(tx, {
-      type: "license.copy_failed",
+      type: "license.page_visited",
       entity: "license",
       entityId: licenseId,
-      payload: { url, state, reason },
+      payload: { url, outcome, reason },
     });
   });
 }
 
+/** The last visit to the page of a license, as a person is told of it. */
+export interface LastVisit {
+  readonly at: string;
+  readonly outcome: Visit["outcome"];
+  /** Null when the page was read. */
+  readonly reason: string | null;
+}
+
+/** What is known about visits to the page of a license (AC-L30). */
+export interface VisitState {
+  /** Null when the page was never visited. */
+  readonly lastVisit: LastVisit | null;
+  /** Whether a visit waits or runs. */
+  readonly isVisitPending: boolean;
+}
+
+export async function getVisitState(ctx: Context, licenseId: string): Promise<VisitState> {
+  const { at, outcome, reason, isPending } = await ctx.db
+    .selectFrom("licenses")
+    .leftJoin("license_copy_attempts", "license_copy_attempts.license_id", "licenses.id")
+    .where("licenses.id", "=", licenseId)
+    .select(["tried_at as at", "state as outcome", "reason", isWaiting.as("isPending")])
+    .executeTakeFirstOrThrow();
+  return {
+    lastVisit:
+      at === null || outcome === null
+        ? null
+        : { at, outcome: outcome as LastVisit["outcome"], reason },
+    isVisitPending: isPending === 1,
+  };
+}
+
 /** A site that refused must not be asked again because its license got a local copy. */
-export async function duplicateFailedVisit(
+export async function duplicateLastVisit(
   ctx: Context,
   fromId: string,
   toId: string,
@@ -136,10 +186,6 @@ export async function duplicateFailedVisit(
     .insertInto("license_copy_attempts")
     .values({ ...visit, id: ctx.newId(), license_id: toId, ...auditStamp(ctx) })
     .execute();
-}
-
-export async function forgetFailedVisit(ctx: Context, licenseId: string): Promise<void> {
-  await ctx.db.deleteFrom("license_copy_attempts").where("license_id", "=", licenseId).execute();
 }
 
 /** A license that is used and has no text, which a person can add (AC-L12, AC-L28). */

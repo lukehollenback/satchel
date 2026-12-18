@@ -1,6 +1,5 @@
 import { type Selectable, sql } from "kysely";
 
-import type { Config } from "../config.ts";
 import { assertHuman, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import type { DatabaseSchema, LicensesTable } from "../db/schema.ts";
@@ -20,7 +19,14 @@ import {
   listLicenseCopies,
   listNewestCopyIds,
 } from "./license-copies.ts";
-import { enqueueLicenseCopies, enqueueRequestedCopy, isLicenseUsed } from "./license-copy-jobs.ts";
+import {
+  enqueueNewLicenseCopies,
+  enqueueRequestedCopy,
+  getVisitState,
+  isLicenseUsed,
+  type PageReading,
+  type VisitState,
+} from "./license-copy-jobs.ts";
 import { moveToLocalCopy } from "./license-local-copy.ts";
 import { describeUses, type LicenseUse, listUses, type StoredUse } from "./license-uses.ts";
 import { findLicenseByName, insertLicense, setPackLicense } from "./licenses.ts";
@@ -67,7 +73,7 @@ export interface LicenseSummary {
   readonly terms: readonly LicenseTermView[];
 }
 
-export interface LicenseDetails extends LicenseSummary {
+export interface LicenseDetails extends LicenseSummary, VisitState {
   readonly uses: readonly LicenseUse[];
   readonly copies: readonly LicenseCopyView[];
 }
@@ -96,6 +102,7 @@ export async function getLicense(ctx: Context, id: string): Promise<LicenseDetai
     ...summary,
     uses: sortNaturally(await describeUses(ctx, id, uses), (use) => use.name),
     copies,
+    ...(await getVisitState(ctx, id)),
   };
 }
 
@@ -189,6 +196,7 @@ function assertWebAddress(url: string | null | undefined): void {
 export async function editLicenseTerms(
   ctx: Context,
   { licenseId: id, revision, terms }: LicenseEdit,
+  reading: PageReading,
 ): Promise<string> {
   assertHuman(ctx, "edit the terms of a license");
   return inTransaction(ctx, async (tx) => {
@@ -240,7 +248,7 @@ export async function editLicenseTerms(
       },
     });
     // A visit that waits for the curated license finds no pack there any more.
-    if (holderId !== id) await enqueueLicenseCopies(tx, { licenseId: holderId });
+    if (holderId !== id) await enqueueNewLicenseCopies(tx, { licenseId: holderId }, reading);
     return holderId;
   });
 }
@@ -248,12 +256,14 @@ export async function editLicenseTerms(
 /**
  * Gives packs another license, which a person then has to confirm. That holds for a pack that had
  * the same one confirmed too. Assets with a license of their own keep it. When the page of the
- * license was never read, a visit is queued, so the caller must wake the runner afterwards.
+ * license was never read and may be, a visit is queued, so the caller must wake the runner
+ * afterwards.
  */
 export async function assignLicense(
   ctx: Context,
   packIds: readonly string[],
   licenseId: string,
+  reading: PageReading,
 ): Promise<void> {
   assertHuman(ctx, "assign a license");
   await inTransaction(ctx, async (tx) => {
@@ -277,7 +287,7 @@ export async function assignLicense(
     }
     await recordProvenance(tx, "pack", changed, ["license"]);
     await refreshLicenseStates(tx, changed);
-    if (changed.length > 0) await enqueueLicenseCopies(tx, { licenseId });
+    if (changed.length > 0) await enqueueNewLicenseCopies(tx, { licenseId }, reading);
   });
 }
 
@@ -313,7 +323,7 @@ export async function savePersonCopy(
 export async function requestLicenseCopy(
   ctx: Context,
   licenseId: string,
-  { licenseFetch }: Pick<Config, "licenseFetch">,
+  { licenseFetch }: PageReading,
 ): Promise<void> {
   assertHuman(ctx, "ask for the page of a license");
   if (!licenseFetch) {

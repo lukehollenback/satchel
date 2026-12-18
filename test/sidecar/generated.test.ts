@@ -15,6 +15,7 @@ import {
 } from "../support/generated-packs.ts";
 import { mergeShown, splitShown } from "../support/grouping.ts";
 import { archiveRows, scanAndImport, withImportLibrary } from "../support/importing.ts";
+import { PAGES_ALLOWED } from "../support/licenses.ts";
 import { writeSidecar } from "../support/sidecars.ts";
 
 const STATES = ["unknown", "proposed", "confirmed"] as const;
@@ -120,7 +121,7 @@ test("AC-S10 AC-S11 no sidecar raises a license state or moves a file to another
       const hasLicenses = random() < 0.5;
       const content = generatedSidecar(random, [...before.keys()], hasLicenses ? LICENSES : []);
       const sidecar = parseSidecar(JSON.stringify(content));
-      const report = await applySidecar(ctx, archive?.id ?? "", sidecar);
+      const report = await applySidecar(ctx, archive?.id ?? "", sidecar, PAGES_ALLOWED);
       counts.matched += report.matchedEntries;
       const warned = (text: string) => report.warnings.filter((warning) => warning.includes(text));
       counts.refused += warned("different licenses").length;
@@ -215,7 +216,7 @@ test("AC-S10 AC-S11 AC-S16 splits and merges raise no license state, and sidecar
       const [groups, before] = [await personGroups(packId), await effectiveLicenses(ctx, packId)];
       const content = generatedSidecar(random, [...before.keys()]);
       const sidecar = parseSidecar(JSON.stringify(content));
-      const { warnings } = await applySidecar(ctx, archive?.id ?? "", sidecar);
+      const { warnings } = await applySidecar(ctx, archive?.id ?? "", sidecar, PAGES_ALLOWED);
       counts.kept += warnings.filter((warning) => warning.includes("split or merged")).length;
       assert.deepEqual(await personGroups(packId), groups, `Seed ${seed}`);
       for (const [path, is] of await effectiveLicenses(ctx, packId)) {

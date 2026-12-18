@@ -227,7 +227,8 @@ export interface LicenseCopyAttemptsTable extends Audited {
   license_id: string;
   url: string;
   state: string;
-  reason: string;
+  /** Null when the page was read. */
+  reason: string | null;
   tried_at: string;
 }
 

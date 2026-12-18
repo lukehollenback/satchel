@@ -30,6 +30,7 @@ const STATUSES = ["staged", "imported", "analyzed", "reviewed", "ignored"] as co
 const ACTOR_SOURCES = ["human", "agent", "importer"] as const;
 const ARCHIVE_STATES = ["queued", "held", "imported", "ignored", "failed"] as const;
 const COPY_SOURCES = ["pack_file", "web_page", "person", "sidecar"] as const;
+const VISIT_OUTCOMES = ["saved", "unchanged", "refused", "failed"] as const;
 const EVIDENCE = ["same", "mentioned", "different", "none"] as const;
 const TERM_VALUES = ["yes", "no", "unknown"] as const;
 
@@ -456,6 +457,18 @@ export const licenseDetailsSchema = licenseSummarySchema.extend({
       }),
     )
     .readonly(),
+  /** The last visit to the page at the license's address. Null when there was none. */
+  lastVisit: z
+    .strictObject({
+      at: time,
+      /** Unchanged means that the newest copy has the same text. */
+      outcome: z.enum(VISIT_OUTCOMES),
+      /** Null when the page was read. */
+      reason: maybeText,
+    })
+    .nullable(),
+  /** Whether a visit waits or runs. */
+  isVisitPending: z.boolean(),
 });
 export type LicenseDetailsView = z.infer<typeof licenseDetailsSchema>;
 

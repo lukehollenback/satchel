@@ -21,6 +21,7 @@ import {
   scanAndImport,
   withImportLibrary,
 } from "../support/importing.ts";
+import { PAGES_ALLOWED } from "../support/licenses.ts";
 import { makeGlb, makePng } from "../support/media.ts";
 import { withQueryHook, writtenTable } from "../support/query-hook.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
@@ -55,7 +56,7 @@ async function sidecarReportOf(lib: ImportLibrary, path = "pack.zip") {
 
 async function applyTo(lib: ImportLibrary, sidecar: Json, path = "pack.zip") {
   const row = (await archiveRows(lib.ctx)).find((archive) => archive.path === path);
-  return applySidecar(lib.ctx, row?.id ?? "", parseSidecar(JSON.stringify(sidecar)));
+  return applySidecar(lib.ctx, row?.id ?? "", parseSidecar(JSON.stringify(sidecar)), PAGES_ALLOWED);
 }
 
 /** The files of each asset in frame and path order, by the asset's name. */
@@ -247,7 +248,7 @@ test("AC-S2 AC-A4 an application that fails at any write changes nothing and can
         },
       });
       try {
-        await applySidecar(failing, archive?.id ?? "", sidecar);
+        await applySidecar(failing, archive?.id ?? "", sidecar, PAGES_ALLOWED);
         break;
       } catch (error) {
         assert.match(String(error), /Injected/);

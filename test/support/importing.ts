@@ -69,7 +69,10 @@ export function scan({ ctx, config }: Importing, settleMs = 0): Promise<ScanResu
   return scanDownloads(ctx, config, { settleMs });
 }
 
-/** Runs every queued job. A failed import fails only its own job. No page is read without a reader. */
+/**
+ * Runs every queued job. A failed import fails only its own job. Without a reader no page may be
+ * read, as with `LICENSE_FETCH=false`.
+ */
 export async function runJobs(
   { ctx, config }: Importing,
   readPage: PageReader | null = null,
@@ -77,7 +80,7 @@ export async function runJobs(
   const runner = new JobRunner({
     ctx,
     handlers: {
-      ...createImportHandlers(ctx, config, NO_PAUSE),
+      ...createImportHandlers(ctx, { ...config, licenseFetch: readPage !== null }, NO_PAUSE),
       [LICENSE_COPY_JOB]: createLicenseCopyHandler(ctx, readPage),
     },
     aside: PAGES_ASIDE,
