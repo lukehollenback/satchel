@@ -18,20 +18,19 @@ export async function moveToLocalCopy(
 ): Promise<string> {
   const name = await findFreeCopyName(ctx, license.name);
   const localId = await insertLicense(ctx, { ...license, name, slug: null }, terms);
-  await duplicateCopies(ctx, license.id, localId);
+  const copyIds = await duplicateCopies(ctx, license.id, localId);
   await duplicateFailedVisit(ctx, license.id, localId);
 
   const stamp = touchStamp(ctx);
+  const moved = JSON.stringify(Object.fromEntries(copyIds));
   for (const table of ["packs", "assets"] as const) {
-    // A confirmation goes on to point at the text that the person saw.
+    // A confirmation goes on to point at the text that the person saw, and at that copy of it.
     await sql`
       UPDATE ${sql.table(table)}
       SET license_id = ${localId}, updated_at = ${stamp.updated_at},
         updated_by = ${stamp.updated_by},
         confirmed_copy_id = (
-          SELECT moved.id FROM license_copies AS seen
-          JOIN license_copies AS moved ON moved.sha256 = seen.sha256
-          WHERE seen.id = confirmed_copy_id AND moved.license_id = ${localId}
+          SELECT moved.value FROM json_each(${moved}) AS moved WHERE moved.key = confirmed_copy_id
         )
       WHERE license_id = ${license.id}
     `.execute(ctx.db);

@@ -2,9 +2,10 @@ import { sql } from "kysely";
 
 import { auditStamp, type Context } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
-import { enqueueJob, renewQueuedJob } from "./jobs.ts";
+import { enqueueJob, renewJob } from "./jobs.ts";
 
 export const LICENSE_COPY_JOB = "save-license-copy";
+const DEDUPE_PREFIX = "license-copy:";
 
 /** The payload of the job that saves the web page of a license (spec §7.1). */
 export interface LicenseCopyRequest {
@@ -12,6 +13,8 @@ export interface LicenseCopyRequest {
   /** A person asked, so the page is read even when there is a copy or an earlier attempt. */
   readonly isRequested: boolean;
 }
+
+const RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
 
 /** Which licenses to look at. Without either, all of them. */
 export interface LicenseScope {
@@ -22,30 +25,35 @@ export interface LicenseScope {
 /**
  * Queues a visit to the page of each license that has an address and is used by a pack, but has
  * neither a copy nor an earlier attempt. However many packs have it, its page is read once (AC-L10).
- * The caller must wake the runner afterwards.
+ * Without a scope, which is at a start, it also takes the pages that failed more than a day ago
+ * (AC-L29). The caller must wake the runner afterwards.
  */
 export async function enqueueLicenseCopies(ctx: Context, scope: LicenseScope = {}): Promise<void> {
   await inTransaction(ctx, async (tx) => {
+    const isStart = scope.packId === undefined && scope.licenseId === undefined;
     const rows = await usedLicenses(tx, scope)
       .where("licenses.url", "is not", null)
       .where(hasNoCopy)
-      .where("license_copy_attempts.id", "is", null)
+      .where(isStart ? isDue(tx) : isUntried)
       .select("licenses.id")
       .execute();
     for (const { id } of rows) await enqueueVisit(tx, { licenseId: id, isRequested: false });
   });
 }
 
-/** Queues a visit that a person asked for. One that waits already is done for them instead. */
+/**
+ * Queues a visit that a person asked for. One that waits already is done for them instead, and one
+ * that runs is followed by another, because the page may have changed since it was read.
+ */
 export async function enqueueRequestedCopy(ctx: Context, licenseId: string): Promise<void> {
   await inTransaction(ctx, async (tx) => {
     const request = { licenseId, isRequested: true };
-    await renewQueuedJob(tx, await enqueueVisit(tx, request), request);
+    await renewJob(tx, await enqueueVisit(tx, request), request);
   });
 }
 
 function enqueueVisit(ctx: Context, request: LicenseCopyRequest): Promise<string> {
-  return enqueueJob(ctx, LICENSE_COPY_JOB, request, `license-copy:${request.licenseId}`);
+  return enqueueJob(ctx, LICENSE_COPY_JOB, request, `${DEDUPE_PREFIX}${request.licenseId}`);
 }
 
 /** A license and the address of its page, when the request is still worth a visit. */
@@ -60,9 +68,7 @@ export async function findPageToCopy(
   { licenseId, isRequested }: LicenseCopyRequest,
 ): Promise<PageToCopy | null> {
   const row = await usedLicenses(ctx, { licenseId })
-    .$if(!isRequested, (query) =>
-      query.where(hasNoCopy).where("license_copy_attempts.id", "is", null),
-    )
+    .$if(!isRequested, (query) => query.where(hasNoCopy).where(isDue(ctx)))
     .select(["licenses.name", "licenses.url"])
     .executeTakeFirst();
   return row?.url ? { name: row.name, url: row.url } : null;
@@ -131,10 +137,28 @@ export interface MissingCopy {
   readonly reason: string | null;
 }
 
-/** The licenses that packs have and that have no copy of their text, by name. */
-export function listMissingCopies(ctx: Context): Promise<readonly MissingCopy[]> {
+/** How many pages are being read or wait for it. */
+export async function countWaitingCopies(ctx: Context): Promise<number> {
+  const { count } = await ctx.db
+    .selectFrom("jobs")
+    .select((eb) => eb.fn.countAll<number>().as("count"))
+    .where("type", "=", LICENSE_COPY_JOB)
+    .where("state", "in", ["queued", "running"])
+    .executeTakeFirstOrThrow();
+  return count;
+}
+
+/**
+ * The licenses that packs have and that have no copy of their text, by name. With `exceptWaiting`
+ * those are left out whose page is still to be read, because nobody is needed for them yet.
+ */
+export function listMissingCopies(
+  ctx: Context,
+  { exceptWaiting = false } = {},
+): Promise<readonly MissingCopy[]> {
   return usedLicenses(ctx)
     .where(hasNoCopy)
+    .$if(exceptWaiting, (query) => query.where(isWaiting, "=", 0))
     .select([
       "licenses.id as licenseId",
       "licenses.name",
@@ -144,6 +168,21 @@ export function listMissingCopies(ctx: Context): Promise<readonly MissingCopy[]>
     .orderBy("licenses.name")
     .orderBy("licenses.id")
     .execute();
+}
+
+const isWaiting = sql<number>`EXISTS (
+  SELECT 1 FROM jobs
+  WHERE jobs.dedupe_key = ${DEDUPE_PREFIX} || licenses.id AND jobs.state IN ('queued', 'running')
+)`;
+
+const isUntried = sql<boolean>`license_copy_attempts.id IS NULL`;
+
+/** Whether a page may be read without a person who asks: never tried, or failed some time ago. */
+function isDue(ctx: Context) {
+  const before = new Date(ctx.now().getTime() - RETRY_AFTER_MS).toISOString();
+  return sql<boolean>`(${isUntried} OR (
+    license_copy_attempts.state = 'failed' AND license_copy_attempts.tried_at < ${before}
+  ))`;
 }
 
 const hasNoCopy = sql<boolean>`NOT EXISTS (

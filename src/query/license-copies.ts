@@ -74,8 +74,12 @@ export type NewLicenseCopy = {
   readonly takenAt?: string | null | undefined;
 } & ({ readonly text: string } | { readonly text: null; readonly sha256: string });
 
+/** Where a text can be offered again although nothing is new, because the same thing is read again. */
+const REPEATING: ReadonlySet<LicenseCopySource> = new Set(["pack_file", "sidecar"]);
+
 /**
- * Saves a text of a license beside its others, or finds the copy that has this text already. Control
+ * Saves a text of a license beside its others, unless the newest copy has this text already. For a
+ * file of a pack and a sidecar any copy counts, because they are applied again (AC-S10). Control
  * characters go. A text that holds nothing to read is refused, whatever its source, because every
  * empty license file would then count as this license (AC-L24).
  */
@@ -89,8 +93,10 @@ export async function addLicenseCopy(
   const { licenseId, source, mediaType } = copy;
   const url = copy.url || null;
   return inTransaction(ctx, async (tx) => {
-    const existing = await findCopyByHash(tx, licenseId, sha256);
-    if (existing !== undefined) return { id: existing, isNew: false };
+    const same = await findCopyByHash(tx, licenseId, sha256);
+    const isKnown =
+      REPEATING.has(source) || (await listNewestCopyIds(tx, licenseId)).get(licenseId) === same;
+    if (same !== undefined && isKnown) return { id: same, isNew: false };
     const id = tx.newId();
     const stamp = auditStamp(tx);
     // A date in the future would keep the copy the newest for good.
@@ -126,6 +132,7 @@ function hashText(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
+/** The newest copy with this content. */
 async function findCopyByHash(
   ctx: Context,
   licenseId: string,
@@ -136,6 +143,8 @@ async function findCopyByHash(
     .select("id")
     .where("license_id", "=", licenseId)
     .where("sha256", "=", sha256)
+    .orderBy("taken_at", "desc")
+    .orderBy("id", "desc")
     .executeTakeFirst();
   return row?.id;
 }
@@ -211,18 +220,29 @@ export async function fillFromPack(
   });
 }
 
-/** Gives a license rows of its own for all saved copies of another one. */
-export async function duplicateCopies(ctx: Context, fromId: string, toId: string): Promise<void> {
+/**
+ * Gives a license rows of its own for all saved copies of another one. Returns the id of the new
+ * row for each of the old ones.
+ */
+export async function duplicateCopies(
+  ctx: Context,
+  fromId: string,
+  toId: string,
+): Promise<ReadonlyMap<string, string>> {
   const copies = await ctx.db
     .selectFrom("license_copies")
     .selectAll()
     .where("license_id", "=", fromId)
     .orderBy("id")
     .execute();
+  const newIds = new Map<string, string>();
   for (const copy of copies) {
+    const id = ctx.newId();
+    newIds.set(copy.id, id);
     await ctx.db
       .insertInto("license_copies")
-      .values({ ...copy, id: ctx.newId(), license_id: toId, ...auditStamp(ctx) })
+      .values({ ...copy, id, license_id: toId, ...auditStamp(ctx) })
       .execute();
   }
+  return newIds;
 }

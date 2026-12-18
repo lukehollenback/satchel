@@ -12,11 +12,14 @@ import {
   LICENSE_COPY_JOB,
   recordFailedVisit,
 } from "../query/license-copy-jobs.ts";
+import { cleanText, dropInvisible } from "../rules/plain-text.ts";
+import { isWebAddress } from "../rules/web-address.ts";
 import { mediaTypeOf, toPlainText } from "./page-text.ts";
 import { PageFailedError, type PageReader, PageRefusedError } from "./read-page.ts";
 
 /** Fewer characters are a sign-in form or an error, and no license. */
 const MIN_TEXT_LENGTH = 200;
+const MAX_REASON_LENGTH = 200;
 const INTERRUPTED = `Satchel was interrupted ${MAX_JOB_STARTS} times while it read the page.`;
 
 /** Visits have places of their own, so that slow pages hold up no import (AC-L25). */
@@ -83,15 +86,26 @@ async function visit(
   try {
     const page = await readPage(url, signal);
     const text = toPlainText(page.body, page.mediaType);
-    if (text === null || text.trim().length < MIN_TEXT_LENGTH) {
+    if (text === null || dropInvisible(text).trim().length < MIN_TEXT_LENGTH) {
       return { url, state: "refused", reason: "The page holds almost no text." };
     }
-    return { url: page.url, mediaType: mediaTypeOf(page.mediaType), text };
+    // A redirect can lead to an address that nobody could store in any other way.
+    const foundAt = isWebAddress(page.url) ? page.url : url;
+    return { url: foundAt, mediaType: mediaTypeOf(page.mediaType), text };
   } catch (error) {
     // Satchel is stopping, which says nothing about the page.
     if (signal.aborted) throw signal.reason;
-    if (error instanceof PageRefusedError) return { url, state: "refused", reason: error.reason };
+    if (error instanceof PageRefusedError) {
+      return { url, state: "refused", reason: shorten(error.reason) };
+    }
     const reason = error instanceof PageFailedError ? error.reason : "The page could not be read.";
-    return { url, state: "failed", reason };
+    return { url, state: "failed", reason: shorten(reason) };
   }
+}
+
+/** A reason as it is stored and printed, on one line and never longer than a sentence or two. */
+function shorten(reason: string): string {
+  const line = cleanText(reason).replace(/\s+/g, " ").trim();
+  // The cut can go through the middle of a character, which then goes as a whole.
+  return line.slice(0, MAX_REASON_LENGTH).replace(/\p{Cs}$/u, "");
 }

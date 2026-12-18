@@ -14,8 +14,9 @@ const STATEMENTS: readonly string[] = [
     source TEXT NOT NULL CHECK (source IN (${COPY_SOURCES})),
     url TEXT, file_id TEXT REFERENCES files(id), sha256 TEXT NOT NULL, media_type TEXT NOT NULL,
     text TEXT, taken_at TEXT NOT NULL, taken_by TEXT NOT NULL`,
-    "UNIQUE (license_id, sha256)",
   ),
+  // The same text can come twice, when a page goes back to it.
+  "CREATE INDEX license_copies_license_id ON license_copies (license_id, taken_at)",
 
   table(
     "license_copy_attempts",
@@ -31,6 +32,9 @@ const STATEMENTS: readonly string[] = [
   "ALTER TABLE packs ADD COLUMN confirmed_copy_id TEXT REFERENCES license_copies(id)",
   "ALTER TABLE assets ADD COLUMN confirmed_copy_id TEXT REFERENCES license_copies(id)",
   "ALTER TABLE assets ADD COLUMN grouped_by TEXT CHECK (grouped_by IN ('human'))",
+
+  // What to do once more after a running job, because it was asked for meanwhile.
+  "ALTER TABLE jobs ADD COLUMN next_payload TEXT",
 
   // Evidence from before was not looked at for this, so it is not marked.
   `ALTER TABLE license_evidence ADD COLUMN is_address_only INTEGER NOT NULL DEFAULT 0

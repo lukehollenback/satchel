@@ -7,6 +7,7 @@ import type { Context } from "../../src/context.ts";
 import { InvalidInputError } from "../../src/query/errors.ts";
 import { createLicense, getLicense, savePersonCopy } from "../../src/query/license-admin.ts";
 import { addLicenseCopy } from "../../src/query/license-copies.ts";
+import { applySidecar } from "../../src/sidecar/apply.ts";
 import { parseSidecar } from "../../src/sidecar/schema.ts";
 import { writeZip, type ZipEntries } from "../support/archives.ts";
 import {
@@ -18,7 +19,15 @@ import {
   withImportLibrary,
 } from "../support/importing.ts";
 import { copyRows } from "../support/license-copies.ts";
-import { addPack, confirmShown, licenseIdOf, propose, sha256 } from "../support/licenses.ts";
+import {
+  addPack,
+  confirmShown,
+  editShown,
+  insertCopy,
+  licenseIdOf,
+  propose,
+  sha256,
+} from "../support/licenses.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
 const NAME = "Example License";
@@ -97,6 +106,7 @@ test("AC-L24 each type of license file gives its text, or is kept without one", 
     // Nothing that could be read as a text of the license.
     ["License.txt", "", null, null],
     ["License.txt", "\uFEFF \r\n", null, null],
+    ["License.txt", "\u200B\u2060\n", null, null],
     ["License.pdf", " ", null, null],
     ["License.html", "<p> </p>", null, null],
     ["LICENSE", Buffer.from([1, 0, 0, 0]), null, null],
@@ -173,6 +183,7 @@ test("AC-L26 copies in a sidecar keep their date and address", () =>
       { text: "Without a date." },
       { text: "" },
       { text: " \uFEFF\n" },
+      { text: "\u200B\u00AD" },
     ];
     await importPack(lib, "Forest", { "License.txt": "In the pack." }, { name: NAME, copies });
     const rows = await copyRows(ctx);
@@ -272,6 +283,48 @@ test("AC-L27 a person adds a text by hand, also to a curated license", () =>
     ]);
   }));
 
+test("AC-L13 a pasted text is new unless it is the newest, and a sidecar never repeats one", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    const copies = [{ text: "One." }, { text: "Two." }];
+    await importPack(lib, "Forest", {}, { name: NAME, copies });
+    const { id: licenseId } = await licenseNamed(ctx);
+    const texts = async () => (await copyRows(ctx)).map((row) => row.text);
+    const paste = async (text: string) => (await savePersonCopy(ctx, { licenseId, text })).isNew;
+    assert.equal(await paste("Two."), false);
+    assert.equal(await paste("One."), true);
+    assert.deepEqual(await texts(), ["One.", "Two.", "One."]);
+
+    const [archive] = await archiveRows(ctx);
+    const sidecar = parseSidecar(
+      JSON.stringify(sidecarJson({ name: "Forest", license: { name: NAME, copies } })),
+    );
+    const report = await applySidecar(ctx, archive?.id ?? "", sidecar);
+    assert.deepEqual(report.warnings, []);
+    assert.deepEqual(await texts(), ["One.", "Two.", "One."]);
+    for (const source of ["pack_file", "sidecar"] as const) {
+      const copy = { licenseId, source, mediaType: "text/plain", text: "Two." };
+      assert.equal((await addLicenseCopy(ctx, copy)).isNew, false, source);
+    }
+  }));
+
+test("AC-L6 a confirmation moves to the same copy, also when its text was saved twice", () =>
+  withImportLibrary(async ({ ctx }) => {
+    const mit = await licenseIdOf(ctx, "mit");
+    const packId = await addPack(ctx, "Forest");
+    await propose(ctx, packId, mit);
+    const at = (day: number) => `2026-05-0${day}T00:00:00.000Z`;
+    await insertCopy(ctx, mit, { text: "One.", takenAt: at(1) });
+    await insertCopy(ctx, mit, { text: "Two.", takenAt: at(2) });
+    const { id } = await savePersonCopy(ctx, { licenseId: mit, text: "One." });
+    await confirmShown(ctx, mit, [packId]);
+    assert.equal((await packRows(ctx))[0]?.confirmed_copy_id, id);
+    const localId = await editShown(ctx, mit, { ai_training: { value: "no", note: "Changed." } });
+    const { copies } = await getLicense(ctx, localId);
+    assert.equal(copies.length, 3);
+    assert.equal((await packRows(ctx))[0]?.confirmed_copy_id, copies[0]?.id);
+  }));
+
 test("AC-L27 nobody else adds a text by hand, and an empty or huge one is refused", () =>
   withImportLibrary(async ({ ctx }) => {
     const licenseId = await createLicense(ctx, { name: NAME });
@@ -280,7 +333,7 @@ test("AC-L27 nobody else adds a text by hand, and an empty or huge one is refuse
       await assert.rejects(savePersonCopy(other, { licenseId, text: "a" }), /Only a human/);
     }
     const most = "\u20ac".repeat(Math.floor((1024 * 1024) / 3));
-    for (const text of ["", " \n\t", "\uFEFF", "\u0000", `${most}\u20ac`]) {
+    for (const text of ["", " \n\t", "\uFEFF", "\u0000", "\u200B\u200D", `${most}\u20ac`]) {
       await assert.rejects(savePersonCopy(ctx, { licenseId, text }), InvalidInputError);
     }
     const url = "javascript:alert(1)";
@@ -297,7 +350,7 @@ test("AC-L24 an empty text is never stored, whatever its source", () =>
   withImportLibrary(async ({ ctx }) => {
     const licenseId = await createLicense(ctx, { name: NAME });
     for (const source of ["pack_file", "web_page", "person", "sidecar"] as const) {
-      for (const text of ["", " \r\n", "\uFEFF", "\u0001"]) {
+      for (const text of ["", " \r\n", "\uFEFF", "\u0001", "\u200B \u2060\u00AD\u3164\u2800\n"]) {
         const copy = { licenseId, source, mediaType: "text/plain", text };
         await assert.rejects(addLicenseCopy(ctx, copy), InvalidInputError, source);
       }

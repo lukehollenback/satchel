@@ -1,5 +1,6 @@
 import { type Selectable, sql } from "kysely";
 
+import type { Config } from "../config.ts";
 import { assertHuman, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import type { DatabaseSchema, LicensesTable } from "../db/schema.ts";
@@ -305,10 +306,20 @@ export async function savePersonCopy(
 
 /**
  * Asks for the page of a license again, whatever is known about it ("Check for Changes"). The caller
- * must wake the runner afterwards. A text that changed becomes a new copy beside the others.
+ * must wake the runner afterwards. A text that changed becomes a new copy beside the others. When no
+ * page may be read it is refused, because the request would otherwise wait without a word.
  */
-export async function requestLicenseCopy(ctx: Context, licenseId: string): Promise<void> {
+export async function requestLicenseCopy(
+  ctx: Context,
+  licenseId: string,
+  { licenseFetch }: Pick<Config, "licenseFetch">,
+): Promise<void> {
   assertHuman(ctx, "ask for the page of a license");
+  if (!licenseFetch) {
+    throw new InvalidInputError(
+      "Satchel reads no license pages, because it runs with LICENSE_FETCH=false. Add the text by hand, or turn the setting on.",
+    );
+  }
   await inTransaction(ctx, async (tx) => {
     const { name, url } = await getLicenseRow(tx, licenseId);
     if (url === null) {

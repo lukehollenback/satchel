@@ -60,14 +60,44 @@ export async function restartJobCount(ctx: Context, dedupeKey: string): Promise<
     .execute();
 }
 
-/** Gives a job that still waits another payload and a new count of starts. */
-export async function renewQueuedJob(ctx: Context, id: string, payload: unknown): Promise<void> {
-  await ctx.db
+/**
+ * Makes sure that an unfinished job does its work with this payload and a new count of starts. One
+ * that runs already may have missed the reason for it, so it is done once more after that.
+ */
+export async function renewJob(ctx: Context, id: string, payload: unknown): Promise<void> {
+  const text = JSON.stringify(payload ?? null);
+  await inTransaction(ctx, async (tx) => {
+    await tx.db
+      .updateTable("jobs")
+      .set({ payload: text, attempts: 0, ...touchStamp(tx) })
+      .where("id", "=", id)
+      .where("state", "=", "queued")
+      .execute();
+    await tx.db
+      .updateTable("jobs")
+      .set({ next_payload: text, ...touchStamp(tx) })
+      .where("id", "=", id)
+      .where("state", "=", "running")
+      .execute();
+  });
+}
+
+/** Queues jobs that ran and are to run once more, as new work. Returns how many there were. */
+async function queueNextRuns(ctx: Context, id?: string): Promise<number> {
+  const result = await ctx.db
     .updateTable("jobs")
-    .set({ payload: JSON.stringify(payload ?? null), attempts: 0, ...touchStamp(ctx) })
-    .where("id", "=", id)
-    .where("state", "=", "queued")
-    .execute();
+    .set((eb) => ({
+      state: "queued",
+      payload: eb.ref("next_payload"),
+      next_payload: null,
+      attempts: 0,
+      error: null,
+      ...touchStamp(ctx),
+    }))
+    .where("next_payload", "is not", null)
+    .$if(id !== undefined, (query) => query.where("id", "=", id ?? ""))
+    .executeTakeFirst();
+  return Number(result.numUpdatedRows);
 }
 
 /** Which jobs to look at, by their type. */
@@ -126,29 +156,40 @@ export async function claimNextJob(
   });
 }
 
+/** Ends a job that ran, unless it is to run once more. */
 export async function finishJob(ctx: Context, id: string): Promise<void> {
-  await ctx.db
-    .updateTable("jobs")
-    .set({ state: "done", error: null, ...touchStamp(ctx) })
-    .where("id", "=", id)
-    .execute();
+  await inTransaction(ctx, async (tx) => {
+    if ((await queueNextRuns(tx, id)) > 0) return;
+    await tx.db
+      .updateTable("jobs")
+      .set({ state: "done", error: null, ...touchStamp(tx) })
+      .where("id", "=", id)
+      .execute();
+  });
 }
 
+/** Ends a job that failed, unless it is to run once more. */
 export async function failJob(ctx: Context, id: string, error: string): Promise<void> {
-  await ctx.db
-    .updateTable("jobs")
-    .set({ state: "failed", error, ...touchStamp(ctx) })
-    .where("id", "=", id)
-    .execute();
+  await inTransaction(ctx, async (tx) => {
+    if ((await queueNextRuns(tx, id)) > 0) return;
+    await tx.db
+      .updateTable("jobs")
+      .set({ state: "failed", error, ...touchStamp(tx) })
+      .where("id", "=", id)
+      .execute();
+  });
 }
 
 /** Queues a running job again as if it had not been started, because a stop broke it off. */
 export async function releaseJob(ctx: Context, id: string): Promise<void> {
-  await ctx.db
-    .updateTable("jobs")
-    .set((eb) => ({ state: "queued", attempts: eb("attempts", "-", 1), ...touchStamp(ctx) }))
-    .where("id", "=", id)
-    .execute();
+  await inTransaction(ctx, async (tx) => {
+    if ((await queueNextRuns(tx, id)) > 0) return;
+    await tx.db
+      .updateTable("jobs")
+      .set((eb) => ({ state: "queued", attempts: eb("attempts", "-", 1), ...touchStamp(tx) }))
+      .where("id", "=", id)
+      .execute();
+  });
 }
 
 /**
@@ -156,12 +197,15 @@ export async function releaseJob(ctx: Context, id: string): Promise<void> {
  * count of starts stays, so that a handler can give up on one that ended the process each time.
  */
 export async function requeueInterruptedJobs(ctx: Context): Promise<number> {
-  const result = await ctx.db
-    .updateTable("jobs")
-    .set({ state: "queued", ...touchStamp(ctx) })
-    .where("state", "=", "running")
-    .executeTakeFirst();
-  return Number(result.numUpdatedRows);
+  return inTransaction(ctx, async (tx) => {
+    const renewed = await queueNextRuns(tx);
+    const result = await tx.db
+      .updateTable("jobs")
+      .set({ state: "queued", ...touchStamp(tx) })
+      .where("state", "=", "running")
+      .executeTakeFirst();
+    return renewed + Number(result.numUpdatedRows);
+  });
 }
 
 /**

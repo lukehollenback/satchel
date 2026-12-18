@@ -44,6 +44,7 @@ interface Lane {
 }
 
 interface IdleWaiter {
+  readonly exceptAside: boolean;
   readonly resolve: () => void;
   readonly reject: (error: unknown) => void;
 }
@@ -80,6 +81,7 @@ export class JobRunner {
     this.#handlers = options.handlers;
     const { concurrency, aside } = options;
     const running = (): Set<Promise<void>> => new Set();
+    // The first lane is the one of the ordinary jobs.
     this.#lanes = [
       { types: { except: aside?.types ?? [] }, concurrency, running: running() },
       ...(aside
@@ -115,10 +117,11 @@ export class JobRunner {
   }
 
   /**
-   * Resolves when the queue is empty and no handler is running, and after a stop. Rejects with the
-   * fatal error if the runner hit one.
+   * Resolves when the queue is empty and no handler is running, and after a stop. With
+   * `exceptAside` the jobs that were set aside do not count. Rejects with the fatal error if the
+   * runner hit one.
    */
-  async idle(): Promise<void> {
+  async idle({ exceptAside = false } = {}): Promise<void> {
     if (!this.#started) {
       throw new Error("The job runner has not been started.");
     }
@@ -129,7 +132,7 @@ export class JobRunner {
       return;
     }
     const settled = new Promise<void>((resolve, reject) =>
-      this.#idleWaiters.push({ resolve, reject }),
+      this.#idleWaiters.push({ exceptAside, resolve, reject }),
     );
     // Forces a fresh look at the queue, so work enqueued without a wake() still counts.
     this.wake();
@@ -168,9 +171,9 @@ export class JobRunner {
           continue;
         }
         // A lane that runs nothing after it was filled has nothing queued either.
-        if (this.#lanes.every((lane) => lane.running.size === 0)) {
-          this.#settleIdleWaiters();
-        }
+        const busy = this.#lanes.map((lane) => lane.running.size > 0);
+        if (!busy.includes(true)) this.#settleIdleWaiters();
+        else if (!busy[0]) this.#settleIdleWaiters((waiter) => waiter.exceptAside);
         await new Promise<void>((resolve) => {
           this.#sleeper = resolve;
         });
@@ -233,9 +236,9 @@ export class JobRunner {
     if (isFirst) this.#onFatal(fatal);
   }
 
-  #settleIdleWaiters(): void {
-    const waiters = this.#idleWaiters;
-    this.#idleWaiters = [];
+  #settleIdleWaiters(isSettled: (waiter: IdleWaiter) => boolean = () => true): void {
+    const waiters = this.#idleWaiters.filter(isSettled);
+    this.#idleWaiters = this.#idleWaiters.filter((waiter) => !waiters.includes(waiter));
     for (const waiter of waiters) {
       if (this.#fatal) {
         waiter.reject(this.#fatal);

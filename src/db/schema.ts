@@ -285,6 +285,8 @@ export interface JobsTable extends Audited {
   id: string;
   type: string;
   payload: string | null;
+  /** The payload of one more run after the running one. Null in any other state than running. */
+  next_payload: Generated<string | null>;
   state: Generated<string>;
   attempts: Generated<number>;
   error: string | null;

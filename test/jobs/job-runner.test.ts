@@ -11,6 +11,7 @@ import {
   enqueueJob,
   failJob,
   finishJob,
+  renewJob,
   requeueInterruptedJobs,
   restartJobCount,
   retryJob,
@@ -652,4 +653,67 @@ test("a stop breaks off a handler that listens, and its job waits for the next s
     const runs: unknown[] = [];
     await runToIdle(ctx, { page: async (_payload, start) => runs.push(start.attempts) });
     assert.deepEqual(runs, [1], "a stop does not count as a start that was cut off");
+  }));
+
+test("work that is asked for while it runs is done once more after it, also after a failure", () =>
+  withLibrary(async (ctx) => {
+    for (const isFailing of [false, true]) {
+      const runs: unknown[] = [];
+      const id = await enqueueJob(ctx, "page", "first", `page:${isFailing}`);
+      await runToIdle(ctx, {
+        page: async (payload, { attempts }) => {
+          runs.push([payload, attempts]);
+          if (payload !== "first") return;
+          await renewJob(ctx, id, "second");
+          await renewJob(ctx, id, "third");
+          if (isFailing) throw new Error("The first one failed.");
+        },
+      });
+      assert.deepEqual(runs, [
+        ["first", 1],
+        ["third", 1],
+      ]);
+      const { state, error } = await jobRow(ctx, id);
+      assert.deepEqual([state, error], ["done", null]);
+    }
+  }));
+
+test("a job that is asked for and then cut off by a kill is done once", () =>
+  withLibrary(async (ctx) => {
+    const id = await enqueueJob(ctx, "page", "first", "page");
+    await claimNextJob(ctx);
+    await renewJob(ctx, id, "second");
+    const runs: unknown[] = [];
+    await runToIdle(ctx, {
+      page: async (payload, { attempts }) => runs.push([payload, attempts]),
+    });
+    assert.deepEqual(runs, [["second", 1]]);
+  }));
+
+test("the runner says when only jobs that are set aside are left", () =>
+  withLibrary(async (ctx) => {
+    const gate = deferred();
+    const done: string[] = [];
+    await enqueueJob(ctx, "slow-page", null, "page");
+    await enqueueJob(ctx, "import", null, "import");
+    const runner = new JobRunner({
+      ctx,
+      concurrency: 1,
+      aside: { types: ["slow-page"], concurrency: 1 },
+      handlers: {
+        "slow-page": async () => {
+          await gate.promise;
+          done.push("page");
+        },
+        import: async () => done.push("import"),
+      },
+      onFatal: failOnFatal,
+    });
+    await runner.start();
+    await runner.idle({ exceptAside: true });
+    assert.deepEqual(done, ["import"]);
+    gate.resolve();
+    await runner.idle();
+    assert.deepEqual(done, ["import", "page"]);
+    await runner.stop();
   }));
