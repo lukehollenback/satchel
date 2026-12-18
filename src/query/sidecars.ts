@@ -1,22 +1,29 @@
 import { type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import { getArchiveReport, getImportTarget } from "./archives.ts";
-import { enqueueJob } from "./jobs.ts";
+import { enqueueJob, restartJobCount } from "./jobs.ts";
 
 export const APPLY_SIDECAR_JOB = "apply-sidecar";
 
 /** Queues applying the sidecar of an imported archive. The caller must wake the runner. */
 export async function enqueueSidecar(ctx: Context, archiveId: string): Promise<void> {
-  await enqueueJob(ctx, APPLY_SIDECAR_JOB, { archiveId }, `${APPLY_SIDECAR_JOB}:${archiveId}`);
+  await enqueueJob(ctx, APPLY_SIDECAR_JOB, { archiveId }, sidecarKey(archiveId));
 }
 
-/** Queues it because a person asked. The caller must wake the runner. */
+function sidecarKey(archiveId: string): string {
+  return `${APPLY_SIDECAR_JOB}:${archiveId}`;
+}
+
+/** Queues it because a person asked, with a new count of starts. The caller must wake the runner. */
 export async function requestSidecar(ctx: Context, archiveId: string): Promise<void> {
   const { state } = await getImportTarget(ctx, archiveId);
   if (state !== "imported") {
     throw new Error(`The archive "${archiveId}" is not imported, so it cannot take a sidecar.`);
   }
-  await enqueueSidecar(ctx, archiveId);
+  await inTransaction(ctx, async (tx) => {
+    await enqueueSidecar(tx, archiveId);
+    await restartJobCount(tx, sidecarKey(archiveId));
+  });
 }
 
 interface SeenSidecar {

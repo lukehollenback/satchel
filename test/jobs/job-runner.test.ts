@@ -6,7 +6,15 @@ import type { Kysely } from "kysely";
 import type { Context } from "../../src/context.ts";
 import type { DatabaseSchema } from "../../src/db/schema.ts";
 import { type JobHandler, JobRunner } from "../../src/jobs/job-runner.ts";
-import { claimNextJob, enqueueJob, failJob, finishJob, retryJob } from "../../src/query/jobs.ts";
+import {
+  claimNextJob,
+  enqueueJob,
+  failJob,
+  finishJob,
+  requeueInterruptedJobs,
+  restartJobCount,
+  retryJob,
+} from "../../src/query/jobs.ts";
 import { openTestLibrary } from "../support/library.ts";
 
 interface Deferred {
@@ -172,6 +180,36 @@ test("AC-A4 a job left running by a previous process runs again after start, onc
     assert.equal(rows[0]?.id, id);
     assert.equal(rows[0]?.state, "done");
     assert.equal(rows[0]?.attempts, 2);
+  }));
+
+test("AC-A12 a handler is told how often its job was started, and a retry starts the count again", () =>
+  withLibrary(async (ctx) => {
+    const id = await enqueueJob(ctx, "work", null, "crashy");
+    const told: number[] = [];
+    const handlers = {
+      work: async (_: unknown, { attempts }: { readonly attempts: number }) => {
+        told.push(attempts);
+        throw new Error("No.");
+      },
+    };
+    for (let crash = 0; crash < 3; crash += 1) {
+      await claimNextJob(ctx);
+      await requeueInterruptedJobs(ctx);
+    }
+    await runToIdle(ctx, handlers);
+    await retryJob(ctx, id);
+    await runToIdle(ctx, handlers);
+    assert.deepEqual(told, [4, 1]);
+  }));
+
+test("AC-A12 work that is asked for again starts its count again, also while a job of it exists", () =>
+  withLibrary(async (ctx) => {
+    const id = await enqueueJob(ctx, "work", null, "crashy");
+    await claimNextJob(ctx);
+    assert.equal(await enqueueJob(ctx, "work", null, "crashy"), id);
+    assert.equal((await jobRow(ctx, id)).attempts, 1, "a scan that finds the job changes nothing");
+    await restartJobCount(ctx, "crashy");
+    assert.equal((await jobRow(ctx, id)).attempts, 0);
   }));
 
 test("retrying a failed job runs it again, and only a failed job can be retried", () =>

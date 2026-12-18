@@ -1,10 +1,14 @@
 import { auditStamp, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 
+/** How often a job may be started. Work that ended the process each time would do so forever. */
+export const MAX_JOB_STARTS = 3;
+
 export interface JobRow {
   readonly id: string;
   readonly type: string;
   readonly payload: unknown;
+  /** How often it was started, with this time. */
   readonly attempts: number;
 }
 
@@ -41,6 +45,19 @@ export async function enqueueJob(
       .execute();
     return id;
   });
+}
+
+/**
+ * Starts the count of an unfinished job again, because a person asked for its work or there is new
+ * work to do. Without this, a job that a crash left behind would carry its old count into it.
+ */
+export async function restartJobCount(ctx: Context, dedupeKey: string): Promise<void> {
+  await ctx.db
+    .updateTable("jobs")
+    .set({ attempts: 0, ...touchStamp(ctx) })
+    .where("dedupe_key", "=", dedupeKey)
+    .where("state", "in", ["queued", "running"])
+    .execute();
 }
 
 /**
@@ -105,7 +122,10 @@ export async function failJob(ctx: Context, id: string, error: string): Promise<
     .execute();
 }
 
-/** Queues jobs a previous process left running, for startup. Returns how many were queued. */
+/**
+ * Queues jobs a previous process left running, for startup. Returns how many were queued. Their
+ * count of starts stays, so that a handler can give up on one that ended the process each time.
+ */
 export async function requeueInterruptedJobs(ctx: Context): Promise<number> {
   const result = await ctx.db
     .updateTable("jobs")
@@ -116,7 +136,7 @@ export async function requeueInterruptedJobs(ctx: Context): Promise<number> {
 }
 
 /**
- * Queues a failed job again. Any other state is a mistake worth failing loudly on, and so is a
+ * Queues a failed job again, with a new count. Any other state is a mistake worth failing loudly on, and so is a
  * retry of work that a newer job already covers. The caller must wake the runner afterwards.
  */
 export async function retryJob(ctx: Context, id: string): Promise<void> {
@@ -142,7 +162,7 @@ export async function retryJob(ctx: Context, id: string): Promise<void> {
     }
     await tx.db
       .updateTable("jobs")
-      .set({ state: "queued", error: null, ...touchStamp(tx) })
+      .set({ state: "queued", attempts: 0, error: null, ...touchStamp(tx) })
       .where("id", "=", id)
       .execute();
   });

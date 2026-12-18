@@ -1,7 +1,9 @@
 import type { Config } from "../config.ts";
 import { type Context, IMPORTER, withActor } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
+import type { JobStart } from "../jobs/job-runner.ts";
 import { type ArchiveRow, getImportTarget, importHeldArchive } from "../query/archives.ts";
+import { MAX_JOB_STARTS } from "../query/jobs.ts";
 import {
   enqueueSidecar,
   markSidecarApplied,
@@ -22,6 +24,8 @@ import { openSidecar, readSidecarFile, type SidecarFile } from "../sidecar/sidec
  * - `clear` drops what was listed, because the sidecar is gone or is the applied one again.
  */
 export type SidecarAction = "release" | "apply" | "list" | "clear";
+
+const INTERRUPTED = `Applying the sidecar was interrupted ${MAX_JOB_STARTS} times and was not tried again. Use apply-sidecar.`;
 
 /** Null when there is nothing to do, which is the answer for a sidecar that did not change. */
 export function chooseSidecarAction(
@@ -80,12 +84,14 @@ async function releaseForSidecar(
 /**
  * Applies the sidecar of a pack that is already imported (spec §6.3). Everything is written in one
  * transaction together with the sidecar's hash, so after a crash the job either starts over or
- * finds that nothing is left to do.
+ * finds that nothing is left to do. A sidecar that was cut off as often as a job may be started is
+ * refused, so that no scan queues it again before it changes.
  */
 export async function applyLateSidecar(
   ctx: Context,
   config: Config,
   archiveId: string,
+  { attempts }: JobStart,
 ): Promise<void> {
   const importer = withActor(ctx, IMPORTER);
   const target = await getImportTarget(importer, archiveId);
@@ -95,6 +101,10 @@ export async function applyLateSidecar(
   if (file.fingerprint === target.sidecar_sha256) {
     if (target.sidecar_pending === 1) await noteSidecar(importer, archiveId, file.path, false);
     return;
+  }
+  if (attempts > MAX_JOB_STARTS) {
+    await markSidecarRefused(importer, archiveId, file, INTERRUPTED);
+    throw new SidecarError(INTERRUPTED);
   }
   const sidecar = await openOrRefuse(importer, archiveId, file);
   await inTransaction(importer, async (tx) => {

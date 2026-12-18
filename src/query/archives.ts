@@ -4,7 +4,7 @@ import { auditStamp, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import type { ArchivesTable } from "../db/schema.ts";
 import { isVersionVariant } from "../rules/updates.ts";
-import { enqueueJob } from "./jobs.ts";
+import { enqueueJob, restartJobCount } from "./jobs.ts";
 import { createStagedPack, moveRootPath, setPackStatus, unreservedRootPath } from "./packs.ts";
 
 export const IMPORT_JOB = "import-archive";
@@ -83,7 +83,17 @@ export function findReplaceableArchive(
 
 /** Queues the import of an archive. The caller must wake the runner after the commit. */
 export async function enqueueImport(ctx: Context, archiveId: string): Promise<void> {
-  await enqueueJob(ctx, IMPORT_JOB, { archiveId }, `${IMPORT_JOB}:${archiveId}`);
+  await enqueueJob(ctx, IMPORT_JOB, { archiveId }, importKey(archiveId));
+}
+
+/** Queues it as new work, so what interrupted earlier imports of the archive no longer counts. */
+async function enqueueNewImport(ctx: Context, archiveId: string): Promise<void> {
+  await enqueueImport(ctx, archiveId);
+  await restartJobCount(ctx, importKey(archiveId));
+}
+
+function importKey(archiveId: string): string {
+  return `${IMPORT_JOB}:${archiveId}`;
 }
 
 /** Records an archive nobody has seen before, with its staged pack and its import job. */
@@ -150,7 +160,7 @@ export async function replaceArchiveContent(
       })
       .where("id", "=", id)
       .execute();
-    await enqueueImport(tx, id);
+    await enqueueNewImport(tx, id);
     await tx.events.record(tx, {
       type: "archive.replaced",
       entity: "archive",
@@ -386,7 +396,7 @@ async function endUnfinished(
 async function requeueArchive(ctx: Context, id: string, from: ArchiveState): Promise<void> {
   await inTransaction(ctx, async (tx) => {
     await changeState(tx, id, from, "queued");
-    await enqueueImport(tx, id);
+    await enqueueNewImport(tx, id);
   });
 }
 

@@ -77,6 +77,19 @@ export async function runJobs({ ctx, config }: Importing): Promise<void> {
   await runner.stop();
 }
 
+/**
+ * Leaves the jobs of a type as a process that was killed leaves them: running, and started that
+ * many times. Only jobs that are not finished change.
+ */
+export async function leaveKilled({ ctx }: Importing, type: string, starts: number): Promise<void> {
+  await ctx.db
+    .updateTable("jobs")
+    .set({ state: "running", attempts: starts })
+    .where("type", "=", type)
+    .where("state", "in", ["queued", "running"])
+    .execute();
+}
+
 export async function scanAndImport(lib: Importing): Promise<ScanResult> {
   const result = await scan(lib);
   await runJobs(lib);

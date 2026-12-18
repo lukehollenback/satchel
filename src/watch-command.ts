@@ -151,10 +151,10 @@ function reportingHandlers(
 ): Record<string, JobHandler> {
   const wrap =
     (type: string, handler: JobHandler): JobHandler =>
-    async (payload) => {
+    async (payload, start) => {
       const { archiveId } = payload as { archiveId: string };
       try {
-        await handler(payload);
+        await handler(payload, start);
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         say(`Failed → ${archiveId} ${await pathOf(ctx, archiveId)} → ${reason}`);

@@ -7,7 +7,13 @@ import {
   requeueInterruptedJobs,
 } from "../query/jobs.ts";
 
-export type JobHandler = (payload: unknown) => Promise<void>;
+/** What a handler is told about the job besides its payload. */
+export interface JobStart {
+  /** How often the job was started, with this time. More than once means that it was cut off. */
+  readonly attempts: number;
+}
+
+export type JobHandler = (payload: unknown, start: JobStart) => Promise<void>;
 
 export interface JobRunnerOptions {
   readonly ctx: Context;
@@ -169,7 +175,7 @@ export class JobRunner {
       return;
     }
     try {
-      await handler(job.payload);
+      await handler(job.payload, { attempts: job.attempts });
     } catch (error) {
       await failJob(this.#ctx, job.id, error instanceof Error ? error.message : String(error));
       return;

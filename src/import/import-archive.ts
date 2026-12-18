@@ -16,7 +16,7 @@ import { hashFolder } from "../archive/hash.ts";
 import type { Config } from "../config.ts";
 import { type Context, IMPORTER, withActor } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
-import type { JobHandler } from "../jobs/job-runner.ts";
+import type { JobHandler, JobStart } from "../jobs/job-runner.ts";
 import { findOnDisk, pathExists, removeFolderInside, walkFiles } from "../library-files.ts";
 import { ARCHIVE_EXTENSIONS, normalizeRelPath, slugify, toSafeRelPath } from "../paths.ts";
 import { planAssets, toNewAsset } from "../plan-assets.ts";
@@ -46,6 +46,7 @@ import {
   type NewEvidence,
 } from "../query/assets.ts";
 import { findCollection } from "../query/collections.ts";
+import { MAX_JOB_STARTS } from "../query/jobs.ts";
 import {
   refreshPackStatus,
   TEMP_FOLDER,
@@ -73,6 +74,7 @@ export interface ImportReport extends AssetCounts {
 }
 
 const PROBES_PER_JOB_SLOT = 8;
+const INTERRUPTED = `The import was interrupted ${MAX_JOB_STARTS} times and was not tried again. Use retry.`;
 const NO_COLLECTION_FOLDER = "unsorted";
 const DOWNLOADS_FOLDER = "downloads";
 
@@ -142,11 +144,15 @@ interface ImportRun {
  * the report says so. The marker is there before the folder has its final name, and goes only
  * after the rows exist. A folder is moved back to `.satchel-tmp` before it is deleted, so a crash
  * halfway never leaves a part of it behind.
+ *
+ * An import that was started as often as a job may be, and cut off each time, is not run again. It
+ * fails, with the same cleanup as any other failure.
  */
 export async function importArchive(
   ctx: Context,
   config: Config,
   archiveId: string,
+  { attempts }: JobStart = { attempts: 1 },
 ): Promise<void> {
   const importer = withActor(ctx, IMPORTER);
   const target = await getImportTarget(importer, archiveId);
@@ -166,6 +172,7 @@ export async function importArchive(
   };
   let rootPath: string;
   try {
+    if (attempts > MAX_JOB_STARTS) throw new ImportError(INTERRUPTED);
     rootPath = await runImport(run);
   } catch (error) {
     await endImport(run, error);
@@ -541,13 +548,13 @@ export function createImportHandlers(
   config: Config,
 ): Readonly<Record<typeof IMPORT_JOB | typeof APPLY_SIDECAR_JOB, JobHandler>> {
   return {
-    [IMPORT_JOB]: async (payload) => {
+    [IMPORT_JOB]: async (payload, start) => {
       const { archiveId } = payloadSchema.parse(payload);
-      await importArchive(ctx, config, archiveId);
+      await importArchive(ctx, config, archiveId, start);
     },
-    [APPLY_SIDECAR_JOB]: async (payload) => {
+    [APPLY_SIDECAR_JOB]: async (payload, start) => {
       const { archiveId } = payloadSchema.parse(payload);
-      await applyLateSidecar(ctx, config, archiveId);
+      await applyLateSidecar(ctx, config, archiveId, start);
     },
   };
 }

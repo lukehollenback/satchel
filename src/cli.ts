@@ -232,10 +232,10 @@ function recordingHandlers(
 ): Record<keyof HandledArchives, JobHandler> {
   const record =
     (type: keyof HandledArchives): JobHandler =>
-    async (payload) => {
+    async (payload, start) => {
       const { archiveId: id } = payload as { archiveId: string };
       try {
-        await handlers[type](payload);
+        await handlers[type](payload, start);
         handled[type].set(id, null);
       } catch (error) {
         handled[type].set(id, error instanceof Error ? error.message : String(error));

@@ -242,10 +242,10 @@ test("the watch command", { concurrency: true }, async (t) => {
         release: letImportEnd.resolve,
         options: (lib) => ({
           handlers: {
-            [IMPORT_JOB]: async (payload) => {
+            [IMPORT_JOB]: async (payload, start) => {
               insideImport.resolve();
               await letImportEnd.promise;
-              await createImportHandlers(lib.ctx, lib.config)[IMPORT_JOB](payload);
+              await createImportHandlers(lib.ctx, lib.config)[IMPORT_JOB](payload, start);
               finished = true;
             },
           },

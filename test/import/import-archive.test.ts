@@ -20,7 +20,11 @@ import { hashFolder } from "../../src/archive/hash.ts";
 import { type Config, loadConfig } from "../../src/config.ts";
 import { auditStamp, type Context } from "../../src/context.ts";
 import { createContext, openDatabase } from "../../src/db/database.ts";
-import { importArchive, releaseHeldArchive } from "../../src/import/import-archive.ts";
+import {
+  createImportHandlers,
+  importArchive,
+  releaseHeldArchive,
+} from "../../src/import/import-archive.ts";
 import { takeSnapshot } from "../../src/import/snapshot.ts";
 import {
   getImportTarget,
@@ -38,6 +42,7 @@ import {
   fileRows,
   filesUnder,
   type ImportLibrary,
+  leaveKilled,
   packRows,
   runJobs,
   scan,
@@ -793,6 +798,78 @@ function importWithMeddling(
   };
   return withFsHook({ before }, () => importArchive(lib.ctx, lib.config, id));
 }
+
+const INTERRUPTED = "The import was interrupted 3 times and was not tried again. Use retry.";
+
+test("AC-A12 an import that was started 3 times fails, leaves nothing behind, and can be retried", () =>
+  withImportLibrary(async (lib) => {
+    const id = await leaveMovedFolder(lib);
+    await writeTree(lib.inLibrary(`.satchel-tmp/${id}`), { "a.dat": "half" });
+    await leaveKilled(lib, "import-archive", 3);
+    await scanAndImport(lib);
+    assert.deepEqual(await outcomes(lib.ctx), { "pack.zip": `failed: ${INTERRUPTED}` });
+    const [pack] = await packRows(lib.ctx);
+    assert.deepEqual([pack?.root_path, pack?.status], [`.satchel-tmp/${id}`, "staged"]);
+    assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), []);
+    assert.deepEqual(await filesUnder(lib.inLibrary(".satchel-tmp")), []);
+    const job = await lib.ctx.db.selectFrom("jobs").selectAll().executeTakeFirstOrThrow();
+    assert.deepEqual([job.state, job.error], ["failed", INTERRUPTED]);
+
+    await scanAndImport(lib);
+    assert.equal((await archiveAt(lib.ctx, "pack.zip")).state, "failed", "a scan does not retry");
+    await retryFailedArchive(lib.ctx, id);
+    await leaveKilled(lib, "import-archive", 2);
+    await runJobs(lib);
+    await assertOnePack(lib);
+  }));
+
+test("AC-A12 a crash while an import is given up leaves it to the next start, or to a retry", () =>
+  withImportLibrary(async (lib) => {
+    const id = await leaveMovedFolder(lib);
+    await leaveKilled(lib, "import-archive", 3);
+    const broken = withQueryHook(lib.ctx, {
+      before: (node) => {
+        if (writtenTable(node) === "archives") throw new Error("Injected crash.");
+      },
+    });
+    const handlers = createImportHandlers(broken, lib.config);
+    await assert.rejects(
+      handlers["import-archive"]({ archiveId: id }, { attempts: 4 }),
+      /Injected crash/,
+    );
+    await leaveKilled(lib, "import-archive", 4);
+    await runJobs(lib);
+    assert.deepEqual(await outcomes(lib.ctx), { "pack.zip": `failed: ${INTERRUPTED}` });
+
+    // The archive was marked as failed, and the process died before its job was.
+    await lib.ctx.db.updateTable("jobs").set({ state: "running" }).execute();
+    await retryFailedArchive(lib.ctx, id);
+    await runJobs(lib);
+    await assertOnePack(lib);
+  }));
+
+test("AC-A12 an import that was killed after its rows were written is finished, not failed", () =>
+  withImportLibrary(async (lib) => {
+    await addZip(lib, "pack.zip", PACK_FILES);
+    await scanAndImport(lib);
+    await lib.ctx.db.updateTable("jobs").set({ state: "running", attempts: 3 }).execute();
+    const { id } = await archiveAt(lib.ctx, "pack.zip");
+    await writeTree(lib.inLibrary("unsorted/pack"), { [`.satchel-import-${id}`]: "" });
+    await runJobs(lib);
+    await assertOnePack(lib);
+  }));
+
+test("AC-A12 a person's file in the folder of an import that is given up is kept", () =>
+  withImportLibrary(async (lib) => {
+    const id = await leaveMovedFolder(lib);
+    await writeFile(lib.inLibrary("unsorted/pack/mine.txt"), "keep me");
+    await leaveKilled(lib, "import-archive", 3);
+    await runJobs(lib);
+    assert.equal((await archiveAt(lib.ctx, "pack.zip")).state, "failed");
+    await retryFailedArchive(lib.ctx, id);
+    await runJobs(lib);
+    await assertAddedFileIsKept(lib);
+  }));
 
 test("AC-A8 an import does not finish an archive that another process finished", () =>
   withImportLibrary(async (lib) => {

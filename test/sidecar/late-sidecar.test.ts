@@ -14,6 +14,7 @@ import {
   fileRows,
   filesUnder,
   type ImportLibrary,
+  leaveKilled,
   packRows,
   runJobs,
   scan,
@@ -81,6 +82,30 @@ test("a sidecar that was applied by the import is not applied again", () =>
     await scanAndImport(lib);
     assert.deepEqual(await only(lib), archive);
     assert.deepEqual(await jobStates(lib.ctx), []);
+  }));
+
+test("AC-A12 a late sidecar that was started 3 times is refused, until it changes or a person asks", () =>
+  withPack(async (lib) => {
+    const error =
+      "Applying the sidecar was interrupted 3 times and was not tried again. Use apply-sidecar.";
+    await writeSidecar(lib, "pack.zip", sidecarJson({ name: "One" }));
+    await scan(lib);
+    await leaveKilled(lib, "apply-sidecar", 3);
+    await scanAndImport(lib);
+    assert.deepEqual(await jobStates(lib.ctx), [{ state: "failed", error }]);
+    assert.deepEqual([await packName(lib), (await only(lib)).sidecar_error], ["Pack", error]);
+    await scanAndImport(lib);
+    assert.equal((await jobStates(lib.ctx)).length, 1, "a scan does not try it again");
+
+    // The process died after the refusal was stored and before its job was failed.
+    await lib.ctx.db
+      .updateTable("jobs")
+      .set({ state: "running" })
+      .where("type", "=", "apply-sidecar")
+      .execute();
+    await requestSidecar(lib.ctx, (await only(lib)).id);
+    await runJobs(lib);
+    assert.deepEqual([await packName(lib), (await only(lib)).sidecar_error], ["One", null]);
   }));
 
 test("a changed sidecar waits for a person, who applies it", () =>
@@ -296,7 +321,7 @@ test("AC-A4 AC-S2 a late application that dies before its commit leaves nothing,
       },
     });
     const applyWith = (ctx: Context) =>
-      createImportHandlers(ctx, lib.config)["apply-sidecar"]?.({ archiveId: id });
+      createImportHandlers(ctx, lib.config)["apply-sidecar"]({ archiveId: id }, { attempts: 1 });
     await assert.rejects(async () => applyWith(dying), /Injected/);
     assert.deepEqual(await dumpLibrary(lib.ctx), before);
 
@@ -326,7 +351,7 @@ test("AC-A4 an import that dies while its sidecar is applied starts over and giv
       await scan(lib);
       const { id } = await only(lib);
       const run = createImportHandlers(dying, lib.config)["import-archive"];
-      await assert.rejects(async () => run?.({ archiveId: id }), /Injected/);
+      await assert.rejects(async () => run({ archiveId: id }, { attempts: 1 }), /Injected/);
       assert.equal((await fileRows(lib.ctx)).length, 0, table);
       for (const name of ["collections", "tags", "asset_tags"] as const) {
         assert.equal((await lib.ctx.db.selectFrom(name).select("id").execute()).length, 0, table);
