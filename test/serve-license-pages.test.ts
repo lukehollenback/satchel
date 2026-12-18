@@ -14,6 +14,7 @@ import { deferred } from "./support/deferred.ts";
 import { TEST_PERSON } from "./support/library.ts";
 import { attemptRows, copyRows, fakeReader, jobRows } from "./support/license-copies.ts";
 import { addPack, insertCopy, licenseIdOf, propose } from "./support/licenses.ts";
+import { writeTestPages } from "./support/pages.ts";
 import { Output } from "./support/watching.ts";
 
 const JSON_TYPE = { "content-type": "application/json", "sec-fetch-site": "same-origin" };
@@ -38,6 +39,7 @@ async function openLibrary(t: TestContext) {
   };
   await mkdir(join(root, "library", "downloads"), { recursive: true });
   await mkdir(join(root, "data"));
+  const pagesDir = await writeTestPages(join(root, "pages"));
   const withDatabase = async <T>(use: (ctx: ReturnType<typeof createContext>) => Promise<T>) => {
     const db = await openDatabase(join(root, "data", "satchel.sqlite"));
     try {
@@ -54,8 +56,10 @@ async function openLibrary(t: TestContext) {
   const serve = async (readPage: PageReader) => {
     const output = new Output();
     const write = (text: string) => output.line(text.trimEnd());
-    running = runCli(["serve"], env, write, { readPage });
-    await output.waitFor(/^Satchel is at /);
+    running = runCli(["serve"], env, write, { readPage, pagesDir });
+    // A start that failed is told at once, instead of by the limit of the test.
+    const ended = running.then((code) => assert.fail(`${code}: ${output.lines.join("\n")}`));
+    await Promise.race([output.waitFor(/^Satchel is at /), ended]);
     const [line = ""] = output.matching(/^Satchel is at /);
     return { output, api: `${line.replace("Satchel is at ", "")}/api/v1` };
   };
