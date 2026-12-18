@@ -5,6 +5,7 @@ import {
   mediaClassOf,
   parseTrailingNumber,
   splitPath,
+  splitSizeSuffix,
 } from "./path-parts.ts";
 import {
   EXPLICIT_ANIMATION_WORDS,
@@ -12,6 +13,8 @@ import {
   ICON_WORDS,
   isShadowFolder,
   isSizeToken,
+  isWithBackgroundFolder,
+  isWithoutBackgroundFolder,
   MOTION_WORDS,
   splitWords,
 } from "./words.ts";
@@ -42,7 +45,6 @@ const SHEET_IMAGES = new Set(["png", "webp", "jpg"]);
 const SHEET_DATA = new Set(["json", "atlas", "xml"]);
 const MODEL_EXTENSIONS = new Set(["glb", "gltf", "fbx", "obj", "blend", "dae"]);
 const MIN_FRAMES = 3;
-const SIZE_SUFFIX = /(?:[\s_\-@.]+(?:\d+x\d+|\d+px|\d+x)|\d+x\d+)$/i;
 
 interface Entry {
   readonly file: GroupingFile;
@@ -208,24 +210,34 @@ interface FormInfo {
   readonly form: string;
 }
 
-function describeForm(entry: Entry, mediaClass: MediaClass): FormInfo {
+function describeForm(
+  entry: Entry,
+  mediaClass: MediaClass,
+  withoutParents: ReadonlySet<string>,
+): FormInfo {
   const kept: string[] = [];
   const removed: string[] = [];
-  for (const folder of entry.folders) {
+  entry.folders.forEach((folder, index) => {
     const lower = folder.toLowerCase();
-    if (isFormatName(folder) || isShadowFolder(folder) || isSizeToken(folder)) {
+    // A plain `background` folder is a version only when a `without` twin sits beside it.
+    const isBackgroundVersion =
+      isWithoutBackgroundFolder(folder) ||
+      (isWithBackgroundFolder(folder) &&
+        withoutParents.has(entry.folders.slice(0, index).join("/").toLowerCase()));
+    if (
+      isFormatName(folder) ||
+      isShadowFolder(folder) ||
+      isSizeToken(folder) ||
+      isBackgroundVersion
+    ) {
       // A format folder that just repeats the extension says nothing extra.
       if (lower !== entry.ext) removed.push(lower);
     } else {
       kept.push(lower);
     }
-  }
-  let stem = entry.base;
-  const suffix = SIZE_SUFFIX.exec(stem);
-  if (suffix && suffix.index > 0) {
-    removed.push(suffix[0].replace(/^[\s_\-@.]+/, "").toLowerCase());
-    stem = stem.slice(0, suffix.index);
-  }
+  });
+  const { stem, size } = splitSizeSuffix(entry.base);
+  if (size) removed.push(size);
   return {
     entry,
     mediaClass,
@@ -234,15 +246,32 @@ function describeForm(entry: Entry, mediaClass: MediaClass): FormInfo {
   };
 }
 
+/** Lowercase parent paths that hold a `without background` folder. */
+function parentsWithoutBackground(entries: readonly Entry[]): Set<string> {
+  const parents = new Set<string>();
+  for (const entry of entries) {
+    entry.folders.forEach((folder, index) => {
+      if (isWithoutBackgroundFolder(folder)) {
+        parents.add(entry.folders.slice(0, index).join("/").toLowerCase());
+      }
+    });
+  }
+  return parents;
+}
+
 function groupForms(entries: readonly Entry[], free: Free, claim: Claim): void {
   const buckets = new Map<string, FormInfo[]>();
+  const withoutParents = parentsWithoutBackground(entries);
   for (const entry of entries) {
     const mediaClass = mediaClassOf(entry.ext);
     if (!free(entry) || !mediaClass) continue;
-    const info = describeForm(entry, mediaClass);
+    const info = describeForm(entry, mediaClass, withoutParents);
     pushTo(buckets, info.key, info);
   }
-  for (const infos of buckets.values()) {
+  for (const candidates of buckets.values()) {
+    // Two files in the same form are never one asset: the first path keeps the place.
+    const seen = new Set<string>();
+    const infos = candidates.filter((info) => !seen.has(info.form) && seen.add(info.form));
     if (infos.length < 2) continue;
     let primary = infos[0] as FormInfo;
     for (const info of infos) if (pixels(info.entry) > pixels(primary.entry)) primary = info;

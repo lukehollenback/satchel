@@ -66,8 +66,9 @@ export interface TrailingNumber {
   readonly number: number;
 }
 
-// Nine digits keeps the value exact and rules out timestamps and ids posing as frame numbers.
-const TRAILING_NUMBER = /^(.*?)[\s_\-.]*(?:\((\d{1,9})\)|(\d{1,9}))$/u;
+// More than nine digits is an id or a timestamp, never a frame number, and is not split.
+const TRAILING_NUMBER = /^(.*?)[\s_\-.]*(?:\((\d+)\)|(\d+))$/u;
+const MAX_FRAME_DIGITS = 9;
 
 /**
  * Splits `Walk_00`, `Walk (1)` and `Crystal12` into a stem and the last run of digits. The stem
@@ -77,10 +78,28 @@ export function parseTrailingNumber(base: string): TrailingNumber | null {
   const match = TRAILING_NUMBER.exec(base);
   if (!match) return null;
   const digits = match[2] ?? match[3];
-  if (digits === undefined) return null;
+  if (digits === undefined || digits.length > MAX_FRAME_DIGITS) return null;
   return { stem: match[1] ?? "", number: Number.parseInt(digits, 10) };
 }
 
 export function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+const SIZE_SUFFIX = /(?:[\s_\-@.]+(?:\d+x\d+|\d+px|\d+x)|\d+x\d+)$/i;
+
+export interface SizeSuffix {
+  readonly stem: string;
+  /** The size token, lowercase, or null when the name has no size suffix. */
+  readonly size: string | null;
+}
+
+/** Splits `Sword_64x64` into `Sword` and `64x64`. A name that is only a size is left whole. */
+export function splitSizeSuffix(base: string): SizeSuffix {
+  const match = SIZE_SUFFIX.exec(base);
+  if (!match || match.index === 0) return { stem: base, size: null };
+  return {
+    stem: base.slice(0, match.index),
+    size: match[0].replace(/^[\s_\-@.]+/, "").toLowerCase(),
+  };
 }

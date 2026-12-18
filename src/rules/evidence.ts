@@ -13,16 +13,20 @@ export function isLicenseFile(path: string): boolean {
   return LICENSE_PREFIXES.some((prefix) => name.startsWith(prefix)) && LICENSE_EXTENSIONS.has(ext);
 }
 
+/** Drops trailing punctuation and closing brackets that have no opener, in one pass. */
 function trimTrailing(url: string): string {
-  let end = url;
-  for (;;) {
-    const last = end.charAt(end.length - 1);
+  const counts = new Map<string, number>();
+  for (const char of url) counts.set(char, (counts.get(char) ?? 0) + 1);
+  let end = url.length;
+  while (end > 0) {
+    const last = url.charAt(end - 1);
     const opener = CLOSERS[last];
-    const unbalanced =
-      opener !== undefined && end.split(last).length - 1 > end.split(opener).length - 1;
-    if (TRAILING_PUNCTUATION.test(end) || unbalanced) end = end.slice(0, -1);
-    else return end;
+    const unbalanced = opener !== undefined && (counts.get(last) ?? 0) > (counts.get(opener) ?? 0);
+    if (!TRAILING_PUNCTUATION.test(last) && !unbalanced) break;
+    counts.set(last, (counts.get(last) ?? 1) - 1);
+    end--;
   }
+  return url.slice(0, end);
 }
 
 export function extractUrls(text: string): readonly string[] {

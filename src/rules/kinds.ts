@@ -1,6 +1,11 @@
 import type { FileGroup } from "./grouping.ts";
 import { mediaClassOf, splitPath } from "./path-parts.ts";
-import { splitWords } from "./words.ts";
+import {
+  anyUnderWithoutBackground,
+  isWithBackgroundFolder,
+  isWithoutBackgroundFolder,
+  splitWords,
+} from "./words.ts";
 
 export const ASSET_KINDS = [
   "sprite",
@@ -37,6 +42,9 @@ const IMAGE_KIND_WORDS: readonly (readonly [ImageKind, ReadonlySet<string>])[] =
   ["vfx", new Set(["vfx", "fx", "effect", "effects"])],
 ];
 
+// Texture-map words are common in ordinary names (`Normal_flight`), so only a file name's last word counts.
+const MAP_WORDS = new Set(["albedo", "normal", "roughness", "metallic"]);
+const NEGATORS = new Set(["with", "without", "no"]);
 const MUSIC_WORDS = new Set(["music", "theme", "bgm", "ost", "ambient"]);
 const MODEL_EXTENSIONS = new Set(["glb", "gltf", "fbx", "obj", "blend", "dae"]);
 const HDRI_EXTENSIONS = new Set(["hdr", "exr"]);
@@ -46,20 +54,37 @@ const BACKGROUND_MIN_RATIO = 1.2;
 const NON_ASSET_NAMES = new Set(["thumbs.db", "desktop.ini"]);
 const NON_ASSET_EXTENSIONS = new Set(["url", "lnk", "webloc", "txt", "md", "rtf", "html", "htm"]);
 
-/** Word lists for the file name, then each folder from nearest to farthest, then the pack. */
-function wordLevels(path: string, packName: string): string[][] {
-  const { folders, base } = splitPath(path);
-  return [base, ...[...folders].reverse(), packName].map(splitWords);
+/**
+ * Word lists for the file name, then each folder from nearest to farthest, then the pack. Folders
+ * that only label a background version are left out.
+ */
+function wordLevels(group: FileGroup, packName: string): string[][] {
+  const { folders, base } = splitPath(group.primary);
+  const hasWithoutTwin = anyUnderWithoutBackground(group.members.map((m) => m.path));
+  const meaningful = [...folders]
+    .reverse()
+    .filter((f) => !isWithoutBackgroundFolder(f) && !(hasWithoutTwin && isWithBackgroundFolder(f)));
+  return [base, ...meaningful, packName].map(splitWords);
+}
+
+/** The words that may name a kind: not one right after "with", "without" or "no". */
+function usableWords(words: readonly string[]): string[] {
+  return words.filter((_, index) => !NEGATORS.has(words[index - 1] ?? ""));
 }
 
 function anyLevelHasWord(levels: readonly string[][], wanted: ReadonlySet<string>): boolean {
-  return levels.some((words) => words.some((word) => wanted.has(word)));
+  return levels.some((words) => usableWords(words).some((word) => wanted.has(word)));
 }
 
 function imageKindFromWords(levels: readonly string[][]): ImageKind | null {
-  for (const words of levels) {
+  for (const [index, level] of levels.entries()) {
+    const words = usableWords(level);
+    const lastOfName = index === 0 ? words[words.length - 1] : undefined;
     for (const [kind, wanted] of IMAGE_KIND_WORDS) {
-      if (words.some((word) => wanted.has(word))) return kind;
+      const hit = words.some(
+        (word) => wanted.has(word) && (!MAP_WORDS.has(word) || word === lastOfName),
+      );
+      if (hit) return kind;
     }
   }
   return null;
@@ -75,7 +100,7 @@ export function deriveKind(input: {
   const { group, width, height, durationMs, packName } = input;
   const { ext } = splitPath(group.primary);
   const mediaClass = mediaClassOf(ext);
-  const levels = wordLevels(group.primary, packName);
+  const levels = wordLevels(group, packName);
 
   if (mediaClass === "audio") {
     const isMusic =

@@ -102,3 +102,31 @@ test("flags files that are not assets", () => {
     assert.ok(!isNonAsset(path), path);
   }
 });
+
+test("AC-I22 ignores background version folders and negated words", () => {
+  const twins: FileGroup = {
+    rule: "forms",
+    primary: "PNG/background/18.png",
+    members: [
+      { path: "PNG/background/18.png", frameIndex: null, form: null },
+      { path: "PNG/without background/18.png", frameIndex: null, form: null },
+    ],
+  };
+  assert.equal(
+    deriveKind({ group: twins, width: 64, height: 64, durationMs: null, packName: "Axe Icons" }),
+    "icon",
+  );
+  assert.equal(
+    kind("CharacterIcons/Characters_WithBackground/Human_40.png", "Pack", 64, 64),
+    "icon",
+  );
+  assert.equal(kind("Axe icons (without bg).psd", "Pack", 64, 64), "icon");
+  assert.equal(kind("Background/Day/1.png", "City", 576, 324), "background");
+});
+
+test("texture-map words count only at the end of a file name", () => {
+  assert.equal(kind("Exhaust/Normal_flight/fire1.png", "Pack", 16, 16), "sprite");
+  assert.equal(kind("Normal_flight.png", "Pack", 16, 16), "sprite");
+  assert.equal(kind("rock_normal.png", "Pack", 16, 16), "texture");
+  assert.equal(kind("Textures/rock.png", "Pack", 16, 16), "texture");
+});

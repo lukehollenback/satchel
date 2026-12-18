@@ -26,7 +26,12 @@ test("keeps non-ASCII letters and the original case on request", () => {
 });
 
 test("word lists hold the brief's words", () => {
-  assert.ok(MOTION_WORDS.has("slashing") && MOTION_WORDS.has("loop") && MOTION_WORDS.has("idle"));
+  assert.ok(
+    MOTION_WORDS.has("stuned") &&
+      MOTION_WORDS.has("slashing") &&
+      MOTION_WORDS.has("loop") &&
+      MOTION_WORDS.has("idle"),
+  );
   assert.ok(EXPLICIT_ANIMATION_WORDS.has("sequence") && EXPLICIT_ANIMATION_WORDS.has("frames"));
   assert.deepEqual([...ICON_WORDS].sort(), ["icon", "icons"]);
 });

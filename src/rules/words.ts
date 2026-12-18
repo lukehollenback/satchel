@@ -17,10 +17,11 @@ function words(list: string): ReadonlySet<string> {
   return new Set(list.split(" "));
 }
 
+// `stuned` is a common misspelling of `stunned` in real packs.
 export const MOTION_WORDS: ReadonlySet<string> = words(
   "idle walk walking run running jump jumping fall falling land landing attack attacking slash " +
     "slashing shoot shooting throw throwing cast casting hurt hit die dying dead death stun " +
-    "stunned kick kicking punch slide sliding climb climbing fly flying swim swimming roll dash " +
+    "stunned stuned kick kicking punch slide sliding climb climbing fly flying swim swimming roll dash " +
     "block spawn explosion explode taunt blink blinking move moving loop",
 );
 
@@ -51,4 +52,32 @@ const SIZE_TOKEN = /^(?:\d+x\d+|\d+px|\d+x)$/i;
 /** `64x64`, `32px` or `2x`. */
 export function isSizeToken(text: string): boolean {
   return SIZE_TOKEN.test(text);
+}
+
+const BACKGROUND_WORDS = words("background backgrounds bg");
+
+/** `without background`, `no_bg` or `w o background`: the version with the backdrop removed. */
+export function isWithoutBackgroundFolder(name: string): boolean {
+  const found = splitWords(name);
+  const last = found[found.length - 1];
+  const lead = found.slice(0, -1).join(" ");
+  return (
+    last !== undefined && BACKGROUND_WORDS.has(last) && ["without", "no", "w o"].includes(lead)
+  );
+}
+
+/**
+ * `with background`, or just `background`. Whether it really is a version of something depends
+ * on a `without` folder sitting beside it, which only the caller can see.
+ */
+export function isWithBackgroundFolder(name: string): boolean {
+  const found = splitWords(name);
+  const last = found[found.length - 1];
+  const lead = found.slice(0, -1).join(" ");
+  return last !== undefined && BACKGROUND_WORDS.has(last) && (lead === "" || lead === "with");
+}
+
+/** True when any of the pack-relative paths sits under a `without background` folder. */
+export function anyUnderWithoutBackground(paths: readonly string[]): boolean {
+  return paths.some((path) => path.split("/").slice(0, -1).some(isWithoutBackgroundFolder));
 }

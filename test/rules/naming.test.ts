@@ -45,3 +45,26 @@ test("keeps acronyms and drops one extension", () => {
   assert.equal(deriveName(group("GUI/UIButton.png"), "Menus"), "UI Button");
   assert.equal(deriveName(group("Walk (1).png", "animation"), "Heroes"), "Heroes Walk");
 });
+
+function forms(paths: string[]): FileGroup {
+  const sorted = [...paths];
+  return {
+    rule: "forms",
+    primary: sorted[0] ?? "",
+    members: sorted.map((path) => ({ path, frameIndex: null, form: null })),
+  };
+}
+
+test("AC-I22 ignores background version folders when naming", () => {
+  const twins = forms(["PNG/background/18.png", "PNG/without background/18.png"]);
+  assert.equal(deriveName(twins, "Axe Icons"), "Axe Icons 18");
+  assert.equal(deriveName(group("PNG/without background/18.png"), "Axe Icons"), "Axe Icons 18");
+  // With no twin, a background folder is a real name.
+  assert.equal(deriveName(group("PNG/background/18.png"), "Axe Icons"), "Background 18");
+});
+
+test("strips a size suffix from the name", () => {
+  const sword = forms(["Icons/Sword_64x64.png", "Icons/Sword_32px.png"]);
+  assert.equal(deriveName(sword, "Loot"), "Sword");
+  assert.equal(deriveName(group("Icons/Sword@2x.png"), "Loot"), "Sword");
+});

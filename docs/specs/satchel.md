@@ -194,10 +194,10 @@ Grouping turns files into assets by general rules that read only names, folders,
 3. **Model with its textures** → textures a model file references, or that share its base name.
 4. **Animation frames** → three or more images form one `animation` asset when all of these hold.
    - They share a folder, extension, pixel size, and name apart from a trailing number.
-   - Their numbers are consecutive.
+   - Their numbers are consecutive. A number longer than nine digits is an id or a timestamp, not a frame number.
    - An animation word (for example walk, idle, attack, explosion, frame, sequence) appears in the shared name or in either of the two nearest folders. The word list is one constant in the code.
    - When the path names icons, only an explicit word (animation, sequence, frame) counts, because `VampireAttack_1.png` in an icon folder is one of several icons.
-5. **Same item in several forms** → files whose paths are equal once these are ignored: the extension, a folder naming a format (`PNG`, `PSD`), a folder naming a shadow version (`shadow`, `without_shadow`), and a folder or name suffix giving a size (`64x64`, `32px`, `2x`). The largest image is the primary file. Each file keeps a label for its form.
+5. **Same item in several forms** → files whose paths are equal once these are ignored: the extension, a folder naming a format (`PNG`, `PSD`), a folder naming a shadow version (`shadow`, `without_shadow`), a folder naming a background version (`without background`, and `background` beside it), and a folder or name suffix giving a size (`64x64`, `32px`, `2x`). The largest image is the primary file. Each file keeps a label for its form. Two files in the same form are never one asset.
 6. Any other file is its own asset.
 
 A numbered run without an animation word is not grouped, because numbered icons and tiles look identical to frames by name. `inspect_pack` lists such runs as candidates, so an agent can propose the grouping. A person can split or merge groups in the UI.
@@ -207,7 +207,7 @@ A numbered run without an animation word is not grouped, because numbered icons 
 The importer gives every asset a starting name and kind, so a library is usable before any agent or person looks at it.
 
 - **Name** → the file name split into words, without a leading number or file extension. When only a number is left, the nearest meaningful folder comes first, as in "Magic Books 12". An animation named only for its motion also gets the nearest meaningful folder, as in "Zombie 3 Death".
-- **Kind** → from the file type where that settles it (audio, fonts, models). For images, from general words in the path and then the pack name (tileset, background, icon, UI, sheet), then from the dimensions. `other` when nothing fits.
+- **Kind** → from the file type where that settles it (audio, fonts, models). For images, from general words in the path and then the pack name (tileset, background, icon, UI, sheet), then from the dimensions. A word after "with", "without" or "no" does not count, and map words such as "normal" count only at the end of a file name. `other` when nothing fits.
 
 Both have `importer` provenance, so agents and sidecars can replace them.
 
@@ -233,6 +233,7 @@ Both have `importer` provenance, so agents and sidecars can replace them.
 - **AC-I19** `Hero.png` and `hero.png` in one archive both survive import on a case-insensitive disk.
 - **AC-I20** A collection named "Downloads" never places packs inside `downloads/`.
 - **AC-I21** A corrupt image or audio file is cataloged with a warning and does not fail its pack. An empty or password-protected archive fails with that reason.
+- **AC-I22** `PNG/background/5.png` and `PNG/without background/5.png` in an icon pack become one `icon` asset with two labeled files. `Background/Day/1.png` with no such twin stays a `background`.
 - **AC-I17** A web address in a pack's text file appears as evidence, and changes neither the license nor its state.
 
 ## 6. Sidecars

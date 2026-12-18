@@ -48,11 +48,13 @@ test("AC-I6 splits a run at a gap and at a size change", () => {
   const gapGroups = groupFiles(gap);
   assert.deepEqual(
     ofRule(gapGroups, "animation").map((g) => g.members.length),
-    [3, 4].sort(),
+    [3, 4],
   );
+  assert.equal(gapGroups.length, 2);
   // Two frames alone are not enough.
   const short = groupFiles(numbered("a/", "Run_", 1, 2));
   assert.equal(ofRule(short, "animation").length, 0);
+  assert.equal(ofRule(short, "single").length, 2);
 
   const sized = [
     ...numbered("b/", "Run_", 1, 3),
@@ -63,6 +65,19 @@ test("AC-I6 splits a run at a gap and at a size change", () => {
   ];
   const sizedGroups = ofRule(groupFiles(sized), "animation");
   assert.deepEqual(sizedGroups.map((g) => g.members.length).sort(), [3, 4]);
+  // Every file lands in one of the two animations.
+  assert.equal(groupFiles(sized).length, 2);
+});
+
+test("AC-I6 sized runs: the 3 small frames and the 4 big ones are separate animations", () => {
+  const sized = [
+    ...numbered("b/", "Run_", 1, 3),
+    file("b/Run_4.png", [32, 32]),
+    file("b/Run_5.png", [32, 32]),
+  ];
+  const groups = groupFiles(sized);
+  assert.equal(ofRule(groups, "animation").length, 1);
+  assert.equal(ofRule(groups, "single").length, 2);
 });
 
 test("AC-I6 needs known, equal dimensions", () => {
@@ -82,7 +97,7 @@ test("AC-I14 needs an explicit word when the path names icons", () => {
 });
 
 test("finds the animation word in either of the two nearest folders only", () => {
-  const near = groupFiles(numbered("Zombie3/Death/", "", 0, 3, 3).map((f) => f));
+  const near = groupFiles(numbered("Zombie3/Death/", "", 0, 3, 3));
   assert.equal(near.length, 1);
   const far = groupFiles(numbered("Walk/a/b/", "x", 1, 4));
   assert.equal(far.length, 4);
@@ -235,4 +250,75 @@ test("groups 10,000 generated files into the expected groups", () => {
   assert.equal(ofRule(groups, "forms").length, 1000);
   assert.equal(ofRule(groups, "sheet").length, 1000);
   assert.equal(ofRule(groups, "single").length, 2000);
+});
+
+test("AC-I19 case-only twins stay two assets", () => {
+  const groups = groupFiles([file("a/Hero.png"), file("a/hero.png")]);
+  assert.equal(groups.length, 2);
+  assert.ok(groups.every((g) => g.rule === "single"));
+  // Three versions where two share a form: the first path keeps the place.
+  const forms = groupFiles([file("PNG/Hero.png"), file("PNG/hero.png"), file("PSD/hero.psd")]);
+  assert.deepEqual(
+    ofRule(forms, "forms").map((g) => g.members.map((m) => m.path)),
+    [["PNG/Hero.png", "PSD/hero.psd"]],
+  );
+  assert.equal(ofRule(forms, "single").map((g) => g.primary)[0], "PNG/hero.png");
+});
+
+test("AC-I22 joins background and without background versions", () => {
+  const groups = groupFiles([
+    file("PNG/background/5.png"),
+    file("PNG/without background/5.png"),
+    file("Background/Day/1.png"),
+    file("Background/Day/2.png"),
+  ]);
+  const [forms] = ofRule(groups, "forms");
+  assert.deepEqual(
+    forms?.members.map((m) => [m.path, m.form]),
+    [
+      ["PNG/background/5.png", "background png"],
+      ["PNG/without background/5.png", "without background png"],
+    ],
+  );
+  // A background folder with no without twin is untouched.
+  assert.equal(ofRule(groups, "single").length, 2);
+  assert.equal(groups.length, 3);
+});
+
+test("a number longer than nine digits is not a frame number", () => {
+  const ids = ["1234567890123", "1234567890124", "1234567890125"].map((n) => file(`walk/${n}.png`));
+  assert.equal(ofRule(groupFiles(ids), "animation").length, 0);
+  assert.equal(groupFiles(ids).length, 3);
+});
+
+test("pins which file wins when two frames share a number", () => {
+  // walk_01 sorts before walk_1, so it takes the first place and cannot continue into 2 and 3.
+  // walk_1 joins the run, and walk_01 stays single.
+  const groups = groupFiles([
+    file("walk_1.png"),
+    file("walk_01.png"),
+    file("walk_2.png"),
+    file("walk_3.png"),
+  ]);
+  assert.deepEqual(
+    ofRule(groups, "animation").map((g) => g.members.map((m) => m.path)),
+    [["walk_1.png", "walk_2.png", "walk_3.png"]],
+  );
+  assert.deepEqual(
+    ofRule(groups, "single").map((g) => g.primary),
+    ["walk_01.png"],
+  );
+});
+
+test("pins which image takes a data file shared by two images", () => {
+  // The first path in sorted order (png before webp) claims hero.json. The webp stays single.
+  const groups = groupFiles([file("hero.webp"), file("hero.json", null), file("hero.png")]);
+  assert.deepEqual(
+    ofRule(groups, "sheet").map((g) => g.members.map((m) => m.path)),
+    [["hero.png", "hero.json"]],
+  );
+  assert.deepEqual(
+    ofRule(groups, "single").map((g) => g.primary),
+    ["hero.webp"],
+  );
 });
