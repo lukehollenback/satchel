@@ -2,7 +2,7 @@
 export const ARCHIVE_EXTENSIONS = [".zip", ".7z", ".rar"] as const;
 
 const FORBIDDEN_CHARACTERS = /[<>:"|?*\p{Cc}]/gu;
-const DEVICE_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const DEVICE_NAMES = /^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[1-9\u00b9\u00b2\u00b3])$/i;
 
 /** Backslashes become slashes, text is composed to NFC, and leading `./` is dropped. */
 export function normalizeRelPath(path: string): string {
@@ -22,10 +22,10 @@ export function toSafeRelPath(path: string): string {
 function toSafeSegment(segment: string): string {
   const cleaned = segment.replace(FORBIDDEN_CHARACTERS, "_").replace(/[. ]+$/, "");
   if (cleaned === "") return "_";
-  // Windows reserves a device name even when an extension follows it.
+  // Windows reserves a device name even when spaces or an extension follow it.
   const dot = cleaned.indexOf(".");
   const base = dot === -1 ? cleaned : cleaned.slice(0, dot);
-  if (!DEVICE_NAMES.test(base)) return cleaned;
+  if (!DEVICE_NAMES.test(base.trimEnd())) return cleaned;
   return `${base}_${dot === -1 ? "" : cleaned.slice(dot)}`;
 }
 

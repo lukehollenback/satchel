@@ -30,6 +30,10 @@ test("toSafeRelPath suffixes Windows device names", () => {
   assert.equal(toSafeRelPath("sub/nul.txt"), "sub/nul_.txt");
   assert.equal(toSafeRelPath("COM1/lpt9.png"), "COM1_/lpt9_.png");
   assert.equal(toSafeRelPath("console.png"), "console.png");
+  assert.equal(toSafeRelPath("CON .txt"), "CON _.txt");
+  assert.equal(toSafeRelPath("CONIN$/conout$.txt"), "CONIN$_/conout$_.txt");
+  assert.equal(toSafeRelPath("COM\u00b9.txt"), "COM\u00b9_.txt");
+  assert.equal(toSafeRelPath("lpt\u00b3"), "lpt\u00b3_");
 });
 
 test("isArchiveLeftover matches macOS metadata only", () => {
