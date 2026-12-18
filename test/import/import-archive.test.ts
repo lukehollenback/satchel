@@ -370,7 +370,9 @@ test("an internal error that quotes a path is stored without the folders above t
     });
     await assert.rejects(importArchive(broken, lib.config, id));
     const { error } = await archiveAt(lib.ctx, "pack.zip");
-    assert.equal(error, 'The import stopped unexpectedly: Could not use "unsorted/pack".');
+    // The rest of the path is as the system writes it.
+    const rest = join("unsorted", "pack");
+    assert.equal(error, `The import stopped unexpectedly: Could not use "${rest}".`);
   }));
 
 const PACK_FILES = { "a.dat": "a", "b.dat": "b" };
@@ -1011,7 +1013,7 @@ test("a temporary folder that cannot be removed does not undo a finished import"
     await scan(lib);
     const { id } = await archiveAt(lib.ctx, "pack.zip");
     const before = async (call: FsCall, path: string): Promise<void> => {
-      if (call === "rm" && path.endsWith(`.satchel-tmp/${id}`)) throw new Error("Injected.");
+      if (call === "rm" && path.endsWith(join(".satchel-tmp", id))) throw new Error("Injected.");
     };
     await withFsHook({ before }, () => importArchive(lib.ctx, lib.config, id));
     assert.deepEqual(await outcomes(lib.ctx), { "pack.zip": "imported" });

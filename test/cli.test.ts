@@ -373,8 +373,10 @@ test("text from an archive cannot control the terminal", () =>
     const name = "evil\u001b]0;title\u0007\u202e";
     await writeZip(join(root, "downloads", "bad.zip"), { [`${name}.dat`]: "x" });
     await markZipEncrypted(join(root, "downloads", "bad.zip"));
-    await writeFile(join(root, "downloads", `${name}.txt`), "loose");
-    await writeFile(join(root, "downloads", `${name}.zip`), "not a zip");
+    // Windows allows no control characters in a file name, only the one that reverses text.
+    const onDisk = process.platform === "win32" ? "evil\u202e" : name;
+    await writeFile(join(root, "downloads", `${onDisk}.txt`), "loose");
+    await writeFile(join(root, "downloads", `${onDisk}.zip`), "not a zip");
     for (const command of ["import", "status"]) {
       const { output } = await run(command);
       assert.match(output, /evil.*\.dat" is password protected/);
