@@ -37,13 +37,16 @@ export interface SevenZipRun {
 const IS_WINDOWS = process.platform === "win32";
 /**
  * The program is absent, may not be run, is no program, or is a batch file, which Node refuses to
- * run without a shell. Any other error is a problem of the machine and may pass.
+ * run without a shell. Windows has several errors for a file that is no program, or one for another
+ * processor, and Node has no name for some of them. Any other error is a problem of the machine and
+ * may pass.
  */
 const UNUSABLE_TOOL: ReadonlySet<string | undefined> = new Set([
   "ENOENT",
   "EACCES",
   "EFTYPE",
   "EINVAL",
+  "UNKNOWN",
 ]);
 const running = new Set<ChildProcess>();
 /**
