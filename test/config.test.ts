@@ -55,3 +55,13 @@ test("rejects a non-positive job concurrency and names the variable", () => {
     /JOB_CONCURRENCY/,
   );
 });
+
+test("rejects an extract size that is zero or too large to count exactly, naming the variable", () => {
+  for (const value of ["0", "0GiB", "99999999999999999999"]) {
+    assert.throws(
+      () => loadConfig({ LIBRARY_ROOT: "/library", EXTRACT_MAX_BYTES: value }),
+      /EXTRACT_MAX_BYTES/,
+      value,
+    );
+  }
+});

@@ -141,3 +141,32 @@ test("rejects a write to an entity that does not exist", () =>
   withAsset(async (ctx) => {
     await assert.rejects(writeFields(ctx, "asset", ctx.newId(), { name: "x" }), /does not exist/);
   }));
+
+test("only a person can accept a value", () =>
+  withAsset(async (ctx, id) => {
+    await writeFields(withActor(ctx, AGENT), "asset", id, { name: "Agent Name" });
+    await assert.rejects(acceptFields(withActor(ctx, AGENT), "asset", id), /human/);
+    await assert.rejects(acceptFields(withActor(ctx, IMPORTER), "asset", id), /human/);
+    const row = await ctx.db
+      .selectFrom("provenance")
+      .select("accepted_at")
+      .where("entity_id", "=", id)
+      .executeTakeFirstOrThrow();
+    assert.equal(row.accepted_at, null);
+  }));
+
+test("accepting fields records one metadata.accepted event, and none when nothing is accepted", () =>
+  withAsset(async (ctx, id) => {
+    const acceptedEvents = () =>
+      ctx.db.selectFrom("events").selectAll().where("type", "=", "metadata.accepted").execute();
+    await acceptFields(ctx, "asset", id);
+    assert.equal((await acceptedEvents()).length, 0);
+
+    await writeFields(withActor(ctx, AGENT), "asset", id, { name: "A", kind: "sprite" });
+    await acceptFields(ctx, "asset", id);
+    const events = await acceptedEvents();
+    assert.equal(events.length, 1);
+    assert.equal(events[0]?.entity, "asset");
+    assert.equal(events[0]?.entity_id, id);
+    assert.equal(events[0]?.actor_source, "human");
+  }));

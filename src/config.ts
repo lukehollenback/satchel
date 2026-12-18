@@ -25,7 +25,9 @@ const sizeSchema = z
   .transform((text) => {
     const [, digits = "", unit = ""] = /^(\d+)(.*)$/.exec(text) ?? [];
     return Number(digits) * (SIZE_UNITS[unit] ?? 1);
-  });
+  })
+  .refine(Number.isSafeInteger, "Expected a size that is below 2^53 bytes.")
+  .refine((bytes) => bytes > 0, "Expected a size greater than zero.");
 
 const countSchema = z
   .string()

@@ -103,15 +103,26 @@ export async function writeFields(
   });
 }
 
-/** Marks every field of the entity as accepted by a person, which protects it from agents. */
+/**
+ * Marks every field of the entity as accepted by a person, which protects it from agents. Only a
+ * person can accept a value, so any other actor is refused.
+ */
 export async function acceptFields(ctx: Context, entity: FieldEntity, id: string): Promise<void> {
-  const at = ctx.now().toISOString();
-  await ctx.db
-    .updateTable("provenance")
-    .set({ accepted_at: at, updated_at: at, updated_by: actorLabel(ctx.actor) })
-    .where("entity", "=", entity)
-    .where("entity_id", "=", id)
-    .execute();
+  if (ctx.actor.source !== "human") {
+    throw new Error(`Only a human can accept metadata, but the actor is ${actorLabel(ctx.actor)}.`);
+  }
+  await inTransaction(ctx, async (tx) => {
+    const at = tx.now().toISOString();
+    const result = await tx.db
+      .updateTable("provenance")
+      .set({ accepted_at: at, updated_at: at, updated_by: actorLabel(tx.actor) })
+      .where("entity", "=", entity)
+      .where("entity_id", "=", id)
+      .executeTakeFirst();
+    if (result.numUpdatedRows > 0n) {
+      await tx.events.record(tx, { type: "metadata.accepted", entity, entityId: id });
+    }
+  });
 }
 
 async function isProtectedFrom(
