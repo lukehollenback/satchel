@@ -283,6 +283,7 @@
 
 .copy-text {
   max-height: 60vh;
+  margin-bottom: 6px;
   overflow: auto;
   padding: 12px 14px;
   border: 1px solid var(--line);
