@@ -294,6 +294,24 @@ test("the command line", { concurrency: true }, async (t) => {
       }),
     ),
 
+    t.test("AC-A20 a sidecar without its archive is listed as waiting, and then applied", () =>
+      withCli(async ({ root, run }) => {
+        const at = (path: string) => join(root, "downloads", path);
+        const sidecar = JSON.stringify(sidecarJson({ name: "Forest Tiles" }));
+        await writeFile(at("forest.zip.satchel.json"), sidecar);
+        await writeFile(at("notes.txt"), "loose");
+        const waiting =
+          /^Loose files, not imported:\n {2}notes\.txt\nSidecars that wait for their archive:\n {2}forest\.zip\.satchel\.json$/m;
+        assert.match((await run("status")).output, waiting);
+        assert.match((await run("import")).output, waiting);
+        await writeZip(at("forest.zip"), { "a.dat": "a" });
+        const arrived = await run("import");
+        assert.match(arrived.output, /Sidecars → 1 applied/);
+        assert.doesNotMatch(arrived.output, /wait for their archive/);
+        assert.doesNotMatch((await run("status")).output, /wait for their archive/);
+      }),
+    ),
+
     t.test("a fatal runner error is reported and exits 1", () =>
       withCli(async ({ root, run }) => {
         await mkdir(join(root, "data"));

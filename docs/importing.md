@@ -31,7 +31,7 @@ Nothing. They stay in `downloads/` with their own names, and Satchel never moves
 
 ## Running it
 
-You can run Satchel with Node or with Docker. Either way, `watch` is the command to leave running. It imports what is in `downloads/` when it starts, and then everything that arrives. It prints one line for each archive that is imported, held or failed, and for each sidecar that is applied later. It also tells you once about each loose file and each folder that it cannot read, and it says when a scan failed or a folder cannot be watched.
+You can run Satchel with Node or with Docker. Either way, `watch` is the command to leave running. It imports what is in `downloads/` when it starts, and then everything that arrives. It prints one line for each archive that is imported, held or failed, and for each sidecar that is applied later. It also tells you once about each loose file, each sidecar without its archive and each folder that it cannot read, and it says when a scan failed or a folder cannot be watched.
 
 ### With Node
 
@@ -90,7 +90,7 @@ While an archive is imported, Satchel works in the hidden folder `.satchel-tmp` 
 | --- | --- |
 | `watch` | Keeps importing what arrives, until you stop it. |
 | `import` | Imports what is new once, then ends. |
-| `status` | Shows counts, the archives that are held, ignored or failed, the sidecars that wait for you, and the loose files and unreadable folders in `downloads/`. |
+| `status` | Shows counts, the archives that are held, ignored or failed, the sidecars that wait for you or for their archive, and the loose files and unreadable folders in `downloads/`. |
 | `status <id>` | Shows one archive: its path, state and pack, why it failed, and all warnings of its import. |
 | `held import <id…>` | Imports archives that were held or ignored, as packs of their own. |
 | `held ignore <id…>` | Leaves held archives out. |
@@ -159,9 +159,9 @@ The word appears in two places, and in both of them nothing is lost.
 - **Files** → inside a pack, files that are not assets, such as `Thumbs.db`, shortcut files and notes like a readme, are cataloged but hidden from search. Junk that macOS leaves in archives, like `__MACOSX`, is not unpacked at all. The count appears in the import summary.
 - **Archives** → an archive that you chose to leave out with `held ignore`.
 
-### Loose file, or could not be read
+### Loose file, waiting sidecar, or could not be read
 
-A loose file in `downloads/` is not an archive and not part of a folder pack, so it is not imported. Put it into a folder of its own if it should be a pack. A sidecar whose archive has not arrived yet is listed as loose too. That is nothing to worry about: it is used as soon as its archive is there. Something that could not be read is skipped, most often because Satchel has no permission for it, and is tried again at every scan. A pack folder in the library that could not be read keeps its files in the catalog, and Satchel only cannot tell whether some are gone.
+A loose file in `downloads/` is not an archive and not part of a folder pack, so it is not imported. Put it into a folder of its own if it should be a pack. A sidecar whose archive has not arrived yet is listed under "Sidecars that wait for their archive". That is nothing to worry about: it is used as soon as its archive is there. If the archive is there already, check that the sidecar has its exact name with `.satchel.json` added. Something that could not be read is skipped, most often because Satchel has no permission for it, and is tried again at every scan. A pack folder in the library that could not be read keeps its files in the catalog, and Satchel only cannot tell whether some are gone.
 
 `watch` prints each of these once. `status` shows those in `downloads/` at any time.
 

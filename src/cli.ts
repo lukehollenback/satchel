@@ -8,10 +8,10 @@ import {
   cutShort,
   describeContents,
   describeHeld,
-  LOOSE_TITLE,
   listUnder,
   type PrintLine,
   printSidecarReports,
+  printUnusedFiles,
   printWaitingSidecars,
   readReport,
   statusHint,
@@ -172,7 +172,7 @@ async function importCommand(session: Session): Promise<number> {
   listUnder(line, "Not ready yet, still changing", scan.unsettled);
   listUnder(line, UNREADABLE_TITLE, scan.unreadable);
   listUnder(line, "Not checked for missing files, could not be read", scan.unreadablePacks);
-  listUnder(line, LOOSE_TITLE, scan.looseFiles);
+  printUnusedFiles(line, scan);
   const code = await runJobs(session);
   printWaitingSidecars(line, await listArchives(ctx));
   return code;

@@ -13,7 +13,7 @@ import type { WatchFolder } from "../src/watcher.ts";
 import { allowReading, CAN_DENY_READING, denyReading } from "./support/access.ts";
 import { writeZip, type ZipEntries } from "./support/archives.ts";
 import { deferred } from "./support/deferred.ts";
-import { type ImportLibrary, openImportLibrary } from "./support/importing.ts";
+import { type ImportLibrary, openImportLibrary, packRows } from "./support/importing.ts";
 import { openTestLibrary } from "./support/library.ts";
 import { sidecarJson, writeSidecar } from "./support/sidecars.ts";
 
@@ -206,6 +206,21 @@ test("the watch command", { concurrency: true }, async (t) => {
         await writeFile(loose, "loose");
         await output.waitForCount(told, 2);
       }),
+  );
+
+  await t.test("AC-A20 a sidecar without its archive is told once", TEST_TIMEOUT, (t) =>
+    withWatch(t, async ({ lib, output }) => {
+      await writeSidecar(lib, "forest.zip", sidecarJson({ name: "Forest Tiles" }));
+      const told = /^Sidecar that waits for its archive → forest\.zip\.satchel\.json$/;
+      await output.waitFor(told);
+      await arrive(lib, "ocean.zip", { "b.dat": "b" });
+      await output.waitFor(/^Imported → ocean\.zip/);
+      await arrive(lib, "forest.zip", { "a.dat": "a" });
+      await output.waitFor(/^Imported → forest\.zip/);
+      assert.equal(output.matching(told).length, 1);
+      assert.equal(output.matching(/^Loose file/).length, 0);
+      assert.equal((await packRows(lib.ctx)).at(0)?.name, "Forest Tiles");
+    }),
   );
 
   await t.test("AC-A15 folders that cannot be read are told once", TEST_TIMEOUT, async (t) => {

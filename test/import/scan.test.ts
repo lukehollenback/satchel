@@ -35,6 +35,7 @@ test("AC-I1 an unknown archive gets a staged pack and one queued job", () =>
       unreadable: [],
       unreadablePacks: [],
       looseFiles: [],
+      waitingSidecars: [],
     });
     const [archive] = await archiveRows(lib.ctx);
     const [pack] = await packRows(lib.ctx);

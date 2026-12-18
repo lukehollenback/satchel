@@ -50,6 +50,7 @@ export interface ScanResult {
   /** Folders of imported packs that could not be checked for missing files. */
   readonly unreadablePacks: readonly string[];
   readonly looseFiles: readonly string[];
+  readonly waitingSidecars: readonly string[];
 }
 
 /** A candidate as it looked when the scan first saw it. */
@@ -177,6 +178,7 @@ export async function scanDownloads(
     unreadablePacks:
       options.checkMissing === false ? [] : await refreshMissingFiles(importer, config),
     looseFiles: discovery.looseFiles,
+    waitingSidecars: discovery.waitingSidecars,
   };
 }
 

@@ -82,13 +82,9 @@ test("AC-I25 a folder with a recorded archive at any depth stays an organizer", 
     "archive set/inner/a.zip",
     "archive set/more/c.zip",
   ]);
-  const { looseFiles } = await discover(paths, undefined, recorded);
-  assert.deepEqual(looseFiles, [
-    "set.satchel.json",
-    "set/inner/notes.txt",
-    "set/lost.zip.satchel.json",
-    "set/readme.txt",
-  ]);
+  const { looseFiles, waitingSidecars } = await discover(paths, undefined, recorded);
+  assert.deepEqual(looseFiles, ["set.satchel.json", "set/inner/notes.txt", "set/readme.txt"]);
+  assert.deepEqual(waitingSidecars, ["set/lost.zip.satchel.json"]);
 });
 
 test("AC-I25 a folder that no longer holds a recorded archive is decided anew", async () => {
@@ -170,19 +166,48 @@ test("hidden entries, partial downloads and system files are ignored", async () 
   assert.deepEqual(result.looseFiles, []);
 });
 
-test("loose top-level files, links and sidecars without a pack are listed, not imported", async () => {
-  const result = await discover(["notes.txt", "gone.zip.satchel.json"], (root) =>
+test("loose top-level files, links and sidecars of loose files are listed, not imported", async () => {
+  const result = await discover(["notes.txt", "notes.txt.satchel.json"], (root) =>
     symlink(join(root, "notes.txt"), join(root, "link.zip")),
   );
   assert.deepEqual(result.candidates, []);
-  assert.deepEqual(result.looseFiles, ["gone.zip.satchel.json", "link.zip", "notes.txt"]);
+  assert.deepEqual(result.looseFiles, ["link.zip", "notes.txt", "notes.txt.satchel.json"]);
+  assert.deepEqual(result.waitingSidecars, []);
+});
+
+test("AC-A20 a sidecar without its archive waits at any depth, also while that is downloading", async () => {
+  const result = await discover([
+    "gone.zip.satchel.json",
+    "busy.zip.part",
+    "busy.zip.satchel.json",
+    "set/a.zip",
+    "set/a.zip.satchel.json",
+    "set/deep/late.7z.satchel.json",
+    "pack/hero.png",
+    "pack/own.zip.satchel.json",
+  ]);
+  assert.deepEqual(
+    result.candidates.map(({ path }) => path),
+    ["pack", "set/a.zip"],
+  );
+  assert.deepEqual(result.waitingSidecars, [
+    "busy.zip.satchel.json",
+    "gone.zip.satchel.json",
+    "set/deep/late.7z.satchel.json",
+  ]);
+  assert.deepEqual(result.looseFiles, []);
 });
 
 test("an empty folder gives nothing", async () => {
   const result = await discover([], async (root) => {
     await mkdir(join(root, "empty/inner"), { recursive: true });
   });
-  assert.deepEqual(result, { candidates: [], looseFiles: [], unreadable: [] });
+  assert.deepEqual(result, {
+    candidates: [],
+    looseFiles: [],
+    waitingSidecars: [],
+    unreadable: [],
+  });
 });
 
 test("a missing downloads folder is an error that says what to check", async () => {

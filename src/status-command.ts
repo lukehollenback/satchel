@@ -1,10 +1,10 @@
 import {
   describeContents,
   describeHeld,
-  LOOSE_TITLE,
   listUnder,
   type PrintLine,
   printSidecarReports,
+  printUnusedFiles,
   printWaitingSidecars,
   readReport,
   UNREADABLE_TITLE,
@@ -102,7 +102,7 @@ async function printDownloads(
     return;
   }
   listUnder(line, UNREADABLE_TITLE, found.unreadable);
-  listUnder(line, LOOSE_TITLE, found.looseFiles);
+  printUnusedFiles(line, found);
 }
 
 function joinCounts(counts: readonly (readonly [string, number])[]): string {

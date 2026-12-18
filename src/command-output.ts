@@ -1,4 +1,5 @@
 import type { Context } from "./context.ts";
+import type { Discovery } from "./import/discover.ts";
 import type { ImportReport } from "./import/import-archive.ts";
 import { type ArchiveRow, getArchiveReport } from "./query/archives.ts";
 import { listPackNames } from "./query/packs.ts";
@@ -104,4 +105,14 @@ export function printWaitingSidecars(line: PrintLine, rows: readonly ArchiveRow[
 }
 
 export const UNREADABLE_TITLE = "Skipped, could not be read in downloads";
-export const LOOSE_TITLE = "Loose files, not imported";
+const LOOSE_TITLE = "Loose files, not imported";
+const WAITING_TITLE = "Sidecars that wait for their archive";
+
+/** Lists the files in `downloads/` that no pack uses. */
+export function printUnusedFiles(
+  line: PrintLine,
+  found: Pick<Discovery, "looseFiles" | "waitingSidecars">,
+): void {
+  listUnder(line, LOOSE_TITLE, found.looseFiles);
+  listUnder(line, WAITING_TITLE, found.waitingSidecars);
+}
