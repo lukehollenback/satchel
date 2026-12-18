@@ -136,8 +136,9 @@ export async function requeueInterruptedJobs(ctx: Context): Promise<number> {
 }
 
 /**
- * Queues a failed job again, with a new count. Any other state is a mistake worth failing loudly on, and so is a
- * retry of work that a newer job already covers. The caller must wake the runner afterwards.
+ * Queues a failed job again, with a new count of starts. Any other state is a mistake worth failing
+ * loudly on, and so is a retry of work that a newer job already covers. The caller must wake the
+ * runner afterwards.
  */
 export async function retryJob(ctx: Context, id: string): Promise<void> {
   await inTransaction(ctx, async (tx) => {

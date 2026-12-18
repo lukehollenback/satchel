@@ -111,7 +111,7 @@ export async function applyLateSidecar(
   }
   if (!(await isStillRecorded(config.downloadsDir, target))) {
     throw new SidecarError(
-      `The sidecar was not applied, because "${target.path}" changed after it was scanned. The next scan looks at it again.`,
+      `The sidecar was not applied, because "${target.path}" is gone or changed after it was scanned. The next scan looks again.`,
     );
   }
   if (attempts > MAX_JOB_STARTS) {

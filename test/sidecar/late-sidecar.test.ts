@@ -117,7 +117,7 @@ test("AC-S12 a late sidecar is left for the next scan when the archive is anothe
     await runJobs(lib);
     const [job] = await jobStates(lib.ctx);
     assert.equal(job?.state, "failed");
-    assert.match(job?.error ?? "", /"pack\.zip" changed after it was scanned/);
+    assert.match(job?.error ?? "", /"pack\.zip" is gone or changed after it was scanned/);
     const archive = await only(lib);
     assert.deepEqual(
       [await packName(lib), archive.sidecar_sha256, archive.sidecar_error],
