@@ -552,10 +552,15 @@ const CHANGED_FOLDERS: Readonly<
   "a listed file of another size": (folder) => writeFile(join(folder, "a.dat"), "longer"),
   "a listed file replaced by a link": async (folder) => {
     await rm(join(folder, "a.dat"));
-    await symlink("b.dat", join(folder, "a.dat"));
+    // The link itself is as long as the path it holds, so its size alone would not give it away.
+    await symlink("b", join(folder, "a.dat"));
   },
   "an empty marker": (_, marker) => writeFile(marker, ""),
   "a marker cut short": (_, marker) => truncate(marker, 20),
+  "nothing but a damaged marker": async (folder, marker) => {
+    for (const { path } of MARKED_FILES) await rm(join(folder, path));
+    await writeFile(marker, "{}");
+  },
   "a marker of another shape": (_, marker) => writeFile(marker, '{"files":[]}'),
   "a marker with a wrong entry": (_, marker) =>
     writeFile(marker, JSON.stringify([...MARKED_FILES, { path: 1, size: "1" }])),
@@ -621,6 +626,28 @@ test("AC-I23 the report names a kept folder after imports that were held or fail
     await rename(aside, source);
     await importArchive(lib.ctx, lib.config, id);
     await assertAddedFileIsKept(lib);
+  }));
+
+test("AC-I23 the report names every folder that was kept", () =>
+  withImportLibrary(async (lib) => {
+    const id = await leaveMovedFolder(lib);
+    for (const folder of ["unsorted/pack", "unsorted/pack-2"]) {
+      await lib.ctx.db.updateTable("packs").set({ root_path: folder }).execute();
+      await writeTree(lib.inLibrary(folder), { "mine.txt": "keep me" });
+      const before = async (call: FsCall): Promise<void> => {
+        if (call === "mkdtemp") throw new Error("Injected extraction failure.");
+      };
+      await assert.rejects(
+        withFsHook({ before }, () => importArchive(lib.ctx, lib.config, id)),
+        /Injected/,
+      );
+    }
+    await importArchive(lib.ctx, lib.config, id);
+    await assertPackAt(lib, "unsorted/pack-3");
+    assert.deepEqual(await warningsOf(lib.ctx, "pack.zip"), [
+      KEPT_WARNING,
+      KEPT_WARNING.replace("unsorted/pack", "unsorted/pack-2"),
+    ]);
   }));
 
 test("AC-I23 a file added while the rows are written is kept when that write fails", () =>
