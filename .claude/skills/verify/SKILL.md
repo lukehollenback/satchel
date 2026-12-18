@@ -13,7 +13,7 @@ There is no build. Node.js 24 runs the `.ts` files as they are, so the code must
 npm ci
 ```
 
-Dependencies are exact versions. Never add or upgrade one without a ruling.
+Dependencies are exact versions, and `.npmrc` turns install scripts off, so no dependency runs code when it is installed. better-sqlite3 and sharp ship ready-made binaries and need none. Never add or upgrade a dependency without a ruling.
 
 ## Check
 
@@ -23,10 +23,10 @@ npm run check
 
 This runs `npm run lint` (Biome), `npm run typecheck` (`tsc --noEmit`) and `npm test`, in that order, and all three must pass with no warnings before a commit. `npm run format` fixes what Biome can. Biome skips `docs/` and `.claude/`, and reads `.gitignore`.
 
-To run one test file, or one test by name:
+`npm test` runs `scripts/run-tests.ts`, which finds the files itself and fails when it finds none. Do not put a quoted pattern in a script again: `cmd` on Windows keeps the quotes, matches nothing, and `node --test` then passes with no test. To run one file, or one test by name:
 
 ```bash
-node --test test/watcher.test.ts
+npm test -- test/watcher.test.ts
 node --test --test-name-pattern 'AC-A11' test/watch-command.test.ts
 ```
 
@@ -34,10 +34,13 @@ Gotchas the tests show:
 
 - Every acceptance criterion has a test whose name starts with its id, for example `AC-A11`. A new criterion in `docs/specs/satchel.md` needs one.
 - Tests make their own temp folders and remove them, and use no network. Several wait for the 2 second settle time of the scan, so the CLI tests share one wait (`concurrency: true`). Do not add fixed delays. Wait on a promise, and make a time an option that the test sets small.
-- `test/support/workspace.ts` points `TMPDIR` into a folder of the test, to check what extraction leaves in the system's temp folder. That variable is the one `os.tmpdir()` reads on macOS and Linux only.
-- 7z tests copy the binary of the `7zip-bin` package to a temp folder and make it executable (`prepareSevenZip`). The real tool is `7zz` through `SEVENZIP_PATH`.
+- `test/support/workspace.ts` points `TMPDIR`, `TEMP` and `TMP` into a folder of the test, to check what extraction leaves in the system's temp folder. `os.tmpdir()` reads the first on macOS and Linux and the others on Windows.
+- 7z tests copy the binary of the `7zip-bin` package to a temp folder, with its extension, and make it executable (`prepareSevenZip`). The real tool is `7zz` through `SEVENZIP_PATH`.
+- 7-Zip runs in a process group of its own on POSIX, so the terminal's Ctrl-C does not kill it while an import runs. `test/archive/seven-zip-process.test.ts` starts real programs and real 7-Zip stand-ins (`test/support/seven-zip-holder.ts`) and signals their groups. After SIGKILL of Satchel, 7-Zip cannot be stopped, and ends at its next write to the closed pipe. If a test of that kind is stopped halfway, look for `sleep 60` and `seven-zip-holder` processes of your own and stop them.
 - `test/watch-command.test.ts` ends one test by calling `process.emit("SIGINT")`, which only runs the listeners of the watch command and does not stop the test process.
-- Watcher tests use the real file system events, with a 10 second timeout per test.
+- **A test that waits for an event can hang the whole run.** The timeout fails the test, but the function stays suspended, so its `finally` never runs, and an open watcher or process keeps `node --test` alive for ever. Stop every watcher, command and gate in `t.after()`, which does run after a timeout. Write archives outside `downloads/` and rename them in, so a scan never finds half of one.
+- The system can drop the events of the first moments after a watch opens (seen on macOS: writing right after `start()` lost 7 of 360 files). The watcher scans a second time after the first, and the tests that need a real event write only after that scan. Scheduling is tested with `t.mock.timers` (`setTimeout` and `Date`) and `request()`, so those tests need no event at all.
+- When a full run hangs, `ps -eo pid,etime,command | grep "node --test"` shows which file, as the last argument.
 - `npm run sidecar-schema` rewrites `docs/sidecar.schema.json`, and a test fails when it is out of date.
 
 ## Run it by hand
@@ -58,7 +61,7 @@ kill -INT $WATCH   # or -TERM. The watcher finishes the running import, then exi
 wait $WATCH; echo $?
 ```
 
-While it runs, `import` must be refused with exit 1, and `status` must work. A second signal during a stop exits at once with 1, and the next start finishes the interrupted import. Afterwards check that no `node` process of yours is left (`ps aux | grep "cli.ts"`), and remove `$S`.
+While it runs, `import` must be refused with exit 1, and `status` must work. A second signal during a stop exits at once with 1, and the next start finishes the interrupted import. A stop also aborts a scan that is hashing, so SIGTERM during a first scan of a large library does not wait for it. Afterwards check that no `node` process of yours is left (`ps aux | grep "cli.ts"`), and remove `$S`.
 
 ## What this machine cannot check
 
