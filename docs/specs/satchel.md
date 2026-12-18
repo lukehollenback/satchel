@@ -63,10 +63,13 @@ One Node process runs the HTTP API, the web UI static files, the MCP endpoint an
 | Database | better-sqlite3, WAL, FTS5; Kysely for typed queries and migrations |
 | Validation | zod, shared by API and MCP schemas |
 | MCP | Official TypeScript MCP SDK |
-| Web UI | React, Vite, TanStack Query; `<model-viewer>` for GLB and glTF |
+| Web UI | React and TanStack Query, built by Vite into static files in `dist/web`; `<model-viewer>` for GLB and glTF |
+| Tests of the pages | playwright-core with an installed Chrome, or the browser that `SATCHEL_TEST_BROWSER` names |
 | Images | sharp |
 | Audio metadata | music-metadata; ffmpeg optional for waveforms |
 | Archives | zip built in; 7z and rar through an optional `7zz` binary |
+
+The server runs its TypeScript as it is. Only the pages have a build, `npm run build`, and what they need for it is a development dependency, because only the result is shipped.
 
 Every npm dependency is declared at an exact version and installed with `npm ci`. Container images and tools baked into the image use exact tags. Upgrades happen by pull request.
 
@@ -112,10 +115,11 @@ Satchel often runs in a home network without a password, and the people there us
 - **Answers** → none has a CORS header, so no other site can read one. All have `X-Content-Type-Options: nosniff` and `Cross-Origin-Resource-Policy: same-origin`, so no other site can show one either.
 - **Password** → `UI_PASSWORD` is compared in constant time. After 5 wrong tries within a minute, an address has to wait until the first of them is a minute old, also with the right password. The address is that of the connection, whatever a header says. The session is a cookie that scripts cannot read and that other sites cannot send (`HttpOnly`, `SameSite=Strict`). It is signed with a key made from `SIGNING_SECRET` and the password, so a new password ends every session. It lasts 30 days. On `https` at the host of `PUBLIC_BASE_URL` it is `Secure` as well. Logging out removes the cookie from that browser.
 - **Files of packs** → are found by the id that the database gave them, or by a pack and the path that the database has for the file, and never by a path on the disk. A link is not followed. A file is sent under its own type only when it is a raster image, audio, a font or glTF. Everything else is sent as `application/octet-stream` and as a download, SVG and HTML too. All of them carry `Content-Security-Policy: sandbox; default-src 'none'`. One range can be asked for, so audio can be played from the middle. A file that is gone from the disk gets 410 with its name.
+- **Pages** → the built files are read once at the start, and only those are sent, so no path in a request reaches the disk. Each address of a page (§11) gives the same `index.html`, also without a session, because it holds no data. Every other address gets 404. Files with a hash in their name may be kept for a year, and `index.html` is never kept, so an update shows at the next load. The policy of the pages lets them load scripts, styles, pictures and data only from Satchel itself, no other site can show them in a frame, and a link that leaves Satchel does not say where it came from.
 - **Errors** → `{ "error": { "code", "message" } }`. The message is a sentence for a person. An unexpected error is printed with its cause by `serve`, and the answer only says that it happened. An id that nothing has gets 404, one that is no id 400, and a change to something that is different by now 409.
 - **Limits** → every text, list and number in a request has a limit, and a body of JSON is at most 2 MiB.
 - **Reading while importing** → requests that read use a database connection of their own, so they do not wait for the transaction of an import. What writes gives way to waiting requests about every 10 milliseconds, also in the middle of a transaction. One statement cannot be interrupted, so none may read or write a whole large library. The longest one is the commit of a large pack.
-- **`serve`** → holds the library lock, opens the port before it starts any work, and prints the address. It says before the first request can be answered when the search index has to be built, because that can take a while after an update. A port that cannot be opened ends it with a message that names `BIND`. Without a password it warns when it can be reached from other computers. A signal stops it as it stops `watch`, and requests that are running may finish for 5 seconds. `watch` stays for a library that needs no server.
+- **`serve`** → needs the built pages, and without them it says to run `npm run build` and ends before it touches the library. It holds the library lock, opens the port before it starts any work, and prints the address. It says before the first request can be answered when the search index has to be built, because that can take a while after an update. A port that cannot be opened ends it with a message that names `BIND`. Without a password it warns when it can be reached from other computers. A signal stops it as it stops `watch`, and requests that are running may finish for 5 seconds. `watch` stays for a library that needs no server.
 
 ### 2.5 Acceptance criteria
 
@@ -142,6 +146,8 @@ Satchel often runs in a home network without a password, and the people there us
 - **AC-A21** `satchel status | head` ends without an error message and exits 0. An import whose output nobody reads any more is finished all the same.
 - **AC-A22** `satchel serve` imports what arrives and answers requests at the address that it prints. A signal ends the server, the watcher and the runner and exits 0. When its port is taken, it imports nothing, names `BIND` and exits 1. When the search index has to be built first, it says so.
 - **AC-A23** After 5 wrong passwords within a minute, an address gets 429 for the right one too, and another address can still log in. A session ends after 30 days and when the password changes, and a cookie that was made or changed by somebody else is none.
+- **AC-A24** `satchel serve` without the built pages exits 1 with a message that names `npm run build`, and creates no file.
+- **AC-A25** The address of a page gives the app, with `UI_PASSWORD` set also without a session. Any other address gets 404. Every answer says which sources a page may use, hides where a link came from, and forbids guessing a type. A file with a hash in its name may be kept for a year, and the page itself never.
 
 ## 3. Data Model
 
@@ -685,6 +691,20 @@ Navigation, buttons and headings use Title Case. Body text uses sentence case.
 | Projects | Projects, fetched assets, credits export |
 | Settings | Paths, detected tools, auto-accept, tag and style vocabulary, export |
 
+| Address | Page |
+| --- | --- |
+| `/` | Library |
+| `/packs/:id` | Pack |
+| `/inbox` | Inbox |
+| `/licenses`, `/licenses/:id` | Licenses, and one of them |
+| `/settings` | Settings |
+
+- **Addresses** → the search, the filters and the open asset are in the query of the address, under the names that the API has for them. So back, a reload and a shared link open the same view. What an address holds that Satchel does not know is left out. Typing in the search does not fill the history of the browser with every letter.
+- **Header** → the name, the pages, the search and the theme. The first visit follows the theme of the system. The button changes it, and the browser remembers that.
+- **Fresh data** → an open page asks for the activity every 5 seconds while it can be seen, at once when it can be seen again, and not at all while it is hidden. When the library changed, the number of the Inbox follows at once. A list that a person is reading does not move. The page offers "Show Changes" instead, when something that it shows is older than the change.
+- **Login** → when the server asks for a password, the login opens over the page, which stays as it is below. After it the page reads again what it could not read. It never repeats by itself a request that changes something.
+- **Connection** → while Satchel cannot be reached, one line below the header says so, and the page keeps what it shows. The next answer removes the line, and what could not be read is read again.
+
 The API is JSON under `/api/v1`, uses the query layer and zod schemas that MCP uses, and adds the human-only actions: accept and reject proposals, confirm licenses, edit policies, trusted restore. `POST /export/sidecars` writes a sidecar beside each pack's archive in `downloads/`, replacing any sidecar already there.
 
 - **Changes** → the activity has a `libraryVersion`, which is another one after every change that is recorded as an event. A preview that failed is recorded too, but changes nothing that a page shows, so it does not count. An open page asks for it every few seconds and offers the new state, so it costs one look at the newest events.
@@ -727,6 +747,13 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U6** Packs that share an unconfirmed license make one Inbox item, and confirming it there removes the item and the markers of all its packs.
 - **AC-U7** The number in the navigation equals the items in the Inbox that need a person, and is absent when there are none.
 - **AC-U8** A dismissed failure comes back when the same archive fails again after it changed.
+- **AC-U16** An address opens the same view again after a reload and with back and forward, with its search, filters and open asset.
+- **AC-U17** No page asks any server but Satchel for anything, and the policy that it is sent with forbids it.
+- **AC-U18** A session that ends while a person types opens the login over the page. After it, what was typed is still there, and nothing was sent by itself.
+- **AC-U19** A change of the library is offered with "Show Changes" and not forced. The list on the page stays as it is until then, and shows the change afterwards.
+- **AC-U20** The first visit follows the theme of the system, and a theme that was chosen with the button is still there after a reload.
+- **AC-U21** A server that cannot be reached is told in one line, once, while the page keeps what it shows. The line goes away by itself when the server answers again.
+- **AC-U22** A hidden page asks the server for nothing, and asks again as soon as it can be seen.
 
 ## 12. Free Core & Team Tier
 
