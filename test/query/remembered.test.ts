@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { auditStamp, type Context } from "../../src/context.ts";
 import { inTransaction } from "../../src/db/database.ts";
-import { countFacets, searchShelves } from "../../src/query/search.ts";
+import { type AssetFilter, countFacets, searchShelves } from "../../src/query/search.ts";
 import { refreshPackSearch } from "../../src/query/search-index.ts";
 import { openDatabaseFolder } from "../support/library.ts";
-import { recordStatements } from "../support/query-hook.ts";
+import { recordStatements, withQueryHook } from "../support/query-hook.ts";
 import { addPack, withThreePacks } from "../support/searchable-packs.ts";
 
 const SHELVES = { limit: 2, perShelf: 2 };
@@ -56,4 +57,62 @@ test("a search shows every change at once, whoever made it", async (t) => {
     /undone/,
   );
   assert.equal(await count(), 2);
+});
+
+/** Adds a tag with a name that another one has already, which only another category allows. */
+async function addToCategory(ctx: Context, packId: string, name: string): Promise<void> {
+  const tagId = ctx.newId();
+  const stamp = auditStamp(ctx);
+  await ctx.db
+    .insertInto("tags")
+    .values({ id: tagId, name, category: "theme", ...stamp })
+    .execute();
+  await ctx.db
+    .insertInto("pack_tags")
+    .values({ id: ctx.newId(), pack_id: packId, tag_id: tagId, source: "importer", ...stamp })
+    .execute();
+  await refreshPackSearch(ctx, packId);
+}
+
+test("a commit at any moment of a search leaves no older count behind", async (t) => {
+  // Two connections are two processes as far as SQLite can tell.
+  const { open } = await openDatabaseFolder(t);
+  const [ctx, other] = [await open(), await open()];
+  const wall = [{ name: "Wall" }];
+  const searches = {
+    facets: countFacets,
+    shelves: (from: Context, filter: AssetFilter) => searchShelves(from, filter, SHELVES),
+  };
+  let serial = 0;
+  for (const isNew of [true, false]) {
+    for (const [name, search] of Object.entries(searches)) {
+      let moment = 1;
+      for (; ; moment += 1) {
+        serial += 1;
+        const tag = `Tag ${serial}`;
+        const filter = { query: "wall", tags: [tag] };
+        if (!isNew) await addPack(other, `Before ${serial}`, wall, { tags: [tag] });
+        const commit = () =>
+          inTransaction(other, async (tx) => {
+            const packId = await addPack(tx, `Pack ${serial}`, wall, isNew ? { tags: [tag] } : {});
+            if (!isNew) await addToCategory(tx, packId, tag);
+          });
+        let queries = 0;
+        const hooked = withQueryHook(ctx, {
+          after: async () => {
+            queries += 1;
+            if (queries === moment) await commit();
+          },
+        });
+        await search(hooked, filter);
+        if (queries < moment) break;
+
+        const label = `${isNew ? "new tag" : "other category"}, ${name}, after query ${moment}`;
+        const expected = isNew ? 1 : 2;
+        assert.equal((await countFacets(hooked, filter)).total, expected, label);
+        assert.equal((await searchShelves(hooked, filter, SHELVES)).items.length, expected, label);
+      }
+      assert.ok(moment > 3, `A search has more than ${moment - 1} queries to commit after.`);
+    }
+  }
 });
