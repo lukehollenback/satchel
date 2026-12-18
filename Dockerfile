@@ -14,6 +14,7 @@ ARG SEVENZIP_SHA256_ARM64=edcc408aacce77da5223728f2eceb5e9f6dc713b8a9df934ad21e2
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends ca-certificates curl xz-utils \
  && rm -rf /var/lib/apt/lists/*
+# The license text must travel with the binary, so a tarball without it fails the build.
 RUN set -eu; \
     case "${TARGETARCH}" in \
       amd64) arch=x64; sha256="${SEVENZIP_SHA256_AMD64}" ;; \
@@ -26,13 +27,20 @@ RUN set -eu; \
     echo "${sha256}  /tmp/7zip.tar.xz" | sha256sum --check --strict -; \
     mkdir /opt/7zip; \
     tar --extract --xz --file /tmp/7zip.tar.xz --directory /opt/7zip; \
-    chmod 0755 /opt/7zip/7zz
+    chmod 0755 /opt/7zip/7zz; \
+    test -f /opt/7zip/License.txt; \
+    printf '%s\n' \
+      "7-Zip ${SEVENZIP_VERSION} (${asset}), as released at" \
+      "https://github.com/ip7z/7zip/releases/tag/${SEVENZIP_VERSION}" \
+      "SHA-256 of the archive: ${sha256}" \
+      > /opt/7zip/SOURCE.txt
 
 # Stage 2 → the production dependencies. Both of the native ones ship prebuilt for each platform,
 # so no compiler is needed, and each architecture installs its own.
 FROM ${NODE_IMAGE} AS dependencies
 WORKDIR /app
-COPY package.json package-lock.json ./
+# `.npmrc` stops install scripts, which better-sqlite3 would use to compile when no compiler exists.
+COPY package.json package-lock.json .npmrc ./
 RUN npm ci --omit=dev
 
 # Stage 3 → what runs. The code is TypeScript that Node runs as it is, so there is no build step.
@@ -42,10 +50,12 @@ ENV NODE_ENV=production \
     DATA_DIR=/data \
     SEVENZIP_PATH=/usr/local/bin/7zz
 WORKDIR /app
-COPY --from=sevenzip /opt/7zip/7zz /usr/local/bin/7zz
-COPY --from=dependencies /app/node_modules ./node_modules
-COPY package.json package-lock.json LICENSE ./
-COPY src ./src
+# Readable by any user id, whatever the permissions of the checkout were.
+COPY --chmod=0755 --from=sevenzip /opt/7zip/7zz /usr/local/bin/7zz
+COPY --chmod=0644 --from=sevenzip /opt/7zip/License.txt /opt/7zip/SOURCE.txt /usr/share/doc/7zip/
+COPY --chmod=a+rX --from=dependencies /app/node_modules ./node_modules
+COPY --chmod=a+rX package.json package-lock.json LICENSE ./
+COPY --chmod=a+rX src ./src
 # Open to every user id, so a named volume works for the id that `user:` picks. Mounted folders
 # bring their own owner. With a read-only root file system, only these two and /tmp can be written.
 RUN mkdir /library /data && chmod 0777 /library /data

@@ -3,4 +3,5 @@
 !src
 !package.json
 !package-lock.json
+!.npmrc
 !LICENSE
