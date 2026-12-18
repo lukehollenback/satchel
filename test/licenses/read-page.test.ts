@@ -16,6 +16,8 @@ import { deferred } from "../support/deferred.ts";
 import { licensePage, sendPage, type WebServer, withWebServer } from "../support/web-server.ts";
 
 const never = new AbortController().signal;
+/** A test that hangs fails under its own name, and does not hold up all the others. */
+const LIMITED = { timeout: 60_000 };
 
 function read(url: string, options: PageReaderOptions, signal = never) {
   return createPageReader(options)(url, signal);
@@ -41,7 +43,7 @@ const NOT_PUBLIC = /not on the public internet/;
 /** The address check that Satchel uses, on a machine in no network. */
 const isReallyAllowed = (address: string): boolean => isPublicAddress(address, []);
 
-test("a page is read as Satchel, and nothing else is told about the person", () =>
+test("a page is read as Satchel, and nothing else is told about the person", LIMITED, () =>
   withWebServer(
     (_request, response) => sendPage(response, licensePage("Hello."), "Text/HTML; charset=utf-8"),
     async (server) => {
@@ -60,27 +62,32 @@ test("a page is read as Satchel, and nothing else is told about the person", () 
         "user-agent",
       ]);
     },
-  ));
+  ),
+);
 
-test("AC-L11 a name that leads to an address that is not public is never connected to", () =>
-  withWebServer(
-    (_request, response) => sendPage(response, licensePage("Secret.")),
-    async (server) => {
-      for (const [why, address] of Object.entries(FORBIDDEN_ADDRESSES)) {
-        for (const addresses of [[address], ["93.184.215.14", address], [address, "8.8.8.8"]]) {
-          const options = {
-            ...server.options,
-            lookup: async () => addresses,
-            isAllowedAddress: isReallyAllowed,
-          };
-          await assertRefused(read(server.at("/"), options), NOT_PUBLIC, why);
+test(
+  "AC-L11 a name that leads to an address that is not public is never connected to",
+  LIMITED,
+  () =>
+    withWebServer(
+      (_request, response) => sendPage(response, licensePage("Secret.")),
+      async (server) => {
+        for (const [why, address] of Object.entries(FORBIDDEN_ADDRESSES)) {
+          for (const addresses of [[address], ["93.184.215.14", address], [address, "8.8.8.8"]]) {
+            const options = {
+              ...server.options,
+              lookup: async () => addresses,
+              isAllowedAddress: isReallyAllowed,
+            };
+            await assertRefused(read(server.at("/"), options), NOT_PUBLIC, why);
+          }
         }
-      }
-      assert.equal(server.connections(), 0);
-    },
-  ));
+        assert.equal(server.connections(), 0);
+      },
+    ),
+);
 
-test("AC-L11 an IP address is refused however it is written, also after a redirect", () =>
+test("AC-L11 an IP address is refused however it is written, also after a redirect", LIMITED, () =>
   withWebServer(
     (request, response) => {
       response.writeHead(302, { Location: decodeURIComponent(request.url?.slice(1) ?? "") }).end();
@@ -131,9 +138,10 @@ test("AC-L11 an IP address is refused however it is written, also after a redire
       }
       assert.equal(server.requests.length, redirects);
     },
-  ));
+  ),
+);
 
-test("AC-L11 each redirect is checked again", () =>
+test("AC-L11 each redirect is checked again", LIMITED, () =>
   withWebServer(
     (request, response) => {
       response.writeHead(302, { Location: decodeURIComponent(request.url?.slice(1) ?? "") }).end();
@@ -159,9 +167,10 @@ test("AC-L11 each redirect is checked again", () =>
         assert.equal(server.connections(), before + 1, location);
       }
     },
-  ));
+  ),
+);
 
-test("AC-L11 the address that the connection has is checked before anything is sent", () =>
+test("AC-L11 the address that the connection has is checked before anything is sent", LIMITED, () =>
   withWebServer(
     (_request, response) => sendPage(response, licensePage("Secret.")),
     async (server) => {
@@ -178,9 +187,10 @@ test("AC-L11 the address that the connection has is checked before anything is s
       assert.deepEqual(checked, ["127.0.0.1", "127.0.0.1"]);
       assert.equal(server.requests.length, 0);
     },
-  ));
+  ),
+);
 
-test("AC-L11 only web addresses on the port of https are followed, and no user name", () =>
+test("AC-L11 only web addresses on the port of https are followed, and no user name", LIMITED, () =>
   withWebServer(
     (_request, response) => {
       response.writeHead(301, { Location: "ftp://license.example/license" }).end();
@@ -203,9 +213,10 @@ test("AC-L11 only web addresses on the port of https are followed, and no user n
       await assertRefused(read(server.at("/"), server.options), /http/);
       assert.equal(server.requests.length, 1);
     },
-  ));
+  ),
+);
 
-test("AC-L11 an http address is read as https, the first one and after a redirect", () =>
+test("AC-L11 an http address is read as https, the first one and after a redirect", LIMITED, () =>
   withWebServer(
     (request, response) => {
       if (request.url === "/page") return sendPage(response, licensePage("Found."));
@@ -221,9 +232,10 @@ test("AC-L11 an http address is read as https, the first one and after a redirec
       assert.equal(server.requests.length, 4);
       assert.ok(server.requests.every(({ socket }) => "encrypted" in socket));
     },
-  ));
+  ),
+);
 
-test("AC-L11 a server without a valid certificate for the name receives no request", () =>
+test("AC-L11 a server without a valid certificate for the name receives no request", LIMITED, () =>
   withWebServer(
     (request, response) => {
       if (request.url === "/page") return sendPage(response, licensePage("Secret."));
@@ -249,51 +261,60 @@ test("AC-L11 a server without a valid certificate for the name receives no reque
         "only the server that sent the redirect was asked",
       );
     },
-  ));
+  ),
+);
 
-test("AC-L11 a page that exists only over http is for a person, and the reason says so", async () => {
-  await withWebServer(
-    (_request, response) => sendPage(response, licensePage("Open to all.")),
-    async (server) => {
-      await assertFailed(read("http://license.example/", server.options), /only over http/);
-      assert.equal(server.connections(), 1);
-      assert.equal(server.requests.length, 0);
-      const refusing = { ...server.options, port: 9 };
-      await assertFailed(read("http://license.example/", refusing), /only over http/);
-    },
-    { isPlain: true },
-  );
-  // Some sites answer over https, but only to send everyone back.
-  await withWebServer(
-    (_request, response) => {
-      response.writeHead(301, { Location: "http://license.example/page" }).end();
-    },
-    async (server) => {
-      await assertRefused(read("http://license.example/page", server.options), /only over http/);
-      assert.equal(server.requests.length, 1);
-    },
-  );
-});
+test(
+  "AC-L11 a page that exists only over http is for a person, and the reason says so",
+  LIMITED,
+  async () => {
+    await withWebServer(
+      (_request, response) => sendPage(response, licensePage("Open to all.")),
+      async (server) => {
+        await assertFailed(read("http://license.example/", server.options), /only over http/);
+        assert.equal(server.connections(), 1);
+        assert.equal(server.requests.length, 0);
+        const refusing = { ...server.options, port: 9 };
+        await assertFailed(read("http://license.example/", refusing), /only over http/);
+      },
+      { isPlain: true },
+    );
+    // Some sites answer over https, but only to send everyone back.
+    await withWebServer(
+      (_request, response) => {
+        response.writeHead(301, { Location: "http://license.example/page" }).end();
+      },
+      async (server) => {
+        await assertRefused(read("http://license.example/page", server.options), /only over http/);
+        assert.equal(server.requests.length, 1);
+      },
+    );
+  },
+);
 
-test("a page is found through redirects, without cookies or a referrer, but not through many", () =>
-  withWebServer(
-    (request, response) => {
-      const left = Number(request.url?.slice(1));
-      if (left === 0) return sendPage(response, licensePage("Found."));
-      response.writeHead(307, { Location: `/${left - 1}`, "Set-Cookie": "seen=1" }).end();
-    },
-    async (server) => {
-      const page = await read(server.at("/5"), server.options);
-      assert.equal(page.url, server.at("/0"));
-      for (const { headers } of server.requests) {
-        assert.deepEqual([headers.cookie, headers.referer], [undefined, undefined]);
-      }
-      await assertRefused(read(server.at("/6"), server.options), /more than 5/);
-      assert.equal(server.requests.length, 12);
-    },
-  ));
+test(
+  "a page is found through redirects, without cookies or a referrer, but not through many",
+  LIMITED,
+  () =>
+    withWebServer(
+      (request, response) => {
+        const left = Number(request.url?.slice(1));
+        if (left === 0) return sendPage(response, licensePage("Found."));
+        response.writeHead(307, { Location: `/${left - 1}`, "Set-Cookie": "seen=1" }).end();
+      },
+      async (server) => {
+        const page = await read(server.at("/5"), server.options);
+        assert.equal(page.url, server.at("/0"));
+        for (const { headers } of server.requests) {
+          assert.deepEqual([headers.cookie, headers.referer], [undefined, undefined]);
+        }
+        await assertRefused(read(server.at("/6"), server.options), /more than 5/);
+        assert.equal(server.requests.length, 12);
+      },
+    ),
+);
 
-test("AC-L12 a site that refuses is asked once, and the reason is plain", () =>
+test("AC-L12 a site that refuses is asked once, and the reason is plain", LIMITED, () =>
   withWebServer(
     (request, response) => {
       const status = Number(request.url?.slice(1));
@@ -320,9 +341,10 @@ test("AC-L12 a site that refuses is asked once, and the reason is plain", () =>
       }
       assert.equal(server.requests.length, cases.length);
     },
-  ));
+  ),
+);
 
-test("AC-L12 a server that wants to switch to something else is refused at once", () =>
+test("AC-L12 a server that wants to switch to something else is refused at once", LIMITED, () =>
   withWebServer(
     ({ url, socket }) => {
       const upgrade = url === "/named" ? "Connection: Upgrade\r\nUpgrade: other\r\n" : "";
@@ -337,9 +359,10 @@ test("AC-L12 a server that wants to switch to something else is refused at once"
         );
       }
     },
-  ));
+  ),
+);
 
-test("no reason names a host that a redirect led to", () =>
+test("no reason names a host that a redirect led to", LIMITED, () =>
   withWebServer(
     (_request, response) => {
       response.writeHead(302, { Location: "https://call-this-number.example/" }).end();
@@ -354,9 +377,10 @@ test("no reason names a host that a redirect led to", () =>
         (error) => error instanceof PageFailedError && !/call|number/.test(error.reason),
       );
     },
-  ));
+  ),
+);
 
-test("AC-L12 what is not a page of text is refused unread", () =>
+test("AC-L12 what is not a page of text is refused unread", LIMITED, () =>
   withWebServer(
     (request, response) => {
       const type = decodeURIComponent(request.url?.slice(1) ?? "");
@@ -372,11 +396,12 @@ test("AC-L12 what is not a page of text is refused unread", () =>
         assert.equal((await read(at(type), server.options)).mediaType, type);
       }
     },
-  ));
+  ),
+);
 
 const LIMIT = 100_000;
 
-test("a page that never ends is cut off", () =>
+test("a page that never ends is cut off", LIMITED, () =>
   withWebServer(
     (_request, response) => {
       response.writeHead(200, { "Content-Type": "text/html" });
@@ -389,9 +414,10 @@ test("a page that never ends is cut off", () =>
       const options = { ...server.options, maxBytes: LIMIT };
       await assertRefused(read(server.at("/"), options), /too large/);
     },
-  ));
+  ),
+);
 
-test("a compressed page that grows is cut off, and a usual one is unpacked", () => {
+test("a compressed page that grows is cut off, and a usual one is unpacked", LIMITED, () => {
   const fastest = { params: { [constants.BROTLI_PARAM_QUALITY]: 1 } };
   const bodies = new Map<string, Buffer>(
     [LIMIT, LIMIT + 1, 50_000_000].flatMap((size) => {
@@ -425,7 +451,7 @@ test("a compressed page that grows is cut off, and a usual one is unpacked", () 
   );
 });
 
-test("a damaged or broken off page is a failure and not half a text", () =>
+test("a damaged or broken off page is a failure and not half a text", LIMITED, () =>
   withWebServer(
     (request, response) => {
       response.writeHead(200, {
@@ -441,9 +467,10 @@ test("a damaged or broken off page is a failure and not half a text", () =>
         await assertFailed(read(server.at(path), server.options), /could not be read/);
       }
     },
-  ));
+  ),
+);
 
-test("a page gets its time in all, and not for each step", () =>
+test("a page gets its time in all, and not for each step", LIMITED, () =>
   withWebServer(
     (request, response) => {
       if (request.url === "/silent") return;
@@ -460,9 +487,10 @@ test("a page gets its time in all, and not for each step", () =>
       const lookup = () => new Promise<readonly string[]>(() => {});
       await assertFailed(read(server.at("/"), { ...options, lookup }), /took longer/);
     },
-  ));
+  ),
+);
 
-test("a reader that is told to stop ends at once with that reason", () => {
+test("a reader that is told to stop ends at once with that reason", LIMITED, () => {
   const reached = deferred();
   return withWebServer(
     () => reached.resolve(),
@@ -480,7 +508,7 @@ test("a reader that is told to stop ends at once with that reason", () => {
   );
 });
 
-test("a site that cannot be reached is a failure in plain words", () =>
+test("a site that cannot be reached is a failure in plain words", LIMITED, () =>
   withWebServer(
     (_request, response) => response.destroy(),
     async (server: WebServer) => {
@@ -495,9 +523,10 @@ test("a site that cannot be reached is a failure in plain words", () =>
       );
       await assertFailed(read(server.at("/"), options), /could not be read/);
     },
-  ));
+  ),
+);
 
-test("AC-L11 no proxy from the environment is used", () =>
+test("AC-L11 no proxy from the environment is used", LIMITED, () =>
   withWebServer(
     (_request, response) => sendPage(response, licensePage("From the proxy.")),
     async (server) => {
@@ -532,4 +561,5 @@ test("AC-L11 no proxy from the environment is used", () =>
       assert.equal(stdout.trim(), "PageFailedError");
       assert.equal(server.connections(), 0);
     },
-  ));
+  ),
+);
