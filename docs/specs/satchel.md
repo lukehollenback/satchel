@@ -188,7 +188,7 @@ Satchel owns this layout. It never writes to, renames or deletes an archive. A p
 
 Archives and folders arrive in `downloads/` by web upload or by copying them in. Both take the same path, and nothing in the product recognizes a particular vendor, store or index format.
 
-**What counts as a pack.** Each archive is one pack, at any depth in `downloads/`. A folder is one pack, unless everything in it is archives, sidecars, junk or more such folders. Then it only organizes, and each archive inside is its own pack. A folder that has its own sidecar is always one pack. Loose files at the top level are not imported, and `watch` and `status` tell them. A sidecar with nothing of its archive's name beside it is no loose file. It is listed as a sidecar that waits for its archive.
+**What counts as a pack.** Each archive is one pack, at any depth in `downloads/`. A folder is one pack, unless everything in it is archives, sidecars, junk or more such folders. Then it only organizes, and each archive inside is its own pack. A folder that has its own sidecar is always one pack. Loose files at the top level are not imported, and `import`, `watch` and `status` tell them. A sidecar with nothing of its archive's name beside it is no loose file. It is listed as a sidecar that waits for its archive.
 
 **What a folder is, is decided once.** A folder that holds a recorded archive or folder pack at its recorded path, at any depth, stays an organizer whatever is added to it, also a sidecar. Its loose files are listed like those at the top level, and each of its other subfolders is decided on its own. A folder that is recorded as a folder pack stays one, also when only archives are left in it. So nothing that is imported can become a part of another pack. To have a folder decided again, a person renames it.
 
@@ -691,8 +691,8 @@ The Inbox is the one place for work that only a person can do. There is no other
 
 - Items come from the state of the library and are not stored, so one can never be out of date. All of them are read from one moment of the library. Only a dismissal is stored, and it is for one occurrence. A failed import that fails again is a new one, also with the same content and reason, because it failed only after a person, a scan or another file asked for it. So is a sidecar that is listed, refused or applied again, also when its content was dismissed before. A scan that finds nothing new ends no dismissal. That of a license copy lasts until the address changes, or until the page is refused instead of failing or the reverse, because Satchel may try a page again by itself.
 - The items are in the order of the table. Packs ready for review are optional work (§10). They are the packs with the status `analyzed`, listed last, and they do not count. Proposals from agents come with milestone 5.
-- A pack in which everything is ignored asks for nothing. No license is to be confirmed, chosen or saved for it, and it is not in the number of packs.
-- **Confirm a license** → counts the packs in which the license is not confirmed everywhere (§7), and names the pack when there is only one.
+- A pack in which everything is ignored asks for nothing about its license. None is to be confirmed, chosen or saved for it, and it is not in the number of packs. A problem with its sidecar stays in the Inbox.
+- **Confirm a license** → counts the packs in which the license is not confirmed everywhere (§7), and names the pack when there is only one. This is the number to show. The license in the item has numbers of its own, for the catalog, and they include ignored packs.
 - **Choose a license** → a pack is listed when it has no license of its own and at least one of its assets, apart from ignored ones, has none either. Packs that are not imported yet are left out. Packs without a vendor are one item together.
 - **Save a license copy** → only for a license that a pack has. While Satchel still waits to read the page, or is reading it, there is nothing for a person to do, so the item appears after that, with the reason that was stored. With `LICENSE_FETCH=false` nothing waits, so it appears at once and without a reason.
 - **Possible update** → names the pack, and says how many files of the archive are the same in it. Without the numbers (§5.1) the page leaves that sentence out.
@@ -713,9 +713,9 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U8** A dismissed failure comes back when the same archive fails again, whether it changed, changed back or stayed the same. A scan that finds nothing new leaves it dismissed.
 - **AC-U9** Only a person can dismiss an item. A dismissal of something that changed or was settled since the page was opened is refused, and so is one of an item that has to be settled.
 - **AC-U10** A license whose page is still to be read is not in the Inbox. Once the page could not be saved, or when nothing will read it, the Inbox asks for the text.
-- **AC-U11** A pack that is not imported yet asks for no license. One that is ignored asks neither for a license nor for a confirmation or a copy, and is not counted.
+- **AC-U11** A pack that is not imported yet asks for no license. One that is ignored asks neither for a license nor for a confirmation or a copy, and is not counted. Its sidecar item stays.
 - **AC-U12** A held archive shows how many of its files are the same in the pack that it may update.
-- **AC-U13** A dismissed sidecar comes back when the sidecar changes again, also when it changes back to what was dismissed, and stays away while it does not change.
+- **AC-U13** A dismissed sidecar comes back when the sidecar changes again, also when it changes back to what was dismissed, and stays away while it does not change. The exception is a sidecar that an import refuses again. It comes back unchanged, because the import ran anew.
 - **AC-U14** A change that is committed while the Inbox is read hides no work. The list is as the library was at one moment.
 - **AC-U15** A dismissed license copy stays dismissed when Satchel tries the page again and it ends in the same way.
 

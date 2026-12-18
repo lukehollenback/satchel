@@ -4,7 +4,11 @@ import { test } from "node:test";
 
 import { auditStamp, type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { inTransaction } from "../../src/db/database.ts";
-import { ignoreHeldArchive, retryFailedArchive } from "../../src/query/archives.ts";
+import {
+  ignoreHeldArchive,
+  importHeldArchive,
+  retryFailedArchive,
+} from "../../src/query/archives.ts";
 import {
   countInbox,
   dismissInboxItem,
@@ -211,6 +215,7 @@ test("AC-U11 an ignored pack asks for no confirmation and no copy, and is not co
     await setPackStatus(ctx, packId, "ignored");
     const item = await onlyItem(ctx, "confirm-license");
     assert.deepEqual([item.packs, item.onlyPack], [1, "Castle"]);
+    assert.equal(item.license.packs.proposed, 2, "The license itself counts both.");
     assert.equal((await itemsOf(ctx, "license-copy")).length, 1, "The other pack has it.");
 
     await setPackStatus(ctx, other, "ignored");
@@ -425,6 +430,28 @@ test("AC-U13 a dismissed sidecar that cannot be used comes back with the same co
     await writeSidecar(lib, "pack.zip", { format: "other" });
     await scanAndImport(lib);
     assert.equal((await onlyItem(lib.ctx, "sidecar")).detail, detail);
+  }));
+
+test("AC-U13 a dismissed sidecar comes back when an import refuses it again", () =>
+  withImportLibrary(async (lib) => {
+    await addZip(lib, "forest_v1.zip", { "a.dat": "a" });
+    await scanAndImport(lib);
+    await addZip(lib, "forest_v2.zip", { "b.dat": "b" });
+    await writeSidecar(lib, "forest_v2.zip", "{ broken");
+    await scanAndImport(lib);
+    const { key, archiveId } = await onlyItem(lib.ctx, "sidecar");
+    await dismiss(lib.ctx, "sidecar");
+    await importHeldArchive(lib.ctx, archiveId);
+    await runJobs(lib);
+    assert.equal((await onlyItem(lib.ctx, "sidecar")).key, key);
+  }));
+
+test("AC-U11 the sidecar of an ignored pack stays in the Inbox", () =>
+  withSidecar({ format: "other" }, async (lib) => {
+    const { pack_id } = await only(lib);
+    await setPackStatus(lib.ctx, pack_id ?? "", "ignored");
+    assert.equal((await onlyItem(lib.ctx, "sidecar")).problem, "invalid");
+    assert.deepEqual(await itemsOf(lib.ctx, "choose-license"), []);
   }));
 
 test("a sidecar that cannot be used is listed with its error, until it is corrected", () =>

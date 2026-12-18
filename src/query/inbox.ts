@@ -36,7 +36,10 @@ export type InboxItem = InboxItemBase &
     | {
         readonly type: "confirm-license";
         readonly license: LicenseSummary;
-        /** Packs in which the license is not confirmed everywhere. */
+        /**
+         * Packs in which the license is not confirmed everywhere, without ignored ones. This is the
+         * number to show, because `license.packs` counts ignored packs too.
+         */
         readonly packs: number;
         /** The name of that pack when there is only one. */
         readonly onlyPack: string | null;
