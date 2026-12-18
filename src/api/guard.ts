@@ -6,8 +6,9 @@ import { RequestFailure } from "./failures.ts";
 
 export const JSON_TYPE = "application/json";
 export const PNG_TYPE = "image/png";
+export const BYTES_TYPE = "application/octet-stream";
 /** None of them can be sent by a form or a script of another site without asking first. */
-const BODY_TYPES: ReadonlySet<string> = new Set([JSON_TYPE, PNG_TYPE, "application/octet-stream"]);
+const BODY_TYPES: ReadonlySet<string> = new Set([JSON_TYPE, PNG_TYPE, BYTES_TYPE]);
 
 /**
  * Tells Satchel's own page from every other site that the same browser has open (spec §2.4). It

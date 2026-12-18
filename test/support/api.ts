@@ -14,6 +14,7 @@ import type { Context } from "../../src/context.ts";
 import { createContext, openDatabase, openDatabaseForReading } from "../../src/db/database.ts";
 import { createPreviewStore } from "../../src/previews/preview-store.ts";
 import type { Renderer } from "../../src/previews/renderer.ts";
+import { UploadStore } from "../../src/uploads/upload-store.ts";
 import { TEST_PERSON } from "./library.ts";
 
 export const API_HOST = "localhost:8480";
@@ -36,6 +37,8 @@ export interface TestApi {
   readonly errors: unknown[];
   /** How often work was queued. */
   readonly wakes: () => number;
+  /** How often something arrived in `downloads/`, which has to be scanned then. */
+  readonly arrivals: () => number;
   /** Sends a request as Satchel's own page does. `path` comes after `/api/v1`. */
   readonly send: (path: string, request?: TestRequest) => Promise<Response>;
   /** Reads an answer, which has to be what the contract says. */
@@ -67,7 +70,17 @@ export async function openTestApi(
   const readingDb = await openDatabaseForReading(file);
   assert.ok(readingDb);
   const errors: unknown[] = [];
+  let arrivals = 0;
+  const uploads = new UploadStore({
+    config,
+    newId: createContext(db, TEST_PERSON).newId,
+    onArrived: () => {
+      arrivals += 1;
+    },
+    onProblem: (error) => void errors.push(error),
+  });
   t.after(async () => {
+    await uploads.close();
     await readingDb.destroy();
     await db.destroy();
     await rm(root, { recursive: true, force: true, maxRetries: 5 });
@@ -88,6 +101,7 @@ export async function openTestApi(
       reading,
       ...(renderer ? { renderer } : {}),
     }),
+    uploads,
     onQueued: () => {
       wakes += 1;
     },
@@ -107,6 +121,7 @@ export async function openTestApi(
     config,
     errors,
     wakes: () => wakes,
+    arrivals: () => arrivals,
     send,
     read: async (path, schema) => {
       const response = await send(path);

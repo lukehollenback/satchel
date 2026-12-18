@@ -19,6 +19,7 @@ const MAX_PACKS = 10_000;
 /** Holds the sort key of a name, in which numbers are longer than they were. */
 const MAX_CURSOR = 8192;
 const MAX_PATH = 4096;
+const MAX_UPLOAD_FILES = 50_000;
 /** Has the name of a vendor, which a sidecar gives. */
 const MAX_INBOX_KEY = 1000;
 
@@ -152,6 +153,25 @@ export const dismissRequestSchema = z.strictObject({
   fingerprint: revisionSchema,
 });
 
+export const openUploadRequestSchema = z.strictObject({
+  /** Archives, sidecars, and the files of folders with the name of the folder first. */
+  files: z
+    .array(
+      z.strictObject({
+        path: z.string().min(1).max(MAX_PATH),
+        /** In bytes. Exactly as many have to be sent. */
+        size: z.int().min(0),
+      }),
+    )
+    .min(1)
+    .max(MAX_UPLOAD_FILES),
+});
+/** `path` is the one that was announced. The body is the file as `application/octet-stream`. */
+export const uploadFileQuerySchema = z.strictObject({
+  path: once(z.string().min(1).max(MAX_PATH)),
+});
+
+export type OpenUploadRequest = z.input<typeof openUploadRequestSchema>;
 export type SaveCopyRequest = z.input<typeof saveCopyRequestSchema>;
 export type DismissRequest = z.input<typeof dismissRequestSchema>;
 export type LoginRequest = z.input<typeof loginRequestSchema>;
@@ -186,10 +206,31 @@ export const errorSchema = z.strictObject({
       "wrong_host",
       "capture_refused",
       "too_many_tries",
+      "names_refused",
+      "disk_full",
       "internal",
     ]),
     /** A sentence for a person. */
     message: text.min(1),
+    /** Only with `names_refused`, when an upload is opened or committed (spec §11.3). */
+    names: z
+      .strictObject({
+        /** At most 50 of them. */
+        items: z
+          .array(
+            z.strictObject({
+              /** As it was announced. For `exists` it is only the name in `downloads/`. */
+              path: text,
+              problem: z.enum(["exists", "duplicate", "unsafe", "hidden", "loose"]),
+              /** A sentence for a person. */
+              message: text.min(1),
+            }),
+          )
+          .readonly(),
+        /** How many there are besides those. */
+        more: count,
+      })
+      .optional(),
   }),
 });
 export type ApiError = z.infer<typeof errorSchema>;
@@ -200,6 +241,13 @@ export type SessionView = z.infer<typeof sessionSchema>;
 
 export const createdSchema = z.strictObject({ id: idSchema });
 export type Created = z.infer<typeof createdSchema>;
+
+export const openedUploadSchema = z.strictObject({
+  id: idSchema,
+  /** Files that get another path in `downloads/`, because some disks cannot hold the announced one. */
+  renamed: z.array(z.strictObject({ path: text, storedAs: text })).readonly(),
+});
+export type OpenedUploadView = z.infer<typeof openedUploadSchema>;
 
 const pageOf = <T extends z.ZodType>(item: T) =>
   z.strictObject({

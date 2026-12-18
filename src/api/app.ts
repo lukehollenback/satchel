@@ -4,6 +4,7 @@ import { bodyLimit } from "hono/body-limit";
 import type { Config } from "../config.ts";
 import type { Context } from "../context.ts";
 import type { PreviewStore } from "../previews/preview-store.ts";
+import type { UploadStore } from "../uploads/upload-store.ts";
 import type { ApiError } from "./contract.ts";
 import { RequestFailure, toFailure } from "./failures.ts";
 import { createGuard } from "./guard.ts";
@@ -14,6 +15,7 @@ import { addLibraryRoutes } from "./routes/library.ts";
 import { addLicenseRoutes } from "./routes/licenses.ts";
 import { addSessionRoutes } from "./routes/session.ts";
 import { addSettingsRoutes } from "./routes/settings.ts";
+import { addUploadRoutes, isFileOfUpload } from "./routes/uploads.ts";
 import { Sessions } from "./sessions.ts";
 
 const API = "/api/v1";
@@ -32,6 +34,7 @@ export interface ApiOptions {
   readonly writing: Context;
   readonly signingSecret: string;
   readonly previews: PreviewStore;
+  readonly uploads: UploadStore;
   /** Called after work was queued. */
   readonly onQueued: () => void;
   /** Told of every error that nobody expected, because the answer does not say what it was. */
@@ -62,14 +65,13 @@ export function createApp(options: ApiOptions): Hono {
     if (c.req.path !== `${API}/login`) await sessions.assertLoggedIn(c);
     await next();
   });
-  app.use(
-    bodyLimit({
-      maxSize: MAX_BODY_BYTES,
-      onError: () => {
-        throw new RequestFailure(413, "too_large", "The request has more than 2 MiB.");
-      },
-    }),
-  );
+  const limitBody = bodyLimit({
+    maxSize: MAX_BODY_BYTES,
+    onError: () => {
+      throw new RequestFailure(413, "too_large", "The request has more than 2 MiB.");
+    },
+  });
+  app.use((c, next) => (isFileOfUpload(c) ? next() : limitBody(c, next)));
 
   const api = app.basePath(API);
   addSessionRoutes(api, sessions);
@@ -79,6 +81,7 @@ export function createApp(options: ApiOptions): Hono {
   addInboxRoutes(api, options);
   addArchiveRoutes(api, options);
   addSettingsRoutes(api, options);
+  addUploadRoutes(api, options);
 
   app.notFound(() => {
     throw new RequestFailure(404, "not_found", "There is nothing at this address.");
@@ -86,8 +89,9 @@ export function createApp(options: ApiOptions): Hono {
   app.onError((error, c) => {
     const failure = toFailure(error);
     if (failure) {
-      const { status, code, message, headers } = failure;
-      return c.json({ error: { code, message } } satisfies ApiError, status, headers);
+      const { status, code, message, names, headers } = failure;
+      const error = { code, message, ...(names ? { names } : {}) };
+      return c.json({ error } satisfies ApiError, status, headers);
     }
     // Nobody waits for this answer any more, and what stopped was asked to.
     if (!c.req.raw.signal.aborted) reportError(`${c.req.method} ${c.req.path}`, error);

@@ -12,6 +12,7 @@ import type { Config } from "./config.ts";
 import type { Context } from "./context.ts";
 import { createPreviewStore } from "./previews/preview-store.ts";
 import { toPrintable } from "./printable.ts";
+import { UploadStore } from "./uploads/upload-store.ts";
 import {
   type Companion,
   type CompanionHooks,
@@ -23,6 +24,11 @@ import {
 const PREVIEW_FOLDER = "previews";
 /** How long requests that are running may take to finish after a stop. */
 const GRACE_MS = 5000;
+/**
+ * Node ends a request that has not arrived after 5 minutes, which is too soon for a large upload.
+ * The headers still have a limit. An upload that gets nothing is ended by its store.
+ */
+const SERVER_TIMEOUTS = { requestTimeout: 0, headersTimeout: 60_000 } as const;
 
 export interface ServeSession extends WatchSession {
   /** The same library with a connection that only reads. */
@@ -55,6 +61,12 @@ function createServerCompanion(
     for (const text of describeError(error)) say(`  ${text}`);
   };
   let hooks: CompanionHooks | null = null;
+  const uploads = new UploadStore({
+    config,
+    newId: ctx.newId,
+    onArrived: () => hooks?.scan(),
+    onProblem: (error) => reportError("cleaning up an upload", error),
+  });
   const app = createApp({
     config,
     reading,
@@ -66,6 +78,7 @@ function createServerCompanion(
       concurrency: config.jobConcurrency,
       reading,
     }),
+    uploads,
     onQueued: () => hooks?.wake(),
     reportError,
   });
@@ -88,7 +101,7 @@ function createServerCompanion(
       },
     },
   );
-  const server = createServer(listener);
+  const server = createServer(SERVER_TIMEOUTS, listener);
 
   return {
     async start(watching) {
@@ -121,6 +134,7 @@ function createServerCompanion(
         await late;
       }
       await Promise.allSettled(answering);
+      await uploads.close();
     },
   };
 }

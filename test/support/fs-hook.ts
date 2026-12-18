@@ -2,7 +2,16 @@ import fs, { type FileHandle } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 
 /** The calls that change the disk, which are the points where a crash leaves something behind. */
-const CHANGING_CALLS = ["mkdir", "mkdtemp", "rename", "rm", "unlink", "writeFile"] as const;
+const CHANGING_CALLS = [
+  "copyFile",
+  "link",
+  "mkdir",
+  "mkdtemp",
+  "rename",
+  "rm",
+  "unlink",
+  "writeFile",
+] as const;
 
 /** `sync` is the flush of an open file or folder, and its path is the one that was opened. */
 export type FsCall = (typeof CHANGING_CALLS)[number] | "sync";

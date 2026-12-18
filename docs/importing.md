@@ -27,7 +27,7 @@ Everything you want in the library goes into one folder, `downloads/`, inside yo
 
 ## What happens to your originals
 
-Nothing. They stay in `downloads/` with their own names, and Satchel never moves, renames or deletes them. Satchel unpacks a copy into its own folders, `<LIBRARY_ROOT>/<collection>/<pack>/`, and packs with no collection go under `unsorted/`. So a library takes about twice the space of its archives.
+Nothing. They stay in `downloads/` with their own names, and Satchel never moves, renames or deletes them. An upload never replaces one of them either. Satchel unpacks a copy into its own folders, `<LIBRARY_ROOT>/<collection>/<pack>/`, and packs with no collection go under `unsorted/`. So a library takes about twice the space of its archives.
 
 ## Running it
 
@@ -82,7 +82,7 @@ docker compose logs -f satchel
 
 The container is limited to 2 GB of memory, because 7-Zip can use a lot when it unpacks a big archive. If an archive needs more than that, the system ends Satchel. It starts again and carries on, and after 3 imports of an archive were cut off like this, that archive fails with the reason that it was interrupted 3 times, and the others go on. An archive that was being imported beside it can fail the same way. Raise the memory limit, or set `JOB_CONCURRENCY=1` to find out which one it is, and then use `retry`. The container has a stop time of 10 minutes, so a running import has time to finish when you stop it.
 
-While an archive is imported, Satchel works in the hidden folder `.satchel-tmp` of the library. It needs room there for the unpacked pack, and for an archive inside the archive as well. If an import is cut off, what it left there is removed when the archive is next imported.
+While an archive is imported, Satchel works in the hidden folder `.satchel-tmp` of the library. It needs room there for the unpacked pack, and for an archive inside the archive as well. If an import is cut off, what it left there is removed when the archive is next imported. Files that a browser uploads wait there too, until all of them have arrived. Then they go to `downloads/` at once. If `downloads/` is a mount of its own, they are copied into a hidden folder in it first, named `.satchel-copy-` and an id, so it needs room for them as well. Leave such folders, and those named `.satchel-upload-`, alone. The next start finishes or removes what a crash left.
 
 ### Who can open it
 
