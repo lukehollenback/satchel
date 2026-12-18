@@ -1,0 +1,109 @@
+import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+
+import type { Config } from "../../src/config.ts";
+import type { Context } from "../../src/context.ts";
+import { createImportHandlers } from "../../src/import/import-archive.ts";
+import { type ScanResult, scanDownloads } from "../../src/import/scan.ts";
+import { JobRunner } from "../../src/jobs/job-runner.ts";
+import { openTestLibrary } from "./library.ts";
+
+export interface ImportLibrary {
+  readonly ctx: Context;
+  readonly config: Config;
+  /** An absolute path inside `downloads/`, whose parent folder is created. */
+  readonly inDownloads: (path: string) => Promise<string>;
+  readonly inLibrary: (path: string) => string;
+}
+
+/** A test library with an empty `downloads/`, removed when `run` ends. */
+export async function withImportLibrary(
+  run: (lib: ImportLibrary) => Promise<void>,
+  overrides: Partial<Config> = {},
+): Promise<void> {
+  const lib = await openTestLibrary();
+  try {
+    const config = { ...lib.config, ...overrides };
+    await mkdir(config.downloadsDir, { recursive: true });
+    await run({
+      ctx: lib.ctx,
+      config,
+      inDownloads: async (path) => {
+        const full = join(config.downloadsDir, path);
+        await mkdir(dirname(full), { recursive: true });
+        return full;
+      },
+      inLibrary: (path) => join(config.libraryRoot, path),
+    });
+  } finally {
+    await lib.close();
+  }
+}
+
+type Importing = Pick<ImportLibrary, "ctx" | "config">;
+
+export function scan({ ctx, config }: Importing, settleMs = 0): Promise<ScanResult> {
+  return scanDownloads(ctx, config, { settleMs });
+}
+
+/** Runs every queued job. A failed import fails only its own job. */
+export async function runJobs({ ctx, config }: Importing): Promise<void> {
+  const runner = new JobRunner({
+    ctx,
+    handlers: createImportHandlers(ctx, config),
+    concurrency: config.jobConcurrency,
+    onFatal: (error) => {
+      throw error;
+    },
+  });
+  await runner.start();
+  await runner.idle();
+  await runner.stop();
+}
+
+export async function scanAndImport(lib: Importing): Promise<ScanResult> {
+  const result = await scan(lib);
+  await runJobs(lib);
+  return result;
+}
+
+export function archiveRows(ctx: Context) {
+  return ctx.db.selectFrom("archives").selectAll().orderBy("path").orderBy("id").execute();
+}
+
+export function packRows(ctx: Context) {
+  return ctx.db.selectFrom("packs").selectAll().orderBy("name").orderBy("root_path").execute();
+}
+
+export function fileRows(ctx: Context) {
+  return ctx.db.selectFrom("files").selectAll().orderBy("rel_path").execute();
+}
+
+export function assetRows(ctx: Context) {
+  return ctx.db.selectFrom("assets").selectAll().orderBy("name").execute();
+}
+
+/** Every file under a folder as sorted `/` paths, or an empty list when it does not exist. */
+export async function filesUnder(folder: string): Promise<string[]> {
+  try {
+    const entries = await readdir(folder, { recursive: true, withFileTypes: true });
+    return entries
+      .filter((entry) => !entry.isDirectory())
+      .map((entry) =>
+        join(entry.parentPath, entry.name)
+          .slice(folder.length + 1)
+          .replaceAll("\\", "/"),
+      )
+      .sort();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+export async function writeTree(root: string, files: Record<string, string | Buffer>) {
+  for (const [path, data] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), data);
+  }
+}
