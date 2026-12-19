@@ -35,6 +35,9 @@ export const answer = (page: Page, term: string, value: string) =>
   page.getByRole("radiogroup", { name: term, exact: true }).getByLabel(value, { exact: true });
 /** The text of a license that a person pastes, or reads from a file. */
 export const textField = (page: Page) => page.getByLabel("License Text");
+/** Where a copy that is added came from. The license has a "Source" of its own while it is edited. */
+export const sourceField = (page: Page) =>
+  section(page, "Copy").getByLabel("Source", { exact: true });
 export const news = (page: Page) => section(page, "What Changed");
 /** Only that of the news, because a notice can have one too. */
 export const dismissNews = (page: Page) => news(page).getByRole("button", { name: "Dismiss" });
