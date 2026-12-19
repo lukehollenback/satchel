@@ -128,7 +128,8 @@ async function assertKnownOnDisk({ downloadsDir }: Config, target: ImportTarget)
   if (!isKnown) throw new LeftOutError(UNREAD);
 }
 
-const GONE = "Its archive is not in the downloads folder any more, or was changed there.";
+/** The reason for a pack whose archive is not what it was. */
+export const GONE = "Its archive is not in the downloads folder any more, or was changed there.";
 
 /** Where the sidecar goes, and where it is until it is whole. */
 async function findPlace(downloadsDir: string, id: string, path: string) {

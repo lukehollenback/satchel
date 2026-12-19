@@ -128,7 +128,8 @@ export async function addLicenseCopy(
   });
 }
 
-function hashText(text: string): string {
+/** What tells copies apart. */
+export function hashText(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 

@@ -159,6 +159,29 @@ export async function inTransaction<T>(
   return ctx.db.transaction().execute((transaction) => work({ ...ctx, db: transaction }));
 }
 
+/** Takes back the transaction of `rehearse`. */
+class Rehearsed extends Error {}
+
+/**
+ * Runs `work` in a transaction that is always taken back, and gives what it found (spec §6.4).
+ * Nothing that it writes is ever seen by others. Its events are not recorded either, so that it
+ * does not matter what an event would cause.
+ */
+export async function rehearse<T>(ctx: Context, work: (ctx: Context) => Promise<T>): Promise<T> {
+  if (ctx.db.isTransaction) throw new Error("A rehearsal cannot be a part of a transaction.");
+  const results: T[] = [];
+  try {
+    await ctx.db.transaction().execute(async (transaction) => {
+      const events = { record: async (): Promise<void> => {} };
+      results.push(await work({ ...ctx, db: transaction, events }));
+      throw new Rehearsed();
+    });
+  } catch (error) {
+    if (!(error instanceof Rehearsed)) throw error;
+  }
+  return results[0] as T;
+}
+
 /**
  * Runs `read` so that all of its statements see one moment of the database, whatever other
  * processes commit meanwhile. It takes no write lock, so it waits for nobody and nobody for it.

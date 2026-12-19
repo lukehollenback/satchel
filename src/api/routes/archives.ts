@@ -5,6 +5,7 @@ import { releaseHeldArchive } from "../../import/import-archive.ts";
 import {
   countWaitingJobs,
   getLibraryVersion,
+  listFailedRestores,
   listRecentImports,
   listRunningJobs,
 } from "../../query/activity.ts";
@@ -64,6 +65,7 @@ export function addArchiveRoutes(api: Hono, options: RouteOptions): void {
       running: await listRunningJobs(reading),
       waiting: await countWaitingJobs(reading),
       imports: await listRecentImports(reading, IMPORTS_SHOWN),
+      failedRestores: await listFailedRestores(reading, IMPORTS_SHOWN),
     } satisfies Activity);
   });
 }

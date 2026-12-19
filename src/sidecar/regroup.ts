@@ -151,26 +151,17 @@ function planByLicense(
   );
 }
 
-/**
- * Says which asset each new group becomes: the existing one that holds its first file (spec §6.3).
- * When several groups come out of one asset, the one with most of its files does. On a tie it is
- * the one with its main file, or else the one whose first path sorts first. The others are new.
- */
+/** Says which asset each new group becomes, and makes the new ones. */
 async function chooseAssets(
   importer: Context,
   packId: string,
   drafts: readonly AssetDraft[],
   contents: PackContents,
 ): Promise<readonly Placement[]> {
-  const best = new Map<PackAsset, Part>();
-  for (const draft of drafts) {
-    const [asset] = contents.assetsOf(memberPaths(draft));
-    if (!asset) continue;
-    const part = partOf(asset, draft, contents);
-    const rival = best.get(asset);
-    if (!rival || isLargerPart(part, rival)) best.set(asset, part);
-  }
-  const existing = new Map([...best].map(([asset, { draft }]) => [draft, asset]));
+  const existing = findHeirs(drafts, memberPaths, {
+    assetAt: (path) => contents.assetOf(path),
+    isMainFile: (path) => contents.fileAt(path).isPrimary,
+  });
   const added = drafts.filter((draft) => !existing.has(draft));
   const ids = await insertAssets(importer, packId, added.map(toNewAsset), contents.fileIds);
   const addedIds = new Map(added.map((draft, index) => [draft, ids[index] ?? ""]));
@@ -180,28 +171,51 @@ async function chooseAssets(
   });
 }
 
+/** Which asset a file is in, and whether it is the main file of that. */
+interface CurrentAssets<A> {
+  readonly assetAt: (path: string) => A;
+  readonly isMainFile: (path: string) => boolean;
+}
+
+/**
+ * Finds the asset that each new group becomes: the existing one that holds its first file (spec
+ * §6.3). When several groups come out of one asset, the one with most of its files does. On a tie
+ * it is the one with its main file, or else the one whose first path sorts first. The others are
+ * new, and are not in the result.
+ */
+export function findHeirs<G, A>(
+  groups: readonly G[],
+  pathsOf: (group: G) => readonly string[],
+  { assetAt, isMainFile }: CurrentAssets<A>,
+): ReadonlyMap<G, A> {
+  const best = new Map<A, Part<G>>();
+  for (const group of groups) {
+    const paths = pathsOf(group);
+    const [first] = paths;
+    if (first === undefined) continue;
+    const asset = assetAt(first);
+    const own = paths.filter((path) => assetAt(path) === asset).sort(compareText);
+    const part = {
+      group,
+      size: own.length,
+      hasMainFile: own.some(isMainFile),
+      firstPath: own[0] ?? "",
+    };
+    const rival = best.get(asset);
+    if (!rival || isLargerPart(part, rival)) best.set(asset, part);
+  }
+  return new Map([...best].map(([asset, { group }]) => [group, asset]));
+}
+
 /** The files of one asset that end up in one group. */
-interface Part {
-  readonly draft: AssetDraft;
+interface Part<G> {
+  readonly group: G;
   readonly size: number;
   readonly hasMainFile: boolean;
   readonly firstPath: string;
 }
 
-function partOf(asset: PackAsset, draft: AssetDraft, contents: PackContents): Part {
-  const files = memberPaths(draft)
-    .map((path) => contents.fileAt(path))
-    .filter((file) => file.assetId === asset.id);
-  const [firstPath = ""] = files.map((file) => file.path).sort(compareText);
-  return {
-    draft,
-    size: files.length,
-    hasMainFile: files.some((file) => file.isPrimary),
-    firstPath,
-  };
-}
-
-function isLargerPart(a: Part, b: Part): boolean {
+function isLargerPart(a: Omit<Part<unknown>, "group">, b: Omit<Part<unknown>, "group">): boolean {
   if (a.size !== b.size) return a.size > b.size;
   if (a.hasMainFile !== b.hasMainFile) return a.hasMainFile;
   return compareText(a.firstPath, b.firstPath) < 0;

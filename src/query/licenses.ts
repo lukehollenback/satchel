@@ -31,8 +31,7 @@ export interface LicenseMatch {
  */
 export async function ensureLicense(ctx: Context, license: SidecarLicense): Promise<LicenseMatch> {
   return inTransaction(ctx, async (tx) => {
-    const existing =
-      (await findLicense(tx, "slug", license.slug)) ?? (await findLicenseByName(tx, license.name));
+    const existing = await findNamedLicense(tx, license);
     if (!existing) {
       const { name } = license;
       const licenseId = await insertLicense(tx, detailsOf(license), termsOf(license));
@@ -86,6 +85,14 @@ async function canTakeCopies(ctx: Context, licenseId: string): Promise<boolean> 
     .where("id", "=", licenseId)
     .executeTakeFirstOrThrow();
   return is_curated === 0 && (await listNewestCopyIds(ctx, licenseId)).size === 0;
+}
+
+/** The license that a sidecar means, by slug or else by name (spec §6.4). */
+export async function findNamedLicense(
+  ctx: Context,
+  { slug, name }: Pick<SidecarLicense, "slug" | "name">,
+): Promise<LicenseRow | undefined> {
+  return (await findLicense(ctx, "slug", slug)) ?? (await findLicenseByName(ctx, name));
 }
 
 /** The license that a sidecar with this name and no slug means (spec §6.4). */

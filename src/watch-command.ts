@@ -19,7 +19,7 @@ import { toPrintable } from "./printable.ts";
 import { getImportTarget, IMPORT_JOB } from "./query/archives.ts";
 import { enqueueLicenseCopies, LICENSE_COPY_JOB } from "./query/license-copy-jobs.ts";
 import { EXPORT_JOB, readExport } from "./query/sidecar-exports.ts";
-import { APPLY_SIDECAR_JOB } from "./query/sidecars.ts";
+import { APPLY_SIDECAR_JOB, RESTORE_JOB } from "./query/sidecars.ts";
 import { DownloadsWatcher, type WatchFolder } from "./watcher.ts";
 
 const DEBOUNCE_MS = 1000;
@@ -255,7 +255,7 @@ function reportingPages(
   };
 }
 
-/** Wraps the jobs of backups so that a line is printed when an export is done. */
+/** Wraps the jobs of backups so that a line is printed when an export or a restore is done. */
 function reportingBackups(
   ctx: Context,
   handlers: BackupHandlers,
@@ -267,6 +267,20 @@ function reportingBackups(
       if ((await handlers[EXPORT_JOB](payload, start)) !== "finished") return;
       const done = await readExport(ctx);
       if (done) say(describeExport(done));
+    },
+    [RESTORE_JOB]: async (payload, start) => {
+      const { archiveId } = payload as { archiveId: string };
+      try {
+        await handlers[RESTORE_JOB](payload, start);
+      } catch (error) {
+        // A stop is no failure. The pack is restored after the next start.
+        if (!start.signal?.aborted) {
+          const reason = error instanceof Error ? error.message : String(error);
+          say(`Not restored → ${await pathOf(ctx, archiveId)} → ${reason}`);
+        }
+        throw error;
+      }
+      say(`Restored → ${await pathOf(ctx, archiveId)}`);
     },
   };
 }

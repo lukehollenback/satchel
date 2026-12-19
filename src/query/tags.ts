@@ -19,13 +19,13 @@ export async function replaceTags(
   assignments: readonly TagAssignment[],
 ): Promise<void> {
   if (assignments.length === 0) return;
-  const tagIds = await ensureTags(
+  const idOf = await ensureTags(
     ctx,
     assignments.flatMap((assignment) => assignment.tags),
   );
   const stamp = auditStamp(ctx);
   const rows = assignments.flatMap(({ id, tags, source, confidence }) =>
-    [...new Set(tags.map((tag) => tagIds.get(foldName(tag)) ?? ""))].map((tagId) => ({
+    [...new Set(tags.map(idOf))].map((tagId) => ({
       id: ctx.newId(),
       entityId: id,
       tag_id: tagId,
@@ -59,11 +59,11 @@ export async function replaceTags(
   }
 }
 
-/** The ids of all tags by folded name, after adding the ones that the vocabulary lacks. */
-async function ensureTags(
+/** Gives the id of each of these tags by its name, after adding those that the vocabulary lacks. */
+export async function ensureTags(
   ctx: Context,
   names: readonly string[],
-): Promise<ReadonlyMap<string, string>> {
+): Promise<(name: string) => string> {
   const rows = await ctx.db.selectFrom("tags").select(["id", "name"]).orderBy("id").execute();
   // The oldest tag wins when two differ only in case, spacing or category.
   const ids = new Map(rows.reverse().map((row) => [foldName(row.name), row.id]));
@@ -82,7 +82,7 @@ async function ensureTags(
       .values(chunk.map((tag) => ({ ...tag, ...stamp })))
       .execute();
   }
-  return ids;
+  return (name) => ids.get(foldName(name)) ?? "";
 }
 
 export interface TagSuggestion {

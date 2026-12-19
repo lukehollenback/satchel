@@ -67,12 +67,7 @@ export async function restartJobCount(ctx: Context, dedupeKey: string): Promise<
 export async function renewJob(ctx: Context, id: string, payload: unknown): Promise<void> {
   const text = JSON.stringify(payload ?? null);
   await inTransaction(ctx, async (tx) => {
-    await tx.db
-      .updateTable("jobs")
-      .set({ payload: text, attempts: 0, ...touchStamp(tx) })
-      .where("id", "=", id)
-      .where("state", "=", "queued")
-      .execute();
+    await renewQueuedJob(tx, id, payload);
     await tx.db
       .updateTable("jobs")
       .set({ next_payload: text, ...touchStamp(tx) })
@@ -80,6 +75,16 @@ export async function renewJob(ctx: Context, id: string, payload: unknown): Prom
       .where("state", "=", "running")
       .execute();
   });
+}
+
+/** The same for a job that has not started. One that runs is left as it is. */
+export async function renewQueuedJob(ctx: Context, id: string, payload: unknown): Promise<void> {
+  await ctx.db
+    .updateTable("jobs")
+    .set({ payload: JSON.stringify(payload ?? null), attempts: 0, ...touchStamp(ctx) })
+    .where("id", "=", id)
+    .where("state", "=", "queued")
+    .execute();
 }
 
 /** Queues jobs that ran and are to run once more, as new work. Returns how many there were. */

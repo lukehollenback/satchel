@@ -45,7 +45,8 @@ export async function moveToLocalCopy(
   return localId;
 }
 
-async function findFreeCopyName(ctx: Context, name: string): Promise<string> {
+/** The name of the next local copy of a curated license. */
+export async function findFreeCopyName(ctx: Context, name: string): Promise<string> {
   for (let number = 1; ; number += 1) {
     const candidate = `${name} (local copy${number === 1 ? "" : ` ${number}`})`;
     if (!(await findLicenseByName(ctx, candidate))) return candidate;

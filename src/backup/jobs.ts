@@ -13,6 +13,8 @@ import {
   recordOutcome,
   takeNextPack,
 } from "../query/sidecar-exports.ts";
+import { RESTORE_JOB } from "../query/sidecars.ts";
+import { restorePack } from "./restore.ts";
 import { exportSidecar } from "./write-sidecar.ts";
 
 /** How long an export keeps others waiting (AC-S26). */
@@ -20,7 +22,16 @@ const TURN_MS = 2000;
 
 const INTERRUPTED = `Satchel was interrupted ${MAX_JOB_STARTS} times while it exported the pack.`;
 
+const RESTORE_INTERRUPTED = `The restore was interrupted ${MAX_JOB_STARTS} times and was not tried again. Restore the pack again.`;
+
 const exportPayload = z.object({ exportId: z.string(), part: z.int() });
+
+const restorePayload = z.object({
+  packId: z.string(),
+  sidecar: z.string(),
+  revision: z.string(),
+  person: z.string(),
+});
 
 export interface BackupOptions {
   /** How long an export keeps others waiting, so that tests need no long one. */
@@ -30,7 +41,7 @@ export interface BackupOptions {
 /** What an export did in this turn. A later one goes on after it gave way. */
 export type ExportTurn = "finished" | "gave way" | "nothing";
 
-export type BackupHandlers = Readonly<Record<typeof EXPORT_JOB, JobHandler>>;
+export type BackupHandlers = Readonly<Record<typeof EXPORT_JOB | typeof RESTORE_JOB, JobHandler>>;
 
 /** The jobs of backups, for every command that runs jobs. */
 export function createBackupHandlers(
@@ -57,6 +68,12 @@ export function createBackupHandlers(
           return "gave way";
         }
       }
+    },
+    [RESTORE_JOB]: async (payload, { attempts, signal }) => {
+      signal?.throwIfAborted();
+      if (attempts > MAX_JOB_STARTS) throw new Error(RESTORE_INTERRUPTED);
+      const { person, ...request } = restorePayload.parse(payload);
+      await restorePack(ctx, config, request, person);
     },
   };
 }

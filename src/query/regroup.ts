@@ -66,11 +66,18 @@ async function readFiles(
       });
     }
   }
-  return files.sort(
-    (a, b) =>
-      (a.frameIndex ?? 0) - (b.frameIndex ?? 0) ||
-      Number(b.isPrimary) - Number(a.isPrimary) ||
-      compareText(a.path, b.path),
+  return files.sort(inAssetOrder);
+}
+
+/** By frame, the main file first, then path. */
+export function inAssetOrder(
+  a: Pick<PackFile, "path" | "frameIndex" | "isPrimary">,
+  b: Pick<PackFile, "path" | "frameIndex" | "isPrimary">,
+): number {
+  return (
+    (a.frameIndex ?? 0) - (b.frameIndex ?? 0) ||
+    Number(b.isPrimary) - Number(a.isPrimary) ||
+    compareText(a.path, b.path)
   );
 }
 

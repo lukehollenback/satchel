@@ -770,6 +770,10 @@ export const activitySchema = z.strictObject({
       }),
     )
     .readonly(),
+  /** Packs whose last restore failed, at most 50, the newest first. */
+  failedRestores: z
+    .array(z.strictObject({ packId: idSchema, packName: text, failedAt: time, error: text }))
+    .readonly(),
 });
 export type Activity = z.infer<typeof activitySchema>;
 
@@ -792,6 +796,96 @@ export const settingsSchema = z.strictObject({
     .readonly(),
 });
 export type Settings = z.infer<typeof settingsSchema>;
+
+/** It names each license of the pack, of which there can be a hundred. */
+const MAX_RESTORE_REVISION = 50_000;
+
+/** How many packs one request can restore, so that a person can look at what would change. */
+export const MAX_RESTORED_PACKS = 20;
+
+const differentPacks = <T>(idOf: (pack: T) => string) =>
+  [
+    (packs: readonly T[]) => new Set(packs.map(idOf)).size === packs.length,
+    "Expected each pack once.",
+  ] as const;
+
+export const foretellRestoreRequestSchema = z.strictObject({
+  packIds: z
+    .array(idSchema)
+    .min(1)
+    .max(MAX_RESTORED_PACKS)
+    .refine(...differentPacks((id: string) => id))
+    .readonly(),
+});
+export type ForetellRestoreRequest = z.infer<typeof foretellRestoreRequestSchema>;
+
+/** What a trusted restore would change (spec §6.4). */
+export const foretoldRestoresSchema = z.strictObject({
+  packs: z
+    .array(
+      z.strictObject({
+        packId: idSchema,
+        packName: text,
+        /** Both go back with the request. They are null when there is a problem. */
+        sidecar: maybeText,
+        revision: maybeText,
+        /** At most 200, with what a person decided before everything else. */
+        changes: z
+          .array(
+            z.strictObject({
+              subject: z.strictObject({
+                about: z.enum(["pack", "asset", "license"]),
+                /** Null for something new, and for several assets. */
+                id: idSchema.nullable(),
+                name: maybeText,
+                /** How many assets have the same change. */
+                count,
+              }),
+              /** The name that it has in a sidecar. */
+              field: text,
+              from: maybeText,
+              to: maybeText,
+              isPersonal: z.boolean(),
+              /** The value stays, and the texts are who wrote it. */
+              isRecord: z.boolean(),
+            }),
+          )
+          .readonly(),
+        moreChanges: count,
+        /** How many changes replace what a person decided, also of those that are not listed. */
+        personal: count,
+        /** Other packs with a license that would change. */
+        otherPacks: count,
+        /** Why the pack cannot be restored. */
+        problem: maybeText,
+      }),
+    )
+    .readonly(),
+});
+export type ForetoldRestores = z.infer<typeof foretoldRestoresSchema>;
+
+export const restoreRequestSchema = z.strictObject({
+  packs: z
+    .array(
+      z.strictObject({
+        packId: idSchema,
+        sidecar: z.string().min(1).max(100),
+        revision: z.string().min(1).max(MAX_RESTORE_REVISION),
+      }),
+    )
+    .min(1)
+    .max(MAX_RESTORED_PACKS)
+    .refine(...differentPacks((pack: { readonly packId: string }) => pack.packId))
+    .readonly(),
+});
+export type RestoreRequest = z.infer<typeof restoreRequestSchema>;
+
+/** The packs that are not what was shown any more are left as they are. */
+export const restoresSchema = z.strictObject({
+  queued: count,
+  changed: z.array(z.strictObject({ packId: idSchema, packName: text })).readonly(),
+});
+export type Restores = z.infer<typeof restoresSchema>;
 
 /** Asks for the sidecars of these packs, or of all packs (spec §6.5). */
 export const exportRequestSchema = z.strictObject({

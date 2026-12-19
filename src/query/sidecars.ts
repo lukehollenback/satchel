@@ -4,6 +4,8 @@ import { ArchiveStateError, getArchiveReport, getImportTarget } from "./archives
 import { enqueueJob, restartJobCount } from "./jobs.ts";
 
 export const APPLY_SIDECAR_JOB = "apply-sidecar";
+/** Its payload names the archive and the pack. */
+export const RESTORE_JOB = "restore-sidecar";
 
 /** Queues applying the sidecar of an imported archive. The caller must wake the runner. */
 export async function enqueueSidecar(ctx: Context, archiveId: string): Promise<void> {
