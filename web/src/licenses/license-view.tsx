@@ -86,13 +86,17 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
   };
 
   const save = useChange({
-    send: async ({ request }: Edit) => {
+    send: async ({ request, drafts }: Edit) => {
       changeDraft(id, (before) => changeDetails(before, beginSending));
       try {
         return await sendJson<Created>("PATCH", `/licenses/${id}`, request);
       } catch (error) {
+        // The terms are fields of the same form, and the server names them beside the details.
+        const sent = { ...request.details, ...drafts };
         changeDraft(id, (before) =>
-          changeDetails(before, (typed) => refuseEdit(typed, error as Error)),
+          changeDetails(before, (details) =>
+            refuseEdit(details, error as Error, sent, { ...details.typed, ...before.terms }),
+          ),
         );
         throw error;
       }
@@ -172,7 +176,7 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
   const isMarked =
     isEditing && (details.taken !== null || Object.keys(details.refusals).length > 0);
   const isAboutFields = save.error instanceof ApiError && save.error.fields !== undefined;
-  const otherProblem = isAboutFields ? null : problemOf(save.error);
+  const otherProblem = isAboutFields ? (details?.problem ?? null) : problemOf(save.error);
   const saveProblem = isMarked ? "Nothing was saved. Change what is marked." : otherProblem;
 
   return (
