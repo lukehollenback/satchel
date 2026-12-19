@@ -1,11 +1,11 @@
 import "../styles/library.css";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import type { FacetsView, Settings, Shelves as ShelvesPart } from "../../../src/api/contract.ts";
 import { type Address, filterParams, type LibraryFilter } from "../address.ts";
 import { cameFromHistory, go } from "../navigation.tsx";
-import { Loaded, Page } from "../page.tsx";
+import { Failed, isToldAbove, Loaded, Page } from "../page.tsx";
 import { useRead, useReadParts } from "../queries.ts";
 import { formatCount } from "../words.ts";
 import { useCellSize } from "./cell-size.ts";
@@ -19,13 +19,42 @@ const SHELVES_AT_ONCE = 30;
 /** Where a person was in each list, for when they come back from a pack (AC-U26). */
 const lastPlaces = new Map<string, Anchor | null>();
 
+/** A window is wider than the screen when the browser is zoomed out. */
+const readPerShelf = (): number => assetsPerShelf(Math.max(screen.width, innerWidth));
+
+/** Enough for the widest window so far. It grows on another screen or with another zoom (AC-U103). */
+function usePerShelf(): number {
+  const [perShelf, setPerShelf] = useState(readPerShelf);
+  useEffect(() => {
+    const grow = (): void => setPerShelf((before) => Math.max(before, readPerShelf()));
+    addEventListener("resize", grow);
+    return () => removeEventListener("resize", grow);
+  }, []);
+  return perShelf;
+}
+
 /** The shelves that match, read part by part. */
 function useShelves(filter: LibraryFilter) {
-  const [perShelf] = useState(() => assetsPerShelf(screen.width));
+  const perShelf = usePerShelf();
   const params = filterParams(filter);
+  const key = params.toString();
   params.set("limit", String(SHELVES_AT_ONCE));
   params.set("perShelf", String(perShelf));
-  return useReadParts<ShelvesPart>("/shelves", params);
+  // A new search starts at the top, however a person came to it. Coming back does not, and neither
+  // does the same list with more on each shelf.
+  const [asked, setAsked] = useState({ key, perShelf, isSamePlace: true });
+  if (asked.key !== key) setAsked({ key, perShelf, isSamePlace: cameFromHistory() });
+  else if (asked.perShelf !== perShelf) setAsked({ key, perShelf, isSamePlace: true });
+  const query = useReadParts<ShelvesPart>("/shelves", params);
+  return { query, isSamePlace: asked.isSamePlace };
+}
+
+/** The filter of a list that was read, as `lastPlaces` has it. */
+function filterOf(list: string): string {
+  const params = new URLSearchParams(list);
+  params.delete("limit");
+  params.delete("perShelf");
+  return params.toString();
 }
 
 export function LibraryPage({ address }: { readonly address: Address }) {
@@ -88,7 +117,8 @@ function FullLibrary({ address, all, shelves }: FullLibraryProps) {
     // The button is gone now, so the keyboard goes on at the start of the page.
     document.querySelector("main")?.focus();
   };
-  const isNothing = found.data?.total === 0;
+  const isNothing = found.data?.total === 0 && !found.isError;
+  const isUncounted = found.isError && !isToldAbove(found.error);
   return (
     <>
       <h1 className="unseen">Library</h1>
@@ -99,13 +129,19 @@ function FullLibrary({ address, all, shelves }: FullLibraryProps) {
         </button>
         {/* Always there, so that a screen reader says what changes in it. */}
         <p role="status">
-          {found.data !== undefined && (
+          {isUncounted && "The number of matches could not be read."}
+          {found.data !== undefined && !isUncounted && (
             <>
               <strong>{formatCount(found.data.total, "asset")}</strong> in{" "}
               {formatCount(found.data.packs, "pack")}
             </>
           )}
         </p>
+        {isUncounted && (
+          <button type="button" className="plain" onClick={() => void found.refetch()}>
+            Count Again
+          </button>
+        )}
         {isFiltered && !isNothing && (
           <button type="button" className="plain" onClick={clear}>
             Clear Search and Filters
@@ -138,8 +174,8 @@ function FullLibrary({ address, all, shelves }: FullLibraryProps) {
         ) : (
           <FoundShelves
             address={address}
-            query={shelves}
-            packs={found.data?.packs ?? 0}
+            shelves={shelves}
+            packs={found.isError ? null : (found.data?.packs ?? null)}
             size={size}
           />
         )}
@@ -150,48 +186,47 @@ function FullLibrary({ address, all, shelves }: FullLibraryProps) {
 
 interface FoundShelvesProps {
   readonly address: Address;
-  readonly query: ReturnType<typeof useShelves>;
-  readonly packs: number;
+  readonly shelves: ReturnType<typeof useShelves>;
+  /** How many match, or null while that is not known. */
+  readonly packs: number | null;
   readonly size: number;
 }
 
-function FoundShelves({ address, query, packs, size }: FoundShelvesProps) {
-  const key = filterParams(address.filter).toString();
-  const [openedWith] = useState(key);
-
+function FoundShelves({ address, shelves, packs, size }: FoundShelvesProps) {
+  const { query, isSamePlace } = shelves;
+  // Until the new list is there the last one is shown, and it stays at its own place.
+  const list = query.data?.pages[0]?.list ?? "";
+  const key = filterOf(list);
   const remember = useCallback((anchor: Anchor | null) => void lastPlaces.set(key, anchor), [key]);
-  const { fetchNextPage, hasNextPage, isFetching, isFetchNextPageError } = query;
+  const { fetchNextPage, hasNextPage, isFetching, isError, isFetchNextPageError } = query;
   const readNext = useCallback(() => void fetchNextPage(), [fetchNextPage]);
   const canReadOn = hasNextPage && !isFetching;
   return (
     <Loaded query={query}>
-      {({ pages }) => {
-        // Until the new list is there the last one is shown, and it stays at its own place.
-        const list = pages[0]?.list;
-        const isReturning = key === openedWith || cameFromHistory();
-        return (
-          <>
-            <Shelves
-              key={list}
-              shelves={flatten(pages)}
-              packs={packs}
-              address={address}
-              size={size}
-              start={isReturning ? (lastPlaces.get(key) ?? null) : null}
-              onMove={remember}
-              readMore={canReadOn && !isFetchNextPageError ? readNext : null}
-            />
-            {isFetchNextPageError && (
-              <p role="alert">
-                The next packs could not be read.{" "}
-                <button type="button" className="plain" onClick={readNext}>
-                  Try Again
-                </button>
-              </p>
-            )}
-          </>
-        );
-      }}
+      {({ pages }) => (
+        <>
+          {isError && !isFetchNextPageError && <Failed query={query} />}
+          <Shelves
+            key={list}
+            shelves={flatten(pages)}
+            packs={packs}
+            address={address}
+            size={size}
+            start={isSamePlace ? (lastPlaces.get(key) ?? null) : null}
+            onMove={remember}
+            hasMore={hasNextPage}
+            readMore={canReadOn && !isError ? readNext : null}
+          />
+          {isFetchNextPageError && (
+            <p role="alert">
+              The next packs could not be read.{" "}
+              <button type="button" className="plain" onClick={readNext}>
+                Try Again
+              </button>
+            </p>
+          )}
+        </>
+      )}
     </Loaded>
   );
 }

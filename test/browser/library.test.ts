@@ -3,6 +3,8 @@ import { test } from "node:test";
 
 import type { Locator, Page } from "playwright-core";
 
+import { writeFields } from "../../src/query/fields.ts";
+import { refreshPackSearch } from "../../src/query/search-index.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { cellsIn, NO_PREVIEW, packNames, shelfOf, waitForPacks } from "../support/library-page.ts";
 import { makePng, makeWav } from "../support/media.ts";
@@ -284,7 +286,7 @@ test("AC-U27 clearing search and filters shows all again", TEST_TIMEOUT, async (
   await choice("Confirmed 4").click();
   await waitForPacks(page, ["Jewels"]);
 
-  await page.getByRole("textbox", { name: "Tag" }).fill("Old");
+  await page.getByRole("combobox", { name: "Tag" }).fill("Old");
   await page.keyboard.press("Enter");
   await page.getByRole("heading", { name: "Nothing Matches" }).waitFor();
   await page.getByRole("button", { name: "Clear Search and Filters" }).click();
@@ -292,7 +294,7 @@ test("AC-U27 clearing search and filters shows all again", TEST_TIMEOUT, async (
   assert.equal(new URL(page.url()).search, "");
   await status(page, "7 assets in 2 packs").waitFor();
 
-  await page.getByRole("textbox", { name: "Tag" }).fill("Old");
+  await page.getByRole("combobox", { name: "Tag" }).fill("Old");
   await page.keyboard.press("Enter");
   await waitForPacks(page, ["Castle"]);
   await page.getByRole("button", { name: "Old Remove" }).click();
@@ -468,3 +470,415 @@ test("AC-U26 back from a pack, the library is at the same place", TEST_TIMEOUT, 
   await page.reload();
   assert.equal(await page.getByRole("slider", { name: "Size" }).inputValue(), "132");
 });
+
+/** The names of all shelves by their place, read by scrolling to the end. */
+async function readShelves(page: Page): Promise<readonly string[]> {
+  const names = new Map<number, string>();
+  let top = 0;
+  for (let isEnd = false; !isEnd; top += 500) {
+    await scrollTo(page, top);
+    await page.waitForLoadState("networkidle");
+    await page.evaluate("new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)))");
+    const look = await page.evaluate<{ isEnd: boolean; shelves: [string, string][] }>(`{
+      const main = document.querySelector("main");
+      ({
+        isEnd: main.scrollTop + main.clientHeight >= main.scrollHeight - 1,
+        shelves: [...document.querySelectorAll("[data-shelf]")].map((shelf) => [
+          shelf.dataset.shelf, shelf.querySelector("h2").textContent,
+        ]),
+      })
+    }`);
+    for (const [index, name] of look.shelves) names.set(Number(index), name);
+    isEnd = look.isEnd;
+  }
+  return [...names].sort(([a], [b]) => a - b).map(([, name]) => name);
+}
+
+const firstInView = (page: Page) =>
+  page.evaluate<string>(`[...document.querySelectorAll("[data-shelf]")].find((shelf) =>
+    shelf.getBoundingClientRect().bottom > document.querySelector(".bar").getBoundingClientRect().bottom
+  )?.querySelector("h2").textContent ?? ""`);
+
+async function rename(site: Site, from: string, to: string): Promise<void> {
+  const { id } = await site.ctx.db
+    .selectFrom("packs")
+    .select("id")
+    .where("name", "=", from)
+    .executeTakeFirstOrThrow();
+  await writeFields(site.ctx, "pack", id, { name: to });
+  await refreshPackSearch(site.ctx, id);
+}
+
+const hasFocus = async (place: Locator): Promise<boolean> =>
+  (await place.and(place.page().locator(":focus")).count()) === 1;
+
+const showChanges = async (page: Page): Promise<void> => {
+  await page.clock.fastForward(5000);
+  await page.getByRole("button", { name: "Show Changes" }).click();
+};
+
+test(
+  "AC-U100 no pack comes twice when the library changes between two parts",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    await addPacks(site, 59);
+    const page = await site.open("/?query=stone", { viewport: DESKTOP });
+    await status(page, "177 assets in 59 packs").waitFor();
+    await addPack(site.ctx, "Quarry", plain(30));
+    const found = await readShelves(page);
+    assert.equal(new Set(found).size, found.length, "Each pack is there once.");
+    for (let n = 1; n <= 59; n += 1) assert.ok(found.includes(`Pack ${n}`), `Pack ${n}`);
+
+    await page.goto("/");
+    await status(page, "207 assets in 60 packs").waitFor();
+    // One that was shown moves behind what is read, and one that was not read moves before it.
+    await rename(site, "Pack 1", "Zebra");
+    await rename(site, "Pack 59", "Amber");
+    const shown = await readShelves(page);
+    assert.deepEqual(
+      shown.filter((name) => ["Pack 1", "Zebra", "Amber", "Pack 59"].includes(name)),
+      ["Pack 1"],
+    );
+    assert.equal(shown.length, 59);
+    await showChanges(page);
+    await until(async () => (await readShelves(page)).length === 60, "all packs");
+  },
+);
+
+test("AC-U101 the focus stays on a shelf that is scrolled away", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  for (let n = 1; n <= 25; n += 1) await addPack(site.ctx, `Pack ${n}`, plain(40));
+  const page = await site.open("/", { viewport: PHONE });
+  const scrolled = () => page.evaluate<number>('document.querySelector("main").scrollTop');
+  const shelf = shelfOf(page, "Pack 1");
+  for (const name of ["Pack 1", "Show All 40 of Pack 1"]) {
+    await scrollTo(page, 0);
+    const link = shelf.getByRole("link", { name, exact: true });
+    await link.focus();
+    for (let n = 1; n <= 6; n += 1) {
+      const before = await scrolled();
+      await page.keyboard.press("PageDown");
+      await until(async () => (await scrolled()) > before + 200, `${name}, page ${n}`);
+      // The end of a smooth scroll, so that the next press is not a part of it.
+      await until(async () => {
+        const now = await scrolled();
+        await page.evaluate(
+          "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+        );
+        return now === (await scrolled());
+      }, "the end of the scroll");
+    }
+    assert.ok((await scrolled()) > 2000);
+    assert.ok(await hasFocus(link), name);
+    assert.equal(await page.locator("[data-shelf='3']").count(), 0, "Others are not kept.");
+  }
+  await page.keyboard.press("Shift+Tab");
+  assert.equal(await focused(page), await cellsIn(shelf).first().getAttribute("data-asset"));
+});
+
+test(
+  "AC-U102 without the shelf at the top, the next one is shown and no more is read",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    await addPacks(site, 100);
+    const page = await site.open("/", { viewport: DESKTOP });
+    await packNames(page).first().waitFor();
+    await scrollTo(page, 1700);
+    await until(async () => /^Pack (?!1$)/.test(await firstInView(page)), "the scroll");
+    const gone = await firstInView(page);
+    const number = Number(gone.slice(5));
+    await rename(site, gone, "Zebra");
+    const asked: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("/shelves?")) asked.push(request.url());
+    });
+    await showChanges(page);
+    await until(async () => (await firstInView(page)) === `Pack ${number + 1}`, "the next shelf");
+    await page.waitForLoadState("networkidle");
+    assert.equal(asked.length, 1);
+  },
+);
+
+test(
+  "AC-U103 a window that is wider than the screen gets full shelves",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    for (let n = 1; n <= 40; n += 1) await addPack(site.ctx, `Pack ${n}`, plain(220));
+    const screen = { width: 1200, height: 900 };
+    const areFull = (page: Page) =>
+      page.evaluate<boolean>(`{
+      const shelf = [...document.querySelectorAll("[data-shelf]")].find((each) =>
+        each.getBoundingClientRect().bottom > 300);
+      const cells = [...shelf.querySelectorAll("[data-asset]")].map((cell) => cell.getBoundingClientRect());
+      const all = shelf.querySelector(".show-all").getBoundingClientRect();
+      const last = cells.filter((cell) => Math.abs(cell.top - all.top) < 2);
+      Math.round(all.left - Math.max(...last.map((cell) => cell.right))) === 3;
+    }`);
+    const wide = await site.open("about:blank", { viewport: { width: 3000, height: 900 }, screen });
+    await wide.addInitScript('localStorage.setItem("satchel.cell-size", "52")');
+    await wide.goto("/");
+    await packNames(wide).first().waitFor();
+    const asked = async (page: Page) => page.evaluate<number>("innerWidth / screen.width");
+    assert.ok((await asked(wide)) > 2, "The window is wider than the screen.");
+    assert.ok(await areFull(wide));
+    assert.ok((await shelfOf(wide, "Pack 1").boundingBox())?.height ?? 0 > 180, "It has 3 rows.");
+
+    const page = await site.open("about:blank", { viewport: { width: 1200, height: 900 }, screen });
+    await page.addInitScript('localStorage.setItem("satchel.cell-size", "52")');
+    await page.goto("/");
+    await packNames(page).first().waitFor();
+    await scrollTo(page, 3000);
+    await until(async () => /^Pack (?!1$)/.test(await firstInView(page)), "the scroll");
+    const first = await firstInView(page);
+    await page.setViewportSize({ width: 3000, height: 900 });
+    await until(async () => (await cellsIn(shelfOf(page, first)).count()) > 100, "a fuller shelf");
+    assert.ok(await areFull(page));
+    await until(async () => (await firstInView(page)) === first, "the same shelf at the top");
+  },
+);
+
+const PREVIEWS = /\/api\/v1\/assets\/\w+\/preview/;
+const pictures = (count: number): AssetSpec[] =>
+  Array.from({ length: count }, (_, n) => ({
+    name: `Gem ${n}`,
+    kind: "icon",
+    paths: [`gem-${n}.png`],
+  }));
+
+test(
+  "AC-U104 a preview that does not come says what it is, and others go on",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    await addPack(site.ctx, "Jewels", pictures(6));
+    const page = await site.open("about:blank");
+    const asked: string[] = [];
+    // Nobody ever answers the first four.
+    await page.route(PREVIEWS, async (route) => {
+      asked.push(route.request().url());
+      if (asked.length > 4) await route.fulfill({ body: await makePng(8, 8) });
+    });
+    await page.goto("/");
+    await until(async () => asked.length === 4, "the first four");
+    await page.clock.fastForward(1000);
+    await cellsIn(page.locator("main")).getByText("gem-5.png").waitFor();
+    assert.equal(await cellsIn(page.locator("main")).getByText("Icon").count(), 6);
+    await page.clock.fastForward(45_000);
+    await until(async () => (await page.locator("[data-asset] img").count()) === 2, "the others");
+    assert.equal(await cellsIn(page.locator("main")).getByText("Icon").count(), 4);
+  },
+);
+
+test("AC-U105 a cleared search starts at the top", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPacks(site, 25);
+  const page = await site.open("/", { viewport: DESKTOP });
+  await packNames(page).first().waitFor();
+  const scrollAway = async () => {
+    await scrollTo(page, 2000);
+    await until(async () => /^Pack (?!1$)/.test(await firstInView(page)), "the scroll");
+  };
+  for (const [query, found] of [
+    ["stone", "75 assets in 25 packs"],
+    ["zzz", "0 assets in 0 packs"],
+  ] as const) {
+    await scrollAway();
+    await search(page).fill(query);
+    await status(page, found).waitFor();
+    await page.getByRole("button", { name: "Clear Search and Filters" }).click();
+    await page.waitForURL((url) => url.search === "");
+    await until(async () => (await firstInView(page)) === "Pack 1", `the top after ${query}`);
+  }
+  await page.goBack();
+  await page.goBack();
+  await until(async () => (await firstInView(page)) !== "", "a list");
+});
+
+test(
+  "AC-U105 a search without an answer keeps the shelves, and a failed count is told",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    await addPack(site.ctx, "Castle", plain(3, "Wall"));
+    await addPack(site.ctx, "Forest", plain(4, "Pine"));
+    const page = await site.open("/", { expected: [/Failed to load resource/] });
+    await waitForPacks(page, ["Castle", "Forest"]);
+    const API = /\/api\/v1\//;
+    await page.route(API, (route) => route.abort());
+    await search(page).fill("wall");
+    await page.getByText("Satchel cannot be reached").waitFor();
+    await page.waitForURL(/query=wall/);
+    await waitForPacks(page, ["Castle", "Forest"]);
+    await page.unroute(API);
+    await page.clock.fastForward(5000);
+    await waitForPacks(page, ["Castle"]);
+
+    const error = { error: { code: "internal", message: "Something went wrong." } };
+    await page.route(/\/(facets|shelves)\?.*query=pine/, (route) =>
+      route.fulfill({ status: 500, json: error }),
+    );
+    await search(page).fill("pine");
+    await status(page, "The number of matches could not be read.").waitFor();
+    await page.getByRole("alert").getByText("Something went wrong.").waitFor();
+    await waitForPacks(page, ["Castle"]);
+    await page.unrouteAll();
+    await page.getByRole("button", { name: "Count Again" }).click();
+    await status(page, "4 assets in 1 pack").waitFor();
+    await page.getByRole("button", { name: "Try Again" }).click();
+    await waitForPacks(page, ["Forest"]);
+  },
+);
+
+test(
+  "AC-U107 a status from a link can be removed, and the focus stays near",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    await addPack(site.ctx, "Castle", [
+      { name: "Gate", paths: ["gate.dat"], tags: ["old", "iron"] },
+      { name: "Notes", paths: ["notes.dat"], status: "ignored" },
+    ]);
+    const page = await site.open("/?status=ignored");
+    await status(page, "1 asset in 1 pack").waitFor();
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const field = page.getByRole("combobox", { name: "Tag" });
+    await button("Ignored Remove").click();
+    await page.waitForURL((url) => url.search === "");
+    assert.equal(await button("Ignored Remove").count(), 0);
+    assert.ok(await hasFocus(field));
+
+    await page.goto("/?tag=old&tag=iron");
+    await button("old Remove").click();
+    await page.waitForURL(/\?tag=iron$/);
+    assert.ok(await hasFocus(button("iron Remove")));
+    await page.keyboard.press("Enter");
+    await page.waitForURL((url) => url.search === "");
+    assert.ok(await hasFocus(field));
+  },
+);
+
+test(
+  "AC-U108 after an outage only the previews near the view are asked for",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    for (let n = 1; n <= 25; n += 1) await addPack(site.ctx, `Pack ${n}`, pictures(6));
+    const page = await site.open("about:blank", {
+      viewport: DESKTOP,
+      expected: [/Failed to load resource/],
+    });
+    let isGone = true;
+    const asked: string[] = [];
+    await page.route(/\/api\/v1\/activity/, (route) => (isGone ? route.abort() : route.continue()));
+    await page.route(PREVIEWS, async (route) => {
+      if (isGone) return route.abort();
+      asked.push(new URL(route.request().url()).pathname.split("/")[4] ?? "");
+      return route.fulfill({ body: await makePng(8, 8) });
+    });
+    await page.goto("/");
+    const inPage = () => attributesOf(page.locator("[data-asset]"), "data-asset");
+    const areTold = async () =>
+      (await page.locator("[data-asset] .no-preview").count()) ===
+      (await page.locator("[data-asset]").count());
+    const isDrawn = () =>
+      page.evaluate<boolean>(`{
+        const view = document.querySelector("main").getBoundingClientRect();
+        [...document.querySelectorAll("[data-shelf]")].every((shelf) =>
+          shelf.getBoundingClientRect().bottom > view.top - 600);
+      }`);
+    for (const top of [0, 1000, 2000, 3000]) {
+      await scrollTo(page, top);
+      await page.locator("[data-asset]").first().waitFor();
+      // Until the page has followed the scroll, it has the failed previews of the last place.
+      await until(isDrawn, `the shelves at ${top}`);
+      await until(areTold, `the failed previews at ${top}`);
+    }
+    isGone = false;
+    await page.clock.fastForward(5000);
+    const cells = page.locator("[data-asset]");
+    await until(async () => {
+      const shown = await cells.locator("img").count();
+      return shown > 0 && shown === (await cells.count());
+    }, "the previews");
+    assert.deepEqual([...asked].sort(), [...(await inPage())].sort());
+  },
+);
+
+test(
+  "AC-U109 the field for a tag offers those that begin with the text",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    await addPack(site.ctx, "Castle", [
+      { name: "Wall", paths: ["wall.dat"], tags: ["stone"] },
+      { name: "Arch", paths: ["arch.dat"], tags: ["stone", "Stone Age"] },
+      { name: "Gate", paths: ["gate.dat"], tags: ["steel"] },
+    ]);
+    await addPack(site.ctx, "Forest", [{ name: "Pine", paths: ["pine.dat"], tags: ["wood"] }]);
+    const page = await site.open("/");
+    await waitForPacks(page, ["Castle", "Forest"]);
+    const field = page.getByRole("combobox", { name: "Tag" });
+    const options = page.getByRole("listbox", { name: "Tags" }).getByRole("option");
+    const marked = page.getByRole("option", { selected: true });
+    await field.pressSequentially("st");
+    await options.nth(2).waitFor();
+    const offered = () => attributesOf(options, "aria-label");
+    assert.deepEqual(await offered(), ["stone, 2 assets", "Stone Age, 1 asset", "steel, 1 asset"]);
+    assert.equal(await marked.count(), 0);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await marked.getAttribute("aria-label"), "Stone Age, 1 asset");
+    assert.equal(
+      await field.getAttribute("aria-activedescendant"),
+      await marked.getAttribute("id"),
+    );
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await page.waitForURL(/\?tag=stone$/);
+    await status(page, "2 assets in 1 pack").waitFor();
+    assert.equal(await field.inputValue(), "");
+
+    // What is chosen is not offered again, and Escape closes only the list.
+    await field.pressSequentially("stone");
+    await options.first().waitFor();
+    assert.deepEqual(await offered(), ["Stone Age, 1 asset"]);
+    await page.keyboard.press("Escape");
+    await options.first().waitFor({ state: "hidden" });
+    assert.equal(await field.inputValue(), "stone");
+    await page.keyboard.press("ArrowDown");
+    await options.first().click();
+    await page.waitForURL(/\?tag=stone&tag=Stone\+Age$/);
+
+    await field.fill("Wood");
+    await page.getByRole("button", { name: "Add Tag" }).click();
+    await page.waitForURL(/&tag=Wood$/);
+    await page.getByRole("heading", { name: "Nothing Matches" }).waitFor();
+  },
+);
+
+test(
+  "AC-U103 a window that gets wider keeps a place beyond the first part",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    await addPacks(site, 100);
+    const screen = { width: 1200, height: 900 };
+    const page = await site.open("/", { viewport: screen, screen });
+    await packNames(page).first().waitFor();
+    const numberInView = async () => Number((await firstInView(page)).slice("Pack ".length));
+    for (let top = 2000; (await numberInView()) < 60; top += 2000) {
+      await scrollTo(page, top);
+      await page.waitForLoadState("networkidle");
+    }
+    const first = await firstInView(page);
+    const answer = page.waitForResponse(/\/shelves\?/);
+    await page.setViewportSize({ width: 3000, height: 900 });
+    await answer;
+    await until(async () => (await firstInView(page)) === first, `${first} at the top`);
+    await page.waitForLoadState("networkidle");
+    assert.equal(await firstInView(page), first);
+  },
+);

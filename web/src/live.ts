@@ -94,8 +94,12 @@ export function hasOutdatedLists(client: QueryClient): boolean {
     });
 }
 
-/** Reads again what is on the page. The rest is read when it is opened. */
+/**
+ * Reads again what is on the page. The rest is forgotten, so that a page that is opened next does not
+ * show for a moment what is no longer true (AC-U106).
+ */
 export async function showChanges(client: QueryClient): Promise<void> {
+  client.removeQueries({ predicate: canChange, type: "inactive" });
   await readAgain(client, canChange);
 }
 
@@ -134,13 +138,17 @@ export function useChanges(): { readonly hasChanges: boolean; readonly show: () 
   return { hasChanges, show: () => void showChanges(client) };
 }
 
-/** Reads again what could not be read, once the server answers or a person logged in (AC-U21). */
+/**
+ * Reads again what could not be read, once the server answers or a person logged in (AC-U21). What is
+ * not on the page now is read when it comes back, or hundreds of previews would be asked for at once.
+ */
 export function useRecovery(): void {
   const client = useQueryClient();
   const { isOffline, login } = useConnection();
   const canRead = !isOffline && login === "none";
   useEffect(() => {
     if (!canRead) return;
-    void client.refetchQueries({ predicate: ({ state }) => state.status === "error" });
+    const predicate = ({ state }: Query): boolean => state.status === "error";
+    void client.refetchQueries({ type: "active", predicate });
   }, [canRead, client]);
 }

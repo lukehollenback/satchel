@@ -1,9 +1,8 @@
 import type { ApiError as ApiErrorBody } from "../../src/api/contract.ts";
 import { connection } from "./connection.ts";
+import { isGivenUp, withLimit } from "./time-limit.ts";
 
 const API = "/api/v1";
-/** The name that the platform has for an abort because of the time. */
-const TIMEOUT = "TimeoutError";
 
 /** A request that Satchel refused, or that got no answer. The message is for a person. */
 export class ApiError extends Error {
@@ -34,17 +33,12 @@ export async function readJson<T>(
   limitMs = READ_LIMIT_MS,
 ): Promise<T> {
   const query = params === undefined || params.size === 0 ? "" : `?${params}`;
-  const limit = new AbortController();
-  const timer = setTimeout(() => {
-    limit.abort(new DOMException(`There was no answer in ${limitMs} ms.`, TIMEOUT));
-  }, limitMs);
-  const signals = signal === undefined ? [limit.signal] : [limit.signal, signal];
   try {
-    return await request<T>(`${path}${query}`, { signal: AbortSignal.any(signals) });
+    return await withLimit(limitMs, signal, (limited) =>
+      request<T>(`${path}${query}`, { signal: limited }),
+    );
   } catch (error) {
     if (!isOfEarlierSession(error)) throw error;
-  } finally {
-    clearTimeout(timer);
   }
   return readJson<T>(path, params, signal, limitMs);
 }
@@ -89,11 +83,6 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
   if (error.code === "login_required") connection.needsLogin(turn);
   else connection.gotRefusal();
   throw new ApiError(response.status, error.code, error.message);
-}
-
-/** Whether the page no longer wants the answer. That says nothing about the server. */
-function isGivenUp(signal: AbortSignal | null | undefined): boolean {
-  return signal?.aborted === true && (signal.reason as Error | undefined)?.name !== TIMEOUT;
 }
 
 function offline(cause: unknown): ApiError {
