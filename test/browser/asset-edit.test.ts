@@ -360,6 +360,9 @@ test(
     await recordProvenance(agent, "asset", [gate], ["name"]);
     const { page, panel, form } = await openPanel(site, "Gate");
     await panel.getByRole("list", { name: "Tags of the Pack" }).getByText("castle").waitFor();
+    await button(panel, "Merge").click();
+    assert.equal(await button(panel, "Rename").count(), 0, "What is chosen there would be lost.");
+    await button(panel, "Cancel").click();
     await button(panel, "Rename").click();
     const name = form.getByLabel("Name", { exact: true });
     await until(

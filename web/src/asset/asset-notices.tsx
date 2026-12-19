@@ -4,7 +4,8 @@ import { Notice } from "../notice.tsx";
 
 export interface AssetNoticesProps {
   readonly asset: AssetDetailsView;
-  readonly onRename: () => void;
+  /** Null while something else is done with the asset. */
+  readonly onRename: (() => void) | null;
 }
 
 /**
@@ -19,9 +20,11 @@ export function AssetNotices({ asset, onRename }: AssetNoticesProps) {
         <Notice
           type="name-not-checked"
           actions={
-            <button type="button" className="act" onClick={onRename}>
-              Rename
-            </button>
+            onRename !== null && (
+              <button type="button" className="act" onClick={onRename}>
+                Rename
+              </button>
+            )
           }
         />
       )}

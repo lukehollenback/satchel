@@ -197,7 +197,8 @@ function AssetDetails({ asset, form, onForm, onEdit, onRegrouped }: AssetDetails
   const { description, tags, license, hasOwnLicense } = asset;
   return (
     <>
-      <AssetNotices asset={asset} onRename={onEdit} />
+      {/* What is chosen in a form would be lost with it. */}
+      <AssetNotices asset={asset} onRename={form === null ? onEdit : null} />
       <Stage asset={asset} />
       {description !== null && (
         <p className="prose" dir="auto">
