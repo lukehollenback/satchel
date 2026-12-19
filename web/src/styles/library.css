@@ -575,12 +575,22 @@
     padding-inline: 10px;
   }
 
+  /*
+   * As high as what is in it. The height of the column leaves out the bars and the keyboard, which a
+   * sheet stands on. No field that has the focus ends up below the button at its end.
+   */
+  .filters:modal {
+    height: auto;
+    scroll-padding-bottom: calc(var(--low) + 66px);
+  }
+
   /* Over the end of the sheet, where a thumb is. */
   .filters > .done {
     --end-room: calc(var(--low) + 6px);
     position: sticky;
     bottom: calc(-1 * var(--end-room));
-    margin: 0 -8px calc(-1 * var(--end-room));
+    /* The ring around the last field has room above it. */
+    margin: 6px -8px calc(-1 * var(--end-room));
     padding: 8px 10px var(--end-room);
     background: var(--sheet);
   }

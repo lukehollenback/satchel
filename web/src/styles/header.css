@@ -108,9 +108,18 @@
   color: var(--ink);
 }
 
-/* A small window has a button of its own for that, and two crosses would do different things. */
+/* Satchel has its own, which is the same in every browser (AC-U174). */
 .search input::-webkit-search-cancel-button {
   display: none;
+}
+
+/* In a large window, that lies over the end of the field. In a small one it is in front of it. */
+.search > label:has(+ .round) {
+  padding-right: 34px;
+}
+
+.search > label + .round {
+  margin: 0 2px 0 -30px;
 }
 
 .in-top-bar:empty {

@@ -3,11 +3,13 @@ import {
   type MouseEvent,
   type ReactNode,
   type SyntheticEvent,
+  useEffect,
   useLayoutEffect,
   useRef,
 } from "react";
 
 import { isInLogin, openBelowLogin } from "./modals.ts";
+import { onRoomForKeys } from "./room-for-keys.ts";
 import { isSmallWindow, useSmallWindow } from "./small-window.ts";
 
 export interface SheetProps {
@@ -57,6 +59,17 @@ export function Sheet({ label, onClose, className = "", children }: SheetProps) 
       dialog.scrollTop = top;
       focus(isSmallWindow() ? opener.current : focused);
     };
+  }, [isSmall]);
+
+  // The sheet gets shorter with the keyboard, and what is typed into must not end up below it. One
+  // that can be seen stays where it is, and so does all when only the window changes its size.
+  useEffect(() => {
+    if (!isSmall) return;
+    return onRoomForKeys(() => {
+      const { activeElement: focused } = document;
+      if (focused === sheet.current || !sheet.current?.contains(focused)) return;
+      focused?.scrollIntoView({ block: "nearest" });
+    });
   }, [isSmall]);
 
   const press = (event: KeyboardEvent): void => {
