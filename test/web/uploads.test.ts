@@ -397,7 +397,7 @@ test("AC-U113 an interruption in the middle of many ends with all of them, once 
   assert.deepEqual([...server.added].sort(), [...names].sort());
 });
 
-test("AC-U120 a file whose answer was lost is asked for before it is sent again", async () => {
+test("AC-U123 a file whose answer was lost is asked for before it is sent again", async () => {
   const { server, clock, drop, look } = open();
   server.held.add("send");
   await drop(chosen(["a.zip", "b.zip"]));
@@ -416,7 +416,7 @@ test("AC-U120 a file whose answer was lost is asked for before it is sent again"
   );
 });
 
-test("AC-U120 a file that is there is not sent again, and a refusal is told", async () => {
+test("AC-U123 a file that is there is not sent again, and a refusal is told", async () => {
   const { server, clock } = open();
   const lost = server.requests;
   const requests: UploadRequests = {
@@ -438,7 +438,7 @@ test("AC-U120 a file that is there is not sent again, and a refusal is told", as
   assert.equal(view.notAdded[0]?.error?.message, "This has 23 GB.");
 });
 
-test("AC-U120 a file that breaks off 5 times while Satchel answers fails", async () => {
+test("AC-U123 a file that breaks off 5 times while Satchel answers fails", async () => {
   const { server, clock, drop, look } = open();
   server.failWith = (what) => (what === "send a.zip" ? offline() : null);
   await drop(chosen(["a.zip", "b.zip"]));
@@ -449,7 +449,7 @@ test("AC-U120 a file that breaks off 5 times while Satchel answers fails", async
   assert.match(view.notAdded[0]?.error?.message ?? "", /broke off 5 times/);
 });
 
-test("AC-U120 a file does not fail because Satchel is gone for long", async () => {
+test("AC-U123 a file does not fail because Satchel is gone for long", async () => {
   const { server, clock, drop, look } = open();
   server.failWith = (what) => (what.startsWith("open") ? null : offline());
   await drop(chosen(["a.zip"]));

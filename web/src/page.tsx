@@ -32,9 +32,18 @@ export interface LoadedProps<T> {
 export function Loaded<T>({ query, children }: LoadedProps<T>) {
   if (query.data !== undefined) return children(query.data);
   if (query.error === null) return <p className="quiet loading">Loading…</p>;
-  // Both are told for the whole page, and then it is read again by itself.
-  const code = query.error instanceof ApiError ? query.error.code : null;
-  if (code === "offline" || code === "login_required") return null;
+  return <Failed query={query} />;
+}
+
+/** Whether the whole page says it already. Then it is also read again by itself. */
+export function isToldAbove(error: unknown): boolean {
+  const code = error instanceof ApiError ? error.code : null;
+  return code === "offline" || code === "login_required";
+}
+
+/** Says why something could not be read, with a button to try again. */
+export function Failed({ query }: { readonly query: Pick<UseQueryResult, "error" | "refetch"> }) {
+  if (query.error === null || isToldAbove(query.error)) return null;
   return (
     <div role="alert">
       <p>{query.error.message}</p>

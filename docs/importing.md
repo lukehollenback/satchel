@@ -1,10 +1,10 @@
 ---
-description: How to get archives into Satchel, run it with Node or Docker, and read what it tells you. For the person who runs it.
+description: How to run Satchel with Node or Docker, open its pages, get archives in, and read what it tells you. For the person who runs it.
 ---
 
 # Importing
 
-This page is for the person who runs Satchel. It shows how to get your archives in, how to read what Satchel tells you, and what to do when something needs you. For the exact rules → see [the spec](specs/satchel.md), sections 4 to 6.
+This page is for the person who runs Satchel. It shows how to start it and open its pages, how to get your archives in, how to read what Satchel tells you, and what to do when something needs you. For the exact rules → see [the spec](specs/satchel.md), sections 4 to 6.
 
 ## Where files go
 
@@ -39,7 +39,7 @@ Nothing. They stay in `downloads/` with their own names, and Satchel never moves
 
 ## Running it
 
-You can run Satchel with Node or with Docker. Either way, `serve` is the command to leave running. It answers requests over HTTP at `http://localhost:8480`, where you open it in a browser. The library shows a shelf for each pack, with search and filters. The other pages are at their beginning. `watch` does the same without the server. Both import what is in `downloads/` when they start, and then everything that arrives. They print one line for each archive that is imported, held or failed, and for each sidecar that is applied later. They also tell you once about each loose file, each sidecar without its archive and each folder that they cannot read, and they say when a scan failed or a folder cannot be watched.
+You can run Satchel with Node or with Docker. Either way, `serve` is the command to leave running. It imports what arrives, and it has the pages that you open in a browser. `watch` does the same without the pages. Both import what is in `downloads/` when they start, and then everything that arrives. They print one line for each archive that is imported, held or failed, and for each sidecar that is applied later. They also tell you once about each loose file, each sidecar without its archive and each folder that they cannot read, and they say when a scan failed or a folder cannot be watched.
 
 ### With Node
 
@@ -96,11 +96,37 @@ The container is limited to 2 GB of memory, because 7-Zip can use a lot when it 
 
 While an archive is imported, Satchel works in the hidden folder `.satchel-tmp` of the library. It needs room there for the unpacked pack, and for an archive inside the archive as well. If an import is cut off, what it left there is removed when the archive is next imported. Files that a browser uploads wait there too, until the whole archive or folder has arrived with its sidecar. Then it goes to `downloads/` at once. If `downloads/` is a mount of its own, they are copied into a hidden folder in it first, named `.satchel-copy-` and an id, so it needs room for them as well. Leave such folders, and those named `.satchel-upload-`, alone. The next start finishes or removes what a crash left.
 
-### Who can open it
+### Open the pages
 
-Satchel listens only to the computer that it runs on, until you change that. To open it from other computers in your home network, set `BIND=0.0.0.0:8480`, or with Docker `SATCHEL_LISTEN=0.0.0.0:8480`.
+Once `serve` runs, with Node or with Docker, open `http://localhost:8480` in a browser on the same computer.
 
-- **Set `UI_PASSWORD` then.** Without it, everybody who can reach the port can look at the library and change it. After 5 wrong passwords in a minute, Satchel makes that computer wait.
+- **Library** → a shelf for each pack, with search and filters.
+- **Inbox** → everything that needs you, such as a license to confirm or an archive that may be an update, and what was imported lately. You can decide there while Satchel runs, without the commands below.
+- **Licenses** → what each license allows, the saved copies of its text, and the packs that have it.
+- **Settings** → the folders, the optional tools, and whether a password is set. It only shows them. To change one, see [Settings](#settings).
+
+You can upload on the Inbox too. What you drop there goes to `downloads/` and is imported from there, as if you had copied it in yourself. See [From the browser](#from-the-browser).
+
+### Open the pages from another device
+
+Satchel listens only to the computer that it runs on, until you change that. Set a password at the same time. Without one, everybody who can reach the port can look at the library, change it and confirm licenses as you, and so can a program on your network.
+
+With Node, start it with two more settings:
+
+```bash
+BIND=0.0.0.0:8480 UI_PASSWORD='choose your own' LIBRARY_ROOT=~/satchel/library DATA_DIR=~/satchel/data node src/cli.ts serve
+```
+
+With Docker, add two lines to the `.env` file, and run `docker compose up -d` again:
+
+```
+SATCHEL_LISTEN=0.0.0.0:8480
+UI_PASSWORD='choose your own'
+```
+
+Then open `http://<address of that computer>:8480` on the other device, for example `http://192.168.1.20:8480`. If nothing answers, a firewall on the computer that runs Satchel may be in the way.
+
+- **Password** → each browser asks for it once, and again after 30 days or when you change it. After 5 wrong passwords in a minute, Satchel makes that device wait. "Log Out" at the top ends the session of that browser.
 - **By name** → Satchel answers at an IP address and at `localhost`. If you open it by another name, such as `http://nas.local:8480`, set `PUBLIC_BASE_URL` to exactly that address. Otherwise it answers that it does not know the name. This keeps a site on the internet from reaching your library through your own browser.
 - **Not on the internet** → Satchel speaks plain HTTP, so a password can be read on the way. Keep the port inside your network, or put a proxy with `https` in front and set `PUBLIC_BASE_URL` to its address. The proxy has to pass on the `Host` of the request as it is, or Satchel answers that it does not know the name. Behind a proxy all people come from one address for Satchel, so 5 wrong passwords of one of them make everybody wait for up to a minute.
 
@@ -122,7 +148,7 @@ If the port is taken, Satchel says so and stops without importing anything. Choo
 
 In the examples, `satchel <command>` stands for `node src/cli.ts <command>` with Node, and for `docker compose run --rm satchel <command>` with Docker.
 
-Only one program at a time may change a library. While `serve` or `watch` runs, every command except `status` stops with a message that another process is using the library. To use one of them, stop Satchel first, run the command, and start it again. `status` works at any time. Only after an update of Satchel it may ask you to run `serve`, `import` or `watch` once first, because that brings the library up to date.
+Only one program at a time may change a library. While `serve` or `watch` runs, every command except `status` stops with a message that another process is using the library. With `serve`, the Inbox does the same as `held`, `retry` and `apply-sidecar` without a stop. To use a command, stop Satchel first, run it, and start Satchel again. `status` works at any time. Only after an update of Satchel it may ask you to run `serve`, `import` or `watch` once first, because that brings the library up to date.
 
 With Docker, that looks like this:
 
@@ -150,6 +176,8 @@ If another tool has described your packs, it can write a sidecar for each one. A
 How to write one → [the spec, section 6](specs/satchel.md), and the [JSON Schema](sidecar.schema.json), which an editor can use to check your file as you write.
 
 ## What Satchel tells you
+
+This is what the commands print. While `serve` runs, the Inbox shows everything of it that needs you, with a button for each thing that you can do.
 
 ### Imported
 
@@ -202,7 +230,7 @@ Satchel could not look at `downloads/`, for example because the disk is not moun
 
 ## Settings
 
-Satchel is set up with environment variables. The full list, with defaults → [the spec, section 2.2](specs/satchel.md). Today these do something: `LIBRARY_ROOT` (required), `DATA_DIR`, `JOB_CONCURRENCY`, `EXTRACT_MAX_BYTES`, `EXTRACT_MAX_FILES`, `SEVENZIP_PATH`, `LICENSE_FETCH`, `BIND`, `PUBLIC_BASE_URL`, `SIGNING_SECRET` and `UI_PASSWORD`. The others in that table are for parts that do not exist yet.
+Satchel is set up with environment variables, which it reads when it starts. The page "Settings" shows the folders, the password and the tools as Satchel has them now. The full list, with defaults → [the spec, section 2.2](specs/satchel.md). Today these do something: `LIBRARY_ROOT` (required), `DATA_DIR`, `JOB_CONCURRENCY`, `EXTRACT_MAX_BYTES`, `EXTRACT_MAX_FILES`, `SEVENZIP_PATH`, `LICENSE_FETCH`, `BIND`, `PUBLIC_BASE_URL`, `SIGNING_SECRET` and `UI_PASSWORD`. The others in that table are for parts that do not exist yet.
 
 Two rules matter more than the rest:
 

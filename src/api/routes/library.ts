@@ -11,6 +11,7 @@ import {
   listPackAssets,
   searchShelves,
 } from "../../query/search.ts";
+import { suggestTags } from "../../query/tags.ts";
 import type { RouteOptions } from "../app.ts";
 import {
   type AssetDetailsView,
@@ -26,6 +27,8 @@ import {
   type Shelves,
   shelvesQuerySchema,
   splitAssetRequestSchema,
+  type TagsView,
+  tagsQuerySchema,
 } from "../contract.ts";
 import { readBody, readId, readQuery } from "../requests.ts";
 
@@ -41,6 +44,11 @@ export function addLibraryRoutes(api: Hono, { reading, writing, previews }: Rout
   api.get("/facets", async (c) => {
     const filter = toFilter(readQuery(c, facetsQuerySchema));
     return c.json((await countFacets(reading, filter)) satisfies FacetsView);
+  });
+
+  api.get("/tags", async (c) => {
+    const { query } = readQuery(c, tagsQuerySchema);
+    return c.json({ items: await suggestTags(reading, query) } satisfies TagsView);
   });
 
   api.get("/packs/:id", async (c) => {

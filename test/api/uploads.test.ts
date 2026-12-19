@@ -283,7 +283,7 @@ test("AC-U90 a file that the disk cannot hold is no full disk", async (t) => {
   await assertRefused(answer, 413, "too_large", /disk/);
 });
 
-test("AC-U120 how a file ended can be asked for", async (t) => {
+test("AC-U123 how a file ended can be asked for", async (t) => {
   const api = await openTestApi(t);
   const { id } = await openUpload(api, { "a.zip": "archive" });
   const ask = (path: string) => api.send(`/uploads/${id}/files?path=${encodeURIComponent(path)}`);

@@ -15,6 +15,12 @@ import {
 } from "./pack-choices.ts";
 import { dropSaved, dropSent, type TermDrafts } from "./term-drafts.ts";
 
+interface Confirming {
+  /** The state that the page showed. */
+  readonly shown: LicenseDetailsView;
+  readonly uses: readonly LicenseUse[];
+}
+
 /** What a person knows about a license, and what they typed and chose and did not save yet. */
 export interface LicenseDraft {
   /** What differs from it is told as news, until it is dismissed (AC-U72). */
@@ -27,6 +33,8 @@ export interface LicenseDraft {
   /** Why the last change was refused, when that was because the page was out of date. */
   readonly refusal: string | null;
   readonly own: OwnChanges | null;
+  /** The confirmation that was sent and has no answer yet. Nobody knows whether it was done. */
+  readonly confirming: Confirming | null;
   readonly terms: TermDrafts;
   readonly choices: PackChoices;
   /** A license text to add, and the address that it came from. */
@@ -44,6 +52,7 @@ export function firstDraft(license: LicenseDetailsView): LicenseDraft {
     decidedOn: known,
     refusal: null,
     own: null,
+    confirming: null,
     terms: {},
     choices: firstChoices(license.uses),
     text: "",
@@ -58,8 +67,10 @@ export function firstDraft(license: LicenseDetailsView): LicenseDraft {
  * Gives the same draft when nothing is to be done.
  */
 export function settleDraft(draft: LicenseDraft, license: LicenseDetailsView): LicenseDraft {
-  const { own } = draft;
-  const current = own === null || own.shown === license ? draft : learnOwn(draft, license);
+  const { own, confirming } = draft;
+  const learned = own === null || own.shown === license ? draft : learnOwn(draft, license);
+  const isOld = confirming !== null && confirming.shown !== license;
+  const current = isOld ? loseConfirmation(learned) : learned;
   const terms = dropSaved(current.terms, license.terms);
   const choices = dropOutdated(current.choices, license.uses);
   if (terms === current.terms && choices === current.choices) return current;
@@ -68,7 +79,7 @@ export function settleDraft(draft: LicenseDraft, license: LicenseDetailsView): L
 
 /** To be called when the page has read the license again after a change of the person's own. */
 export function learnOwn(draft: LicenseDraft, license: LicenseDetailsView): LicenseDraft {
-  const { own, known, decidedOn, terms } = draft;
+  const { own, known, decidedOn, terms, choices } = draft;
   if (own === null) return draft;
   const isLocalCopy = own.shown.id !== license.id;
   const learn = (state: KnownLicense): KnownLicense =>
@@ -79,6 +90,47 @@ export function learnOwn(draft: LicenseDraft, license: LicenseDetailsView): Lice
     decidedOn: decidedOn && learn(decidedOn),
     own: null,
     terms: dropSent(terms, own.terms),
+    // Also when a pack is proposed again by now, which is how the page showed it before (AC-U71).
+    choices: choose(choices, own.uses, false),
+  };
+}
+
+/** To be called when a confirmation is sent. */
+export function startConfirmation(
+  draft: LicenseDraft,
+  shown: LicenseDetailsView,
+  uses: readonly LicenseUse[],
+): LicenseDraft {
+  return { ...draft, confirming: { shown, uses } };
+}
+
+/** The server said no, so nothing was confirmed and the choices still hold. */
+export function keepChoices(draft: LicenseDraft): LicenseDraft {
+  return { ...draft, confirming: null };
+}
+
+/** The packs may have been confirmed, so the person has to select them again (AC-U71). */
+export function loseConfirmation(draft: LicenseDraft): LicenseDraft {
+  const { confirming, choices } = draft;
+  if (confirming === null) return draft;
+  return { ...draft, confirming: null, choices: choose(choices, confirming.uses, false) };
+}
+
+/**
+ * What is left at a curated license when its local copy took over the packs and all that was typed
+ * and chosen. A pack that comes back is news there, and is not selected (AC-U71).
+ */
+export function leaveCurated(draft: LicenseDraft, license: LicenseDetailsView): LicenseDraft {
+  const { own, known, decidedOn } = draft;
+  // The new terms are those of the local copy.
+  const learn = (state: KnownLicense): KnownLicense => ({
+    ...(own === null ? state : withOwnChanges(state, { ...own, terms: {} })),
+    uses: [],
+  });
+  return {
+    ...firstDraft({ ...license, uses: [] }),
+    known: learn(known),
+    decidedOn: decidedOn && learn(decidedOn),
   };
 }
 

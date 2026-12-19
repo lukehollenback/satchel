@@ -14,8 +14,17 @@ import { formatCount } from "../words.ts";
 import { CopySection } from "./copy-section.tsx";
 import { changeDraft, moveDraft, useLicenseDraft } from "./draft-store.ts";
 import { LicenseBar } from "./license-bar.tsx";
-import { describeChanges } from "./license-changes.ts";
-import { choosePacks, dismissNews, learnOwn, noteOwn, refuse } from "./license-draft.ts";
+import { describeChanges, hasTermNews } from "./license-changes.ts";
+import {
+  choosePacks,
+  dismissNews,
+  keepChoices,
+  learnOwn,
+  loseConfirmation,
+  noteOwn,
+  refuse,
+  startConfirmation,
+} from "./license-draft.ts";
 import { isChosen, type LicenseUse } from "./pack-choices.ts";
 import { describePacks, stateOf } from "./pack-counts.ts";
 import { PackList } from "./pack-list.tsx";
@@ -34,7 +43,7 @@ interface TermsToSave {
 export function LicenseView({ license }: { readonly license: LicenseDetailsView }) {
   const { id, name, url, uses, copies, packs } = license;
   const draft = useLicenseDraft(license);
-  const { known, decidedOn, choices, refusal, madeFrom } = draft;
+  const { known, decidedOn, confirming, choices, refusal, madeFrom } = draft;
   const [result, setResult] = useState<string | null>(null);
   const news = useRef<HTMLElement>(null);
 
@@ -66,7 +75,7 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
     onSent: (saved, { drafts }) => {
       changeDraft(id, (before) => noteOwn(before, license, { terms: drafts }));
       if (saved.id === id) return;
-      moveDraft(id, saved.id, uses.length > 0);
+      moveDraft(license, saved.id);
       // Who opened another page in the meantime stays there (AC-U77).
       const shown = readCurrentAddress();
       if (shown.page === "license" && shown.id === id) {
@@ -86,8 +95,10 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
     onSent: (_, request) => {
       const packIds = new Set(request.packs.map((pack) => pack.packId));
       const confirmed = uses.filter((use) => packIds.has(use.packId));
-      changeDraft(id, (before) => noteOwn(before, license, { uses: confirmed }));
+      // At once, because the page can be opened again before it has read the new state.
+      changeDraft(id, (before) => noteOwn(loseConfirmation(before), license, { uses: confirmed }));
     },
+    onFailed: (isRefused) => changeDraft(id, isRefused ? keepChoices : loseConfirmation),
     onRead: ({ confirmed }, _, isRead) => {
       learn(isRead);
       setResult(`Confirmed for ${formatCount(confirmed, "pack")}.`);
@@ -150,8 +161,9 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
         license={license}
         editCount={Object.keys(edits).length}
         chosenCount={chosen.length}
-        isBusy={save.isPending || confirm.isPending}
-        isRefused={refusal !== null}
+        isBusy={save.isPending || confirm.isPending || confirming !== null}
+        isUnanswered={confirming !== null && !confirm.isPending}
+        isSaveHeld={refusal !== null || hasTermNews(known, license)}
         hasNews={refusal !== null || changes.length > 0}
         isUndecided={isUndecided}
         result={result}
@@ -172,6 +184,7 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
         onConfirm={() => {
           clearResult();
           save.reset();
+          changeDraft(id, (before) => startConfirmation(before, license, chosen));
           confirm.make({
             revision: license.revision,
             packs: chosen.map(({ packId, revision }) => ({ packId, revision })),

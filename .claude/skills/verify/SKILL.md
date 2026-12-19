@@ -59,7 +59,10 @@ This checks the types of `web/`, builds it and runs `test/browser/` in a real br
 - The clock of a page goes on as usual, and `page.clock.fastForward(5000)` moves it. Use that for the activity, which a page asks for every 5 seconds, and never wait for it.
 - All pages of one `site.open` share one clock. So moving it also makes a second tab ask for the activity.
 - The tests do not know `document`. Use locators, or give `page.evaluate` a text. `page.waitForFunction` does not work with a text, because the policy of the pages forbids it.
+- `openBadConnection` in `test/support/bad-connection.ts` stands between the browser and the server, and goes silent in a request or loses its answers. One lost answer is not enough for a test: Chrome sends a request again by itself when a connection that it used before breaks without an answer, also a `POST`.
+- Two files of one drop are sent in no fixed order. A test that holds requests back has to hold or wait for each by its name, and should be run a few times at once before it counts as stable.
 - What needs no browser is in `test/web/`, and belongs to `npm run check`.
+- A new page needs a line in `VIEWS` of `test/browser/names.test.ts`, which finds controls and images without a name, and the types say so. A new style sheet needs a line in `PAGES` of `test/web/styles.test.ts`. The build makes one style sheet of all, so that test refuses a class that two pages style, and a rule that counts on every page. What two pages need belongs to `web/src/styles/base.css`.
 
 ## Run it by hand
 
@@ -92,6 +95,8 @@ curl -s --json '{}' -H 'Sec-Fetch-Site: same-origin' http://127.0.0.1:<port>/api
 A request that changes something needs `Sec-Fetch-Site: same-origin` or the right `Origin`, and gets 403 without. After a change to `src/api/guard.ts`, break each of its rules once and see a test of `test/api/guard.test.ts` fail. Each route checks the type of its body again, so only an address without a route shows whether the guard does.
 
 `node scripts/bench-serve.ts` measures AC-A18 with the real program and a pack of 20,000 files, in about 15 seconds. Run nothing else meanwhile. It starts requests at a fixed rate, because one that asks again only after an answer counts a long block once and shows nothing. For comparison, on an M-series Mac the 95th percentile is about 30 ms, and about 830 ms when `src/db/immediate-dialect.ts` does not give way.
+
+`node scripts/bench-pages.ts <folder>` measures AC-U1 with the real program and the browser of the tests, on a library that `node scripts/make-synthetic-library.ts <folder>` made. It scrolls the library and the largest pack to the end, moves the slider for the size, and prints how long the frames took and how many cells were in the page. Run nothing else meanwhile. The files of that library do not exist, so generated pictures stand for the previews.
 
 ## What this machine cannot check
 

@@ -1,5 +1,6 @@
 import type { ApiError as ApiErrorBody } from "../../src/api/contract.ts";
 import { connection } from "./connection.ts";
+import { isGivenUp, withLimit } from "./time-limit.ts";
 
 const API = "/api/v1";
 
@@ -56,7 +57,9 @@ async function read<T>(
   limitMs = READ_LIMIT_MS,
 ): Promise<T> {
   try {
-    return await request(path, {}, accept, { signal, limitMs });
+    return await withLimit(limitMs, signal, (limited) =>
+      request(path, { signal: limited }, accept),
+    );
   } catch (error) {
     if (!isOfEarlierSession(error)) throw error;
   }
@@ -74,21 +77,20 @@ export function sendJson<T = void>(
   method: "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body: unknown,
-  { keepalive = false, ...limits }: SendOptions = {},
+  { keepalive = false, signal, limitMs }: SendOptions = {},
 ): Promise<T> {
   const headers = { "Content-Type": "application/json" };
   const init = { method, headers, body: JSON.stringify(body), keepalive };
-  return request(path, init, acceptJson<T>, limits);
+  const send = (limited?: AbortSignal): Promise<T> =>
+    request(path, limited === undefined ? init : { ...init, signal: limited }, acceptJson<T>);
+  return limitMs === undefined ? send(signal) : withLimit(limitMs, signal, send);
 }
 
-interface Limits {
+interface SendOptions {
   /** Aborted when the page no longer wants the answer. */
-  readonly signal?: AbortSignal | undefined;
+  readonly signal?: AbortSignal;
   /** Without an answer by then, Satchel cannot be reached. */
   readonly limitMs?: number;
-}
-
-interface SendOptions extends Limits {
   /** Sends it also when the page is closed at that moment. */
   readonly keepalive?: boolean;
 }
@@ -107,31 +109,17 @@ function acceptBytes(turn: number, status: number, body: Uint8Array): Uint8Array
   return body;
 }
 
-async function request<T>(
-  path: string,
-  init: RequestInit,
-  accept: Accept<T>,
-  { signal, limitMs }: Limits,
-): Promise<T> {
+async function request<T>(path: string, init: RequestInit, accept: Accept<T>): Promise<T> {
   const turn = connection.startRequest();
-  const limit = limitMs === undefined ? null : new AbortController();
-  const timer = limit === null ? undefined : setTimeout(() => limit.abort(), limitMs);
-  const signals = [limit?.signal, signal].filter((one) => one !== undefined);
   let status: number;
   let body: Uint8Array;
   try {
-    const response = await fetch(addressOf(path), {
-      ...init,
-      ...(signals.length > 0 ? { signal: AbortSignal.any(signals) } : {}),
-    });
+    const response = await fetch(addressOf(path), init);
     status = response.status;
     body = new Uint8Array(await response.arrayBuffer());
   } catch (cause) {
-    // That the page no longer wants the answer says nothing about the server.
-    if (signal?.aborted === true) throw cause;
+    if (isGivenUp(init.signal)) throw cause;
     throw gotNoAnswer(cause);
-  } finally {
-    clearTimeout(timer);
   }
   return accept(turn, status, body);
 }

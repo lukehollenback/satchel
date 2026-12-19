@@ -1,6 +1,7 @@
 import type { FacetsView } from "../../../src/api/contract.ts";
-import { type LibraryFilter, MAX_TAG, MAX_TAGS } from "../address.ts";
-import { formatNumber, KIND_LABELS, LICENSE_STATE_LABELS } from "../words.ts";
+import { type LibraryFilter, MAX_TAGS } from "../address.ts";
+import { formatNumber, KIND_LABELS, LICENSE_STATE_LABELS, STATUS_LABELS } from "../words.ts";
+import { TagField } from "./tag-field.tsx";
 
 /** The button that opens the filters on a small screen names them by this. */
 export const FILTERS_ID = "filters";
@@ -52,9 +53,10 @@ export function Filters({ filter, all, found, onChange }: FiltersProps) {
           }}
         />
       )}
+      <Statuses filter={filter} onChange={onChange} />
       <Tags filter={filter} onChange={onChange} />
       <button type="button" className="act done" popoverTarget={FILTERS_ID}>
-        Show {formatNumber(found?.total ?? 0)} Assets
+        {found === null ? "Show Assets" : `Show ${formatNumber(found.total)} Assets`}
       </button>
     </aside>
   );
@@ -104,11 +106,57 @@ function Choices<T extends string>(props: ChoicesProps<T>) {
   );
 }
 
+/** What was chosen elsewhere or typed. It has no list of choices, so a click takes it away. */
+function Given({
+  names,
+  onRemove,
+}: {
+  readonly names: readonly { readonly value: string; readonly label: string }[];
+  readonly onRemove: (value: string) => void;
+}) {
+  return names.map(({ value, label }) => (
+    <button
+      key={value}
+      type="button"
+      className="choice given"
+      aria-pressed="true"
+      onClick={({ currentTarget }) => {
+        findNear(currentTarget)?.focus();
+        onRemove(value);
+      }}
+    >
+      <span dir="auto">{label}</span> <span className="number">Remove</span>
+    </button>
+  ));
+}
+
+/** What gets the focus of a button that goes away: the next of its kind, or the field for a tag. */
+function findNear(button: HTMLElement): HTMLElement | null | undefined {
+  const given = [...(button.closest("fieldset")?.querySelectorAll<HTMLElement>(".given") ?? [])];
+  const at = given.indexOf(button);
+  const field = button.closest(".filters")?.querySelector<HTMLElement>("[name=tag]");
+  return given[at + 1] ?? given[at - 1] ?? field;
+}
+
+/** Only there when a link chose it, as that of the Inbox does (AC-U107). */
+function Statuses({ filter, onChange }: Pick<FiltersProps, "filter" | "onChange">) {
+  const { status = [] } = filter;
+  if (status.length === 0) return null;
+  return (
+    <fieldset>
+      <legend>Status</legend>
+      <Given
+        names={status.map((value) => ({ value, label: STATUS_LABELS[value] }))}
+        onRemove={(name) => onChange({ ...filter, status: status.filter((one) => one !== name) })}
+      />
+    </fieldset>
+  );
+}
+
 function Tags({ filter, onChange }: Pick<FiltersProps, "filter" | "onChange">) {
   const { tag = [], tagMode, ...others } = filter;
-  const add = (form: FormData): void => {
-    const name = String(form.get("tag") ?? "").trim();
-    if (name !== "" && !tag.includes(name)) onChange({ ...filter, tag: [...tag, name] });
+  const add = (name: string): void => {
+    if (!tag.includes(name)) onChange({ ...filter, tag: [...tag, name] });
   };
   const remove = (name: string): void => {
     const left = tag.filter((each) => each !== name);
@@ -119,17 +167,7 @@ function Tags({ filter, onChange }: Pick<FiltersProps, "filter" | "onChange">) {
   return (
     <fieldset>
       <legend>Tags</legend>
-      {tag.map((name) => (
-        <button
-          key={name}
-          type="button"
-          className="choice"
-          aria-pressed="true"
-          onClick={() => remove(name)}
-        >
-          <span dir="auto">{name}</span> <span className="number">Remove</span>
-        </button>
-      ))}
+      <Given names={tag.map((name) => ({ value: name, label: name }))} onRemove={remove} />
       {tag.length > 1 && (
         <label className="any">
           <input
@@ -142,15 +180,7 @@ function Tags({ filter, onChange }: Pick<FiltersProps, "filter" | "onChange">) {
           Any of them is enough
         </label>
       )}
-      {tag.length < MAX_TAGS && (
-        // Emptied by React after each tag, so the next one can be typed at once.
-        <form action={add} className="add-tag">
-          <input name="tag" aria-label="Tag" autoComplete="off" maxLength={MAX_TAG} />
-          <button type="submit" className="plain">
-            Add Tag
-          </button>
-        </form>
-      )}
+      {tag.length < MAX_TAGS && <TagField given={tag} onAdd={add} />}
     </fieldset>
   );
 }

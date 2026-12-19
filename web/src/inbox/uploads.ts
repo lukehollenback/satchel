@@ -392,7 +392,7 @@ class UploadLine implements Uploads {
     this.#goOn();
   }
 
-  /** Asks what became of a file whose answer did not come (AC-U120). */
+  /** Asks what became of a file whose answer did not come (AC-U123). */
   async #isThere(id: string, file: QueuedFile, signal: AbortSignal): Promise<boolean> {
     const { state } = await this.#ask(() => this.#requests.check(id, file.path, signal));
     if (state === "here") return true;

@@ -485,7 +485,7 @@ test("AC-U110 one that ends well after it was replaced does not count", TEST_TIM
   });
 });
 
-test("AC-U120 the store says how a file ended", TEST_TIMEOUT, async (t) => {
+test("AC-U123 the store says how a file ended", TEST_TIMEOUT, async (t) => {
   const lib = await openUploadLibrary(t);
   const { id } = await lib.store.open(announce({ "a.zip": "archive a", "b.zip": "b" }));
   const check = () => lib.store.check(id, "a.zip");

@@ -145,7 +145,7 @@ function UploadPart({ view, focusAfter }: UploadPartProps) {
   return (
     // biome-ignore lint/a11y/useSemanticElements: A fieldset is for a form.
     <div ref={part} className="one" role="group" aria-labelledby={id} tabIndex={-1}>
-      <div className="head">
+      <div className="with-button">
         <h3 id={id}>
           <Title view={view} />
         </h3>
@@ -167,7 +167,7 @@ function UploadPart({ view, focusAfter }: UploadPartProps) {
       )}
       {isDrop && view.hold !== null && <HoldProblem hold={view.hold} keepFocus={keepFocus} />}
       {/* Always there, so that a screen reader says what appears in it. */}
-      <div className="head">
+      <div className="with-button">
         <p role="status">{describeStatus(view)}</p>
         {canClose && (
           <BarButton className="plain" onClick={() => uploads.forget(key)}>
@@ -379,7 +379,7 @@ function NotAdded({ view, keepFocus }: DetailsProps) {
   if (notAdded.length === 0) return null;
   return (
     <div className="not-added">
-      <div className="head">
+      <div className="with-button">
         <p className="quiet">These were not added at first.</p>
         {canSendAll && (
           <BarButton

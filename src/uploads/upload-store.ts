@@ -201,7 +201,7 @@ export class UploadStore {
   }
 
   /**
-   * How a file ended, for those who did not get the answer (AC-U120). It throws why the file was
+   * How a file ended, for those who did not get the answer (AC-U123). It throws why the file was
    * refused, as `receive` did.
    */
   async check(id: string, path: string): Promise<FileState> {

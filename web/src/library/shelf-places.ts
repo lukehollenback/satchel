@@ -1,5 +1,5 @@
 import type { Shelves } from "../../../src/api/contract.ts";
-import { type Cell, fillShelf, packCells } from "./layout.ts";
+import { type Cell, fillShelf, packCells, SHOW_ALL_CELLS } from "./layout.ts";
 
 // Where each shelf is, in pixels. It is known for all of them, so that only those near the view
 // have to be in the page (spec §11).
@@ -17,6 +17,8 @@ const SHELF_ROWS = 3;
 const MAX_PER_SHELF = 200;
 /** Three cells are the least that "Show All" leaves room beside. */
 const MIN_COLUMNS = 3;
+/** With more, not even one row could be filled. Cells are then larger than chosen. */
+const MAX_COLUMNS = MAX_PER_SHELF + SHOW_ALL_CELLS;
 const SHELF_GAP = 30;
 const NARROW = 640;
 const HEAD = 46;
@@ -33,12 +35,13 @@ export interface Grid {
 
 /** Cells of nearly the chosen size that fill the whole width. */
 export function gridFor(width: number, size: number): Grid {
-  const columns = Math.max(MIN_COLUMNS, Math.floor((width + CELL_GAP) / (size + CELL_GAP)));
+  const fitting = Math.floor((width + CELL_GAP) / (size + CELL_GAP));
+  const columns = Math.min(MAX_COLUMNS, Math.max(MIN_COLUMNS, fitting));
   const head = width < NARROW ? NARROW_HEAD : HEAD;
   return { columns, unit: (width + CELL_GAP) / columns, head };
 }
 
-/** Enough for each size of cells and window on this screen, so that neither has to ask again. */
+/** Enough for each size of cells at this width, so that the slider never has to ask again. */
 export function assetsPerShelf(screenWidth: number): number {
   return Math.min(MAX_PER_SHELF, gridFor(screenWidth, MIN_SIZE).columns * SHELF_ROWS);
 }
@@ -59,6 +62,7 @@ export interface ShelfPlace extends ShelfCells {
 
 export interface ShelfPlaces {
   readonly places: readonly ShelfPlace[];
+  readonly packIds: readonly string[];
   readonly height: number;
 }
 
@@ -78,9 +82,18 @@ function placeCells({ assets, total }: ShelfView, columns: number): ShelfCells {
     const { cells, rows } = packCells(null, assets, columns);
     if (rows <= SHELF_ROWS) return { cells, rows, hasMore: false };
   }
-  const cells = fillShelf(assets, columns, SHELF_ROWS);
-  return { cells, rows: SHELF_ROWS, hasMore: cells.length < total };
+  let rows = SHELF_ROWS;
+  let cells = fillShelf(assets, columns, rows);
+  // A very wide window can hold more than the API gives. Fewer rows then leave no hole (AC-U103).
+  while (rows > 1 && cells.length < total && !fills(cells, columns * rows - SHOW_ALL_CELLS)) {
+    rows -= 1;
+    cells = fillShelf(assets, columns, rows);
+  }
+  return { cells, rows, hasMore: cells.length < total };
 }
+
+const fills = (cells: readonly Cell[], places: number): boolean =>
+  cells.reduce((sum, { w, h }) => sum + w * h, 0) === places;
 
 export function placeShelves(
   shelves: readonly ShelfView[],
@@ -93,7 +106,7 @@ export function placeShelves(
     top += place.height + SHELF_GAP;
     return place;
   });
-  return { places, height: top };
+  return { places, packIds: shelves.map(({ packId }) => packId), height: top };
 }
 
 /** A place in the shelves that stays the same when the shelves above it change. */
@@ -101,17 +114,29 @@ export interface Anchor {
   readonly packId: string;
   /** How far the view begins below the top of that shelf, in pixels. Negative between two. */
   readonly offset: number;
+  /** All shelves at that time, for when its own is gone, and to know how far they were read. */
+  readonly packIds: readonly string[];
 }
 
 /** Null at the very top, where new shelves are to be seen and not scrolled past. */
-export function anchorAt({ places }: ShelfPlaces, top: number): Anchor | null {
+export function anchorAt({ places, packIds }: ShelfPlaces, top: number): Anchor | null {
   if (top <= 0) return null;
   const place = places.find((each) => each.top + each.height > top) ?? places.at(-1);
-  return place ? { packId: place.shelf.packId, offset: top - place.top } : null;
+  return place ? { packId: place.shelf.packId, offset: top - place.top, packIds } : null;
 }
 
 /** Where the view has to begin, or null when that shelf is not there. */
-export function topOf({ places }: ShelfPlaces, { packId, offset }: Anchor): number | null {
+export function topOf(
+  { places }: ShelfPlaces,
+  { packId, offset }: Pick<Anchor, "packId" | "offset">,
+): number | null {
   const place = places.find(({ shelf }) => shelf.packId === packId);
   return place === undefined ? null : place.top + Math.min(offset, place.height);
+}
+
+/** Where the next shelf is that followed the lost one and is still there, or else the end. */
+export function topAfter({ places, height }: ShelfPlaces, { packId, packIds }: Anchor): number {
+  const tops = new Map(places.map(({ shelf, top }) => [shelf.packId, top]));
+  const next = packIds.slice(packIds.indexOf(packId) + 1).find((id) => tops.has(id));
+  return next === undefined ? height : (tops.get(next) ?? 0);
 }

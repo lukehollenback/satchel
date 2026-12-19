@@ -39,19 +39,15 @@
   border-radius: 0 0 var(--radius) var(--radius);
 }
 
-.upload .head {
+.upload .with-button {
   display: flex;
   align-items: baseline;
   gap: 8px 18px;
 }
 
-.upload .head > :first-child {
+.upload .with-button > :first-child {
   flex: 1;
   min-width: 0;
-}
-
-.upload .unused {
-  visibility: hidden;
 }
 
 .upload .one [role="alert"] {

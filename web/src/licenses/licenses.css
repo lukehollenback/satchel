@@ -1,21 +1,9 @@
 /* The list of licenses and the page of one. */
-.facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 16px;
-}
-
 .buttons {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 18px;
-}
-
-/* They stay, so that a screen reader says what appears in them, and take no room. */
-.page [role="alert"]:empty,
-.page [role="status"]:empty {
-  margin: 0;
 }
 
 .license-list {
@@ -426,11 +414,6 @@
   display: flex;
   align-items: center;
   gap: 8px 18px;
-}
-
-/* They keep their room, so that a second click there meets nothing else. */
-.term-buttons.unused {
-  visibility: hidden;
 }
 
 @media (max-width: 900px) {

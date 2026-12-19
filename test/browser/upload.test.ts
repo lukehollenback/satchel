@@ -599,7 +599,7 @@ test("AC-U114 a proxy may take 15 minutes to pass on a file", TEST_TIMEOUT, asyn
   assert.deepEqual(await visibleIn(site), ["a.zip"]);
 });
 
-test("AC-U120 a file whose answer was lost is not sent again", TEST_TIMEOUT, async (t) => {
+test("AC-U123 a file whose answer was lost is not sent again", TEST_TIMEOUT, async (t) => {
   const { site, page, connection } = await openBadly(t);
   const changes = noteChanges(page);
   const getAnswers = connection.loseAnswers(PUT_FILE);

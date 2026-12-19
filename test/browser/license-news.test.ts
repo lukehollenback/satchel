@@ -24,6 +24,7 @@ import {
   settle,
   statesOf,
   TERMS,
+  waitUntilActive,
 } from "../support/license-page.ts";
 import {
   addPack,
@@ -171,7 +172,8 @@ test(
     await pack(page, "Castle").uncheck();
     assert.ok(await confirm.isDisabled());
     await pack(page, "Castle").check();
-    assert.ok(await confirm.isEnabled(), "The person selected a pack.");
+    // The person selected a pack.
+    await waitUntilActive(confirm);
     await news(page).waitFor();
     await confirm.click();
     await page.getByText("Confirmed for 2 packs.").waitFor();
@@ -215,6 +217,7 @@ test(
     await news(page).getByText("so they are not selected").waitFor();
     await assertChecked(pack(page, "Forest"), false, "Changed");
     await lookElsewhere(page);
+    await news(page).getByText("so they are not selected").waitFor();
     for (const name of ["Castle", "Forest"]) {
       await assertChecked(pack(page, name), false, `${name} after a look at another page`);
     }
@@ -244,8 +247,9 @@ test(
     // The page learns of it, so it reads the license again when it is opened.
     await showChanges(page);
     await page.goBack();
-    for (const name of ["Castle", "Forest"]) await assertChecked(pack(page, name), false, name);
+    // Until it is read, the page shows the license as it was.
     await news(page).getByText("Allows AI Training is No now.").waitFor();
+    for (const name of ["Castle", "Forest"]) await assertChecked(pack(page, name), false, name);
     assert.ok(await confirmButton(page).isDisabled());
     await lookElsewhere(page);
     await news(page).getByText("Allows AI Training is No now.").waitFor();
@@ -264,8 +268,8 @@ test("AC-U71 a choice ends with the confirmation that it was for", TEST_TIMEOUT,
   // Someone takes it back. Nothing about the evidence of the pack is another one.
   await assignLicense(ctx, [await packIdOf(site, "Jungle")], id, PAGES_ALLOWED);
   await showChanges(page);
-  await assertChecked(pack(page, "Jungle"), false, "Nothing speaks for it.");
   await news(page).getByText("not confirmed any more").waitFor();
+  await assertChecked(pack(page, "Jungle"), false, "Nothing speaks for it.");
   await button(page, "Dismiss").click();
   await assertChecked(pack(page, "Jungle"), false, "After the news");
   await button(page, "Confirm for 0 Packs").waitFor();
@@ -275,6 +279,7 @@ test("AC-U71 a choice ends with the confirmation that it was for", TEST_TIMEOUT,
   const harbor = await packIdOf(site, "Harbor");
   await confirmShown(ctx, id, [harbor]);
   await showChanges(page);
+  await news(page).getByText("This pack was confirmed:").waitFor();
   await assignLicense(ctx, [harbor], id, PAGES_ALLOWED);
   await showChanges(page);
   await assertChecked(pack(page, "Harbor"), false, "Confirmed by someone else in between");
@@ -293,6 +298,7 @@ test(
     await answer(page, "Allows AI Training", "No").click();
     await button(page, "Save Terms").click();
     await page.getByText("The terms are saved.").waitFor();
+    await news(page).getByText("This pack has the license now:").waitFor();
     await assertChecked(pack(page, "Lake"), false, "With an own change");
     await assertChecked(pack(page, "Castle"), true, "Shown from the start");
     assert.deepEqual(await news(page).getByRole("listitem").allInnerTexts(), [
@@ -310,6 +316,7 @@ test(
 
     await addLicensed(site, "Meadow", { "LICENSE.txt": TERMS });
     await showChanges(page);
+    await news(page).getByText("These packs have the license now:").waitFor();
     await assertChecked(pack(page, "Meadow"), false, "With 'Show Changes'");
     await button(page, "Dismiss").click();
     for (const name of ["Lake", "Meadow"]) {
@@ -350,7 +357,6 @@ test("AC-U72 a change of someone else is told also after an own one", TEST_TIMEO
   const { ctx } = site;
   const id = await addEvidence(site);
   const page = await site.open(`/licenses/${id}`);
-  const isConfirmed = async (name: string) => (await pack(page, name).count()) === 0;
   await answer(page, "Allows AI Training", "No").click();
   await button(page, "Save Terms").click();
   await page.getByText("The terms are saved.").waitFor();
@@ -370,7 +376,7 @@ test("AC-U72 a change of someone else is told also after an own one", TEST_TIMEO
 
   await button(page, "Confirm for 2 Packs").click();
   await page.getByText("Confirmed for 2 packs.").waitFor();
-  assert.ok(await isConfirmed("Castle"));
+  await pack(page, "Castle").waitFor({ state: "detached" });
   assert.equal(await news(page).count(), 0, "An own confirmation is no news.");
   const castle = await packIdOf(site, "Castle");
   await assignLicense(ctx, [castle], id, PAGES_ALLOWED);
@@ -385,10 +391,11 @@ test("AC-U72 a change of someone else is told also after an own one", TEST_TIMEO
   // What was told is still there after a change of their own and a look at another page.
   await editShown(ctx, id, { modification: { value: "no" } });
   await showChanges(page);
-  await answer(page, "Limited per Person", "Yes").click();
-  await button(page, "Save Terms").click();
-  await page.getByText("The terms are saved.").waitFor();
+  await pack(page, "Harbor").check();
+  await button(page, "Confirm for 1 Pack").click();
+  await page.getByText("Confirmed for 1 pack.").waitFor();
   await lookElsewhere(page);
+  await news(page).waitFor();
   assert.deepEqual(await news(page).getByRole("listitem").allInnerTexts(), [
     "Allows Changes is No now.",
   ]);
@@ -426,8 +433,10 @@ test("AC-U73 an answer that was put back undoes nothing", TEST_TIMEOUT, async (t
   await answer(page, "Allows Changes", "Yes").click();
   await editShown(ctx, id, { modification: { value: "yes" } });
   await showChanges(page);
+  await news(page).getByText("Allows Changes is Yes now.").waitFor();
   await editShown(ctx, id, { modification: { value: "no" } });
   await showChanges(page);
+  await news(page).getByText("Allows Changes is No now.").waitFor();
   await assertChecked(answer(page, "Allows Changes", "No"), true, "The newest answer");
 });
 
@@ -449,6 +458,7 @@ test(
     await news(page).getByText("There is a newer copy of its text.").waitFor();
     await button(page, "Save Terms").click();
     await heading(page, "MIT License (local copy)").waitFor();
+    await news(page).waitFor();
     assert.deepEqual(await news(page).getByRole("listitem").allInnerTexts(), [
       "There is a newer copy of its text.",
       "This pack has the license now: Lake",
@@ -487,3 +497,218 @@ test("AC-U72 a logout clears what was known and chosen", TEST_TIMEOUT, async (t)
   assert.equal(await news(page).count(), 0);
   assert.equal(await page.getByText("not saved").count(), 0);
 });
+
+test(
+  "AC-U70 AC-U72 terms are not saved over an answer that is still unread news",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const { ctx } = site;
+    const id = await addEvidence(site);
+    const page = await site.open(`/licenses/${id}`);
+    const changes = noteChanges(page);
+    const save = button(page, "Save Terms");
+    const path = `PATCH /licenses/${id}/terms`;
+
+    // Packs can arrive every few seconds, so they hold nothing up.
+    await answer(page, "Limited per Person", "Yes").click();
+    await addLicensed(site, "Lake", { "LICENSE.txt": TERMS });
+    await showChanges(page);
+    await news(page).getByText("This pack has the license now:").waitFor();
+    await save.click();
+    await page.getByText("The terms are saved.").waitFor();
+    await news(page).getByText("This pack has the license now:").waitFor();
+    assert.deepEqual(changes, [path]);
+
+    await answer(page, "Allows Changes", "Yes").click();
+    await editShown(ctx, id, { modification: { value: "no" } });
+    // The person's own copy makes the page read the newer answer, so nothing would be refused.
+    await button(page, "Add Another Text").click();
+    await page.getByLabel("License text").fill("Another text.");
+    await button(page, "Save Copy").click();
+    await news(page).getByText("Allows Changes is No now.").waitFor();
+    changes.length = 0;
+    await page.mouse.click(...(await placeOf(save)));
+    await settle(page);
+    assert.deepEqual(changes, []);
+    assert.ok(await save.isDisabled());
+    await reason(page).getByText("Dismiss the news before you save.").waitFor();
+    // A pack is no answer about the terms.
+    await pack(page, "Jungle").check();
+    assert.ok(await save.isDisabled());
+    await news(page).getByText("Allows Changes is No now.").waitFor();
+
+    await button(page, "Dismiss").click();
+    await assertChecked(answer(page, "Allows Changes", "Yes"), true, "Still typed");
+    await save.click();
+    await page.getByText("The terms are saved.").waitFor();
+    assert.deepEqual(changes, [path]);
+  },
+);
+
+for (const isAnswered of [true, false]) {
+  test(
+    `AC-U71 a pack confirmed out of sight is not selected, ${isAnswered ? "with" : "without"} an answer`,
+    TEST_TIMEOUT,
+    async (t) => {
+      const site = await openSite(t);
+      const { ctx } = site;
+      const id = await addEvidence(site);
+      const page = await site.open(`/licenses/${id}`, { expected: [/ERR_FAILED/] });
+      const openSettings = async () => {
+        await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
+        await heading(page, "Settings").waitFor();
+      };
+      const isDone = deferred();
+      const gate = deferred();
+      const isOver = deferred();
+      await page.route("**/confirmations", async (route) => {
+        const response = await route.fetch();
+        isDone.resolve();
+        await gate.promise;
+        await (isAnswered ? route.fulfill({ response }) : route.abort());
+        isOver.resolve();
+      });
+      await button(page, "Select None: The Same License File").click();
+      await pack(page, "Jungle").check();
+      await button(page, "Confirm for 1 Pack").click();
+      await isDone.promise;
+      assert.equal((await statesOf(site, id)).Jungle, "confirmed");
+      await openSettings();
+      // Someone takes it back before the page has read that it was done.
+      await assignLicense(ctx, [await packIdOf(site, "Jungle")], id, PAGES_ALLOWED);
+      gate.resolve();
+      await isOver.promise;
+      await settle(page);
+      await page.goBack();
+      if (isAnswered) await news(page).getByText("not confirmed any more").waitFor();
+      else await showChanges(page);
+      await assertChecked(pack(page, "Jungle"), false, "Nothing speaks for it.");
+      if (isAnswered) await button(page, "Dismiss").click();
+      await button(page, "Confirm for 0 Packs").waitFor();
+      assert.ok(await confirmButton(page).isDisabled());
+    },
+  );
+}
+
+test("AC-U71 nothing is confirmed while an answer is missing", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const id = await addEvidence(site);
+  const page = await site.open(`/licenses/${id}`);
+  const gate = deferred();
+  t.after(gate.resolve);
+  const isAsked = deferred();
+  await page.route("**/confirmations", async (route) => {
+    isAsked.resolve();
+    await gate.promise;
+    await route.continue();
+  });
+  await button(page, "Confirm for 2 Packs").click();
+  await isAsked.promise;
+  await lookElsewhere(page);
+  await reason(page).getByText("Your last confirmation is not answered yet.").waitFor();
+  assert.ok(await confirmButton(page).isDisabled());
+  gate.resolve();
+  await pack(page, "Castle").waitFor({ state: "detached" });
+  assert.equal(await news(page).count(), 0);
+});
+
+test(
+  "AC-U71 AC-U72 a curated license selects no pack that comes back from its local copy",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const { ctx } = site;
+    const mit = await licenseIdOf(ctx, "mit");
+    await insertCopy(ctx, mit, { text: TERMS, takenAt: "2026-01-01T00:00:00.000Z" });
+    await site.add("Castle.zip", { "oak.dat": "Castle", "LICENSE.txt": TERMS });
+    const castle = await packIdOf(site, "Castle");
+    await propose(ctx, castle, mit);
+    const page = await site.open(`/licenses/${mit}`);
+    await assertChecked(pack(page, "Castle"), true, "The same license file");
+    await pack(page, "Castle").uncheck();
+    await answer(page, "Allows AI Training", "No").click();
+    await button(page, "Save Terms").click();
+    await heading(page, "MIT License (local copy)").waitFor();
+
+    await assignLicense(ctx, [castle], mit, PAGES_ALLOWED);
+    // Tells the state that is read now from the one that the page still has.
+    await savePersonCopy(ctx, { licenseId: mit, text: "New." });
+    await page.getByRole("link", { name: "Back to Licenses" }).click();
+    await page
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("heading", { name: "MIT License", exact: true }) })
+      .getByRole("link")
+      .click();
+    await news(page).getByText("There is a newer copy of its text.").waitFor();
+    await assertChecked(pack(page, "Castle"), false, "Deselected before");
+    assert.ok(await confirmButton(page).isDisabled());
+    assert.deepEqual(await news(page).getByRole("listitem").allInnerTexts(), [
+      "There is a newer copy of its text.",
+      "This pack has the license now: Castle",
+    ]);
+    assert.equal(await page.getByText("not saved").count(), 0);
+  },
+);
+
+for (const changed of ["the terms", "only a pack"] as const) {
+  test(
+    `AC-L18 AC-U71 a click before the page learns of it confirms nothing, after a change of ${changed}`,
+    TEST_TIMEOUT,
+    async (t) => {
+      const site = await openSite(t);
+      const id = await addEvidence(site);
+      const page = await site.open(`/licenses/${id}`, { expected: [CONFLICT] });
+      const changes = noteChanges(page);
+      await button(page, "Confirm for 2 Packs").waitFor();
+      await page.getByRole("link", { name: "Back to Licenses" }).click();
+      await heading(page, "Licenses").waitFor();
+      if (changed === "the terms") await editShown(site.ctx, id, { modification: { value: "no" } });
+      else await changePack(site, "Forest", id);
+
+      // What was read before is shown, and the page asks for nothing.
+      await page.goBack();
+      const confirmed = page.waitForResponse("**/confirmations");
+      await button(page, "Confirm for 2 Packs").click();
+      assert.equal((await confirmed).status(), 409);
+      assert.ok(!Object.values(await statesOf(site, id)).includes("confirmed"));
+
+      await news(page).getByText("nothing was confirmed").waitFor();
+      const text = changed === "the terms" ? "Allows Changes is No now." : "so it is not selected";
+      await news(page).getByText(text).waitFor();
+      await reason(page).getByText("Read it or select a pack before you confirm.").waitFor();
+      assert.ok(await confirmButton(page).isDisabled());
+      await assertChecked(pack(page, "Forest"), changed === "the terms", "Forest");
+      assert.deepEqual(changes, [`POST /licenses/${id}/confirmations`]);
+    },
+  );
+}
+
+test(
+  "AC-U71 AC-U106 nothing can be confirmed while the new state is read",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const id = await addEvidence(site);
+    const page = await site.open(`/licenses/${id}`);
+    await button(page, "Confirm for 2 Packs").waitFor();
+    await page.getByRole("link", { name: "Back to Licenses" }).click();
+    await heading(page, "Licenses").waitFor();
+    await changePack(site, "Forest", id);
+    await showChanges(page);
+
+    const gate = deferred();
+    t.after(gate.resolve);
+    await page.route(`**/api/v1/licenses/${id}`, async (route) => {
+      await gate.promise;
+      await route.continue();
+    });
+    await page.goBack();
+    await page.getByText("Loading…").waitFor();
+    assert.equal(await confirmButton(page).count(), 0);
+    gate.resolve();
+    await news(page).waitFor();
+    await assertChecked(pack(page, "Forest"), false, "Forest");
+    assert.ok(await confirmButton(page).isDisabled());
+  },
+);

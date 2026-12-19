@@ -93,6 +93,8 @@ export const shelvesQuerySchema = facetsQuerySchema.extend({
   /** A wide screen with small cells holds nearly 200 in the 3 rows of a shelf. */
   perShelf: numberUpTo(200).default(12),
 });
+/** The beginning of a tag, as far as it is typed. */
+export const tagsQuerySchema = z.strictObject({ query: once(z.string().min(1).max(MAX_LABEL)) });
 export const packAssetsQuerySchema = z.strictObject({
   ...filterFields,
   cursor: cursorField,
@@ -274,7 +276,7 @@ export const openedUploadSchema = z.strictObject({
 });
 export type OpenedUploadView = z.infer<typeof openedUploadSchema>;
 
-/** How a file of an upload ended. One that was refused is answered with that error (AC-U120). */
+/** How a file of an upload ended. One that was refused is answered with that error (AC-U123). */
 export const uploadedFileSchema = z.strictObject({
   state: z.enum(["missing", "arriving", "here"]),
 });
@@ -335,6 +337,12 @@ export const facetsSchema = z.strictObject({
   collections: z.array(z.strictObject({ value: idSchema, name: text, count })).readonly(),
 });
 export type FacetsView = z.infer<typeof facetsSchema>;
+
+/** The most used first. */
+export const tagsSchema = z.strictObject({
+  items: z.array(z.strictObject({ name: text, count })).readonly(),
+});
+export type TagsView = z.infer<typeof tagsSchema>;
 
 const termSchema = z.strictObject({
   key: z.enum(LICENSE_TERMS.map((term) => term.key)),

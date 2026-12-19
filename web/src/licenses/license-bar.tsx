@@ -11,8 +11,10 @@ export interface LicenseBarProps {
   readonly editCount: number;
   readonly chosenCount: number;
   readonly isBusy: boolean;
-  /** Whether the last change was refused, and the person did not dismiss that yet. */
-  readonly isRefused: boolean;
+  /** Whether a confirmation from an earlier look at the page still has no answer. */
+  readonly isUnanswered: boolean;
+  /** Whether a save could go over terms that the person did not read yet (AC-U70). */
+  readonly isSaveHeld: boolean;
   readonly hasNews: boolean;
   /** Whether the person neither dismissed the news nor selected a pack since it came. */
   readonly isUndecided: boolean;
@@ -31,7 +33,7 @@ export interface LicenseBarProps {
  * never meets another button (AC-U70).
  */
 export function LicenseBar(props: LicenseBarProps) {
-  const { license, editCount, chosenCount, isBusy, isRefused, isUndecided, hasNews } = props;
+  const { license, editCount, chosenCount, isBusy, isSaveHeld, isUndecided, hasNews } = props;
   const { result, problem, onShowNews, onSave, onDiscard, onConfirm } = props;
   const id = useId();
   const canConfirm = license.packs.proposed > 0;
@@ -86,7 +88,7 @@ export function LicenseBar(props: LicenseBarProps) {
       <div ref={termButtons} className={hasEdits ? "term-buttons" : "term-buttons unused"}>
         <BarButton
           className="act"
-          isActive={!(isBusy || isRefused)}
+          isActive={!(isBusy || isSaveHeld)}
           reasonId={`${id}terms`}
           onClick={onSave}
         >
@@ -100,14 +102,14 @@ export function LicenseBar(props: LicenseBarProps) {
   );
 }
 
-function describeEdits({ license, editCount, isRefused }: LicenseBarProps): string {
+function describeEdits({ license, editCount, isSaveHeld }: LicenseBarProps): string {
   const { isCurated, packs, uses } = license;
   const count = editCount === 1 ? "1 answer is" : `${formatNumber(editCount)} answers are`;
   const result = uses.length > 0 ? ", and its packs get that one" : "";
   return [
     `${count} not saved.`,
     ...(packs.proposed > 0 ? ["Save or discard what you changed before you confirm."] : []),
-    ...(isRefused ? ["Dismiss the news before you save."] : []),
+    ...(isSaveHeld ? ["Dismiss the news before you save."] : []),
     ...(isCurated
       ? [
           `This license came with Satchel and stays as it is. Saving makes a local copy of it with your answers${result}.`,
@@ -117,7 +119,8 @@ function describeEdits({ license, editCount, isRefused }: LicenseBarProps): stri
 }
 
 function describeConfirmation(props: LicenseBarProps): string | null {
-  const { license, editCount, chosenCount, isUndecided } = props;
+  const { license, editCount, chosenCount, isUndecided, isUnanswered } = props;
+  if (isUnanswered) return "Your last confirmation is not answered yet.";
   if (editCount > 0) return null;
   if (isUndecided) return "Read it or select a pack before you confirm.";
   if (chosenCount === 0) return "Select the packs to confirm.";

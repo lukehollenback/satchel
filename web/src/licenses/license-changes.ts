@@ -23,6 +23,11 @@ export function describeChanges(
   ];
 }
 
+/** Whether an answer, a note or a quote is not the one that the person knows. */
+export function hasTermNews(before: KnownLicense, after: LicenseDetailsView): boolean {
+  return describeTerms(before.terms, after.terms).length > 0;
+}
+
 function describeRecord(before: KnownLicense, after: LicenseDetailsView): readonly Change[] {
   return [
     ...(after.name === before.name ? [] : [{ text: `Its name is ${after.name} now.` }]),
