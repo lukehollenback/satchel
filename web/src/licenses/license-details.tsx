@@ -11,10 +11,12 @@ export interface LicenseDetailsProps {
   /** What the person typed, or null while the license is only read. */
   readonly draft: EditDraft<LicenseFields> | null;
   readonly onEdit: (change: Change) => void;
+  /** When the person goes on from a field. */
+  readonly onLeave: () => void;
 }
 
 /** What a license says about itself beside its terms, as text or as fields (spec §3.1). */
-export function LicenseDetails({ license, draft, onEdit }: LicenseDetailsProps) {
+export function LicenseDetails({ license, draft, onEdit, onLeave }: LicenseDetailsProps) {
   const saved = fieldsOf(license);
   // The name and the address are in the heading of the page already.
   const shown = LICENSE_FIELDS.filter(
@@ -22,7 +24,7 @@ export function LicenseDetails({ license, draft, onEdit }: LicenseDetailsProps) 
   );
   if (draft === null && shown.length === 0) return null;
   return (
-    <section className="glass card" aria-labelledby="details">
+    <section className="glass card" aria-labelledby="details" onBlur={onLeave}>
       <h2 id="details">Details</h2>
       {draft === null ? (
         <dl className="rows">

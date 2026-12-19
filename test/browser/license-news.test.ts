@@ -26,6 +26,7 @@ import {
   packIdOf,
   placeOf,
   said,
+  section,
   settle,
   startEditing,
   statesOf,
@@ -52,6 +53,8 @@ const POLL_MS = 5000;
 const CONFLICT = /409 \(Conflict\)/;
 const PASSWORD = "correct horse";
 const REFUSED = /401 \(Unauthorized\)/;
+const FAILED = /500 \(Internal Server Error\)/;
+const NO_ANSWER = /net::ERR_FAILED/;
 const WIDTHS = [1280, 390] as const;
 
 const confirmButton = (page: Page) => button(page, /^Confirm for /);
@@ -423,6 +426,10 @@ test("AC-U73 an answer that was put back undoes nothing", TEST_TIMEOUT, async (t
   await note.fill(" Section 1.\n");
   await note.blur();
   assert.equal(await note.inputValue(), "Section 1.");
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill(" Example License ");
+  await name.blur();
+  assert.equal(await name.inputValue(), "Example License");
 
   await editShown(ctx, id, {
     ai_training: { value: "no" },
@@ -598,6 +605,222 @@ for (const isAnswered of [true, false]) {
     },
   );
 }
+
+test("AC-U71 AC-U177 nothing is done while a save has no answer", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const id = await addEvidence(site);
+  const page = await site.open(`/licenses/${id}`);
+  const changes = noteChanges(page);
+  const gate = deferred();
+  t.after(gate.resolve);
+  const isAsked = deferred();
+  await page.route(`**/api/v1/licenses/${id}`, async (route) => {
+    if (route.request().method() === "PATCH") {
+      isAsked.resolve();
+      await gate.promise;
+    }
+    await route.continue();
+  });
+  await startEditing(page);
+  await answer(page, "AI Training", "Yes").click();
+  await button(page, "Save").press("Enter");
+  await isAsked.promise;
+  // Put back while it is under way, so this is still to be saved.
+  await answer(page, "AI Training", "Not Stated").click();
+  await lookElsewhere(page);
+  await reason(page).getByText("The last save is not answered yet.").waitFor();
+  for (const name of ["Save", "Cancel", /^Confirm for /]) {
+    assert.ok(await button(page, name).isDisabled(), `${name}`);
+    await button(page, name).press("Enter");
+  }
+  await page.getByLabel("Version").press("Enter");
+  await settle(page);
+  assert.deepEqual(changes, [`PATCH /licenses/${id}`]);
+
+  gate.resolve();
+  await waitUntilActive(button(page, "Save"));
+  assert.equal(await news(page).count(), 0, "What a person did is no news.");
+  await assertChecked(answer(page, "AI Training", "Not Stated"), true, "What was put back");
+  assert.ok(await confirmButton(page).isDisabled(), "It is still edited.");
+  await button(page, "Cancel").press("Enter");
+  await waitForAnswer(page, "AI Training", "Yes");
+  await waitUntilActive(confirmButton(page));
+});
+
+test(
+  "AC-U71 AC-U31 a curated license gets one local copy for one save",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const mit = await licenseIdOf(site.ctx, "mit");
+    await propose(site.ctx, await addPack(site.ctx, "Castle"), mit);
+    const page = await site.open(`/licenses/${mit}`);
+    const changes = noteChanges(page);
+    const gate = deferred();
+    t.after(gate.resolve);
+    const isAsked = deferred();
+    await page.route(`**/api/v1/licenses/${mit}`, async (route) => {
+      if (route.request().method() === "PATCH") {
+        isAsked.resolve();
+        await gate.promise;
+      }
+      await route.continue();
+    });
+    await startEditing(page);
+    await answer(page, "AI Training", "Yes").click();
+    await button(page, "Save").press("Enter");
+    await isAsked.promise;
+    await lookElsewhere(page, "MIT License");
+    await reason(page).getByText("The last save is not answered yet.").waitFor();
+    for (const name of ["Save", "Cancel", /^Confirm for /]) {
+      assert.ok(await button(page, name).isDisabled(), `${name}`);
+      await button(page, name).press("Enter");
+    }
+    gate.resolve();
+    await heading(page, "MIT License (local copy)").waitFor();
+    await waitForAnswer(page, "AI Training", "Yes");
+    assert.deepEqual(changes, [`PATCH /licenses/${mit}`]);
+    const { length } = await site.ctx.db.selectFrom("licenses").select("id").execute();
+    assert.equal(length, 6, "The five curated ones and one local copy");
+  },
+);
+
+test(
+  "AC-U71 AC-U177 after a save whose answer is lost the license is read first",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const id = await addEvidence(site);
+    const page = await site.open(`/licenses/${id}`, { expected: [NO_ANSWER] });
+    const address = `**/api/v1/licenses/${id}`;
+    await startEditing(page);
+    await answer(page, "AI Training", "Yes").click();
+    await page.getByLabel("Version").fill("2.0");
+    // It is saved, but nobody here knows. Then the server is gone for a while.
+    await page.route(address, async (route) => {
+      if (route.request().method() === "PATCH") await route.fetch();
+      await route.abort();
+    });
+    await page.route("**/api/v1/activity", (route) => route.abort());
+    const isReadLost = page.waitForEvent("requestfailed", (request) => {
+      return request.method() === "GET" && request.url().endsWith(`/licenses/${id}`);
+    });
+    await button(page, "Save").press("Enter");
+    await isReadLost;
+    await reason(page).getByText("The last save is not answered yet.").waitFor();
+    for (const name of ["Save", "Cancel", /^Confirm for /]) {
+      assert.ok(await button(page, name).isDisabled(), `${name}`);
+    }
+
+    await page.unrouteAll();
+    await page.clock.fastForward(POLL_MS);
+    await newsOf(page, "AI Training").getByText("Not Stated → Yes").waitFor();
+    await newsOf(page, "Version").getByText("2.0").waitFor();
+    assert.ok(await confirmButton(page).isDisabled(), "It was not seen before.");
+    await button(page, "Cancel").press("Enter");
+    await waitForAnswer(page, "AI Training", "Yes");
+    assert.ok(await confirmButton(page).isDisabled(), "The news is not read yet.");
+  },
+);
+
+test("AC-U71 a read that another change cuts off locks nothing", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const id = await addEvidence(site);
+  for (const isRefused of [true, false]) {
+    const page = await site.open(`/licenses/${id}`, { expected: [CONFLICT] });
+    const version = isRefused ? "2.0" : "3.0";
+    await startEditing(page);
+    await page.getByLabel("Version").fill(version);
+    if (isRefused) await editShown(site.ctx, id, { modification: { value: "no" } });
+    // What the page reads after the save waits, until the copy makes it read everything anew.
+    const gate = deferred();
+    t.after(gate.resolve);
+    const isReading = deferred();
+    await page.route("**/api/v1/activity", async (route) => {
+      isReading.resolve();
+      await gate.promise;
+      await route.continue().catch(() => {});
+    });
+    await button(page, "Save").press("Enter");
+    await isReading.promise;
+    await page.unroute("**/api/v1/activity");
+    await section(page, "Copy").getByRole("button", { name: "Add Copy" }).press("Enter");
+    await textField(page).fill(`Text ${version}`);
+    await button(page, "Save Copy").press("Enter");
+    await said(page, "Copy Saved").waitFor();
+    if (isRefused) {
+      await dismissNews(page).click();
+      await waitUntilActive(button(page, "Save"));
+      await button(page, "Save").press("Enter");
+    }
+    await button(page, "Save").waitFor({ state: "hidden" });
+    await waitUntilActive(confirmButton(page));
+    assert.equal((await getLicense(site.ctx, id)).version, version);
+    await page.close();
+  }
+});
+
+test(
+  "AC-U71 a refused save locks nothing when the new state cannot be read",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const id = await addEvidence(site);
+    const page = await site.open(`/licenses/${id}`, { expected: [CONFLICT, FAILED] });
+    await startEditing(page);
+    await page.getByLabel("Version").fill("2.0");
+    await editShown(site.ctx, id, { modification: { value: "no" } });
+    const error = { code: "internal", message: "It broke." };
+    const broken = "**/api/v1/activity";
+    await page.route(broken, (route) => route.fulfill({ status: 500, json: { error } }));
+    await button(page, "Save").press("Enter");
+    // It was refused, and the page does not know yet what changed. So the same comes of it again.
+    await news(page).getByText("Nothing was saved").waitFor();
+    await dismissNews(page).click();
+    await waitUntilActive(button(page, "Cancel"));
+    await waitUntilActive(button(page, "Save"));
+    await page.unroute(broken);
+    await button(page, "Save").press("Enter");
+    await newsOf(page, "Changes").getByText("→ No").waitFor();
+    await dismissNews(page).click();
+    await button(page, "Save").press("Enter");
+    await said(page, "Saved").waitFor();
+    assert.equal((await getLicense(site.ctx, id)).version, "2.0");
+  },
+);
+
+test("AC-U177 a save that failed elsewhere is told after the return", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const id = await addEvidence(site);
+  const page = await site.open(`/licenses/${id}`, { expected: [FAILED] });
+  const gate = deferred();
+  t.after(gate.resolve);
+  const isAsked = deferred();
+  await page.route(`**/api/v1/licenses/${id}`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    isAsked.resolve();
+    await gate.promise;
+    const error = { code: "internal", message: "It broke." };
+    await route.fulfill({ status: 500, json: { error } });
+  });
+  await startEditing(page);
+  await page.getByLabel("Version").fill("2.0");
+  await button(page, "Save").press("Enter");
+  await isAsked.promise;
+  await goToList(page);
+  const answered = page.waitForResponse((response) => response.status() === 500);
+  gate.resolve();
+  await answered;
+  await page.goBack();
+  await reason(page).getByText("It broke.").waitFor();
+  assert.equal(await page.getByLabel("Version").inputValue(), "2.0");
+  // Nothing was saved, so the license is the same when it is read again, and all goes on.
+  await waitUntilActive(button(page, "Save"));
+  await page.unrouteAll();
+  await button(page, "Save").press("Enter");
+  await said(page, "Saved").waitFor();
+  assert.equal((await getLicense(site.ctx, id)).version, "2.0");
+});
 
 test("AC-U71 nothing is confirmed while an answer is missing", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
