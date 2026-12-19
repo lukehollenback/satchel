@@ -62,8 +62,8 @@ In `src/api/contract.ts`:
 - `PolicyEvaluator` in `src/rules/policy.ts`: `evaluatePolicy(policy, license: { state, terms } | null): readonly BlockReason[]`, where `BlockReason = "license_missing" | "license_unconfirmed" | LicenseTermKey`.
 - `GET /policies` → `{ items: { id, name, rules: { [term]: ("yes" | "no")[] }, allowUnconfirmed, isDefault, revision, passing, total }[] }`. `GET /policies/:id` → the same and `blockedBy: { reason, assets }[]`. `POST /policies`, `PUT /policies/:id`, `DELETE /policies/:id?revision=`, `POST /policies/:id/default`, `POST /policies/foretold` `{ rules, allowUnconfirmed }` → `{ passing, total, blockedBy }`.
 - The filters of shelves, facets and the assets of a pack get `policy=<id>` and `policyResult=allowed|blocked`. With a policy, a card has `blockedBy: BlockReason[]` (null without one), a shelf `allowed: number`, and the facets `policy: { allowed, blocked }`. `GET /packs/:id` and `GET /assets/:id` take `policy=` and then have `policy: { id, name, blockedBy }`.
-- `PUT /packs/:id/entitlement` `{ revision: string | null, entitlement: {…} | null }`. The entitlement in the pack has a `revision`.
-- `POST /packs/reviewed` and `POST /packs/imported` `{ packIds }` → `{ changed }`.
+- `PUT /packs/:id/entitlement` `{ revision: string | null, entitlement: {…, licenseId?: string} | null }`. The entitlement in the pack has a `revision`, and the `licenseId` and `licenseName` that were bought. An edit without `licenseId` keeps that license. The only other one that can be given is the license of the pack.
+- `POST /packs/reviewed` `{ packs: { id, revision }[] }` → `{ changed, outdated: string[] }`. `outdated` has the ids of the packs that changed since they were shown and were left out. The revision is in each of the `packs` of the notice `ready-for-review`, and is the `reviewRevision` of `GET /packs/:id`. `POST /packs/imported` `{ packIds }` → `{ changed }`.
 
 ### Task 4 → task 10
 
