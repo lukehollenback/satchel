@@ -17,6 +17,7 @@ import { createStagedPack, setPackStatus } from "../../src/query/packs.ts";
 import { revisionOf } from "../../src/query/revision.ts";
 import { requestSidecar } from "../../src/query/sidecars.ts";
 import { writeZip, type ZipEntries } from "../support/archives.ts";
+import { exportAll } from "../support/backups.ts";
 import {
   archiveRows,
   type ImportLibrary,
@@ -448,6 +449,26 @@ test("AC-U13 a dismissed sidecar that cannot be used comes back with the same co
     assert.equal((await onlyItem(lib.ctx, "sidecar")).detail, detail);
   }));
 
+test("AC-U13 AC-S9 an export brings no dismissed mismatch back, and the same sidecar applied again does", () => {
+  const sidecar = sidecarJson({}, [{ name: "Gone", files: ["gone.dat"] }]);
+  return withSidecar(sidecar, async (lib) => {
+    const { archiveId, problem } = await onlyItem(lib.ctx, "sidecar");
+    assert.equal(problem, "unmatched");
+    await dismiss(lib.ctx, "sidecar");
+    assert.equal((await exportAll(lib)).written, 1);
+    // The Inbox is read again only after a change of the library, such as the next import.
+    await addZip(lib, "other.zip", { "elm.dat": "elm" });
+    await scanAndImport(lib);
+    assert.deepEqual(await itemsOf(lib.ctx, "sidecar"), [], "Satchel itself wrote it.");
+
+    await writeSidecar(lib, "pack.zip", sidecar);
+    await scan(lib);
+    await requestSidecar(lib.ctx, archiveId);
+    await runJobs(lib);
+    assert.equal((await onlyItem(lib.ctx, "sidecar")).problem, "unmatched");
+  });
+});
+
 test("AC-U8 AC-U13 other words for the same reason bring nothing back", () =>
   withSidecar({ format: "other" }, async (lib) => {
     await writeFile(await lib.inDownloads("broken.zip"), "no archive");
@@ -509,12 +530,12 @@ test("paths of a sidecar that match nothing are listed, at most three of them by
       item.detail,
       'No file in the pack has these paths: "1.png", "2.png", "<i>3</i>.png" and 2 more.',
     );
-    const { sidecar_sha256, sidecar_noted_at } = await only(lib);
+    const { sidecar_noted_at } = await only(lib);
     assert.equal(
       item.fingerprint,
       revisionOf([
         "unmatched",
-        sidecar_sha256,
+        null,
         [
           [5, paths.slice(0, 3)],
           [0, []],
