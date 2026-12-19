@@ -123,7 +123,7 @@ test("an unknown id is 404 and a malformed one is 400", async (t) => {
       if (method === "GET") return api.send(asked);
       if (path.endsWith("/tags/:id") && method === "DELETE") {
         const headers = { "content-type": "application/json" };
-        return api.send(`${full}?revision=x`, { method, headers });
+        return api.send(`${full}?revision=x&count=1`, { method, headers });
       }
       if (method !== "PUT") return api.post(full, body(path), method);
       const headers = { "content-type": isUpload ? "application/octet-stream" : "image/png" };
