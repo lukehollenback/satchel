@@ -231,7 +231,7 @@ function ChoiceForm({ id, item: { key, packs }, tell, choice, toggle }: ChoiceFo
             value={name}
             onChange={(event) => changeChoice(id, { name: event.target.value })}
           />
-          <label htmlFor={`${fieldId}url`}>Address</label>
+          <label htmlFor={`${fieldId}url`}>Source</label>
           <input
             id={`${fieldId}url`}
             type="url"
