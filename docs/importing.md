@@ -30,7 +30,8 @@ Everything you want in the library goes into one folder, `downloads/`, inside yo
 Drop archives, their sidecars or folders on the Inbox, or choose them with a button. Each archive or folder is uploaded on its own together with its sidecar, and is imported as soon as it is there. So one that is refused holds up no other.
 
 - **After an interruption** → leave the page open, and it goes on by itself. If you closed it, drop the same files again. What is in `downloads/` already is left out, and the page says how many that were.
-- **A collection in a folder** → open the folder and drop the archives in it, not the folder. A folder is uploaded as one piece, so all of it has to arrive before anything is imported, and it cannot be larger than `EXTRACT_MAX_BYTES`. A folder whose name is there already is not uploaded again, even if something in it is new.
+- **A collection in a folder** → drop the folder that holds it. When there is nothing in it but archives, their sidecars and more such folders, each archive is uploaded on its own and goes to the top of `downloads/`, without the folders. So two archives with the same name in different folders cannot both go there: the page sends the first one and names the other.
+- **A folder that is one pack** → has a sidecar of its own or other files in it. It is uploaded as one piece, so all of it has to arrive before it is imported, and it cannot be larger than `EXTRACT_MAX_BYTES`. If its name is there already, it is not uploaded again, even if something in it is new.
 - **Behind a proxy** → it has to let requests through that are as large as your largest archive. Otherwise the page says that the connection broke off 5 times.
 
 ## What happens to your originals
