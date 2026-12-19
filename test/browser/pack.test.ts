@@ -121,7 +121,7 @@ test("AC-U95 the page of a pack shows what is known about it", TEST_TIMEOUT, asy
   for (const text of ["Stone Works", "Version 2.1", "No License"]) {
     await main.getByText(text, { exact: true }).first().waitFor();
   }
-  const store = main.getByRole("link", { name: "Open the Store Page" });
+  const store = main.getByRole("link", { name: "Source" });
   assert.equal(await store.getAttribute("href"), "https://store.example/castle");
   assert.equal(await store.getAttribute("rel"), "noreferrer");
   await assets(page).first().waitFor();
@@ -286,7 +286,7 @@ test(
     // What no asset of the pack is cannot be chosen.
     assert.equal(await choice("Sounds").count(), 0);
     await until(async () => (await assets(page).count()) === 4, "the icons");
-    await page.getByRole("searchbox", { name: "Search this pack" }).fill("gem 2");
+    await page.getByRole("searchbox", { name: "Search Pack" }).fill("gem 2");
     await status(page, "1 asset").waitFor();
     await page.waitForURL(new RegExp(`/packs/${packId}\\?query=gem\\+2&kind=icon$`));
     await page.reload();

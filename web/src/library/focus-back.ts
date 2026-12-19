@@ -1,6 +1,6 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 
-import { mainOf } from "./view.ts";
+import { isSeen, mainOf } from "./view.ts";
 
 /** Whether the keyboard would begin anew, because what had the focus is gone. */
 function isFocusLost(): boolean {
@@ -14,6 +14,8 @@ function isFocusLost(): boolean {
 export function useFocusBack(
   list: RefObject<HTMLElement | null>,
   openId: string | undefined,
+  /** Told after a scroll, because the browser tells of it only when the list has moved again. */
+  notePlace: () => void,
 ): string | null {
   const [keptId, setKeptId] = useState(openId ?? null);
   if (openId !== undefined && openId !== keptId) setKeptId(openId);
@@ -25,7 +27,10 @@ export function useFocusBack(
     if (!isClosed || !isFocusLost() || list.current === null) return;
     const cell = list.current.querySelector<HTMLElement>(`[data-asset="${keptId}"]`);
     (cell ?? mainOf(list.current)).focus({ preventScroll: true });
-    cell?.scrollIntoView({ block: "nearest" });
-  }, [list, openId, keptId]);
+    // What can be seen stays where it is, also when the edge of the view cuts it (AC-U165).
+    if (cell === null || isSeen(cell)) return;
+    cell.scrollIntoView({ block: "nearest" });
+    notePlace();
+  }, [list, openId, keptId, notePlace]);
   return openId ?? keptId;
 }

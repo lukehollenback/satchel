@@ -9,6 +9,7 @@ import { openSite, type Site } from "../support/browser.ts";
 import {
   attributesOf,
   cellsIn,
+  drawn,
   hasFocus,
   NO_PREVIEW,
   packNames,
@@ -249,7 +250,7 @@ test("an unconfirmed license is marked on the shelf and on each cell", TEST_TIME
   assert.deepEqual(asked.corners, [true, true]);
   const bare = await look("Bare");
   assert.equal(bare.line, "No License");
-  assert.deepEqual([bare.cells, bare.corners], [["Stone 0, no license found"], [true]]);
+  assert.deepEqual([bare.cells, bare.corners], [["Stone 0, no license"], [true]]);
   const clear = await look("Clear");
   assert.equal(clear.line, "Confirmed");
   assert.deepEqual(clear.cells, [
@@ -397,7 +398,7 @@ test("AC-U29 a hostile name is text and stays inside its box", TEST_TIMEOUT, asy
         assert.ok(box.x >= outer.x - 1 && box.x + box.width <= outer.x + outer.width + 1);
         assert.ok(box.y >= outer.y - 1 && box.y + box.height <= outer.y + outer.height + 1);
       }
-      assert.equal(await cellsIn(shelf).getAttribute("aria-label"), `${name}, no license found`);
+      assert.equal(await cellsIn(shelf).getAttribute("aria-label"), `${name}, no license`);
     }
     const main = 'document.querySelector("main")';
     assert.ok(await page.evaluate(`${main}.scrollWidth <= ${main}.clientWidth`));
@@ -448,7 +449,7 @@ test("AC-U26 back from a pack, the library is at the same place", TEST_TIMEOUT, 
     await scrollTo(page, 1_000_000);
     return (await packNames(page).allTextContents()).includes("Pack 70");
   }, "the last shelf");
-  await scrollTo(page, 8000);
+  await scrollTo(page, 6700);
   const place = async () => {
     const box = await boxOf(page.locator("[data-shelf='50']"));
     return Math.round(box.y);
@@ -670,7 +671,7 @@ test(
     await addPacks(site, 100);
     const page = await site.open("/", { viewport: DESKTOP });
     await packNames(page).first().waitFor();
-    await scrollTo(page, 1700);
+    await scrollTo(page, 1000);
     await until(async () => /^Pack (?!1$)/.test(await firstInView(page)), "the scroll");
     const gone = await firstInView(page);
     const number = Number(gone.slice(5));
@@ -977,3 +978,84 @@ test(
     }
   },
 );
+
+/** A cell that can be seen whole. */
+interface PlacedCell {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+const cellsInView = (page: Page) =>
+  page.evaluate<readonly PlacedCell[]>(`{
+    const isOnTop = (cell, x, y) => cell.contains(document.elementFromPoint(x, y));
+    [...document.querySelectorAll("[data-asset]")].flatMap((cell) => {
+      const { x, y, width, height, right, bottom } = cell.getBoundingClientRect();
+      const isWhole = isOnTop(cell, x + 2, y + 2) && isOnTop(cell, right - 2, bottom - 2);
+      return isWhole ? [{ id: cell.dataset.asset, x, y, width, height }] : [];
+    });
+  }`);
+
+test("AC-U165 an asset opens and closes without a change of any cell", {
+  timeout: 120_000,
+}, async (t) => {
+  const site = await openSite(t);
+  for (let n = 1; n <= 14; n += 1) await addPack(site.ctx, `Pack ${n}`, plain(5 + ((n * 7) % 60)));
+  const packId = await addPack(site.ctx, "Quarry", plain(700));
+  const check = async (path: string): Promise<void> => {
+    const page = await site.open(path, { viewport: DESKTOP });
+    await cellsIn(page.locator("main")).first().waitFor();
+    for (const width of [901, 1120, 1440, 2200]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const size of ["52", "84", "132"]) {
+        await page.getByRole("slider", { name: "Size" }).fill(size);
+        for (const at of ["start", "middle", "end"] as const) {
+          const what = `${at} of ${path} at ${width} px with ${size}`;
+          const top = { start: 0, middle: 900, end: 1_000_000 }[at];
+          let before: readonly PlacedCell[] = [];
+          // A part that arrives makes the list longer, so that its end is somewhere else.
+          await until(async () => {
+            const last = JSON.stringify(before);
+            await scrollTo(page, top);
+            await drawn(page);
+            before = await cellsInView(page);
+            return before.length > 0 && JSON.stringify(before) === last;
+          }, `cells, ${what}`);
+          // The one at the right edge is where the panel will be.
+          const right = Math.max(...before.map((cell) => cell.x));
+          const clicked = before.findLast((cell) => cell.x === right) ?? assert.fail(what);
+          const cell = page.locator(`[data-asset="${clicked.id}"]`);
+          // A locator would scroll first, and a person does not.
+          await page.mouse.click(clicked.x + clicked.width / 2, clicked.y + clicked.height / 2);
+          const panel = page.locator(".asset");
+          const heading = panel.getByRole("heading", { level: 1 });
+          await until(() => heading.isVisible(), `the panel, ${what}`);
+          await drawn(page);
+
+          const open = await boxOf(cell);
+          assert.ok(Math.abs(open.y - clicked.y) <= 1, `${open.y} for ${clicked.y}, ${what}`);
+          for (const { width: w, height: h } of await cellsInView(page)) {
+            assert.ok(Math.abs(w - clicked.width) < 0.1, `The width of a cell, ${what}`);
+            assert.ok(Math.abs(h - clicked.height) < 0.1, `The height of a cell, ${what}`);
+          }
+          const side = await boxOf(panel);
+          assert.ok(side.width >= 300, `The panel has ${side.width} px, ${what}`);
+          const edge = Math.max(...(await cellsInView(page)).map((one) => one.x + one.width));
+          assert.ok(edge <= side.x && side.x - edge < 40, `${edge} beside ${side.x}, ${what}`);
+
+          await page.keyboard.press("Escape");
+          await panel.waitFor({ state: "detached" });
+          await drawn(page);
+          const closed = await boxOf(cell);
+          assert.ok(Math.abs(closed.y - clicked.y) <= 1, `${closed.y}, closed ${what}`);
+          assert.ok(Math.abs(closed.x - clicked.x) <= 1, `${closed.x}, closed ${what}`);
+          assert.equal(await focused(page), clicked.id);
+        }
+      }
+    }
+    await page.close();
+  };
+  await Promise.all(["/", `/packs/${packId}`].map(check));
+});

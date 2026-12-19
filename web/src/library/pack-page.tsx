@@ -11,6 +11,7 @@ import { cameFromHistory, go, Link } from "../navigation.tsx";
 import { Failed, Loaded, Page } from "../page.tsx";
 import { useRead, useReadParts } from "../queries.ts";
 import { formatCount } from "../words.ts";
+import { type Beside, classOfLibrary, useBeside } from "./beside.ts";
 import { useCellSize } from "./cell-size.ts";
 import { Filters } from "./filters.tsx";
 import { useLibraryKeys } from "./keys.ts";
@@ -47,6 +48,7 @@ export function PackPage({ id, address }: PackPageProps) {
   // Asked for here and not where they are shown, so that they do not wait for the pack.
   const assets = useAssets(id, address.filter);
   useLibraryKeys(address);
+  const beside = useBeside(address.asset);
   const back = (
     <Link to={{ page: "library", filter: address.filter }} className="back">
       Back to Library
@@ -54,7 +56,10 @@ export function PackPage({ id, address }: PackPageProps) {
   );
   return (
     <>
-      <Page title={pack.data?.name ?? "Pack"} className={pack.data ? "library" : "page"}>
+      <Page
+        title={pack.data?.name ?? "Pack"}
+        className={pack.data ? classOfLibrary(beside) : "page"}
+      >
         {pack.data === undefined && back}
         <Loaded query={pack}>
           {(details) => (
@@ -66,6 +71,7 @@ export function PackPage({ id, address }: PackPageProps) {
                   address={address}
                   all={facets}
                   assets={assets}
+                  beside={beside}
                 />
               )}
             </Loaded>
@@ -84,9 +90,10 @@ interface OpenPackProps {
   /** What the pack has without any filter. */
   readonly all: FacetsView;
   readonly assets: ReturnType<typeof useAssets>;
+  readonly beside: Beside;
 }
 
-function OpenPack({ pack, back, address, all, assets }: OpenPackProps) {
+function OpenPack({ pack, back, address, all, assets, beside }: OpenPackProps) {
   const { filter } = address;
   const params = filterParams(filter);
   const isFiltered = params.size > 0;
@@ -127,7 +134,7 @@ function OpenPack({ pack, back, address, all, assets }: OpenPackProps) {
         ) : isNothing ? (
           <NothingMatches total={all.total} onClear={clear} />
         ) : (
-          <FoundAssets pack={pack} address={address} assets={assets} size={size} />
+          <FoundAssets pack={pack} address={address} assets={assets} beside={beside} size={size} />
         )}
       </div>
     </>
@@ -138,10 +145,11 @@ interface FoundAssetsProps {
   readonly pack: PackDetailsView;
   readonly address: Address;
   readonly assets: ReturnType<typeof useAssets>;
+  readonly beside: Beside;
   readonly size: number;
 }
 
-function FoundAssets({ pack: { id, name }, address, assets, size }: FoundAssetsProps) {
+function FoundAssets({ pack: { id, name }, address, assets, beside, size }: FoundAssetsProps) {
   const { query, isSamePlace } = assets;
   // Until the new list is there the last one is shown, and it stays at its own place.
   const list = query.data?.pages[0]?.list ?? "";
@@ -164,6 +172,7 @@ function FoundAssets({ pack: { id, name }, address, assets, size }: FoundAssetsP
             name={name}
             parts={pages}
             address={address}
+            beside={beside}
             size={size}
             start={isSamePlace ? (lastPlaces.get(key) ?? null) : null}
             onMove={remember}

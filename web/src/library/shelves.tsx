@@ -1,10 +1,11 @@
-import { type KeyboardEvent, memo, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import type { Address } from "../address.ts";
 import { LicenseStateLabel } from "../license-state.tsx";
 import { Link } from "../navigation.tsx";
 import { formatCount, formatNumber } from "../words.ts";
+import { type Beside, useSide } from "./beside.ts";
 import { AssetCell } from "./cells.tsx";
 import { useFocusBack } from "./focus-back.ts";
 import { readArrow } from "./keys.ts";
@@ -21,7 +22,7 @@ import {
   topAfter,
   topOf,
 } from "./shelf-places.ts";
-import { useView } from "./view.ts";
+import { endOfView, useView } from "./view.ts";
 
 /** More shelves are read when fewer than this many pixels are left below the view. */
 const AHEAD = 1500;
@@ -36,6 +37,7 @@ export interface ShelvesProps {
   /** How many packs match, also those that are not read yet. */
   readonly packs: number | null;
   readonly address: Address;
+  readonly beside: Beside;
   readonly size: number;
   /** Where the view begins, or null for the top. Only its first value counts. */
   readonly start: Anchor | null;
@@ -48,23 +50,31 @@ export interface ShelvesProps {
 
 /** One shelf for each pack. Only those near the view are in the page. */
 export function Shelves(props: ShelvesProps) {
-  const { shelves, packs, address, size, start, onMove, hasMore, readMore } = props;
+  const { shelves, packs, address, beside, size, start, onMove, hasMore, readMore } = props;
   const list = useRef<HTMLUListElement>(null);
   const { view, look } = useView(list);
   const [active, setActive] = useState<ActiveCell | null>(null);
   /** The pack whose shelf has the focus, on a cell, its name or "Show All" (AC-U101). */
   const [focusedPack, setFocusedPack] = useState<string | null>(null);
-  const keptId = useFocusBack(list, address.asset);
   const width = view?.width ?? 0;
-  const grid = useMemo(() => gridFor(width, size), [width, size]);
+  const { panel, openedId, openId } = beside;
+  const grid = useMemo(() => gridFor(width, size, panel), [width, size, panel]);
   const placed = useMemo(
-    () => placeShelves(width === 0 ? [] : shelves, grid),
-    [shelves, width, grid],
+    () => placeShelves(width === 0 ? [] : shelves, grid, openedId),
+    [shelves, width, grid, openedId],
   );
+  useSide(list, width === 0 ? null : grid.side);
   const { places, height } = placed;
+  const latest = useRef(openId);
+  useLayoutEffect(() => {
+    latest.current = openId;
+  });
   const placing = useMemo(
     () => ({
-      anchorAt: (top: number) => anchorAt(placed, top),
+      anchorAt: (top: number) => {
+        const bottom = endOfView(list.current as HTMLElement, top);
+        return anchorAt(placed, { top, bottom }, latest.current);
+      },
       topOf: (anchor: Anchor) => topOf(placed, anchor),
       topAfter: (anchor: Anchor) => topAfter(placed, anchor),
       hadMore: ({ packIds }: Anchor) => placed.places.length < packIds.length,
@@ -73,7 +83,9 @@ export function Shelves(props: ShelvesProps) {
   );
   const isNearEnd = view !== null && view.bottom + AHEAD > height;
   const more = { hasMore, readMore, isNearEnd };
-  const notePlace = useKeptPlace({ list, placing, width, look, start, onMove, ...more });
+  const preferred = openId ?? "";
+  const notePlace = useKeptPlace({ list, placing, width, look, start, onMove, ...more, preferred });
+  const keptId = useFocusBack(list, address.asset, notePlace);
 
   /** The shelf of the asset that is open or was open last, for when the focus goes back to it. */
   const keptShelf = useMemo(

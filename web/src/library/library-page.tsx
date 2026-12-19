@@ -10,6 +10,7 @@ import { cameFromHistory, go, Link } from "../navigation.tsx";
 import { Failed, Loaded, Page } from "../page.tsx";
 import { useRead, useReadParts } from "../queries.ts";
 import { formatCount } from "../words.ts";
+import { type Beside, classOfLibrary, useBeside } from "./beside.ts";
 import { useCellSize } from "./cell-size.ts";
 import { Filters } from "./filters.tsx";
 import { useLibraryKeys } from "./keys.ts";
@@ -65,15 +66,16 @@ export function LibraryPage({ address }: { readonly address: Address }) {
   // Asked for here and not where they are shown, so that they do not wait for the numbers.
   const shelves = useShelves(address.filter);
   useLibraryKeys(address);
+  const beside = useBeside(address.asset);
   return (
     <>
-      <Page title="Library" className="library">
+      <Page title="Library" className={classOfLibrary(beside)}>
         <Loaded query={all}>
           {(facets) =>
             facets.total === 0 ? (
               <EmptyLibrary />
             ) : (
-              <FullLibrary address={address} all={facets} shelves={shelves} />
+              <FullLibrary address={address} all={facets} shelves={shelves} beside={beside} />
             )
           }
         </Loaded>
@@ -112,9 +114,10 @@ interface FullLibraryProps {
   /** What the library has without any filter. */
   readonly all: FacetsView;
   readonly shelves: ReturnType<typeof useShelves>;
+  readonly beside: Beside;
 }
 
-function FullLibrary({ address, all, shelves }: FullLibraryProps) {
+function FullLibrary({ address, all, shelves, beside }: FullLibraryProps) {
   const { filter } = address;
   const params = filterParams(filter);
   const isFiltered = params.size > 0;
@@ -151,6 +154,7 @@ function FullLibrary({ address, all, shelves }: FullLibraryProps) {
           <FoundShelves
             address={address}
             shelves={shelves}
+            beside={beside}
             packs={found.isError ? null : (found.data?.packs ?? null)}
             size={size}
           />
@@ -163,12 +167,13 @@ function FullLibrary({ address, all, shelves }: FullLibraryProps) {
 interface FoundShelvesProps {
   readonly address: Address;
   readonly shelves: ReturnType<typeof useShelves>;
+  readonly beside: Beside;
   /** How many match, or null while that is not known. */
   readonly packs: number | null;
   readonly size: number;
 }
 
-function FoundShelves({ address, shelves, packs, size }: FoundShelvesProps) {
+function FoundShelves({ address, shelves, beside, packs, size }: FoundShelvesProps) {
   const { query, isSamePlace } = shelves;
   // Until the new list is there the last one is shown, and it stays at its own place.
   const list = query.data?.pages[0]?.list ?? "";
@@ -187,6 +192,7 @@ function FoundShelves({ address, shelves, packs, size }: FoundShelvesProps) {
             shelves={flatten(pages)}
             packs={packs}
             address={address}
+            beside={beside}
             size={size}
             start={isSamePlace ? (lastPlaces.get(key) ?? null) : null}
             onMove={remember}

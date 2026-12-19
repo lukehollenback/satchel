@@ -9,6 +9,7 @@ import {
 import { flushSync } from "react-dom";
 
 import type { Address } from "../address.ts";
+import { type Beside, useSide } from "./beside.ts";
 import { AssetCell } from "./cells.tsx";
 import { useFocusBack } from "./focus-back.ts";
 import { readArrow } from "./keys.ts";
@@ -17,13 +18,13 @@ import {
   anchorIn,
   type CellAnchor,
   type PackPart,
-  packParts,
+  packGrid,
   topAfterAnchor,
   topOfAnchor,
 } from "./pack-cells.ts";
 import { isLeft, useKeptPlace } from "./place.ts";
 import { gridFor } from "./shelf-places.ts";
-import { mainOf, useView } from "./view.ts";
+import { endOfView, useView } from "./view.ts";
 
 /** More assets are read when fewer than this many pixels are left below the view. */
 const AHEAD = 2000;
@@ -32,6 +33,7 @@ export interface PackGridProps {
   readonly name: string;
   readonly parts: readonly PackPart[];
   readonly address: Address;
+  readonly beside: Beside;
   readonly size: number;
   /** Where the view begins, or null for the top. Only its first value counts. */
   readonly start: CellAnchor | null;
@@ -49,21 +51,23 @@ interface ActiveCell {
 
 /** All assets of a pack. Only those near the view are in the page. */
 export function PackGrid(props: PackGridProps) {
-  const { name, parts, address, size, start, onMove, hasMore, readMore } = props;
+  const { name, parts, address, beside, size, start, onMove, hasMore, readMore } = props;
   const list = useRef<HTMLUListElement>(null);
   const { view, look } = useView(list);
   const [active, setActive] = useState<ActiveCell | null>(null);
-  const keptId = useFocusBack(list, address.asset);
   const focusedId = active?.hasFocus === true ? active.assetId : null;
   const width = view?.width ?? 0;
-  const { columns, unit } = useMemo(() => gridFor(width, size), [width, size]);
+  const { panel, openedId, openId } = beside;
+  const grid = useMemo(() => gridFor(width, size, panel), [width, size, panel]);
+  const { unit } = grid;
   const placed = useMemo(
-    () => ({ packed: packParts(width === 0 ? [] : parts, columns), unit }),
-    [parts, width, columns, unit],
+    () => ({ packed: packGrid(width === 0 ? [] : parts, grid, openedId), unit: grid.unit }),
+    [parts, width, grid, openedId],
   );
+  useSide(list, width === 0 ? null : grid.side);
   const { packed } = placed;
   const height = packed.rows * unit;
-  const preferred = `${address.asset ?? ""} ${focusedId ?? ""}`;
+  const preferred = `${openId ?? ""} ${focusedId ?? ""}`;
   const latest = useRef(preferred);
   useLayoutEffect(() => {
     latest.current = preferred;
@@ -71,8 +75,8 @@ export function PackGrid(props: PackGridProps) {
   const placing = useMemo(
     () => ({
       anchorAt: (top: number) => {
-        const { clientHeight } = mainOf(list.current as HTMLElement);
-        return anchorIn(placed, { top, bottom: top + clientHeight }, latest.current.split(" "));
+        const bottom = endOfView(list.current as HTMLElement, top);
+        return anchorIn(placed, { top, bottom }, latest.current.split(" "));
       },
       topOf: (anchor: CellAnchor) => topOfAnchor(placed, anchor),
       topAfter: (anchor: CellAnchor) => topAfterAnchor(placed, anchor),
@@ -83,6 +87,7 @@ export function PackGrid(props: PackGridProps) {
   const isNearEnd = view !== null && view.bottom + AHEAD > height;
   const more = { hasMore, readMore, isNearEnd };
   const notePlace = useKeptPlace({ list, placing, width, look, start, onMove, ...more, preferred });
+  const keptId = useFocusBack(list, address.asset, notePlace);
 
   const moveFocus = (event: KeyboardEvent): void => {
     const arrow = readArrow(event);

@@ -7,10 +7,15 @@ const STEP = 50;
 
 /** The part of an element that has to be drawn, in pixels from its top. */
 export interface View {
+  /** As wide as it is without the panel of an asset beside it. */
   readonly width: number;
   readonly top: number;
   readonly bottom: number;
 }
+
+/** How much of a page the bars at its top lie over. */
+const coveredIn = (main: HTMLElement): number =>
+  Number.parseFloat(getComputedStyle(main).scrollPaddingTop) || 0;
 
 /**
  * How far the view begins below the top of the element. Negative while that is not reached. The view
@@ -18,8 +23,20 @@ export interface View {
  */
 export function scrolledInto(element: HTMLElement): number {
   const main = mainOf(element);
-  const covered = Number.parseFloat(getComputedStyle(main).scrollPaddingTop) || 0;
-  return main.getBoundingClientRect().top + covered - element.getBoundingClientRect().top;
+  const top = main.getBoundingClientRect().top + coveredIn(main);
+  return top - element.getBoundingClientRect().top;
+}
+
+/** The end of a view that begins there. */
+export function endOfView(element: HTMLElement, top: number): number {
+  const main = mainOf(element);
+  return top + main.clientHeight - coveredIn(main);
+}
+
+/** Whether any of it is inside the view. */
+export function isSeen(element: HTMLElement): boolean {
+  const top = scrolledInto(element);
+  return top < element.offsetHeight && endOfView(element, top) > 0;
 }
 
 /** Every page scrolls inside its `main`. */
@@ -29,11 +46,18 @@ export function mainOf(element: HTMLElement): HTMLElement {
   return main;
 }
 
+/** What holds the page and the panel of an asset beside it. */
+export function windowOf(element: HTMLElement): HTMLElement {
+  return mainOf(element).parentElement as HTMLElement;
+}
+
 function readView(element: HTMLElement): View {
+  const main = mainOf(element);
   const top = scrolledInto(element);
-  const bottom = top + mainOf(element).clientHeight;
+  const bottom = endOfView(element, top);
   return {
-    width: element.clientWidth,
+    // What the page gave to the panel counts too, so that its coming and going changes nothing.
+    width: element.clientWidth + windowOf(element).clientWidth - main.offsetWidth,
     top: Math.ceil((top - MARGIN) / STEP) * STEP,
     bottom: Math.floor((bottom + MARGIN) / STEP) * STEP,
   };

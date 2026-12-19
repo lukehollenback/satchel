@@ -1,11 +1,20 @@
 /* The library scrolls as a whole. The filters and the line above the shelves stay in view. */
 .library {
   container-type: size;
+  /* Also below the panel of an asset. What makes room for that is `.beside`, and not the window. */
+  grid-area: 1 / 1 / auto / -1;
   display: grid;
   grid-template: auto minmax(0, 1fr) / 232px minmax(0, 1fr);
   padding: var(--above) 8px var(--below);
   overflow: hidden auto;
   overflow-anchor: none;
+  /* Or the cells would change their size when a list gets long enough to scroll (AC-U165). */
+  scrollbar-gutter: stable;
+}
+
+/* The list tells `--side`, the width of the panel (`beside.ts`). 8 px are beside that. */
+.library.beside {
+  margin-right: calc(var(--side, 340px) + 8px);
 }
 
 /*
