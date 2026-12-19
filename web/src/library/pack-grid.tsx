@@ -1,6 +1,7 @@
 import {
   type FocusEvent,
   type KeyboardEvent,
+  type RefObject,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -39,6 +40,8 @@ export interface PackGridProps {
   readonly start: CellAnchor | null;
   /** Told after each scroll, for who wants to come back. */
   readonly onMove: (anchor: CellAnchor | null) => void;
+  /** The asset that had the focus in the last list. */
+  readonly lastFocus: RefObject<string | null>;
   readonly hasMore: boolean;
   /** Null while no more can be asked for. */
   readonly readMore: (() => void) | null;
@@ -51,7 +54,8 @@ interface ActiveCell {
 
 /** All assets of a pack. Only those near the view are in the page. */
 export function PackGrid(props: PackGridProps) {
-  const { name, parts, address, beside, size, start, onMove, hasMore, readMore } = props;
+  const { name, parts, address, beside, size, start } = props;
+  const { onMove, lastFocus, hasMore, readMore } = props;
   const list = useRef<HTMLUListElement>(null);
   const { view, look } = useView(list);
   const [active, setActive] = useState<ActiveCell | null>(null);
@@ -88,7 +92,14 @@ export function PackGrid(props: PackGridProps) {
   const isNearEnd = view !== null && view.bottom + AHEAD > height;
   const more = { hasMore, readMore, isNearEnd };
   const notePlace = useKeptPlace({ list, placing, width, look, start, onMove, ...more, preferred });
-  const keptId = useFocusBack(list, address.asset, notePlace);
+  const keptId = useFocusBack({
+    list,
+    openId: address.asset,
+    notePlace,
+    lastFocus,
+    hasPlace: start !== null,
+    placed,
+  });
 
   const moveFocus = (event: KeyboardEvent): void => {
     const arrow = readArrow(event);

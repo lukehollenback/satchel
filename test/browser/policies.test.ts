@@ -8,8 +8,11 @@ import { createPolicy, deletePolicy, getPolicy, listPolicies } from "../../src/q
 import { openSite } from "../support/browser.ts";
 import {
   attributesOf,
+  boxOf,
   cellOf,
   cellsIn,
+  drawn,
+  focusedCell,
   panelOf,
   plainAssets,
   seen,
@@ -250,4 +253,50 @@ test("AC-U4 a policy is chosen on a small window", TEST_TIMEOUT, async (t) => {
   await button(page, "Filters, 1 Set").waitFor();
   await shelfOf(page, "Castle").getByText("2 Allowed").waitFor();
   await cellOf(page, "Gate").waitFor();
+});
+
+test("AC-U192 the focus stays on its cell when the policy is deleted", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  const castle = await addPack(ctx, "Castle", plainAssets(600), { license: "confirmed" });
+  for (const [path, name] of [
+    ["/", "Stone 1"],
+    [`/packs/${castle}`, "Stone 1"],
+    // Far down, where its cell is not drawn at first.
+    [`/packs/${castle}`, "Stone 450"],
+  ] as const) {
+    const gone = await createPolicy(ctx, { name: "Gone", rules: {}, allowUnconfirmed: false });
+    const page = await site.open(`${path}?policy=${gone}`, {
+      viewport: DESKTOP,
+      expected: [/404 \(Not Found\)/],
+    });
+    const cell = cellOf(page, name);
+    await cellOf(page, "Stone 0").waitFor();
+    await until(async () => {
+      if ((await cell.count()) > 0) return true;
+      await page.evaluate(`document.querySelector("main").scrollTop += 300`);
+      // The cells there come with the next frames.
+      for (let frames = 0; frames < 3; frames += 1) await drawn(page);
+      return false;
+    }, name);
+    await cell.focus();
+    await drawn(page);
+    // From the bars over the page, because the line that offers the change pushes all down.
+    const place = async (): Promise<number> =>
+      (await boxOf(cell)).y -
+      (await page.evaluate<number>(
+        `parseFloat(getComputedStyle(document.querySelector("main")).scrollPaddingTop)`,
+      ));
+    const [id, before] = [await focusedCell(page), await place()];
+    assert.notEqual(id, null);
+    await deletePolicy(ctx, gone, (await getPolicy(ctx, gone)).revision);
+    await page.clock.fastForward(POLL_MS);
+    await until(async () => !new URL(page.url()).searchParams.has("policy"), "the address");
+    await until(async () => (await focusedCell(page)) === id, `the focus on ${name} on ${path}`);
+    for (let frames = 0; frames < 3; frames += 1) await drawn(page);
+    assert.equal(await focusedCell(page), id);
+    const after = await place();
+    assert.ok(Math.abs(after - before) <= 1, `${name} on ${path} from ${before} to ${after}`);
+    await page.close();
+  }
 });

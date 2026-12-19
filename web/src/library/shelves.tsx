@@ -1,4 +1,12 @@
-import { type KeyboardEvent, memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  memo,
+  type RefObject,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 
 import type { Address } from "../address.ts";
@@ -46,6 +54,8 @@ export interface ShelvesProps {
   readonly start: Anchor | null;
   /** Told after each scroll, for who wants to come back. */
   readonly onMove: (anchor: Anchor | null) => void;
+  /** The asset that had the focus in the last list. */
+  readonly lastFocus: RefObject<string | null>;
   readonly hasMore: boolean;
   /** Null while no more can be asked for. */
   readonly readMore: (() => void) | null;
@@ -54,7 +64,7 @@ export interface ShelvesProps {
 /** One shelf for each pack. Only those near the view are in the page. */
 export function Shelves(props: ShelvesProps) {
   const { shelves, packs, address, isJudging, beside, size, start } = props;
-  const { onMove, hasMore, readMore } = props;
+  const { onMove, lastFocus, hasMore, readMore } = props;
   const list = useRef<HTMLUListElement>(null);
   const { view, look } = useView(list);
   const [active, setActive] = useState<ActiveCell | null>(null);
@@ -90,7 +100,14 @@ export function Shelves(props: ShelvesProps) {
   const more = { hasMore, readMore, isNearEnd };
   const preferred = openId ?? "";
   const notePlace = useKeptPlace({ list, placing, width, look, start, onMove, ...more, preferred });
-  const keptId = useFocusBack(list, address.asset, notePlace);
+  const keptId = useFocusBack({
+    list,
+    openId: address.asset,
+    notePlace,
+    lastFocus,
+    hasPlace: start !== null,
+    placed,
+  });
 
   /** The shelf of the asset that is open or was open last, for when the focus goes back to it. */
   const keptShelf = useMemo(

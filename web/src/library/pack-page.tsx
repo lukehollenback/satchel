@@ -1,7 +1,7 @@
 import "../styles/library.css";
 import "../styles/pack.css";
 
-import { type ReactNode, useCallback, useState } from "react";
+import { type ReactNode, useCallback, useRef, useState } from "react";
 
 import type { FacetsView, PackAssets, PackDetailsView } from "../../../src/api/contract.ts";
 import {
@@ -201,6 +201,7 @@ function FoundAssets({ pack: { id, name }, address, assets, beside, size }: Foun
     (anchor: CellAnchor | null) => void lastPlaces.set(key, anchor),
     [key],
   );
+  const lastFocus = useRef<string | null>(null);
   const { fetchNextPage, hasNextPage, isFetching, isError, isFetchNextPageError } = query;
   const readNext = useCallback(() => void fetchNextPage(), [fetchNextPage]);
   const canReadOn = hasNextPage && !isFetching && !isError;
@@ -219,6 +220,7 @@ function FoundAssets({ pack: { id, name }, address, assets, beside, size }: Foun
             size={size}
             start={start}
             onMove={remember}
+            lastFocus={lastFocus}
             hasMore={hasNextPage}
             readMore={canReadOn ? readNext : null}
           />
