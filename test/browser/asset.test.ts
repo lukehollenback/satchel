@@ -10,6 +10,7 @@ import { getAsset } from "../../src/query/asset-details.ts";
 import { recordFilePresence } from "../../src/query/assets.ts";
 import { recordProvenance } from "../../src/query/fields.ts";
 import { getFile } from "../../src/query/pack-files.ts";
+import { refreshPackStatus } from "../../src/query/packs.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { makeFont } from "../support/fonts.ts";
 import {
@@ -399,6 +400,54 @@ test("AC-U178 the pack stands at the top and can be opened", TEST_TIMEOUT, async
     else await panel.getByRole("heading", { level: 1, name: "Stone 1" }).waitFor();
     await page.close();
   }
+});
+
+test("AC-U178 a long name of a pack takes two lines", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", [{ name: "Gate", paths: ["gate.dat"] }]);
+  await addPack(site.ctx, "Great Castle of the Northern Hills and ".repeat(6).trim(), [
+    { name: "Wall", paths: ["wall.dat"] },
+  ]);
+  for (const viewport of [DESKTOP, PHONE]) {
+    const page = await site.open("/", { viewport });
+    const linkOf = (panel: Locator) => panel.getByRole("link", { name: /^Pack / });
+    const gate = await openAsset(page, "Gate");
+    const { height: line } = await boxOf(linkOf(gate).locator("bdi"));
+    await gate.getByRole("button", { name: "Close" }).click();
+    await gate.waitFor({ state: "detached" });
+    const panel = await openAsset(page, "Wall");
+    const name = await boxOf(linkOf(panel).locator("bdi"));
+    assert.equal(Math.round(name.height), Math.round(2 * line));
+    // Nothing stands beside it, so it ends where the picture below it ends.
+    const [link, stage] = [await boxOf(linkOf(panel)), await boxOf(panel.locator(".stage"))];
+    assert.ok(stage.x + stage.width - (link.x + link.width) < 2, "It has the whole width.");
+    await page.close();
+  }
+});
+
+test("AC-U161 the panel says once that a license is missing", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packs = [
+    await addPack(site.ctx, "Castle", [{ name: "Gate", paths: ["gate.dat"], status: "ignored" }]),
+    await addPack(site.ctx, "Village", [{ name: "Wall", paths: ["wall.dat"] }]),
+  ];
+  for (const packId of packs) await refreshPackStatus(site.ctx, packId);
+  const isSaidBy = async (name: string) => {
+    const id = await assetNamed(site, name);
+    const page = await site.open(`/?asset=${id}`, { viewport: DESKTOP });
+    const panel = panelOf(page);
+    await panel.getByRole("heading", { level: 1, name }).waitFor();
+    const missing = panel.getByText("No License", { exact: true });
+    await missing.waitFor();
+    return {
+      card: await panel.locator(".license-card").getByText("No License").count(),
+      notice: await panel.locator(".notice").getByText("No License").count(),
+      ignored: await panel.getByText("Ignored", { exact: true }).count(),
+    };
+  };
+  // Nothing asks for the license of a pack that was set aside.
+  assert.deepEqual(await isSaidBy("Gate"), { card: 1, notice: 0, ignored: 1 });
+  assert.deepEqual(await isSaidBy("Wall"), { card: 0, notice: 1, ignored: 0 });
 });
 
 test("AC-U170 the asset is a sheet from the bottom on a phone", TEST_TIMEOUT, async (t) => {

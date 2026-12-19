@@ -48,7 +48,7 @@ import { describePacks, stateOf } from "./pack-counts.ts";
 import { PackList } from "./pack-list.tsx";
 import { listTermEdits, type TermDrafts } from "./term-drafts.ts";
 import { TermList } from "./term-list.tsx";
-import { isOutOfDate, problemOf, useChange } from "./use-change.ts";
+import { isOutdated, problemOf, useChange } from "./use-change.ts";
 import { WhatChanged } from "./what-changed.tsx";
 
 interface Edit {
@@ -111,7 +111,7 @@ export function LicenseView({ license, readAt }: LicenseViewProps) {
     },
     onFailed: (isRefused, error, { request, drafts }) => {
       // A page that is out of date waits for the new state, which `onConflict` tells.
-      if (isOutOfDate(error)) return;
+      if (isOutdated(error)) return;
       if (isRefused) {
         const sent = { details: request.details, terms: drafts };
         changeDraft(id, (before) => refuseEdits(before, error, sent));

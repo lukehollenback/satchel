@@ -1,10 +1,10 @@
 import type { LicenseDetailsView } from "../../../src/api/contract.ts";
 import {
-  changedFields,
   type EditDraft,
   emptyDraft,
   endSending,
   refuse as refuseEdit,
+  settle,
 } from "../edit-draft.ts";
 import {
   inLocalCopy,
@@ -101,26 +101,11 @@ export function settleDraft(
   const isSaving = current.details?.isSending === true;
   const terms = isSaving ? current.terms : dropSaved(current.terms, license.terms);
   const choices = dropOutdated(current.choices, license.uses);
-  const details =
-    current.details && !isSaving
-      ? keepTyped(current.details, changedFields(current.details, fieldsOf(license)))
-      : current.details;
+  // Without those that say what is saved already, because they would undo a later edit (AC-U73).
+  const details = current.details && settle(current.details, fieldsOf(license));
   const isSame =
     terms === current.terms && choices === current.choices && details === current.details;
   return isSame ? current : { ...current, terms, choices, details };
-}
-
-/**
- * Only with these of the typed fields. One that says what is saved already would undo a later edit
- * (AC-U73), and what was saved before it was typed is of no use without it.
- */
-function keepTyped(
-  details: EditDraft<LicenseFields>,
-  typed: Partial<LicenseFields>,
-): EditDraft<LicenseFields> {
-  if (Object.keys(typed).length === Object.keys(details.typed).length) return details;
-  const before = Object.entries(details.before).filter(([key]) => key in typed);
-  return { ...details, typed, before: Object.fromEntries(before) };
 }
 
 /** The fields to save. */
@@ -136,9 +121,12 @@ export function listFieldEdits(
 
 /** When the person left a field, so they are not typing in it any more. */
 export function leaveFields(draft: LicenseDraft, license: LicenseDetailsView): LicenseDraft {
-  return changeDetails(draft, (details) =>
-    details.isSending ? details : keepTyped(details, listFieldEdits(details, license)),
-  );
+  return changeDetails(draft, (details) => {
+    const edits = listFieldEdits(details, license);
+    const fields = Object.keys(details.typed) as (keyof LicenseFields)[];
+    const same = fields.filter((key) => !(key in edits));
+    return settle(details, fieldsOf(license), same);
+  });
 }
 
 /** To be called when the page has read the license again after a change of the person's own. */
@@ -190,7 +178,7 @@ export function endSave(
   reason: Error | null = null,
 ): LicenseDraft {
   return changeDetails({ ...draft, readBeforeEnd }, (details) =>
-    reason === null ? details : { ...refuseEdit(details, reason), isSending: true },
+    reason === null ? details : { ...refuseEdit(details, reason, {}), isSending: true },
   );
 }
 
@@ -269,26 +257,17 @@ type Sent = Pick<OwnChanges, "details" | "terms">;
 
 /**
  * Nothing was saved, for another reason than that the page was out of date. What was changed since it
- * was sent is not what was refused, so nothing is said about it (AC-U177).
+ * was sent is not what was refused, so only the whole is told for it (AC-U177).
  */
 export function refuseEdits(draft: LicenseDraft, error: Error, sent: Sent): LicenseDraft {
-  const isAsSent = (name: string): boolean => {
-    if (name in sent.details) {
-      const key = name as keyof LicenseFields;
-      return draft.details?.typed[key] === sent.details[key];
-    }
-    const key = name as keyof TermDrafts;
-    const [typed, before] = [draft.terms[key], sent.terms[key]];
-    return typed?.value === before?.value && typed?.note === before?.note;
-  };
   return changeDetails(draft, (details) => {
-    const refused = refuseEdit(details, error);
-    const refusals = Object.fromEntries(
-      Object.entries(refused.refusals).filter(([name]) => isAsSent(name)),
-    );
-    const taken = isAsSent("name") ? refused.taken : null;
-    const left = { ...refused, refusals, taken };
-    return hasMarks(refused) && !hasMarks(left) ? { ...left, problem: "Nothing was saved." } : left;
+    // The terms are fields of the same form, and the server names them beside the details.
+    const typed = { ...details.typed, ...draft.terms };
+    const refused = refuseEdit(details, error, { ...sent.details, ...sent.terms }, typed);
+    const isOtherName = refused.taken !== null && details.typed.name !== sent.details.name;
+    const left = isOtherName ? { ...refused, taken: null, problem: null } : refused;
+    const isTold = left.problem !== null || hasMarks(left);
+    return isTold ? left : { ...left, problem: "Nothing was saved." };
   });
 }
 

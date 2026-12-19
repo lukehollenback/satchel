@@ -26,6 +26,7 @@ import {
   packIdOf,
   placeOf,
   said,
+  section,
   settle,
   startEditing,
   statesOf,
@@ -701,9 +702,12 @@ test(
       await route.abort();
     });
     await page.route("**/api/v1/activity", (route) => route.abort());
+    const isReadLost = page.waitForEvent("requestfailed", (request) => {
+      return request.method() === "GET" && request.url().endsWith(`/licenses/${id}`);
+    });
     await button(page, "Save").press("Enter");
+    await isReadLost;
     await reason(page).getByText("The last save is not answered yet.").waitFor();
-    await settle(page);
     for (const name of ["Save", "Cancel", /^Confirm for /]) {
       assert.ok(await button(page, name).isDisabled(), `${name}`);
     }
@@ -716,6 +720,72 @@ test(
     await button(page, "Cancel").press("Enter");
     await waitForAnswer(page, "AI Training", "Yes");
     assert.ok(await confirmButton(page).isDisabled(), "The news is not read yet.");
+  },
+);
+
+test("AC-U71 a read that another change cuts off locks nothing", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const id = await addEvidence(site);
+  for (const isRefused of [true, false]) {
+    const page = await site.open(`/licenses/${id}`, { expected: [CONFLICT] });
+    const version = isRefused ? "2.0" : "3.0";
+    await startEditing(page);
+    await page.getByLabel("Version").fill(version);
+    if (isRefused) await editShown(site.ctx, id, { modification: { value: "no" } });
+    // What the page reads after the save waits, until the copy makes it read everything anew.
+    const gate = deferred();
+    t.after(gate.resolve);
+    const isReading = deferred();
+    await page.route("**/api/v1/activity", async (route) => {
+      isReading.resolve();
+      await gate.promise;
+      await route.continue().catch(() => {});
+    });
+    await button(page, "Save").press("Enter");
+    await isReading.promise;
+    await page.unroute("**/api/v1/activity");
+    await section(page, "Copy").getByRole("button", { name: "Add Copy" }).press("Enter");
+    await textField(page).fill(`Text ${version}`);
+    await button(page, "Save Copy").press("Enter");
+    await said(page, "Copy Saved").waitFor();
+    if (isRefused) {
+      await dismissNews(page).click();
+      await waitUntilActive(button(page, "Save"));
+      await button(page, "Save").press("Enter");
+    }
+    await button(page, "Save").waitFor({ state: "hidden" });
+    await waitUntilActive(confirmButton(page));
+    assert.equal((await getLicense(site.ctx, id)).version, version);
+    await page.close();
+  }
+});
+
+test(
+  "AC-U71 a refused save locks nothing when the new state cannot be read",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const id = await addEvidence(site);
+    const page = await site.open(`/licenses/${id}`, { expected: [CONFLICT, FAILED] });
+    await startEditing(page);
+    await page.getByLabel("Version").fill("2.0");
+    await editShown(site.ctx, id, { modification: { value: "no" } });
+    const error = { code: "internal", message: "It broke." };
+    const broken = "**/api/v1/activity";
+    await page.route(broken, (route) => route.fulfill({ status: 500, json: { error } }));
+    await button(page, "Save").press("Enter");
+    // It was refused, and the page does not know yet what changed. So the same comes of it again.
+    await news(page).getByText("Nothing was saved").waitFor();
+    await dismissNews(page).click();
+    await waitUntilActive(button(page, "Cancel"));
+    await waitUntilActive(button(page, "Save"));
+    await page.unroute(broken);
+    await button(page, "Save").press("Enter");
+    await newsOf(page, "Changes").getByText("→ No").waitFor();
+    await dismissNews(page).click();
+    await button(page, "Save").press("Enter");
+    await said(page, "Saved").waitFor();
+    assert.equal((await getLicense(site.ctx, id)).version, "2.0");
   },
 );
 
