@@ -4,6 +4,7 @@ import { test } from "node:test";
 import type { Page } from "playwright-core";
 
 import { PageRefusedError } from "../../src/licenses/read-page.ts";
+import { getLicense } from "../../src/query/license-admin.ts";
 import { ensureLicense } from "../../src/query/licenses.ts";
 import { openSite } from "../support/browser.ts";
 import {
@@ -132,6 +133,17 @@ test("AC-U130 a license is edited and saved with the keyboard", TEST_TIMEOUT, as
     await untilFocused(bar, `the bar after "${name}"`);
   }
   await bar.getByText("Saved", { exact: true }).waitFor();
+
+  // Enter in a field saves too, also when there is nothing to save.
+  for (const typed of [" 2", ""]) {
+    await button(page, "Edit").press("Enter");
+    await untilFocused(page.getByLabel("Name"), "the first field");
+    await page.keyboard.type(typed);
+    await page.keyboard.press("Enter");
+    await button(page, "Save").waitFor({ state: "hidden" });
+    await untilFocused(bar, `the bar after Enter with "${typed}"`);
+  }
+  assert.equal((await getLicense(ctx, id)).name, "Example LicenseMy 2");
 });
 
 test("AC-U130 after news are dismissed the keyboard goes on", TEST_TIMEOUT, async (t) => {
