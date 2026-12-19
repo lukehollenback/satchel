@@ -51,10 +51,19 @@ async function isUsed(ctx: Context, { ids }: TagGroup): Promise<boolean> {
   return rows.length > 0;
 }
 
-/** The tag with a name, without regard to case and spacing. */
+/** The tag with a name, without regard to case and spacing, or else the one that had it before. */
 export async function getTagNamed(ctx: Context, name: string): Promise<NamedGroup> {
   const key = foldName(name);
-  const group = (await findGroups(ctx)).find((candidate) => foldName(candidate.name) === key);
+  const groups = await findGroups(ctx);
+  const former = await ctx.db
+    .selectFrom("former_names")
+    .select("target_id")
+    .where("entity", "=", "tag")
+    .where("name_key", "=", key)
+    .executeTakeFirst();
+  const group =
+    groups.find((candidate) => foldName(candidate.name) === key) ??
+    groups.find(({ ids }) => ids.includes(former?.target_id ?? ""));
   if (!group || !(await isUsed(ctx, group))) throw new NotFoundError("tag", name);
   const { rows } = await sql<{ count: number }>`
     SELECT count(*) AS count FROM (

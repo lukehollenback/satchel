@@ -139,11 +139,7 @@ function FullLibrary({ address, all, shelves, beside }: FullLibraryProps) {
     <>
       <h1 className="unseen">Library</h1>
       <Filters filter={filter} all={all} found={found.data ?? null} onChange={change} />
-      <GroupHeads
-        filter={filter}
-        // The answer to the filter before this one says nothing about it.
-        isFound={!found.isPlaceholderData && (found.data?.total ?? 0) > 0}
-      />
+      <GroupHeads filter={filter} />
       <ListBar
         found={found}
         onClear={isFiltered && !isNothing ? clear : null}

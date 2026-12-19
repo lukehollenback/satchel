@@ -265,9 +265,7 @@ export function refuseEdits(draft: LicenseDraft, error: Error, sent: Sent): Lice
   return changeDetails(draft, (details) => {
     // The terms are fields of the same form, and the server names them beside the details.
     const typed = { ...details.typed, ...draft.terms };
-    const refused = refuseEdit(details, error, { ...sent.details, ...sent.terms }, typed);
-    const isOtherName = refused.taken !== null && details.typed.name !== sent.details.name;
-    const left = isOtherName ? { ...refused, taken: null, problem: null } : refused;
+    const left = refuseEdit(details, error, { ...sent.details, ...sent.terms }, typed);
     const isTold = left.problem !== null || hasMarks(left);
     return isTold ? left : { ...left, problem: "Nothing was saved." };
   });

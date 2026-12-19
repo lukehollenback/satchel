@@ -126,7 +126,6 @@ test("AC-D8 AC-D10 a tag is renamed and merged on packs and assets, each has it 
     assert.deepEqual(await namesFound(ctx, "timber"), ["House", "Ivy", "Oak", "Pine"]);
     assert.deepEqual(await namesFound(ctx, "tree"), []);
     assert.deepEqual(await namesFound(ctx, "wood"), ["Boat"]);
-    await assert.rejects(getTagNamed(ctx, "tree"), NotFoundError);
 
     const timber = await getTagNamed(ctx, "timber");
     const plant = await getTagNamed(ctx, "plant");
@@ -207,6 +206,36 @@ test("AC-D14 former names lead to the present one, however often it changed", ()
     await editPackShown(ctx, other, { collection: "B", tags: ["B"] });
     assert.notEqual((await collectionOf(ctx, other)).id, (await collectionOf(ctx, packId)).id);
     assert.deepEqual(await give("B"), ["B", "B:importer"]);
+  }));
+
+test("AC-U191 a tag is found by a former name, unless another one has that name now", () =>
+  withContext(async (ctx) => {
+    const forest = await addPack(ctx, "Forest", [{ name: "Oak" }], { tags: ["tree", "plant"] });
+    const rename = async (from: string, name: string, merge = false) => {
+      const { id, revision } = await getTagNamed(ctx, from);
+      return renameTag(ctx, { id, revision, name, merge });
+    };
+    const id = await rename("tree", "timber");
+    await rename("timber", "wood");
+    for (const name of ["TREE", "timber", "wood"]) {
+      const { name: present, ...found } = await getTagNamed(ctx, name);
+      assert.deepEqual([present, found.id, found.packs, found.assets], ["wood", id, 1, 1]);
+    }
+
+    const other = await addPack(ctx, "City", [{ name: "House" }]);
+    await editPackShown(ctx, other, { tags: ["tree"] });
+    assert.notEqual((await getTagNamed(ctx, "tree")).id, id);
+    assert.equal((await getTagNamed(ctx, "timber")).id, id);
+
+    const plant = await rename("timber", "plant", true);
+    assert.equal((await getTagNamed(ctx, "wood")).id, plant);
+    await editPackShown(ctx, forest, { tags: [] });
+    for (const name of ["plant", "wood"]) {
+      await assert.rejects(getTagNamed(ctx, name), NotFoundError, "Nothing has it any more.");
+    }
+    const { revision } = await getTagNamed(ctx, "tree");
+    await removeTag(ctx, { id: (await getTagNamed(ctx, "tree")).id, revision });
+    await assert.rejects(getTagNamed(ctx, "tree"), NotFoundError);
   }));
 
 test("a name that only an unused tag has is free", () =>

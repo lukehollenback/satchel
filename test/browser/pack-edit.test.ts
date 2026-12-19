@@ -3,9 +3,11 @@ import { test } from "node:test";
 
 import type { Locator, Page } from "playwright-core";
 
+import { getCollection, renameCollection } from "../../src/query/collections.ts";
 import { ensureLicense } from "../../src/query/licenses.ts";
 import { getPack } from "../../src/query/pack-details.ts";
 import { refreshPackStatus } from "../../src/query/packs.ts";
+import { getTagNamed, renameTag } from "../../src/query/tag-edits.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { editPackShown } from "../support/edits.ts";
@@ -381,10 +383,145 @@ test(
   },
 );
 
+test(
+  "AC-U177 AC-U191 a merge is offered only for the name that was refused",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const castle = await addPack(site.ctx, "Castle", plainAssets(2), { tags: ["stone"] });
+    await addPack(site.ctx, "Forest", plainAssets(2), { tags: ["Wood"] });
+    const page = await site.open("/?tag=stone", {
+      viewport: DESKTOP,
+      expected: [/409 \(Conflict\)/],
+    });
+    const form = page.getByRole("form", { name: "Edit Tag" });
+    const name = field(form, "Name");
+    const merge = button(form, "Merge With Wood");
+    const save = form.locator('[type="submit"][aria-disabled="false"]');
+    await button(page.locator(".group-head"), "Edit").click();
+    const held = deferred();
+    const bodies: unknown[] = [];
+    await page.route(/\/api\/v1\/tags\/[^/?]+$/, async (route) => {
+      if (route.request().method() === "PATCH") {
+        bodies.push(route.request().postDataJSON());
+        await held.promise;
+      }
+      await route.continue();
+    });
+    await name.fill("wood");
+    await button(form, "Save").click();
+    await name.fill("Wild");
+    held.resolve();
+    await save.waitFor();
+    assert.equal(await merge.count(), 0);
+    assert.equal(await name.inputValue(), "Wild");
+
+    await name.fill("wood");
+    await button(form, "Save").click();
+    await merge.click();
+    await groupOf(page, "Wood").waitFor();
+    await form.waitFor({ state: "detached" });
+    const { revision: _, ...sent } = bodies.at(-1) as Record<string, unknown>;
+    assert.deepEqual(sent, { name: "Wood", merge: true }, "What the button says.");
+    assert.deepEqual(
+      (await getPack(site.ctx, castle)).tags.map((tag) => tag.name),
+      ["Wood"],
+    );
+  },
+);
+
+test("AC-U191 a merge that is refused leaves the focus on the name", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  const castle = await addPack(ctx, "Castle", plainAssets(2), { collection: "Buildings" });
+  await addPack(ctx, "Forest", plainAssets(2), { collection: "Nature" });
+  const id = (await getPack(ctx, castle)).collection?.id ?? "";
+  const page = await site.open(`/?collectionId=${id}`, {
+    viewport: DESKTOP,
+    expected: [/409 \(Conflict\)/],
+  });
+  const form = page.getByRole("form", { name: "Edit Collection" });
+  await button(page.locator(".group-head"), "Edit").click();
+  await field(form, "Name").fill("Nature");
+  await button(form, "Save").click();
+  const merge = button(form, "Merge With Nature");
+  await merge.waitFor();
+  const { revision } = await getCollection(ctx, id);
+  await renameCollection(ctx, { id, revision, name: "Theirs" });
+  await merge.focus();
+  await page.keyboard.press("Enter");
+  await form.getByText("Now: Theirs").waitFor();
+  await untilFocused(field(form, "Name"), "the name");
+  assert.equal(await field(form, "Name").inputValue(), "Nature");
+});
+
+test(
+  "AC-U177 AC-U191 a tag that somebody else renamed is saved from its old address",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const { ctx } = site;
+    await addPack(ctx, "Castle", plainAssets(2), { tags: ["old", "stone"] });
+    const page = await site.open("/?tag=old&tag=stone", {
+      viewport: DESKTOP,
+      expected: [/409 \(Conflict\)/],
+    });
+    const form = page.getByRole("form", { name: "Edit Tag" });
+    const entries = await page.evaluate("history.length");
+    await button(groupOf(page, "old"), "Edit").click();
+    await field(form, "Name").fill("mine");
+    const { id, revision } = await getTagNamed(ctx, "old");
+    await renameTag(ctx, { id, revision, name: "theirs" });
+    await button(form, "Save").click();
+    await form.getByText("Now: theirs").waitFor();
+    await page.waitForURL(/\?tag=theirs&tag=stone$/);
+    await waitForPacks(page, ["Castle"]);
+    assert.equal(await field(form, "Name").inputValue(), "mine");
+    await button(form, "Save").click();
+    await page.waitForURL(/\?tag=mine&tag=stone$/);
+    await form.waitFor({ state: "detached" });
+    await untilFocused(button(groupOf(page, "mine"), "Edit"), "Edit again");
+    assert.equal((await getTagNamed(ctx, "mine")).id, id);
+    assert.equal(await page.evaluate("history.length"), entries, "No step back to the old name.");
+  },
+);
+
+test("AC-U191 a former name of a tag leads to the present one", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", plainAssets(2), { tags: ["old"] });
+  const page = await site.open("/?tag=old", { viewport: DESKTOP });
+  const form = page.getByRole("form", { name: "Edit Tag" });
+  await button(page.locator(".group-head"), "Edit").click();
+  await field(form, "Name").fill("ancient");
+  const held = deferred();
+  await page.route(/\/api\/v1\/tags\/[^/?]+$/, async (route) => {
+    if (route.request().method() === "PATCH") await held.promise;
+    await route.continue();
+  });
+  const saved = page.waitForResponse((answer) => answer.request().method() === "PATCH");
+  await button(form, "Save").click();
+  await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("heading", { level: 1, name: "Settings" }).waitFor();
+  held.resolve();
+  await saved;
+  await page.goBack();
+  for (const part of ["after the rename", "from an old link"]) {
+    await page.waitForURL(/\?tag=ancient$/);
+    await groupOf(page, "ancient").waitFor();
+    await waitForPacks(page, ["Castle"]);
+    assert.equal(await page.getByText("Nothing Matches").count(), 0, part);
+    await page.goto("/?tag=OLD");
+  }
+});
+
 test("AC-U191 a tag that nothing has gets no heading", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   await addPack(site.ctx, "Castle", plainAssets(2), { tags: ["old"] });
-  const page = await site.open("/?tag=older", { viewport: DESKTOP });
+  const page = await site.open("/?tag=older", {
+    viewport: DESKTOP,
+    // Only the server knows whether it is a former name of another one.
+    expected: [/404 \(Not Found\)/],
+  });
   await page.getByRole("heading", { name: "Nothing Matches" }).waitFor();
   assert.equal(await page.locator(".group-head:visible").count(), 0);
   await page.getByRole("button", { name: "Clear Search and Filters" }).click();

@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { Created, NamedGroup } from "../../../src/api/contract.ts";
 import { MAX_LABEL } from "../../../src/rules/value-fields.ts";
@@ -47,37 +47,40 @@ function follow(group: Group, left: NamedGroup | null): void {
 
 export interface GroupHeadsProps {
   readonly filter: LibraryFilter;
-  /** Whether the filter finds something. A tag that was mistyped is nothing to ask for. */
-  readonly isFound: boolean;
 }
 
 /** The collection and the tags that the library is filtered by, above the shelves (AC-U191). */
-export function GroupHeads({ filter: { collectionId, tag = [] }, isFound }: GroupHeadsProps) {
+export function GroupHeads({ filter: { collectionId, tag = [] } }: GroupHeadsProps) {
   if (collectionId === undefined && tag.length === 0) return null;
   return (
     <div className="group-heads">
-      {collectionId !== undefined && (
-        <GroupHead group={{ kind: "collection", id: collectionId }} isFound={isFound} />
-      )}
+      {collectionId !== undefined && <GroupHead group={{ kind: "collection", id: collectionId }} />}
       {tag.map((name, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: A renamed tag keeps its place and its form.
-        <GroupHead key={index} group={{ kind: "tag", name }} isFound={isFound} />
+        <GroupHead key={index} group={{ kind: "tag", name }} />
       ))}
     </div>
   );
 }
 
-interface GroupHeadProps {
-  readonly group: Group;
-  readonly isFound: boolean;
+/** Goes on with what became of the group, which is known at once, so its heading does not go away. */
+function useFollow(group: Group): (left: NamedGroup) => void {
+  const client = useQueryClient();
+  return (left) => {
+    const { id, name } = left;
+    const next: Group = group.kind === "tag" ? { kind: "tag", name } : { kind: "collection", id };
+    client.setQueryData(keyOfRead(...readingOf(next)), left);
+    follow(group, left);
+  };
 }
 
-function GroupHead({ group, isFound }: GroupHeadProps) {
-  const reading = readingOf(group);
-  // After a change of the name it is known before the filter has found anything. Without a use, it
-  // would be forgotten when the page reads the new state, and the heading would go with the focus.
-  const isKnown = useQueryClient().getQueryData(keyOfRead(...reading)) !== undefined;
-  const { data } = useRead<NamedGroup>(...reading, { isNeeded: isFound || isKnown });
+function GroupHead({ group }: { readonly group: Group }) {
+  const { data } = useRead<NamedGroup>(...readingOf(group));
+  const goOn = useFollow(group);
+  useEffect(() => {
+    // The address has a former name of the tag (spec §3.1).
+    if (group.kind === "tag" && data !== undefined && data.name !== group.name) goOn(data);
+  });
   const place = useRef<HTMLElement>(null);
   const { isOpen, open } = useEditState(data?.id ?? "");
   useFocusHandedOn(place);
@@ -110,7 +113,7 @@ interface GroupEditProps {
 
 /** The name of a collection or a tag, with a merge when something else has it (AC-D10). */
 function GroupEdit({ group, saved }: GroupEditProps) {
-  const client = useQueryClient();
+  const goOn = useFollow(group);
   const { id, name, revision } = saved;
   const { kind } = group;
   /** What the person agreed to merge it with, under the name that was typed. */
@@ -124,19 +127,16 @@ function GroupEdit({ group, saved }: GroupEditProps) {
     send: async ({ name: typed = name }, shown) => {
       const into = merge.current?.typed === typed ? merge.current.into : null;
       merge.current = null;
-      const body = { revision: shown, name: typed, ...(into === null ? {} : { merge: true }) };
+      const body =
+        into === null
+          ? { revision: shown, name: typed }
+          : { revision: shown, name: into, merge: true };
       const path = kind === "tag" ? "/tags" : "/collections";
       const result = await sendJson<Created>("PATCH", `${path}/${id}`, body);
       left.current = { ...saved, id: result.id, name: into ?? typed.trim() };
       return result;
     },
-    onSent: () => {
-      const { current } = left;
-      // Known at once, so that the heading does not go away until it was read.
-      const next: Group = kind === "tag" ? { kind, name: current.name } : { kind, id: current.id };
-      client.setQueryData(keyOfRead(...readingOf(next)), current);
-      follow(group, current);
-    },
+    onSent: () => goOn(left.current),
   });
   const field = edit.field("name");
   const { taken } = edit;
@@ -155,7 +155,9 @@ function GroupEdit({ group, saved }: GroupEditProps) {
             <button
               type="button"
               className="plain"
-              onClick={() => {
+              onClick={({ currentTarget }) => {
+                // The button goes away, so the keyboard goes on in the name.
+                currentTarget.form?.querySelector("input")?.focus();
                 merge.current = { typed: field.value, into: taken.name };
                 edit.save();
               }}

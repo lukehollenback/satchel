@@ -141,7 +141,8 @@ test("AC-D10 AC-D17 collections and tags are renamed, merged and removed", async
     "PATCH",
   );
   assert.deepEqual([renamed.status, await renamed.json()], [200, { id: tag.id }]);
-  await assertRefused(await api.send("/tags/named?name=tree"), 404, "not_found");
+  assert.equal((await api.read("/tags/named?name=tree", namedGroupSchema)).name, "Timber");
+  await assertRefused(await api.send("/tags/named?name=bush"), 404, "not_found");
   await assertRefused(await api.send("/tags/named"), 400, "bad_request");
   const remove = (revision: string) =>
     api.send(`/tags/${tag.id}?revision=${revision}`, {
