@@ -3,7 +3,7 @@ import "../styles/asset.css";
 import { type RefObject, useEffect, useRef, useState } from "react";
 
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
-import type { Address } from "../address.ts";
+import { type Address, policyParams } from "../address.ts";
 import { Glyph } from "../glyph.tsx";
 import { go, readCurrentAddress } from "../navigation.tsx";
 import { Loaded } from "../page.tsx";
@@ -109,7 +109,9 @@ interface OpenAssetProps {
 }
 
 function OpenAsset({ id, address, top, done, unsaved, onRegrouped }: OpenAssetProps) {
-  const asset = useRead<AssetDetailsView>(`/assets/${id}`);
+  const asset = useRead<AssetDetailsView>(`/assets/${id}`, policyParams(address.filter), {
+    keepsLast: true,
+  });
   const form = useRegroupDraft(id);
   const { isOpen: isEditing, open: startEditing } = useEditState(id);
   useEditFocus(top, ".asset", id, isEditing);
@@ -205,7 +207,7 @@ interface AssetDetailsProps {
 }
 
 function AssetDetails({ asset, form, onEdit, onRegrouped }: AssetDetailsProps) {
-  const { description, tags, license, hasOwnLicense, notices } = asset;
+  const { description, tags, license, hasOwnLicense, notices, policy } = asset;
   const isAskedForLicense = notices.some(({ type }) => type === "choose-license");
   return (
     <>
@@ -220,8 +222,8 @@ function AssetDetails({ asset, form, onEdit, onRegrouped }: AssetDetailsProps) {
       <TagList tags={tags} />
       <AssetFacts asset={asset} />
       {/* The notice says it already, and with what can be done about it. */}
-      {(license !== null || !isAskedForLicense) && (
-        <LicenseCard license={license} isOwn={hasOwnLicense} />
+      {(license !== null || policy !== null || !isAskedForLicense) && (
+        <LicenseCard license={license} isOwn={hasOwnLicense} policy={policy} />
       )}
       <AssetFiles files={asset.files} />
       <Regroup asset={asset} draft={form} onDone={onRegrouped} />

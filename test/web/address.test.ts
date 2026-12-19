@@ -5,7 +5,9 @@ import { facetsQuerySchema } from "../../src/api/contract.ts";
 import { ASSET_KINDS } from "../../src/rules/kinds.ts";
 import {
   type Address,
+  clearFilter,
   filterParams,
+  isNarrowed,
   type LibraryFilter,
   readAddress,
   writeAddress,
@@ -40,6 +42,8 @@ function generatedFilter(random: () => number): LibraryFilter {
   const [kind, tag] = [some(random, ASSET_KINDS), some(random, TEXTS)];
   const licenseState = some(random, ["unknown", "proposed", "confirmed"] as const);
   const status = some(random, ["staged", "imported", "reviewed"] as const);
+  const result =
+    random() < 0.5 ? { policyResult: pick(random, ["allowed", "blocked"] as const) } : {};
   return {
     ...(random() < 0.6 ? { query: pick(random, TEXTS) + pick(random, TEXTS) } : {}),
     ...(kind.length > 0 ? { kind } : {}),
@@ -48,6 +52,7 @@ function generatedFilter(random: () => number): LibraryFilter {
     ...(random() < 0.3 ? { tagMode: "any" } : {}),
     ...(licenseState.length > 0 ? { licenseState } : {}),
     ...(status.length > 0 ? { status } : {}),
+    ...(random() < 0.5 ? { policy: ID, ...result } : {}),
   };
 }
 
@@ -95,6 +100,9 @@ test("what an address holds that Satchel does not know is left out", () => {
     "/?kind=dragon&licenseState=maybe&status=lost&collectionId=1&asset=x&tagMode=all&color=red",
     "/?query=&tag=&kind=",
     "/?kind=toString",
+    "/?policy=strict",
+    // The server refuses a result without the policy that it is of.
+    "/?policyResult=allowed",
   ]) {
     assert.deepEqual(read(path), library, path);
   }
@@ -106,4 +114,18 @@ test("what an address holds that Satchel does not know is left out", () => {
   assert.deepEqual(long.filter, { query: "a".repeat(300), kind: ["ui"] });
   const many = Array.from({ length: 30 }, (_, n) => `tag=t${n}`).join("&");
   assert.equal(read(`/?${many}`).filter.tag?.length, 20);
+});
+
+test("AC-U192 a policy narrows nothing and is kept, and its result is cleared", () => {
+  assert.equal(isNarrowed({}), false);
+  assert.equal(isNarrowed({ policy: ID }), false);
+  for (const filter of [
+    { policyResult: "blocked" },
+    { query: "wall" },
+    { tag: ["old"] },
+  ] as const) {
+    assert.equal(isNarrowed({ policy: ID, ...filter }), true, JSON.stringify(filter));
+    assert.deepEqual(clearFilter({ policy: ID, ...filter }), { policy: ID });
+  }
+  assert.deepEqual(clearFilter({ query: "wall", kind: ["icon"] }), {});
 });

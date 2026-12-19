@@ -5,7 +5,7 @@ import type { AssetDetailsView, MergeAssetsRequest, Merged } from "../../../src/
 import { sendJson } from "../api.ts";
 import { Name } from "../inbox/item-frame.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
-import { keyOfRead, useReadAll } from "../queries.ts";
+import { readsOf, useReadAll } from "../queries.ts";
 import { useUnsaved } from "../use-edit.ts";
 import { formatCount } from "../words.ts";
 import { AssetFinder } from "./asset-finder.tsx";
@@ -50,7 +50,7 @@ export function MergeForm({ asset, draft, onDone, onCancel }: RegroupFormProps<M
 
   const add = (card: MergeChoice): void => {
     // It may have been read long ago, and what is merged has to be what is there now.
-    void client.invalidateQueries({ queryKey: keyOfRead(`/assets/${card.id}`) });
+    void client.invalidateQueries({ queryKey: readsOf(`/assets/${card.id}`) });
     changeMerge(asset.id, { added: [...added, { id: card.id, name: card.name }] });
   };
   const leaveOut = (id: string): void => {

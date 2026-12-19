@@ -4,6 +4,7 @@ import type { AssetCardView } from "../../../src/api/contract.ts";
 import type { Address } from "../address.ts";
 import { Glyph } from "../glyph.tsx";
 import { Link } from "../navigation.tsx";
+import { BLOCK_REASON_LABELS, POLICY_RESULT_LABELS } from "../words.ts";
 import type { Cell } from "./layout.ts";
 import { Preview } from "./preview.tsx";
 import { CELL_GAP } from "./shelf-places.ts";
@@ -11,9 +12,24 @@ import { CELL_GAP } from "./shelf-places.ts";
 /** Whether the system asks that nothing moves by itself. */
 export const lessMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
-/** What a person hears instead of the picture and the corner. */
-const describe = ({ name, hasNotice }: AssetCardView): string =>
-  hasNotice ? `${name}, Notice` : name;
+const isBlocked = ({ blockedBy }: AssetCardView): boolean =>
+  blockedBy !== null && blockedBy.length > 0;
+
+/** What a person hears instead of the picture and the marks. */
+const describe = (card: AssetCardView): string =>
+  [
+    card.name,
+    ...(card.hasNotice ? ["Notice"] : []),
+    ...(isBlocked(card) ? [POLICY_RESULT_LABELS.blocked] : []),
+  ].join(", ");
+
+/** The tooltip also has the path, and what the policy objects to. */
+function explain(card: AssetCardView): string {
+  const reasons = card.blockedBy?.map((reason) => BLOCK_REASON_LABELS[reason]).join(", ");
+  const name = card.hasNotice ? `${card.name}, Notice` : card.name;
+  const why = reasons ? [`${POLICY_RESULT_LABELS.blocked}: ${reasons}`] : [];
+  return [name, card.path, ...why].join("\n");
+}
 
 export interface AssetCellProps {
   readonly cell: Cell;
@@ -34,11 +50,10 @@ export const AssetCell = memo(function AssetCell({
 }: AssetCellProps) {
   const [isPointedAt, setIsPointedAt] = useState(false);
   const [hasFocus, setHasFocus] = useState(false);
-  const description = describe(card);
-  const isBackground = card.kind === "background" && card.previewKey !== null;
+  const isWhole = card.kind === "background" && card.previewKey !== null;
   return (
     <li
-      className={isBackground ? "cell whole" : "cell"}
+      className={`cell${isWhole ? " whole" : ""}${isBlocked(card) ? " blocked" : ""}`}
       style={{
         left: x * unit,
         top: y * unit,
@@ -49,9 +64,9 @@ export const AssetCell = memo(function AssetCell({
       <Link
         to={{ ...address, asset: card.id }}
         data-asset={card.id}
-        aria-label={description}
+        aria-label={describe(card)}
         aria-current={address.asset === card.id ? "true" : undefined}
-        title={`${description}\n${card.path}`}
+        title={explain(card)}
         tabIndex={isTabStop ? 0 : -1}
         draggable={false}
         onPointerEnter={() => setIsPointedAt(true)}
@@ -67,6 +82,11 @@ export const AssetCell = memo(function AssetCell({
         {card.hasNotice && (
           <span className="corner">
             <Glyph name="action" />
+          </span>
+        )}
+        {isBlocked(card) && (
+          <span className="block-mark">
+            <Glyph name="blocked" />
           </span>
         )}
       </Link>

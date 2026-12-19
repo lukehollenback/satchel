@@ -30,9 +30,13 @@ export function shelfOf(page: Page, name: string): Locator {
 
 export const cellsIn = (place: Locator): Locator => place.locator("[data-asset]");
 
-/** The cell of an asset, also with a notice (AC-U166). */
-export const cellOf = (place: Locator | Page, name: string): Locator =>
-  place.locator(`[data-asset]:is([aria-label="${name}"], [aria-label="${name}, Notice"])`);
+/** The cell of an asset, also with a notice (AC-U166) or blocked by a policy (AC-U180). */
+export const cellOf = (place: Locator | Page, name: string): Locator => {
+  const labels = [name, `${name}, Notice`, `${name}, Blocked`, `${name}, Notice, Blocked`];
+  return place.locator(
+    `[data-asset]:is(${labels.map((label) => `[aria-label="${label}"]`).join(", ")})`,
+  );
+};
 
 /**
  * Ends the session when the page next asks for `url`, so that this request is what finds out. After

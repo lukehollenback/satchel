@@ -1083,8 +1083,9 @@ test(
     const page = await site.open("/");
     await waitForPacks(page, ["Castle", "Forest"]);
     const field = page.getByRole("combobox", { name: "Tag" });
-    const options = page.getByRole("listbox", { name: "Tags" }).getByRole("option");
-    const marked = page.getByRole("option", { selected: true });
+    const listed = page.getByRole("listbox", { name: "Tags" });
+    const options = listed.getByRole("option");
+    const marked = listed.getByRole("option", { selected: true });
     await field.pressSequentially("st");
     await options.nth(2).waitFor();
     const offered = () => attributesOf(options, "aria-label");

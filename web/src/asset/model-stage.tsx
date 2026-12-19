@@ -5,7 +5,7 @@ import type { AssetDetailsView } from "../../../src/api/contract.ts";
 import { ApiError, addressOf, readBytes, sendPicture } from "../api.ts";
 import { lessMotion } from "../library/cells.tsx";
 import { previewsOf } from "../library/preview.tsx";
-import { keyOfRead } from "../queries.ts";
+import { readsOf } from "../queries.ts";
 import { findModelFault } from "./check-model.ts";
 import { type AssetFile, FILE_GONE } from "./files.ts";
 import type { ModelViewerElement } from "./model-viewer.ts";
@@ -155,7 +155,7 @@ async function capture(
     if (error instanceof ApiError) return;
     throw error;
   }
-  client.setQueryData<AssetDetailsView>(keyOfRead(`/assets/${id}`), (last) =>
+  client.setQueriesData<AssetDetailsView>({ queryKey: readsOf(`/assets/${id}`) }, (last) =>
     last?.revision === revision ? { ...last, wantsCapture: false } : last,
   );
   await client.invalidateQueries({ queryKey: previewsOf(id) });

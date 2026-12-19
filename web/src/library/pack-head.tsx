@@ -9,6 +9,7 @@ import { ItemNotices } from "../inbox/item-notice.tsx";
 import { LicenseStateLabel } from "../license-state.tsx";
 import { DocumentLinks } from "../licenses/document-links.tsx";
 import { Link } from "../navigation.tsx";
+import { PolicyResult } from "../policies/policy-result.tsx";
 import { TermMarks } from "../term-marks.tsx";
 import { useEditState } from "../use-edit.ts";
 import { useEditFocus } from "../use-edit-focus.ts";
@@ -70,7 +71,7 @@ export function PackHead({ pack, back }: PackHeadProps) {
 }
 
 function Facts({ pack }: { readonly pack: PackDetailsView }) {
-  const { vendor, version, collection, sourceUrl, license, status } = pack;
+  const { vendor, version, collection, sourceUrl, license, status, policy } = pack;
   return (
     <div className="facts">
       {status === "ignored" && (
@@ -111,6 +112,7 @@ function Facts({ pack }: { readonly pack: PackDetailsView }) {
       {/* The notice about a missing copy is right below. */}
       <LicenseStateLabel state={license?.state ?? "unknown"} hasCopy={null} />
       {license !== null && <TermMarks terms={license.terms} />}
+      {policy !== null && <PolicyResult policy={policy} />}
       {sourceUrl !== null && (
         <a className="chip" href={sourceUrl} target="_blank" rel="noreferrer">
           <Glyph name="external" />
@@ -123,6 +125,7 @@ function Facts({ pack }: { readonly pack: PackDetailsView }) {
 
 function About({ pack }: { readonly pack: PackDetailsView }) {
   const { description, license, documents, moreDocuments, archives, entitlement, tags } = pack;
+  const { policy } = pack;
   return (
     <div className="glass about-pack">
       {description !== null && (
@@ -136,7 +139,7 @@ function About({ pack }: { readonly pack: PackDetailsView }) {
       {license !== null && (
         <section>
           <h2>License Terms</h2>
-          <LicenseTerms terms={license.terms} hasNotes />
+          <LicenseTerms terms={license.terms} hasNotes blockedBy={policy?.blockedBy} />
         </section>
       )}
       {documents.length > 0 && (

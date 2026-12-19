@@ -12,6 +12,7 @@ import { isWellWritten, textsIn } from "../support/texts.ts";
 const SOURCES = join(import.meta.dirname, "../../web/src");
 /** The components whose texts were written anew. A page that gets the new look adds its own. */
 const COMPONENTS = [
+  "policies/policy-result.tsx",
   "asset/asset-edit.tsx",
   "asset/applied-license.tsx",
   "asset/asset-facts.tsx",

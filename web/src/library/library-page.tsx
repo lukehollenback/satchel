@@ -3,12 +3,19 @@ import "../styles/library.css";
 import { useCallback, useEffect, useState } from "react";
 
 import type { FacetsView, Settings, Shelves as ShelvesPart } from "../../../src/api/contract.ts";
-import { type Address, filterParams, type LibraryFilter } from "../address.ts";
+import {
+  type Address,
+  clearFilter,
+  filterParams,
+  isNarrowed,
+  type LibraryFilter,
+} from "../address.ts";
 import { AssetPanel } from "../asset/asset-panel.tsx";
 import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
 import { cameFromHistory, go, Link } from "../navigation.tsx";
 import { Failed, Loaded, Page } from "../page.tsx";
+import { FollowedPolicy } from "../policies/use-policies.ts";
 import { useRead, useReadParts } from "../queries.ts";
 import { formatCount } from "../words.ts";
 import { type Beside, classOfLibrary, useBeside } from "./beside.ts";
@@ -19,6 +26,7 @@ import { useLibraryKeys } from "./keys.ts";
 import { countsOf, ListBar, NothingMatches } from "./list-bar.tsx";
 import { type Anchor, assetsPerShelf } from "./shelf-places.ts";
 import { Shelves } from "./shelves.tsx";
+import { useStart } from "./start-place.ts";
 
 const SHELVES_AT_ONCE = 30;
 
@@ -71,6 +79,7 @@ export function LibraryPage({ address }: { readonly address: Address }) {
   const beside = useBeside(address.asset);
   return (
     <>
+      <FollowedPolicy filter={address.filter} />
       <Page title="Library" className={classOfLibrary(beside)}>
         <Loaded query={all}>
           {(facets) =>
@@ -123,14 +132,13 @@ interface FullLibraryProps {
 
 function FullLibrary({ address, all, shelves, beside }: FullLibraryProps) {
   const { filter } = address;
-  const params = filterParams(filter);
-  const isFiltered = params.size > 0;
-  const found = useRead<FacetsView>("/facets", params, { keepsLast: true });
+  const isFiltered = isNarrowed(filter);
+  const found = useRead<FacetsView>("/facets", filterParams(filter), { keepsLast: true });
   const [size, setSize] = useCellSize();
 
   const change = (next: LibraryFilter): void => go({ ...address, filter: next });
   const clear = (): void => {
-    change({});
+    change(clearFilter(filter));
     // The button is gone now, so the keyboard goes on at the start of the page.
     document.querySelector("main")?.focus();
   };
@@ -183,6 +191,7 @@ function FoundShelves({ address, shelves, beside, packs, size }: FoundShelvesPro
   // Until the new list is there the last one is shown, and it stays at its own place.
   const list = query.data?.pages[0]?.list ?? "";
   const key = filterOf(list);
+  const start = useStart(list, isSamePlace, (from) => lastPlaces.get(filterOf(from)) ?? null);
   const remember = useCallback((anchor: Anchor | null) => void lastPlaces.set(key, anchor), [key]);
   const { fetchNextPage, hasNextPage, isFetching, isError, isFetchNextPageError } = query;
   const readNext = useCallback(() => void fetchNextPage(), [fetchNextPage]);
@@ -199,7 +208,7 @@ function FoundShelves({ address, shelves, beside, packs, size }: FoundShelvesPro
             address={address}
             beside={beside}
             size={size}
-            start={isSamePlace ? (lastPlaces.get(key) ?? null) : null}
+            start={start}
             onMove={remember}
             hasMore={hasNextPage}
             readMore={canReadOn && !isError ? readNext : null}

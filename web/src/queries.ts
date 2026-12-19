@@ -74,6 +74,9 @@ function useLast<Q extends Pick<UseQueryResult, "data" | "isError">>(path: strin
   return Object.create(query, { data: { value: last.data } }) as Q;
 }
 
+/** For every answer of an address, whatever its parameters are. */
+export const readsOf = (path: string) => [path] as const;
+
 /** Under which the answer of an address is kept. */
 export const keyOfRead = (path: string, params = new URLSearchParams()) =>
   [path, params.toString()] as const;

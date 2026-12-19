@@ -1,11 +1,20 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import type { FacetsView } from "../../../src/api/contract.ts";
-import { type LibraryFilter, MAX_TAGS, withTags } from "../address.ts";
+import {
+  clearFilter,
+  isNarrowed,
+  type LibraryFilter,
+  MAX_TAGS,
+  withPolicy,
+  withTags,
+} from "../address.ts";
 import { Glyph } from "../glyph.tsx";
 import type { GlyphName } from "../glyphs.ts";
 import { LeavingButton } from "../leaving-button.tsx";
 import { GLYPHS_OF_STATES } from "../license-state.tsx";
+import { Failed } from "../page.tsx";
+import { usePolicies } from "../policies/use-policies.ts";
 import { Sheet } from "../sheet.tsx";
 import { useSmallWindow } from "../small-window.ts";
 import { InTopBar } from "../top-bar.tsx";
@@ -14,6 +23,7 @@ import {
   formatNumber,
   KIND_LABELS,
   LICENSE_STATE_LABELS,
+  POLICY_RESULT_LABELS,
   STATUS_LABELS,
 } from "../words.ts";
 import { TagField } from "./tag-field.tsx";
@@ -36,6 +46,7 @@ export function Filters(props: FiltersProps) {
   if (!isSmall && isOpen) setIsOpen(false);
   const close = (): void => setIsOpen(false);
   const set = countSet(filter);
+  const { query, ...choices } = filter;
   return (
     <>
       <InTopBar>
@@ -55,10 +66,10 @@ export function Filters(props: FiltersProps) {
           {isSmall && (
             <div className="filters-head">
               <h2>Filters</h2>
-              {set > 0 && (
+              {isNarrowed(choices) && (
                 <LeavingButton
                   onClick={() =>
-                    onChange(filter.query === undefined ? {} : { query: filter.query })
+                    onChange({ ...clearFilter(filter), ...(query === undefined ? {} : { query }) })
                   }
                 >
                   Clear
@@ -83,10 +94,9 @@ export function Filters(props: FiltersProps) {
   );
 }
 
-/** How many choices narrow the list, without the search. */
-function countSet({ kind, licenseState, collectionId, status, tag }: LibraryFilter): number {
-  const lists = [kind, licenseState, status, tag].map((list) => list?.length ?? 0);
-  return lists.reduce((sum, count) => sum + count, collectionId === undefined ? 0 : 1);
+/** How many choices are set, without the search. */
+function countSet({ query: _, tagMode: __, ...choices }: LibraryFilter): number {
+  return Object.values(choices).flat().length;
 }
 
 function Facets({ filter, all, found, onChange }: FiltersProps) {
@@ -99,6 +109,10 @@ function Facets({ filter, all, found, onChange }: FiltersProps) {
   const others = { ...rest, kind, licenseState };
   return (
     <>
+      <Switcher filter={filter} onChange={onChange} />
+      {filter.policy !== undefined && (
+        <PolicyResults filter={filter} counts={found?.policy ?? null} onChange={onChange} />
+      )}
       <Choices
         title="Kind"
         choices={kinds.map((value) => ({ value, label: KIND_LABELS[value], glyph: value }))}
@@ -143,6 +157,65 @@ function Facets({ filter, all, found, onChange }: FiltersProps) {
       <Statuses filter={filter} onChange={onChange} />
       <Tags filter={filter} onChange={onChange} />
     </>
+  );
+}
+
+/** The policy that the assets are judged by, which changes none of them (AC-U4). */
+function Switcher({ filter, onChange }: Pick<FiltersProps, "filter" | "onChange">) {
+  const id = useId();
+  const policies = usePolicies();
+  const items = policies.data?.items ?? [];
+  const name = items.find((policy) => policy.id === filter.policy)?.name;
+  return (
+    <fieldset>
+      <legend id={id}>Policy</legend>
+      <div className="switcher">
+        <Glyph name="policy" />
+        <select
+          aria-labelledby={id}
+          title={name}
+          value={filter.policy ?? ""}
+          onChange={({ target }) => onChange(withPolicy(filter, target.value || undefined))}
+        >
+          <option value="">No Policy</option>
+          {/* Until it is known what it is called, or that it was deleted. */}
+          {filter.policy !== undefined && name === undefined && (
+            <option value={filter.policy}>…</option>
+          )}
+          {items.map((policy) => (
+            <option key={policy.id} value={policy.id}>
+              {policy.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <Failed query={policies} />
+    </fieldset>
+  );
+}
+
+interface PolicyResultsProps extends Pick<FiltersProps, "filter" | "onChange"> {
+  readonly counts: FacetsView["policy"];
+}
+
+/** What the policy allows and what it blocks. The numbers are those without this choice. */
+function PolicyResults({ filter, counts, onChange }: PolicyResultsProps) {
+  const { policyResult, ...others } = filter;
+  const values = keysOf(POLICY_RESULT_LABELS);
+  return (
+    <Choices
+      title="Result"
+      choices={values.map((value) => ({
+        value,
+        label: POLICY_RESULT_LABELS[value],
+        glyph: value,
+      }))}
+      chosen={policyResult === undefined ? [] : [policyResult]}
+      counts={counts && values.map((value) => ({ value, count: counts[value] }))}
+      onToggle={(value) =>
+        onChange(value === policyResult ? others : { ...others, policyResult: value })
+      }
+    />
   );
 }
 

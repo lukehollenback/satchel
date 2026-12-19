@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../api.ts";
 import { previewsOf } from "../library/preview.tsx";
 import { isOutdated, problemOf, useChange } from "../licenses/use-change.ts";
-import { keyOfRead } from "../queries.ts";
+import { readsOf } from "../queries.ts";
 import { dropEdit } from "../use-edit.ts";
 import { noteSending } from "./regroup-draft.ts";
 import type { Regrouped } from "./regrouped.tsx";
@@ -31,7 +31,7 @@ const UNKNOWN =
  */
 export function useRegroup<TInput>({ assetId, send, shownIds, onDone }: RegroupSteps<TInput>) {
   const client = useQueryClient();
-  const addressOf = (id: string) => keyOfRead(`/assets/${id}`);
+  const addressOf = (id: string) => readsOf(`/assets/${id}`);
   const { make } = useChange<TInput, Regrouped>({
     send: async (input) => {
       noteSending(assetId, { isSending: true, problem: null });
