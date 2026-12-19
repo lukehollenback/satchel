@@ -77,7 +77,7 @@ test(
     assert.equal(await button(item, "Mark 0 Packs as Reviewed").isDisabled(), true);
     await button(item, "Select All").click();
     await item.getByRole("link", { name: "Cave" }).click();
-    await page.waitForURL("**/packs/*");
+    await page.waitForURL((url) => url.searchParams.has("packId"));
     await page.goBack();
     await button(item, "Mark 2 Packs as Reviewed").click();
     await told(page, "2 packs were marked as reviewed.").waitFor();

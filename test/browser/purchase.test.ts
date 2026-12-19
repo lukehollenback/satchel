@@ -10,9 +10,9 @@ import { getPack } from "../../src/query/pack-details.ts";
 import { openSite } from "../support/browser.ts";
 import {
   drawn,
-  infoOf,
   NO_PREVIEW,
-  openInfo,
+  packPanelOf,
+  pathOfInfo,
   scrollTo,
   seen,
   tabTo,
@@ -46,14 +46,11 @@ test(
     const { ctx } = site;
     const packId = await addPack(ctx, "Castle");
     await propose(ctx, packId, await licenseIdOf(ctx, "mit"));
-    const page = await site.open(`/packs/${packId}`, {
+    const page = await site.open(pathOfInfo(packId), {
       viewport: DESKTOP,
       expected: [NO_PREVIEW],
     });
     const part = partOf(page);
-    await infoOf(page).waitFor();
-    await tabTo(page, infoOf(page));
-    await page.keyboard.press("Enter");
     await tabTo(page, button(part, "Add Purchase"));
     await page.keyboard.press("Enter");
     await untilFocused(field(page, "Seller"), "the first field");
@@ -92,12 +89,11 @@ test("AC-L37, AC-U182 a purchase moves only when the person says so", TEST_TIMEO
   await propose(ctx, packId, mit);
   await bought(ctx, packId, "Example Shop");
   await assignLicense(ctx, [packId], cc0, PAGES_ALLOWED, mit);
-  const page = await site.open(`/packs/${packId}`, {
+  const page = await site.open(pathOfInfo(packId), {
     viewport: DESKTOP,
     expected: [NO_PREVIEW],
   });
   const part = partOf(page);
-  await openInfo(page);
   const link = part.getByRole("link", { name: "MIT License" });
   assert.equal(await link.getAttribute("href"), `/licenses/${mit}`);
   await button(part, "Edit").click();
@@ -123,12 +119,11 @@ test("AC-U182 what was typed about a purchase stays after a refusal", TEST_TIMEO
   const packId = await addPack(ctx, "Castle");
   const without = await addPack(ctx, "Forest");
   await propose(ctx, packId, await licenseIdOf(ctx, "mit"));
-  const page = await site.open(`/packs/${packId}`, {
+  const page = await site.open(pathOfInfo(packId), {
     viewport: DESKTOP,
     expected: [NO_PREVIEW, /409 \(Conflict\)/, /400 \(Bad Request\)/],
   });
   const part = partOf(page);
-  await openInfo(page);
   await button(part, "Add Purchase").click();
   await field(page, "Account").fill("team");
   await field(page, "Seats").fill("0");
@@ -147,8 +142,9 @@ test("AC-U182 what was typed about a purchase stays after a refusal", TEST_TIMEO
     "what somebody else saved",
   );
   // A look at another page loses nothing, and the form is in view again.
-  await page.getByRole("link", { name: "← Library" }).click();
-  await page.getByRole("link", { name: "Castle", exact: true }).first().click();
+  await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("heading", { level: 1, name: "Settings" }).waitFor();
+  await page.goBack();
   await field(page, "Account").waitFor();
   assert.equal(await field(page, "Account").inputValue(), "team");
   await button(part, "Save").click();
@@ -156,23 +152,22 @@ test("AC-U182 what was typed about a purchase stays after a refusal", TEST_TIMEO
   const saved = await entitlementOf(ctx, packId);
   assert.deepEqual([saved?.store, saved?.account, saved?.seats], ["Other Shop", "team", 2]);
 
-  await page.goto(`/packs/${without}`);
-  await openInfo(page);
+  await page.goto(pathOfInfo(without));
+  await packPanelOf(page).getByText("No License", { exact: true }).first().waitFor();
   assert.equal(await part.count(), 0);
 });
 
-test("AC-L37, AC-U182 a new purchase is for the license on the page", TEST_TIMEOUT, async (t) => {
+test("AC-L37, AC-U182 a new purchase is for the license that is shown", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const { ctx } = site;
   const packId = await addPack(ctx, "Castle");
   const [mit, cc0] = [await licenseIdOf(ctx, "mit"), await licenseIdOf(ctx, "cc0-1.0")];
   await propose(ctx, packId, mit);
-  const page = await site.open(`/packs/${packId}`, {
+  const page = await site.open(pathOfInfo(packId), {
     viewport: DESKTOP,
     expected: [NO_PREVIEW, /409 \(Conflict\)/],
   });
   const part = partOf(page);
-  await openInfo(page);
   await button(part, "Add Purchase").click();
   await field(page, "Account").fill("team");
   // The page still shows the other license.
@@ -181,7 +176,7 @@ test("AC-L37, AC-U182 a new purchase is for the license on the page", TEST_TIMEO
   await part.getByRole("alert").getByText("The pack has another license by now").waitFor();
   assert.equal(await entitlementOf(ctx, packId), null);
   assert.equal(await field(page, "Account").inputValue(), "team");
-  await page.locator(".pack-head .facts").getByText(/^CC0/).first().waitFor();
+  await packPanelOf(page).locator("dl.rows").getByText(/^CC0/).first().waitFor();
   await button(part, "Save").click();
   await formOf(page).waitFor({ state: "detached" });
   const saved = await entitlementOf(ctx, packId);
@@ -194,13 +189,12 @@ test("AC-U182 a removal that was refused is told in the form", TEST_TIMEOUT, asy
   const packId = await addPack(ctx, "Castle");
   await propose(ctx, packId, await licenseIdOf(ctx, "mit"));
   await bought(ctx, packId, "Example Shop");
-  const page = await site.open(`/packs/${packId}`, {
+  const page = await site.open(pathOfInfo(packId), {
     viewport: DESKTOP,
     expected: [NO_PREVIEW, /409 \(Conflict\)/],
   });
   const part = partOf(page);
   const sure = button(part, "Remove Purchase of Castle");
-  await openInfo(page);
   await button(part, "Edit").click();
   await button(part, "Remove Purchase").press("Enter");
   await untilFocused(sure, "the second question");
@@ -233,13 +227,12 @@ test("AC-U182 what was typed stays when the purchase is gone", TEST_TIMEOUT, asy
     const packId = await addPack(ctx, isChangedFirst ? "Forest" : "Castle");
     await propose(ctx, packId, await licenseIdOf(ctx, "mit"));
     await bought(ctx, packId, "Example Shop");
-    const page = await site.open(`/packs/${packId}`, {
+    const page = await site.open(pathOfInfo(packId), {
       viewport: DESKTOP,
       expected: [NO_PREVIEW, /409 \(Conflict\)/],
     });
     const part = partOf(page);
     const told = part.getByRole("alert").getByText("The purchase changed");
-    await openInfo(page);
     await button(part, "Edit").click();
     const type = () => field(page, "Notes").fill("Paid by the team.");
     if (!isChangedFirst) await type();
@@ -277,9 +270,8 @@ test("AC-U194 a removed purchase does not move the page", TEST_TIMEOUT, async (t
   const packId = await addPack(ctx, "Castle", names);
   await propose(ctx, packId, await licenseIdOf(ctx, "mit"));
   await bought(ctx, packId, "Example Shop");
-  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP, expected: [NO_PREVIEW] });
+  const page = await site.open(pathOfInfo(packId), { viewport: DESKTOP, expected: [NO_PREVIEW] });
   const part = partOf(page);
-  await openInfo(page);
   await button(part, "Edit").click();
   await button(part, "Remove Purchase").press("Enter");
   await untilFocused(button(part, "Remove Purchase of Castle"), "the second question");

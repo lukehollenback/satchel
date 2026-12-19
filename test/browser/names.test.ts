@@ -16,6 +16,15 @@ import { addEvidence, packIdOf } from "../support/license-page.ts";
 import { makePng, makeWav } from "../support/media.ts";
 import { plainModel } from "../support/models.ts";
 import { addPack } from "../support/searchable-packs.ts";
+import {
+  addCastle,
+  editOf,
+  formIn,
+  INFO_KINDS,
+  infoPanelOf,
+  keyOf,
+  NAMES,
+} from "../support/side-panels.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
 /** A browser without a graphics card draws a model slowly. */
@@ -132,6 +141,21 @@ test("AC-U2 what opens on a page has names too", TEST_TIMEOUT, async (t) => {
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByRole("button", { name: "Save", exact: true }).waitFor();
   await assertNamed(page, "A license that is edited");
+});
+
+test("AC-U2 the info of everything has names", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const values = await addCastle(site);
+  const page = await site.open("/", { expected: [NO_PREVIEW] });
+  for (const kind of INFO_KINDS) {
+    await page.goto(`/?info=${keyOf(values, kind)}`);
+    await infoPanelOf(page, kind).getByRole("heading", { level: 1, name: NAMES[kind] }).waitFor();
+    await assertNamed(page, `The info of the ${kind}`);
+    if (kind === "license") continue;
+    await editOf(page, kind).click();
+    await formIn(page, kind).waitFor();
+    await assertNamed(page, `The form of the ${kind}`);
+  }
 });
 
 test("AC-U2 an upload has names", TEST_TIMEOUT, async (t) => {

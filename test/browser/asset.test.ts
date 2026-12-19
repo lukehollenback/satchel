@@ -24,6 +24,7 @@ import {
   shelfOf,
   until,
 } from "../support/library-page.ts";
+import { licenseIdOf, propose } from "../support/licenses.ts";
 import { makePng, makeWav } from "../support/media.ts";
 import { addPack } from "../support/searchable-packs.ts";
 
@@ -55,7 +56,7 @@ test(
     const site = await openSite(t);
     const packId = await addPack(site.ctx, "Castle", plainAssets(30));
     for (const viewport of [DESKTOP, PHONE]) {
-      for (const path of ["/", `/packs/${packId}`]) {
+      for (const path of ["/", `/?packId=${packId}`]) {
         const page = await site.open(path, { viewport });
         const cell = cellOf(page, /^Stone 4,/);
         await cell.focus();
@@ -101,7 +102,7 @@ test("the panel follows from one asset to the next", TEST_TIMEOUT, async (t) => 
   assert.equal(await panel.getByText("Stone-0.dat").count(), 0);
   assert.equal(await page.locator("[data-asset][aria-current]").count(), 1);
   await panel.getByRole("link", { name: "Pack Castle", exact: true }).click();
-  await page.waitForURL(/\/packs\/\w{26}\?asset=\w{26}$/);
+  await page.waitForURL(/\/\?packId=\w{26}&asset=\w{26}$/);
   await panel.getByRole("heading", { level: 1, name: "Stone 2" }).waitFor();
 });
 
@@ -215,7 +216,7 @@ test("AC-U104 a preview that does not come is told in the panel", TEST_TIMEOUT, 
   const page = await site.open("about:blank");
   // Nobody ever answers.
   await page.route(/\/preview/, () => {});
-  await page.goto(`/packs/${asset.pack_id}?asset=${asset.id}`);
+  await page.goto(`/?packId=${asset.pack_id}&asset=${asset.id}`);
   await panelOf(page).getByRole("heading").first().waitFor();
   const waiting = panelOf(page).getByText("The picture is not there yet.");
   assert.equal(await waiting.count(), 0, "Not at once, or it would flash.");
@@ -295,7 +296,7 @@ test("AC-U91 the second click of a double-click does nothing else", TEST_TIMEOUT
   assert.equal(new URL(page.url()).search, "");
 
   // On a phone "Close" comes to where a cell is, and the second click is on it.
-  const phone = await site.open(`/packs/${packId}`, { viewport: PHONE });
+  const phone = await site.open(`/?packId=${packId}`, { viewport: PHONE });
   await phone.locator("[data-asset]").first().click();
   const close = panelOf(phone).getByRole("button", { name: "Close" });
   const place = await boxOf(close);
@@ -385,9 +386,10 @@ test("AC-U144 a sound that cannot be read says why and comes back", TEST_TIMEOUT
   );
 });
 
-test("AC-U178 the pack stands at the top and can be opened", TEST_TIMEOUT, async (t) => {
+test("AC-U178 the pack stands at the top and narrows the library", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const packId = await addPack(site.ctx, "Castle", plainAssets(3));
+  await addPack(site.ctx, "Forest", [{ name: "Oak", paths: ["oak.dat"] }]);
   for (const viewport of [DESKTOP, PHONE]) {
     const page = await site.open("/", { viewport });
     const panel = await openAsset(page, "Stone 1");
@@ -395,11 +397,36 @@ test("AC-U178 the pack stands at the top and can be opened", TEST_TIMEOUT, async
     const [pack, stage] = [await boxOf(link), await boxOf(panel.locator(".stage"))];
     assert.ok(pack.y < stage.y, "It is above the picture.");
     await link.click();
-    await page.waitForURL((url) => url.pathname === `/packs/${packId}`);
-    await page.getByRole("heading", { level: 1, name: "Castle" }).waitFor();
-    // A sheet would lie over the pack.
+    await page.waitForURL((url) => url.searchParams.get("packId") === packId);
+    // A sheet would lie over the library.
     if (viewport === PHONE) await panel.waitFor({ state: "detached" });
     else await panel.getByRole("heading", { level: 1, name: "Stone 1" }).waitFor();
+    await cellOf(page, "Oak").waitFor({ state: "detached" });
+    await page.close();
+  }
+});
+
+test("AC-U178 the info of the pack and the license is one press away", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", plainAssets(3));
+  const license = await licenseIdOf(site.ctx, "mit");
+  await propose(site.ctx, packId, license);
+  for (const viewport of [DESKTOP, PHONE]) {
+    const page = await site.open("/", { viewport });
+    for (const [name, info] of [
+      ["Castle", `pack:${packId}`],
+      ["MIT License", `license:${license}`],
+    ] as const) {
+      const panel = await openAsset(page, "Stone 1");
+      await panel.getByRole("button", { name: `Info About ${name}`, exact: true }).click();
+      const shown = page.locator(".side-panel");
+      await shown.getByRole("heading", { level: 1, name, exact: true }).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get("info"), info);
+      await page.goBack();
+      await panel.getByRole("heading", { level: 1, name: "Stone 1" }).waitFor();
+      await panel.getByRole("button", { name: "Close" }).click();
+      await panel.waitFor({ state: "detached" });
+    }
     await page.close();
   }
 });
@@ -407,22 +434,24 @@ test("AC-U178 the pack stands at the top and can be opened", TEST_TIMEOUT, async
 test("AC-U178 a long name of a pack takes two lines", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   await addPack(site.ctx, "Castle", [{ name: "Gate", paths: ["gate.dat"] }]);
-  await addPack(site.ctx, "Great Castle of the Northern Hills and ".repeat(6).trim(), [
-    { name: "Wall", paths: ["wall.dat"] },
-  ]);
+  const long = "Great Castle of the Northern Hills and ".repeat(6).trim();
+  await addPack(site.ctx, long, [{ name: "Wall", paths: ["wall.dat"] }]);
   for (const viewport of [DESKTOP, PHONE]) {
     const page = await site.open("/", { viewport });
-    const linkOf = (panel: Locator) => panel.getByRole("link", { name: /^Pack / });
+    const nameIn = (panel: Locator, name: string) =>
+      panel.getByRole("link", { name: `Pack ${name}`, exact: true }).locator("bdi");
     const gate = await openAsset(page, "Gate");
-    const { height: line } = await boxOf(linkOf(gate).locator("bdi"));
+    const { height: line } = await boxOf(nameIn(gate, "Castle"));
     await gate.getByRole("button", { name: "Close" }).click();
     await gate.waitFor({ state: "detached" });
     const panel = await openAsset(page, "Wall");
-    const name = await boxOf(linkOf(panel).locator("bdi"));
+    const name = await boxOf(nameIn(panel, long));
     assert.equal(Math.round(name.height), Math.round(2 * line));
-    // Nothing stands beside it, so it ends where the picture below it ends.
-    const [link, stage] = [await boxOf(linkOf(panel)), await boxOf(panel.locator(".stage"))];
-    assert.ok(stage.x + stage.width - (link.x + link.width) < 2, "It has the whole width.");
+    // Only "Info" stands beside it. Its glyph ends where the picture below it ends, so its ground is
+    // a little wider.
+    const info = await boxOf(panel.getByRole("button", { name: `Info About ${long}` }));
+    const stage = await boxOf(panel.locator(".stage"));
+    assert.ok(Math.abs(stage.x + stage.width - (info.x + info.width)) < 6, "It has the width.");
     await page.close();
   }
 });
