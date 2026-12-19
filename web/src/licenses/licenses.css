@@ -1,68 +1,241 @@
 /* The list of licenses and the page of one. */
-.buttons {
+.license-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 18px;
-}
-
-.license-list {
-  list-style: none;
-  margin-block: 14px 0;
-  padding: 0;
-}
-
-/* A click anywhere in it opens the license, and only the link takes the focus. */
-.license-list > li {
-  position: relative;
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 8px 24px;
-  padding: 10px 0;
-  border-top: 1px solid var(--line);
-}
-
-.license-list > li > div {
-  min-width: 0;
-}
-
-.license-list h3 {
-  overflow-wrap: anywhere;
-}
-
-.license-list .act {
-  flex: none;
-  text-decoration: none;
-}
-
-.license-list .act::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
-
-.new-license,
-.add-copy {
-  display: grid;
-  gap: 12px;
-}
-
-.new-license {
-  margin-block: 14px 20px;
-  padding: 16px;
-  background: var(--glass);
-  border: 1px solid var(--line);
-  border-radius: var(--inner);
-}
-
-.new-license label,
-.add-copy label:not(.choose-file) {
-  display: grid;
   gap: 4px;
 }
 
-/* The button below it takes the focus ring of the field that nobody sees. */
+.license-head > h1 {
+  flex: 1;
+  min-width: min(100%, 200px);
+}
+
+/* ---- The list ---- */
+
+.license-list {
+  margin-bottom: 0;
+  list-style: none;
+}
+
+.license-tile {
+  color: var(--quiet);
+}
+
+.license-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.license-text > h2 {
+  font: 600 13px / 1.35 var(--sans);
+}
+
+/* As wide for every license, so that the marks are below each other. */
+.notice-count {
+  flex: none;
+  justify-content: flex-end;
+  min-width: 34px;
+  font: 700 12px var(--display);
+}
+
+/* ---- The page of one ---- */
+
+/* What has the focus is never below the bar. */
+.license-page {
+  scroll-padding-block: calc(var(--above) + 10px) calc(var(--below) + 110px);
+}
+
+.license-page textarea {
+  display: block;
+  width: 100%;
+}
+
+/* The list of notices has no margin of its own. */
+.license-page > .notice-list,
+.license-page form > .card + .card {
+  margin: 12px auto 0;
+}
+
+.license-page > .notice-list:empty {
+  display: none;
+}
+
+.what-changed {
+  --label: 180px;
+}
+
+.what-changed:focus {
+  outline: none;
+}
+
+.what-changed-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 8px;
+}
+
+.what-changed-head > h2 {
+  flex: 1;
+}
+
+.what-changed > p {
+  padding-inline: 8px;
+}
+
+.detail {
+  max-height: 9em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+/* ---- Terms ---- */
+
+.terms {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.terms > li {
+  display: grid;
+  grid-template-columns: 178px 104px minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 12px;
+  min-height: 32px;
+  padding: 3px 8px;
+  border-radius: var(--inner);
+}
+
+.term-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.term-name > .glyph {
+  color: var(--quiet);
+}
+
+.answers {
+  display: flex;
+  justify-self: start;
+  gap: 2px;
+}
+
+.answer {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: var(--pill);
+  color: var(--quiet);
+  cursor: pointer;
+}
+
+.answer:hover {
+  color: var(--ink);
+}
+
+.answers input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.answer:has(:checked) {
+  background: var(--glass);
+  border-color: var(--edge);
+}
+
+.answer.ok {
+  color: var(--ok);
+}
+
+.answer.no {
+  color: var(--no);
+}
+
+.answer:has(:focus-visible) {
+  outline: 2px solid var(--act);
+  outline-offset: 1px;
+}
+
+.reasons {
+  min-width: 0;
+  color: var(--quiet);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.reasons > * {
+  margin: 2px 0;
+}
+
+.reasons > .note {
+  max-height: 9em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.reasons > blockquote {
+  padding-left: 9px;
+  border-left: 2px solid var(--line);
+}
+
+/* A note is mostly one line, and one with more is seen whole. */
+.reasons > textarea {
+  margin: 0;
+  max-height: 12em;
+  color: var(--ink);
+  field-sizing: content;
+  resize: none;
+}
+
+/* ---- The text ---- */
+
+/* It is also where a person is led to add a text. */
+.copy-section > :is(.plain-text, .copy-note, .comparison, .add-copy) {
+  margin: 6px 8px;
+}
+
+.copy-section select {
+  max-width: 100%;
+}
+
+.plain-text {
+  max-height: 50vh;
+  overflow: auto;
+  padding: 10px 12px;
+  background: var(--slot);
+  border-radius: var(--inner);
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+}
+
+.copy-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 2px;
+}
+
+.copy-acts > p {
+  margin: 4px 8px;
+}
+
+.add-copy .kv,
+.add-copy .form-acts {
+  padding-inline: 0;
+}
+
+/* The button around it takes the focus ring of the field that nobody sees. */
 .choose-file {
   position: relative;
   cursor: pointer;
@@ -80,205 +253,13 @@
   outline-offset: 1px;
 }
 
-/* What has the focus is never below the bar. */
-.license-page {
-  scroll-padding-block: calc(var(--above) + 10px) calc(var(--below) + 110px);
-}
-
-.license-page textarea {
-  display: block;
-  width: 100%;
-  resize: vertical;
-}
-
-.what-changed {
-  margin-top: 16px;
-  padding: 12px 16px;
-  background: var(--glass);
-  border: 1px solid var(--amber);
-  border-radius: var(--inner);
-}
-
-.what-changed h2 {
-  margin: 0;
-}
-
-/* Where the box goes, no answer of a term comes below the pointer. */
-.what-changed > .plain {
-  display: block;
-  margin-inline-start: auto;
-}
-
-.what-changed ul {
-  margin: 4px 0 8px;
-  padding-left: 18px;
-  overflow-wrap: anywhere;
-}
-
-.terms {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.terms > li {
-  display: grid;
-  grid-template-columns: 200px 188px minmax(0, 1fr);
-  align-items: center;
-  gap: 8px 18px;
-  padding: 8px 0;
-  border-top: 1px solid var(--line);
-}
-
-.answers {
-  display: flex;
-  justify-self: start;
-  border: 1px solid var(--line);
-  border-radius: var(--pill);
-}
-
-.answer {
-  position: relative;
-  padding: 5px 12px;
-  border-radius: var(--pill);
-  color: var(--quiet);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.answers input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  cursor: inherit;
-}
-
-.answer:has(:checked) {
-  background: var(--glass);
-  font-weight: 700;
-}
-
-.answer.ok {
-  color: var(--ok);
-}
-
-.answer.no {
-  color: var(--no);
-}
-
-.answer.warn {
-  color: var(--ink);
-}
-
-.answer:has(:focus-visible) {
-  outline: 2px solid var(--act);
-  outline-offset: 1px;
-  z-index: 1;
-}
-
-.reasons {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
-  color: var(--quiet);
-  overflow-wrap: anywhere;
-}
-
-.reasons p,
-.reasons blockquote {
-  margin: 0;
-}
-
-.reasons .note,
-.reasons blockquote > :first-child {
-  max-height: 9em;
-  overflow: auto;
-  white-space: pre-wrap;
-}
-
-.reasons blockquote {
-  flex-basis: 100%;
-  padding-left: 10px;
-  border-left: 3px solid var(--line);
-}
-
-.reasons .note {
-  color: var(--ink);
-}
-
-.reasons .plain {
-  font-size: 12px;
-}
-
-.fields {
-  display: grid;
-  grid-template-columns: 90px minmax(0, 1fr);
-  gap: 10px 16px;
-  margin: 8px 0 0;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-
-.fields dt {
-  color: var(--quiet);
-}
-
-.fields dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.fields p {
-  margin: 0 0 4px;
-}
-
-.versions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  margin-bottom: 8px;
-}
-
-.versions select {
-  max-width: 100%;
-}
-
-.plain-text {
-  max-height: 60vh;
-  margin-bottom: 6px;
-  overflow: auto;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--inner);
-  white-space: pre-wrap;
-  unicode-bidi: plaintext;
-}
-
-.add-copy {
-  margin-block: 8px;
-}
-
-.visits {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 16px;
-  margin-top: 8px;
-}
-
-.comparison {
-  margin-block: 8px 14px;
-}
-
 .line-block {
   display: grid;
-  grid-template-columns: 80px minmax(0, 1fr);
+  grid-template-columns: 76px minmax(0, 1fr);
   gap: 10px;
-  padding: 6px 10px;
-  background: var(--glass);
-  border-left: 3px solid var(--no);
+  padding: 5px 10px;
+  background: var(--slot);
+  border-left: 2px solid var(--no);
 }
 
 .line-block.added {
@@ -289,72 +270,98 @@
 .comparison ins {
   text-decoration: none;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-.pack-group {
-  margin-top: 18px;
+/* ---- Packs ---- */
+
+.pack-group + .pack-group {
+  margin-top: 10px;
 }
 
 .pack-group-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 14px;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 30px;
+  padding: 2px 8px;
+}
+
+.pack-group-head > h3 {
+  font: 600 11.5px / 1.4 var(--display);
 }
 
 .packs {
-  list-style: none;
-  margin: 8px 0 0;
+  margin: 0;
   padding: 0;
+  list-style: none;
 }
 
 /* There can be thousands, and only those in view are laid out. */
 .packs > li {
   display: flex;
-  align-items: baseline;
-  gap: 12px;
-  padding: 8px 0;
-  border-top: 1px solid var(--line);
+  align-items: flex-start;
+  padding: 2px 8px 2px 0;
+  border-radius: var(--inner);
   content-visibility: auto;
-  contain-intrinsic-size: auto 40px;
+  contain-intrinsic-size: auto 32px;
 }
 
-.packs input {
+:is(.terms, .packs) > li:hover {
+  background: var(--raised);
+}
+
+/* The room around it selects the pack too. */
+.pack-choice {
+  display: grid;
+  place-items: center;
   flex: none;
-  width: 17px;
-  height: 17px;
-  margin: 0 2px;
-  align-self: flex-start;
-  margin-top: 2px;
+  width: 36px;
+  height: 28px;
 }
 
-.packs > li > div {
+.pack-choice > input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+
+.pack-facts {
   display: flex;
   flex: 1;
   flex-wrap: wrap;
-  gap: 2px 16px;
+  align-items: center;
+  gap: 0 14px;
   min-width: 0;
+  min-height: 28px;
   overflow-wrap: anywhere;
 }
 
-.packs > li > div > * {
+.pack-facts > * {
   min-width: 0;
 }
 
-.packs .opened:not([hidden]) {
+.pack-facts > .opened:not([hidden]) {
   flex: 1 0 100%;
+  padding-block: 4px 8px;
 }
 
-.file .plain {
-  font-weight: inherit;
+.document-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.document-link > .chip {
   text-align: start;
 }
 
 /* Says that the text opens here, and whether it is open. */
 .unfolds::before {
   content: "";
-  display: inline-block;
-  margin-inline-end: 7px;
+  flex: none;
   border: 4px solid transparent;
   border-inline: 6px solid currentColor;
   border-inline-end: 0;
@@ -364,20 +371,24 @@
   rotate: 90deg;
 }
 
+/* ---- The bar ---- */
+
 /* The buttons are at its lower edge, so they stay in their places when the texts above change. */
 .license-bar {
   position: sticky;
   /* It is counted from the padding of the page, so this leaves a gap of 8 px above the bars. */
   bottom: -24px;
+  z-index: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
-  gap: 8px 16px;
-  margin-top: 18px;
-  padding: 10px 14px;
+  gap: 4px 12px;
+  padding: 8px 12px;
   background: var(--sheet);
   border: 1px solid var(--edge);
   border-radius: var(--panel);
+  box-shadow: var(--shadow);
+  backdrop-filter: var(--frost);
 }
 
 .license-bar.empty {
@@ -393,42 +404,74 @@
 }
 
 .bar-texts {
+  grid-row: 1;
   grid-column: 1 / -1;
 }
 
-.license-bar [aria-disabled="true"] {
-  text-decoration: none;
-}
-
-.term-buttons {
+.edit-buttons {
+  grid-column: 2;
   display: flex;
   align-items: center;
-  gap: 8px 18px;
+  gap: 4px;
 }
 
 @media (max-width: 900px) {
   .terms > li {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto;
+    min-height: 40px;
+  }
+
+  .reasons {
+    grid-column: 1 / -1;
+    padding-left: 22px;
+  }
+
+  .reasons:empty {
+    display: none;
+  }
+
+  .answer {
+    width: 42px;
+    height: 40px;
+  }
+
+  .pack-choice {
+    width: 40px;
+    height: 40px;
+  }
+
+  .pack-facts {
+    min-height: 40px;
+  }
+
+  .pack-facts > a {
+    display: flex;
+    align-items: center;
+    min-height: 40px;
   }
 }
 
 @media (max-width: 520px) {
-  .license-list > li,
-  .fields,
+  .license-bar {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+
+  .license-list .row-link {
+    flex-wrap: wrap;
+  }
+
+  .license-list .license-text {
+    flex-basis: calc(100% - 90px);
+  }
+
+  .license-list .marks {
+    order: 1;
+    margin-left: 38px;
+  }
+
   .line-block {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .license-list > li {
-    display: grid;
-  }
-
-  .license-list .act {
-    justify-self: start;
-  }
-
-  .term-buttons {
-    flex-direction: column;
-    align-items: end;
+    gap: 2px;
   }
 }

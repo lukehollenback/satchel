@@ -3,6 +3,8 @@ import { useId, useState } from "react";
 
 import { splitPath } from "../../../src/rules/path-parts.ts";
 import { readBytes } from "../api.ts";
+import { Glyph } from "../glyph.tsx";
+import type { GlyphName } from "../glyphs.ts";
 import { formatCount, formatSize } from "../words.ts";
 import { fileAddress, filePath } from "./file-address.ts";
 import type { LicenseUse } from "./pack-choices.ts";
@@ -29,32 +31,40 @@ export function DocumentLinks({
   return (
     <>
       {documents.map((file) => (
-        <span key={file.fileId} className="file">
+        <span key={file.fileId} className="document-link">
           {isText(file) ? (
             <button
               type="button"
-              className="plain unfolds"
+              className="chip unfolds"
               aria-expanded={file === open}
               aria-controls={id}
-              dir="auto"
               onClick={() => setOpenId(file === open ? null : file.fileId)}
             >
-              {file.path}
+              <DocumentName glyph={file.kind === "license" ? "license" : "file"} file={file} />
             </button>
           ) : (
-            <a href={fileAddress(file.fileId)} download dir="auto">
-              {file.path}
+            <a className="chip" href={fileAddress(file.fileId)} download>
+              <DocumentName glyph="download" file={file} />
             </a>
-          )}{" "}
+          )}
           <span className="quiet">{formatSize(file.size)}</span>
         </span>
       ))}
       {moreDocuments > 0 && (
-        <span className="quiet">and {formatCount(moreDocuments, "more file")}</span>
+        <span className="quiet">{formatCount(moreDocuments, "More File")}</span>
       )}
       <div id={id} className="opened" hidden={open === undefined}>
         {open !== undefined && <DocumentText key={open.fileId} file={open} />}
       </div>
+    </>
+  );
+}
+
+function DocumentName({ glyph, file }: { readonly glyph: GlyphName; readonly file: Document }) {
+  return (
+    <>
+      <Glyph name={glyph} />
+      <bdi>{file.path}</bdi>
     </>
   );
 }
@@ -72,11 +82,10 @@ function DocumentText({ file: { fileId, path } }: { readonly file: Document }) {
         </p>
       )}
       {data === undefined && error === null && <p className="quiet loading">Loading…</p>}
-      {data === null && (
-        <p>This file holds no plain text. Save it and open it with another program.</p>
-      )}
+      {data === null && <p>This file holds no plain text.</p>}
       {typeof data === "string" && <PlainText label={path} text={data} />}
-      <a href={fileAddress(fileId)} download>
+      <a className="plain" href={fileAddress(fileId)} download>
+        <Glyph name="download" />
         Save File
       </a>
     </>

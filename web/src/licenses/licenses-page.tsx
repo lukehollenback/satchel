@@ -1,23 +1,23 @@
 import "./licenses.css";
 
 import type { Licenses } from "../../../src/api/contract.ts";
-import { LicenseStateLabel } from "../license-state.tsx";
+import { Glyph } from "../glyph.tsx";
 import { Link } from "../navigation.tsx";
 import { Loaded, Page } from "../page.tsx";
 import { useRead } from "../queries.ts";
 import { TermMarks } from "../term-marks.tsx";
+import { formatCount, formatNumber } from "../words.ts";
 import { AddLicense } from "./add-license.tsx";
-import { describePacks, stateOf } from "./pack-counts.ts";
+import { countPacks } from "./pack-counts.ts";
 
 export function LicensesPage() {
   const licenses = useRead<Licenses>("/licenses");
   return (
     <Page title="Licenses">
-      <h1>Licenses</h1>
       <AddLicense />
       <Loaded query={licenses}>
         {({ items }) => (
-          <ul className="license-list">
+          <ul className="glass card license-list" aria-label="Licenses">
             {items.map((license) => (
               <LicenseRow key={license.id} license={license} />
             ))}
@@ -28,23 +28,37 @@ export function LicensesPage() {
   );
 }
 
+/** The whole row is the link, so its marks and numbers are read out with the name (AC-U30). */
 function LicenseRow({ license }: { readonly license: Licenses["items"][number] }) {
-  const { id, name, packs, hasCopy, terms } = license;
-  const nameId = `license-${id}`;
+  const { id, name, packs, notices, terms } = license;
+  const noticeCount = formatCount(notices, "Notice");
   return (
     <li>
-      <div>
-        <h3 id={nameId} dir="auto">
-          {name}
-        </h3>
-        <p className="facts">
-          <span className="quiet">{describePacks(packs)}</span>
-          <LicenseStateLabel state={stateOf(packs)} hasCopy={hasCopy} />
-        </p>
+      <Link to={{ page: "license", id, filter: {} }} className="row-link">
+        <span className="tile license-tile">
+          <Glyph name="license" />
+        </span>
+        <div className="license-text">
+          <h2 className="cut" dir="auto" title={name}>
+            {name}
+          </h2>
+          <span className="chip">
+            <Glyph name="pack" />
+            {countPacks(packs)}
+          </span>
+        </div>
         <TermMarks terms={terms} />
-      </div>
-      <Link to={{ page: "license", id, filter: {} }} className="act" aria-describedby={nameId}>
-        Open License
+        <span className="state warn notice-count">
+          {notices > 0 && (
+            <>
+              <Glyph name="action" />
+              <span title={noticeCount}>
+                {formatNumber(notices)}
+                <span className="unseen"> {notices === 1 ? "Notice" : "Notices"}</span>
+              </span>
+            </>
+          )}
+        </span>
       </Link>
     </li>
   );
