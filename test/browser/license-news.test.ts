@@ -6,7 +6,7 @@ import type { Page } from "playwright-core";
 import { assignLicense, getLicense, savePersonCopy } from "../../src/query/license-admin.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
-import { logOut, NO_PREVIEW } from "../support/library-page.ts";
+import { drawn, logOut, NO_PREVIEW, untilFocused } from "../support/library-page.ts";
 import { fakeReader } from "../support/license-copies.ts";
 import {
   addEvidence,
@@ -722,6 +722,40 @@ test(
   },
 );
 
+test("AC-U130 a refused save leaves who types elsewhere by then", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const id = await addEvidence(site);
+  const page = await site.open(`/licenses/${id}`, { expected: [CONFLICT] });
+  const isSent = deferred();
+  const gate = deferred();
+  t.after(gate.resolve);
+  await page.route(`**/api/v1/licenses/${id}`, async (route) => {
+    if (route.request().method() === "PATCH") {
+      isSent.resolve();
+      await gate.promise;
+    }
+    await route.continue().catch(() => {});
+  });
+  await startEditing(page);
+  await page.getByLabel("Version").fill("2.0");
+  await editShown(site.ctx, id, { modification: { value: "no" } });
+  await button(page, "Save").press("Enter");
+  await isSent.promise;
+  await section(page, "Copy").getByRole("button", { name: "Add Copy" }).press("Enter");
+  await untilFocused(textField(page), "the field for a text");
+  await page.keyboard.type("First half, ");
+  gate.resolve();
+  await newsOf(page, "Changes").getByText("→ No").waitFor();
+  await drawn(page);
+  await page.keyboard.type("second half.");
+  assert.equal(await textField(page).inputValue(), "First half, second half.");
+  // Who waits at the button is led to what they have to read first.
+  await button(page, "Dismiss").click();
+  await editShown(site.ctx, id, { modification: { value: "yes" } });
+  await button(page, "Save").press("Enter");
+  await untilFocused(news(page), "what changed");
+});
+
 test("AC-U71 a read that another change cuts off locks nothing", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const id = await addEvidence(site);
@@ -735,9 +769,16 @@ test("AC-U71 a read that another change cuts off locks nothing", TEST_TIMEOUT, a
     const gate = deferred();
     t.after(gate.resolve);
     const isReading = deferred();
+    let isAnswered = false;
+    page.on("response", (response) => {
+      isAnswered ||= response.request().method() === "PATCH";
+    });
     await page.route("**/api/v1/activity", async (route) => {
-      isReading.resolve();
-      await gate.promise;
+      // The page also looks for news by itself, and that is not the read after the save.
+      if (isAnswered) {
+        isReading.resolve();
+        await gate.promise;
+      }
       await route.continue().catch(() => {});
     });
     await button(page, "Save").press("Enter");

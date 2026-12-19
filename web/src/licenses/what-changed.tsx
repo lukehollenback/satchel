@@ -26,7 +26,7 @@ function News({ box, refusal, changes, onDismiss }: WhatChangedProps) {
   useFocusHandedOn(box);
   // After a refusal a person has to look here first. News that comes by itself moves nothing.
   useEffect(() => {
-    if (refusal !== null) box.current?.focus();
+    if (refusal !== null && !isElsewhere()) box.current?.focus();
   }, [box, refusal]);
   return (
     <section
@@ -60,6 +60,13 @@ function News({ box, refusal, changes, onDismiss }: WhatChangedProps) {
       )}
     </section>
   );
+}
+
+/** Whether a person has gone on from what was refused, and so stays where they are (AC-U130). */
+function isElsewhere(): boolean {
+  const focused = document.activeElement;
+  if (focused === null || focused.matches("body, main")) return false;
+  return focused.closest('.license-bar, form[aria-label="License"]') === null;
 }
 
 function PackNames({ names }: { readonly names: readonly string[] }) {
