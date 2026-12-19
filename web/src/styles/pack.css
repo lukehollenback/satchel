@@ -1,6 +1,6 @@
 /* What is known about a pack, between the filters and its assets. */
 .library:has(> .pack-head) {
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(min-content, 1fr);
 }
 
 .library:has(> .pack-head) > .filters {
