@@ -866,7 +866,7 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U22** A hidden page asks the server for nothing, and asks again as soon as it can be seen.
 - **AC-U23** "Log Out" is shown only when a password is set. After it the login is open, the page holds nothing of the library, and the session of this browser is gone.
 - **AC-U24** No two cells overlap, none leaves its columns, and none covers "Show All". A shelf has no free cell while its pack has more assets. More assets move no cell that is there.
-- **AC-U25** The arrow keys reach every cell of a shelf and the next shelf. `/` goes to the search, except while a person types, and Escape closes the open asset.
+- **AC-U25** The arrow keys reach every cell of a shelf and the next shelf. `/` goes to the search, except while a person types, and Escape closes the open asset. The list stays where it is while the keyboard goes through the filters and the bar above it, and a cell with the focus is never below that bar.
 - **AC-U26** Back from a pack, the library shows the same shelves at the same place, also when it had read more of them. A new search starts at the top.
 - **AC-U27** A choice without a match is dimmed and stays. Clearing the search and the filters shows all again. An answer to an older search never replaces that of a newer one.
 - **AC-U28** A library without any asset says how to add the first pack. A search without a match says that nothing matches, and clears with one button.
@@ -893,7 +893,7 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U92** A file of a pack opens no page, HTML and SVG neither. It is a download, and a license file or readme of text is also shown as plain text.
 - **AC-U93** In the panel, pixel art is enlarged by whole numbers of real pixels, and the ground can be grey, light, dark or checks.
 - **AC-U94** A name that an agent chose and nobody accepted is marked in the panel. "Copy Path" copies the path, also on a page without `https`, and says so.
-- **AC-U95** The page of a pack shows its name, vendor, collection, store link, license with state and terms, evidence files and archive, and all of its assets, which are read 200 at a time. The search and the filters narrow them, and only cells near the view are in the page. When the cells change their size or place, the open asset stays in view, and without one the first that can be seen whole does.
+- **AC-U95** The page of a pack shows its name, vendor, collection, store link, license with state and terms, evidence files and archive, and all of its assets, which are read 200 at a time. The search and the filters narrow them, and only cells near the view are in the page. When the cells change their size or place, the open asset stays in view, and without one the first that can be seen whole does. The keyboard works as in AC-U25.
 - **AC-U96** A glTF model is shown with the textures that lie beside it. One that is packed with Draco, KTX2 or Meshopt gets what unpacks it from Satchel. The viewer is loaded only when a model is opened.
 - **AC-U97** The first view of a model sends a picture, which the cells show from then on. A model that cannot be drawn is told with its kind, and no picture of it is sent.
 - **AC-U98** Audio plays with the controls of the browser and shows its length. A file that the browser cannot play is told.

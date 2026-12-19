@@ -190,6 +190,25 @@ test("AC-Q6 a failed preview shows the kind and says why", TEST_TIMEOUT, async (
   await stage.getByText(answer, { exact: true }).waitFor();
 });
 
+test("AC-U104 a preview that does not come is told in the panel", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t, {
+    archives: { "castle.zip": { "Wall.png": await makePng(16, 16) } },
+  });
+  const asset = await site.ctx.db
+    .selectFrom("assets")
+    .select(["id", "pack_id"])
+    .executeTakeFirstOrThrow();
+  const page = await site.open("about:blank");
+  // Nobody ever answers.
+  await page.route(/\/preview/, () => {});
+  await page.goto(`/packs/${asset.pack_id}?asset=${asset.id}`);
+  await panelOf(page).getByRole("heading").first().waitFor();
+  const waiting = panelOf(page).getByText("The picture is not there yet.");
+  assert.equal(await waiting.count(), 0, "Not at once, or it would flash.");
+  await page.clock.fastForward(1000);
+  await waiting.waitFor();
+});
+
 test("AC-U94 Copy Path copies the path, also without https", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const path = "Walls/Old (2)/Stone & Moss.dat";

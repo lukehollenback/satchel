@@ -82,7 +82,7 @@ export function PackGrid(props: PackGridProps) {
   );
   const isNearEnd = view !== null && view.bottom + AHEAD > height;
   const more = { hasMore, readMore, isNearEnd };
-  useKeptPlace({ list, placing, width, look, start, onMove, ...more, preferred });
+  const notePlace = useKeptPlace({ list, placing, width, look, start, onMove, ...more, preferred });
 
   const moveFocus = (event: KeyboardEvent): void => {
     const arrow = readArrow(event);
@@ -96,6 +96,7 @@ export function PackGrid(props: PackGridProps) {
     const link = list.current?.querySelector<HTMLElement>(`[data-asset="${next.card.id}"]`);
     link?.focus({ preventScroll: true });
     link?.scrollIntoView({ block: "nearest" });
+    notePlace();
   };
   const noteFocus = ({ target }: FocusEvent<HTMLElement>): void => {
     const assetId = target.dataset.asset;

@@ -73,7 +73,7 @@ export function Shelves(props: ShelvesProps) {
   );
   const isNearEnd = view !== null && view.bottom + AHEAD > height;
   const more = { hasMore, readMore, isNearEnd };
-  useKeptPlace({ list, placing, width, look, start, onMove, ...more });
+  const notePlace = useKeptPlace({ list, placing, width, look, start, onMove, ...more });
 
   /** The shelf of the asset that is open or was open last, for when the focus goes back to it. */
   const keptShelf = useMemo(
@@ -95,6 +95,7 @@ export function Shelves(props: ShelvesProps) {
     const link = list.current?.querySelector<HTMLElement>(`[data-asset="${next.assetId}"]`);
     link?.focus({ preventScroll: true });
     link?.scrollIntoView({ block: "nearest" });
+    notePlace();
   };
 
   /** Near the view, or with something on it that has the focus or may get it back. */

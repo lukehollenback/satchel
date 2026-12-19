@@ -1,4 +1,11 @@
-import { type FocusEvent, type RefObject, useEffect, useLayoutEffect, useRef } from "react";
+import {
+  type FocusEvent,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 
 import { mainOf, scrolledInto } from "./view.ts";
 
@@ -42,8 +49,11 @@ export interface KeptPlaceOptions<A> {
 /**
  * Keeps what a person looks at where it is, and reads more near the end. When what they looked at is
  * gone, the next one takes its place (AC-U102).
+ *
+ * Gives what notes the place at once, for after a scroll by a script. The browser tells that one only
+ * with the next frame, and a list that changes before would put the last place back.
  */
-export function useKeptPlace<A>(options: KeptPlaceOptions<A>): void {
+export function useKeptPlace<A>(options: KeptPlaceOptions<A>): () => void {
   const { list, placing, width, look, start, onMove, hasMore, readMore, isNearEnd } = options;
   const { preferred = "" } = options;
   const anchor = useRef(start);
@@ -51,6 +61,7 @@ export function useKeptPlace<A>(options: KeptPlaceOptions<A>): void {
   const isSeeking = useRef(start !== null);
   /** Where the view was put. Until a person moves it, small shifts must not add up. */
   const putAt = useRef<number | null>(null);
+  const note = useRef<() => void>(() => undefined);
 
   useLayoutEffect(() => {
     const element = list.current;
@@ -93,6 +104,7 @@ export function useKeptPlace<A>(options: KeptPlaceOptions<A>): void {
       isSeeking.current = false;
       onMove(anchor.current);
     };
+    note.current = follow;
     onMove(anchor.current);
     main.addEventListener("scroll", follow, { passive: true, signal });
     // What is above the list can open and close.
@@ -115,6 +127,8 @@ export function useKeptPlace<A>(options: KeptPlaceOptions<A>): void {
     if (readMore === null || width === 0) return;
     if (isNearEnd || isSeeking.current) readMore();
   }, [readMore, isNearEnd, width]);
+
+  return useCallback(() => note.current(), []);
 }
 
 /** Whether the focus goes to something outside of where this is listened to. */
