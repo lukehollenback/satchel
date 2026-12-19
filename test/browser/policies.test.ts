@@ -203,6 +203,8 @@ test("AC-U192 another policy keeps the place in a long list", TEST_TIMEOUT, asyn
     await scroll(3000);
     return (await page.evaluate<number>(`document.querySelector("main").scrollTop`)) === 3000;
   }, "the list to be long enough");
+  // The cells there are drawn a moment after the scroll.
+  await until(async () => (await seen(page, "whole")).length > 0, "a cell in view");
   const [first] = await seen(page, "whole");
   for (const name of [DEFAULT, "AI Training", "No Policy"]) {
     await switcherOf(page).selectOption(name);
