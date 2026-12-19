@@ -1,6 +1,6 @@
 import { type RefObject, useLayoutEffect, useState } from "react";
 
-import { type Address, idInPanel } from "../address.ts";
+import { type Address, inPanel } from "../address.ts";
 import { useSmallWindow } from "../small-window.ts";
 import type { PanelPlace } from "./shelf-places.ts";
 import { windowOf } from "./view.ts";
@@ -24,7 +24,7 @@ export interface Beside {
 export function useBeside(address: Address): Beside {
   const isSmall = useSmallWindow();
   const openId = address.asset;
-  const isOpen = idInPanel(address) !== undefined;
+  const isOpen = inPanel(address) !== undefined;
   const [last, setLast] = useState({ isOpen, openedId: openId, openId });
   useLayoutEffect(() => {
     setLast((before) => {

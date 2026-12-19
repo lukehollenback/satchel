@@ -1,6 +1,6 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { type Address, idInPanel } from "../address.ts";
+import { type Address, inPanel } from "../address.ts";
 import { isSeen, mainOf } from "./view.ts";
 
 /** Whether the keyboard would begin anew, because what had the focus is gone. */
@@ -30,7 +30,7 @@ export interface FocusBackOptions {
 export function useFocusBack(options: FocusBackOptions): string | null {
   const { list, address, notePlace } = options;
   const openId = address.asset;
-  const hasPanel = idInPanel(address) !== undefined;
+  const hasPanel = inPanel(address) !== undefined;
   const handedId = useHandedFocus(options);
   const [keptId, setKeptId] = useState(openId ?? null);
   if (openId !== undefined && openId !== keptId) setKeptId(openId);

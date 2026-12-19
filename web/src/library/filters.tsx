@@ -123,13 +123,11 @@ function countSet({ query: _, tagMode: __, ...choices }: LibraryFilter): number 
 }
 
 function Facets({ filter, all, found, onChange }: FiltersProps) {
-  const { kind = [], licenseState = [], collectionId, ...rest } = filter;
+  const { kind = [], licenseState = [], collectionId = [] } = filter;
   const kinds = keysOf(KIND_LABELS).filter(
     (value) => kind.includes(value) || all.kinds.some((facet) => facet.value === value),
   );
-  const isGone =
-    collectionId !== undefined && !all.collections.some(({ value }) => value === collectionId);
-  const others = { ...rest, kind, licenseState };
+  const gone = collectionId.filter((id) => !all.collections.some(({ value }) => value === id));
   return (
     <>
       <Switcher filter={filter} onChange={onChange} />
@@ -160,20 +158,18 @@ function Facets({ filter, all, found, onChange }: FiltersProps) {
           choices={all.collections
             .map(({ value, name }) => ({ value, label: name, glyph: "collection" as const }))
             .sort((a, b) => a.label.localeCompare(b.label, "en", { numeric: true }))}
-          chosen={collectionId === undefined ? [] : [collectionId]}
+          chosen={collectionId}
           counts={found?.collections ?? null}
-          onToggle={(value) =>
-            onChange(value === collectionId ? others : { ...others, collectionId: value })
-          }
+          onToggle={(value) => onChange({ ...filter, collectionId: toggle(collectionId, value) })}
         />
       )}
-      {isGone && (
+      {gone.length > 0 && (
         <fieldset>
           <legend className={all.collections.length > 0 ? "unseen" : undefined}>Collection</legend>
           <Given
             glyph="collection"
-            names={[{ value: collectionId, label: "No Assets" }]}
-            onRemove={() => onChange(others)}
+            names={gone.map((value) => ({ value, label: "No Assets" }))}
+            onRemove={(value) => onChange({ ...filter, collectionId: toggle(collectionId, value) })}
           />
         </fieldset>
       )}

@@ -33,11 +33,12 @@ const readingOf = (group: Group): readonly [path: string, params: URLSearchParam
  */
 function follow(group: Group, left: NamedGroup | null): void {
   const shown = readCurrentAddress();
-  const { collectionId, tag = [] } = shown.filter;
+  const { collectionId = [], tag = [] } = shown.filter;
   const goTo = (filter: LibraryFilter): void => go({ ...shown, filter }, { isReplacing: true });
   if (group.kind === "collection") {
-    if (collectionId === group.id && left !== null)
-      goTo({ ...shown.filter, collectionId: left.id });
+    if (!collectionId.includes(group.id) || left === null) return;
+    const ids = collectionId.map((id) => (id === group.id ? left.id : id));
+    goTo({ ...shown.filter, collectionId: [...new Set(ids)] });
     return;
   }
   if (!tag.includes(group.name)) return;
@@ -50,11 +51,14 @@ export interface GroupHeadsProps {
 }
 
 /** The collection and the tags that the library is filtered by, above the shelves (AC-U191). */
-export function GroupHeads({ filter: { collectionId, tag = [] } }: GroupHeadsProps) {
-  if (collectionId === undefined && tag.length === 0) return null;
+export function GroupHeads({ filter: { collectionId = [], tag = [] } }: GroupHeadsProps) {
+  if (collectionId.length === 0 && tag.length === 0) return null;
   return (
     <div className="group-heads">
-      {collectionId !== undefined && <GroupHead group={{ kind: "collection", id: collectionId }} />}
+      {collectionId.map((id, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: A merged one keeps its place and its form.
+        <GroupHead key={`collection ${index}`} group={{ kind: "collection", id }} />
+      ))}
       {tag.map((name, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: A renamed tag keeps its place and its form.
         <GroupHead key={index} group={{ kind: "tag", name }} />

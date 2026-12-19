@@ -1,6 +1,6 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 
-import { idInPanel, withPanel } from "../address.ts";
+import { type Address, inPanel, keyOfPanel, withPanel } from "../address.ts";
 import { AssetPanel } from "../asset/asset-panel.tsx";
 import { go, readCurrentAddress } from "../navigation.tsx";
 import { focusPanel } from "../side-panel.tsx";
@@ -22,16 +22,19 @@ export interface SidePanelsProps {
 /** The open asset or the panel of the pack, of which only one is there (spec §11, AC-U212). */
 export function SidePanels({ panel, pack = null }: SidePanelsProps) {
   const { address, shown, question } = panel;
-  const id = idInPanel(shown);
+  const inside = inPanel(shown);
   const top = useRef<HTMLDivElement>(null);
   const isBack = useTypedBefore(pack);
   useFocusOfPanel(top, panel, isBack);
-  const isOfPack = id !== undefined && id === address.id;
   const open = { top, unsaved: question, onClose: () => go(withPanel(address, undefined)) };
   return (
     <>
-      <AssetPanel {...open} id={isOfPack ? undefined : id} address={address} />
-      {isOfPack && pack !== null && <PackPanel {...open} {...pack} panel={panel} />}
+      <AssetPanel
+        {...open}
+        id={inside?.kind === "asset" ? inside.value : undefined}
+        address={address}
+      />
+      {inside?.kind === "pack" && pack !== null && <PackPanel {...open} {...pack} panel={panel} />}
     </>
   );
 }
@@ -50,11 +53,14 @@ function useTypedBefore(judged: JudgedPack | null): RefObject<boolean> {
   }, [id, hasLicense]);
   useLayoutEffect(() => {
     const address = readCurrentAddress();
-    if (id === undefined || idInPanel(address) !== undefined) return;
+    if (id === undefined || inPanel(address) !== undefined) return;
     const isForm = isBeingEdited(id);
     if (!isForm && !isBeingEdited(purchaseIdOf(id))) return;
     isBack.current = true;
-    go({ ...address, ...(isForm ? { edit: true } : { info: true }) }, { isReplacing: true });
+    const back: Address = isForm
+      ? { ...address, edit: true }
+      : withPanel(address, { kind: "pack", value: id });
+    go(back, { isReplacing: true });
   }, [id]);
   return isBack;
 }
@@ -73,14 +79,13 @@ function useFocusOfPanel(
   useEffect(() => {
     const { current: before } = last;
     last.current = shown;
-    const [id, idBefore] = [idInPanel(shown), idInPanel(before)];
-    if (id === idBefore) return;
+    if (keyOfPanel(shown) === keyOfPanel(before)) return;
+    const isOpen = inPanel(shown) !== undefined;
     // The question has it already.
-    if (id !== undefined && !isBack.current && !isAsked) focusPanel(top.current, shown.edit);
+    if (isOpen && !isBack.current && !isAsked) focusPanel(top.current, shown.edit);
     isBack.current = false;
-    const wasOfPack = idBefore !== undefined && idBefore === before.id;
-    if (id !== undefined) return;
-    if (wasOfPack) focusOpener(before.edit === true && !before.info);
+    if (isOpen) return;
+    if (inPanel(before)?.kind === "pack") focusOpener(before.edit === true && !before.info);
     // An asset that was closed while something else waited for it has no way back to its cell.
     else if (document.activeElement === document.body) focusPage();
   }, [top, shown, isAsked, isBack]);

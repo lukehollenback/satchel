@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { idInPanel } from "../address.ts";
+import { inPanel } from "../address.ts";
 import { EditButton } from "../edit-button.tsx";
 import { Glyph } from "../glyph.tsx";
 import { ItemNotices } from "../inbox/item-notice.tsx";
@@ -37,7 +37,7 @@ export function PackHead({ pack, policy, panel, problem, back }: PackHeadProps) 
           <button
             type="button"
             className="plain"
-            aria-expanded={idInPanel(panel.shown) === id}
+            aria-expanded={inPanel(panel.shown)?.value === id}
             onClick={() => toggleInfo(panel, id)}
           >
             <Glyph name="info" />
@@ -73,7 +73,7 @@ function Facts({ pack, policy }: JudgedPack) {
       )}
       {collection !== null && (
         <Link
-          to={{ page: "library", filter: { collectionId: collection.id } }}
+          to={{ page: "library", filter: { collectionId: [collection.id] } }}
           className="chip"
           title="Show This Collection"
         >

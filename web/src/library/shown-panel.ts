@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { type Address, idInPanel, withPanel } from "../address.ts";
+import { type Address, type InPanel, inPanel, keyOfPanel, withPanel } from "../address.ts";
 import { goBackTo, readCurrentAddress } from "../navigation.tsx";
 import { discardEdit, useHasTyped } from "../use-edit.ts";
 import { purchaseIdOf } from "./purchase.tsx";
@@ -24,9 +24,10 @@ export interface ShownPanel {
  */
 export function useShownPanel(address: Address): ShownPanel {
   const [last, setLast] = useState(address);
-  const asked = idInPanel(address);
-  const id = idInPanel(last);
-  const left = asked === undefined || asked === id || id === undefined ? [] : editsIn(last, id);
+  const asked = inPanel(address);
+  const before = inPanel(last);
+  const isReplaced = asked !== undefined && keyOfPanel(address) !== keyOfPanel(last);
+  const left = isReplaced && before !== undefined ? editsIn(before) : [];
   const isLeftTyped = useHasTyped(left);
   // The form of a pack takes the place of that of its purchase.
   const covered = address.edit && address.id !== undefined ? [purchaseIdOf(address.id)] : [];
@@ -53,8 +54,10 @@ export function useShownPanel(address: Address): ShownPanel {
   };
 }
 
-const editsIn = (address: Address, id: string): readonly string[] =>
-  id === address.id ? editsOfPack(id) : [id];
+const editsIn = ({ kind, value }: InPanel): readonly string[] =>
+  kind === "pack" ? editsOfPack(value) : [value];
 
 const isSamePanel = (one: Address, other: Address): boolean =>
-  one.asset === other.asset && one.info === other.info && one.edit === other.edit;
+  keyOfPanel(one) === keyOfPanel(other) &&
+  (one.info === undefined) === (other.info === undefined) &&
+  one.edit === other.edit;

@@ -1,6 +1,6 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect } from "react";
 
-import { type Address, idInPanel, withPanel } from "../address.ts";
+import { type Address, inPanel, withPanel } from "../address.ts";
 import { go } from "../navigation.tsx";
 import { isPanelFilledIn } from "../side-panel.tsx";
 import type { Direction } from "./layout.ts";
@@ -43,7 +43,7 @@ export function useLibraryKeys(address: Address): void {
         event.preventDefault();
         document.querySelector<HTMLInputElement>("input[type=search]")?.focus();
       }
-      if (event.key !== "Escape" || idInPanel(address) === undefined) return;
+      if (event.key !== "Escape" || inPanel(address) === undefined) return;
       // Wherever the focus is.
       if (!isPanelFilledIn()) go(withPanel(address, undefined));
     };

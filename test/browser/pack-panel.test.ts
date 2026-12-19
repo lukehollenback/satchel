@@ -76,7 +76,7 @@ test("AC-U212 AC-U214 Info opens the panel of a pack and closes it", TEST_TIMEOU
     await panel.getByRole("heading", { level: 1, name: "Castle" }).waitFor();
     await untilFocused(panel, "the panel");
     await untilOpen(page, true);
-    await untilSearch(page, "?info=true");
+    await untilSearch(page, `?info=pack%3A${packId}`);
 
     await page.reload();
     await panel.getByRole("heading", { name: "License Terms" }).waitFor();
@@ -250,7 +250,7 @@ test("AC-U213 an asset waits for what was typed about a pack", TEST_TIMEOUT, asy
     await gone(question(page));
     await untilFocused(typed, "the field");
     assert.equal(await typed.inputValue(), "Team");
-    await untilSearch(page, about === "pack" ? "?edit=true" : "?info=true");
+    await untilSearch(page, about === "pack" ? "?edit=true" : `?info=pack%3A${packId}`);
 
     // Closed, another page and back, and nothing is lost.
     await button(packPanelOf(page), "Close").click();
@@ -409,7 +409,7 @@ test(
       await gone(question(page));
       assert.equal(await account.inputValue(), "Team", way);
       if (!isClosed) await untilFocused(account, "the field");
-      await untilSearch(page, "?info=true");
+      await untilSearch(page, `?info=pack%3A${packId}`);
 
       if (isClosed) await closePanel(panel);
       await pressEdit();
