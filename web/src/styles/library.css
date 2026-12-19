@@ -62,7 +62,7 @@
   display: none;
 }
 
-.facet {
+.choice {
   display: flex;
   justify-content: space-between;
   gap: 10px;
@@ -72,26 +72,28 @@
   border-radius: 4px;
   color: var(--quiet);
   text-align: left;
+  cursor: pointer;
 }
 
-.facet > :first-child {
+.choice > :first-child {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.facet .number {
+.choice .number {
   font-variant-numeric: tabular-nums;
 }
 
-.facet:disabled {
+.choice:disabled {
   opacity: 0.45;
 }
 
-.facet:hover:enabled {
+.choice:hover:not(:disabled) {
   background: var(--raised);
 }
 
-.facet[aria-pressed="true"] {
+.choice[aria-pressed="true"],
+.choice[aria-selected="true"] {
   background: var(--act);
   color: var(--act-ink);
 }
@@ -108,6 +110,10 @@
   gap: 10px;
   /* Ends where the numbers above it end. */
   margin: 4px 8px 0 0;
+}
+
+.offered {
+  margin-top: 4px;
 }
 
 .add-tag input {

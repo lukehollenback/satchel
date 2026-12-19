@@ -1,6 +1,6 @@
 import {
   type InfiniteData,
-  keepPreviousData,
+  type Query,
   QueryClient,
   type UseInfiniteQueryResult,
   type UseQueryResult,
@@ -8,6 +8,7 @@ import {
   useQueries,
   useQuery,
 } from "@tanstack/react-query";
+import { useState } from "react";
 
 import { readJson } from "./api.ts";
 import { noteReads } from "./live.ts";
@@ -49,6 +50,24 @@ export interface ReadOptions {
   readonly isLive?: boolean;
   /** Goes on showing the answer to the last question until there is one to the new question. */
   readonly keepsLast?: boolean;
+  /** False while there is nothing to ask for. */
+  readonly isNeeded?: boolean;
+}
+
+/** What was read last from the same address, while the next answer is under way. */
+const lastFrom =
+  (path: string) =>
+  <T>(last: T | undefined, { queryKey: [from] }: Pick<Query, "queryKey"> = { queryKey: [] }) =>
+    from === path ? last : undefined;
+
+/** Keeps what is shown also when the next question gets no answer, which the page has to tell. */
+function useLast<Q extends Pick<UseQueryResult, "data" | "isError">>(path: string, query: Q): Q {
+  const { data, isError } = query;
+  const [last, setLast] = useState({ path, data });
+  if (data !== undefined && data !== last.data) setLast({ path, data });
+  if (data !== undefined || !isError || last.path !== path) return query;
+  // Not a copy, because reading each field would make the page follow all of them.
+  return Object.create(query, { data: { value: last.data } }) as Q;
 }
 
 /** Under which the answer of an address is kept. */
@@ -65,12 +84,15 @@ const readingOf = <T>(path: string, params?: URLSearchParams, isLive = false) =>
 export function useRead<T>(
   path: string,
   params?: URLSearchParams,
-  { isLive, keepsLast = false }: ReadOptions = {},
+  { isLive, keepsLast = false, isNeeded = true }: ReadOptions = {},
 ): UseQueryResult<T> {
-  return useQuery({
+  const query = useQuery({
     ...readingOf<T>(path, params, isLive),
-    ...(keepsLast ? { placeholderData: keepPreviousData } : {}),
+    enabled: isNeeded,
+    ...(keepsLast ? { placeholderData: lastFrom(path) } : {}),
   });
+  const kept = useLast(path, query);
+  return keepsLast ? kept : query;
 }
 
 /** Reads several addresses that have the same kind of answer, in their order. */
@@ -84,16 +106,39 @@ export type PartOf<T> = T & {
   readonly list: string;
 };
 
+/** An item of a list, which has an id of its own or is the shelf of a pack. */
+type Item = { readonly id: string } | { readonly packId: string };
+
 /**
- * Reads a list part by part. Until a new list is there, the last one stays, so `list` says which of
- * them is shown.
+ * Leaves out what an earlier part has already. The order of a list can change between two parts, for
+ * example when a pack gets another name (AC-U100).
  */
-export function useReadParts<T extends { readonly nextCursor: string | null }>(
-  path: string,
-  params: URLSearchParams,
-): UseInfiniteQueryResult<InfiniteData<PartOf<T>>> {
+function withoutRepeats<P extends { readonly items: readonly Item[] }>(
+  data: InfiniteData<P>,
+): InfiniteData<P> {
+  const seen = new Set<string>();
+  let hasRepeats = false;
+  const pages = data.pages.map((page) => {
+    const items = page.items.filter((item) => {
+      const id = "id" in item ? item.id : item.packId;
+      return !seen.has(id) && seen.add(id);
+    });
+    if (items.length === page.items.length) return page;
+    hasRepeats = true;
+    return { ...page, items };
+  });
+  return hasRepeats ? { ...data, pages } : data;
+}
+
+/**
+ * Reads a list part by part, with each item once. Until a new list is there, the last one stays, so
+ * `list` says which of them is shown.
+ */
+export function useReadParts<
+  T extends { readonly nextCursor: string | null; readonly items: readonly Item[] },
+>(path: string, params: URLSearchParams): UseInfiniteQueryResult<InfiniteData<PartOf<T>>> {
   const list = params.toString();
-  return useInfiniteQuery({
+  const query = useInfiniteQuery({
     queryKey: [path, list, "parts"],
     queryFn: async ({ signal, pageParam }): Promise<PartOf<T>> => {
       const asked = new URLSearchParams(params);
@@ -103,6 +148,8 @@ export function useReadParts<T extends { readonly nextCursor: string | null }>(
     },
     initialPageParam: null as string | null,
     getNextPageParam: ({ nextCursor }) => nextCursor,
-    placeholderData: keepPreviousData,
+    placeholderData: lastFrom(path),
+    select: withoutRepeats<PartOf<T>>,
   });
+  return useLast(path, query);
 }

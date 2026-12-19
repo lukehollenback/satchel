@@ -781,7 +781,7 @@ test("AC-S16 a license that a person chose stays, and the entry's still reaches 
     assert.equal(warnings.length, 1);
     assert.match(
       warnings[0] ?? "",
-      /Its license "House Terms" was not given to "Walk_02.png", because a person chose or confirmed another one\.$/,
+      /Its license "House Terms" applies to 2 of its 3 files\. It was not given to "Walk_02.png", because a person chose or confirmed another one\.$/,
     );
   }));
 
@@ -801,11 +801,59 @@ test("AC-S16 an asset with other files keeps its license, and the warning names 
     assert.equal(warnings.length, 1);
     assert.match(
       warnings[0] ?? "",
-      /Its license "House Terms" was not given to "Walk_00.png", because an asset keeps its license when it also has files that are not in the entry\.$/,
+      /Its license "House Terms" applies to 2 of its 3 files\. It was not given to "Walk_00.png", because an asset keeps its license when it also has files that are not in the entry\.$/,
     );
     // Nothing is missing when the asset is under the same license anyway.
     const same = sidecarJson(pack, [{ files: ["Walk_00.png", "b.dat"], ...pack }]);
     assert.match((await applyTo(lib, same)).warnings[0] ?? "", /"CC0 1.0" applies to all/);
+  }));
+
+test("AC-S10 the license of an entry across licenses still reaches its files", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, dats("a", "b", "c", "d"));
+    const pack = { license: { name: "CC0 1.0" } };
+    await applyTo(lib, sidecarJson(pack, [{ files: ["a.dat"], license: { name: "Old Terms" } }]));
+    const d = (await assetRows(lib.ctx)).find((row) => row.name === "D")?.id ?? "";
+    await setAssetLicense(lib.ctx, d, await licenseIdOf(lib.ctx, "mit"), "confirmed");
+    const { warnings } = await applyTo(
+      lib,
+      sidecarJson(pack, [
+        { files: ["a.dat", "b.dat", "d.dat"], name: "Set", ...HOUSE },
+        { files: ["c.dat"], description: "Alone." },
+      ]),
+    );
+    assert.deepEqual(await fileLicenses(lib), {
+      "a.dat": "House Terms, proposed",
+      "b.dat": "House Terms, proposed",
+      "c.dat": "CC0 1.0",
+      "d.dat": "MIT License, confirmed",
+    });
+    assert.equal((await assetRows(lib.ctx)).length, 4, "Nothing is grouped.");
+    assert.equal(warnings.length, 1);
+    assert.match(
+      warnings[0] ?? "",
+      /were not grouped.*"Old Terms" and "CC0 1\.0" and 1 more\. Its license "House Terms" applies to 2 of its 3 files\. It was not given to "d\.dat", because a person chose or confirmed another one\.$/,
+    );
+  }));
+
+test("AC-S10 an entry that loses to an earlier group gives no license on a second application", () =>
+  withImportLibrary(async (lib) => {
+    await importPack(lib, dats("a", "b", "c"));
+    const sidecar = sidecarJson(HOUSE, [
+      { files: ["a.dat", "b.dat"], license: { name: "Other Terms" } },
+      { files: ["b.dat", "c.dat"], license: { name: "CC0 1.0" } },
+    ]);
+    const once = await applyTo(lib, sidecar);
+    assert.deepEqual([once.ignoredEntries, once.warnings], [["b.dat"], []]);
+    const licenses = await fileLicenses(lib);
+    assert.equal(licenses["c.dat"], "House Terms");
+    const { warnings } = await applyTo(lib, sidecar);
+    assert.deepEqual(await fileLicenses(lib), licenses);
+    assert.equal(warnings.length, 1);
+    assert.match(
+      warnings[0] ?? "",
+      /Its license "CC0 1\.0" was left out, because an earlier entry has one of its files\.$/,
+    );
   }));
 
 test("AC-S16 the first group that gives a file a license wins, and a description comes last", () =>
@@ -831,7 +879,7 @@ test("AC-S16 the first group that gives a file a license wins, and a description
     assert.equal((await fileLicenses(lib))["Walk_00.png"], "Other Terms, proposed");
     assert.match(
       turned.find((warning) => warning.startsWith('The entry "Walk_00.png"')) ?? "",
-      /was not given to "Walk_00.png" and 1 more, because an earlier entry gives them another one\./,
+      /applies to 1 of its 3 files\. It was not given to "Walk_00.png" and 1 more, because an earlier entry gives them another one\./,
     );
   }));
 

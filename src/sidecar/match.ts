@@ -193,6 +193,11 @@ export interface MatchedSidecar {
   readonly ambiguous: readonly string[];
   /** Entries that would put files under different licenses into one asset (AC-S10). */
   readonly refused: readonly MatchedEntry[];
+  /**
+   * The refused entries that lose to an earlier group too, by a file that it has. Their license is
+   * left out, or it would apply only when the same sidecar is applied again (spec §6.3).
+   */
+  readonly beaten: ReadonlySet<MatchedEntry>;
   /** Entries for exactly the files of an asset that a person split or merged. They describe it. */
   readonly wholeAssets: readonly MatchedEntry[];
   /** Entries that would change which files such an asset has. Only their license applies (AC-S16). */
@@ -233,18 +238,21 @@ export function matchEntries(
 
   const kept: MatchedEntry[] = [];
   const refused: MatchedEntry[] = [];
+  const beaten = new Set<MatchedEntry>();
   const wholeAssets: MatchedEntry[] = [];
   const groups: MatchedEntry[] = [];
   const grouped = new Set<string>();
   for (const entry of entries) {
     if (!isGroup(entry)) continue;
     const byPerson = findGroupByPerson(entry, groupByPersonAt);
+    const isBeaten = entry.files.some((file) => grouped.has(file));
     if (byPerson !== null && !hasSameFiles(entry.files, byPerson)) {
       // Before the licenses are compared, because its own license still reaches its files.
       kept.push(entry);
     } else if (new Set(entry.files.map(licenseAt)).size > 1) {
       refused.push(entry);
-    } else if (!entry.files.some((file) => grouped.has(file))) {
+      if (isBeaten) beaten.add(entry);
+    } else if (!isBeaten) {
       for (const file of entry.files) grouped.add(file);
       (byPerson === null ? groups : wholeAssets).push(entry);
     }
@@ -257,7 +265,17 @@ export function matchEntries(
   }
   const used = new Set([...groups, ...wholeAssets, ...descriptions.values()]);
   const ignored = entries.filter((entry) => !used.has(entry)).map(entryLabel);
-  return { groups, descriptions, unmatched, ambiguous, refused, wholeAssets, kept, ignored };
+  return {
+    groups,
+    descriptions,
+    unmatched,
+    ambiguous,
+    refused,
+    beaten,
+    wholeAssets,
+    kept,
+    ignored,
+  };
 }
 
 /** The first asset that a person split or merged and that has a file of the entry. */

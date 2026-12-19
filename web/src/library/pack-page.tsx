@@ -1,19 +1,20 @@
 import "../styles/library.css";
 import "../styles/pack.css";
 
-import { type ReactNode, useCallback } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 
 import type { FacetsView, PackAssets, PackDetailsView } from "../../../src/api/contract.ts";
 import { type Address, filterParams, type LibraryFilter } from "../address.ts";
 import { AssetPanel } from "../asset/asset-panel.tsx";
-import { go, Link } from "../navigation.tsx";
-import { Loaded, Page } from "../page.tsx";
+import { cameFromHistory, go, Link } from "../navigation.tsx";
+import { Failed, Loaded, Page } from "../page.tsx";
 import { useRead, useReadParts } from "../queries.ts";
 import { formatCount } from "../words.ts";
 import { useCellSize } from "./cell-size.ts";
 import { Filters } from "./filters.tsx";
 import { useLibraryKeys } from "./keys.ts";
 import { ListBar, NothingMatches } from "./list-bar.tsx";
+import type { CellAnchor } from "./pack-cells.ts";
 import { PackGrid } from "./pack-grid.tsx";
 import { PackHead } from "./pack-head.tsx";
 
@@ -24,10 +25,18 @@ export interface PackPageProps {
   readonly address: Address;
 }
 
+/** Where a person was in each list, for when they come back (AC-U26). */
+const lastPlaces = new Map<string, CellAnchor | null>();
+
 function useAssets(id: string, filter: LibraryFilter) {
   const params = filterParams(filter);
   params.set("limit", String(ASSETS_AT_ONCE));
-  return useReadParts<PackAssets>(`/packs/${id}/assets`, params);
+  const list = params.toString();
+  // A link and a new search start at the top. Only back and forward lead to where one was.
+  const [asked, setAsked] = useState(() => ({ list, isSamePlace: cameFromHistory() }));
+  if (asked.list !== list) setAsked({ list, isSamePlace: cameFromHistory() });
+  const query = useReadParts<PackAssets>(`/packs/${id}/assets`, params);
+  return { query, isSamePlace: asked.isSamePlace };
 }
 
 /** One pack with all of its assets (spec §11, AC-U95). */
@@ -89,7 +98,7 @@ function OpenPack({ pack, back, address, all, assets }: OpenPackProps) {
     // The button is gone now, so the keyboard goes on at the start of the page.
     document.querySelector("main")?.focus();
   };
-  const isNothing = found.data?.total === 0;
+  const isNothing = found.data?.total === 0 && !found.isError;
   return (
     <>
       {/* All of them are in one collection, so there is none to choose. */}
@@ -100,8 +109,13 @@ function OpenPack({ pack, back, address, all, assets }: OpenPackProps) {
         onChange={change}
       />
       <PackHead pack={pack} back={back} />
-      <ListBar onClear={isFiltered && !isNothing ? clear : null} size={size} onSize={setSize}>
-        {found.data !== undefined && <strong>{formatCount(found.data.total, "asset")}</strong>}
+      <ListBar
+        found={found}
+        onClear={isFiltered && !isNothing ? clear : null}
+        size={size}
+        onSize={setSize}
+      >
+        {({ total }) => <strong>{formatCount(total, "asset")}</strong>}
       </ListBar>
       <div className="found">
         {all.total === 0 ? (
@@ -112,7 +126,7 @@ function OpenPack({ pack, back, address, all, assets }: OpenPackProps) {
         ) : isNothing ? (
           <NothingMatches total={all.total} onClear={clear} />
         ) : (
-          <FoundAssets name={pack.name} address={address} query={assets} size={size} />
+          <FoundAssets pack={pack} address={address} assets={assets} size={size} />
         )}
       </div>
     </>
@@ -120,27 +134,39 @@ function OpenPack({ pack, back, address, all, assets }: OpenPackProps) {
 }
 
 interface FoundAssetsProps {
-  readonly name: string;
+  readonly pack: PackDetailsView;
   readonly address: Address;
-  readonly query: ReturnType<typeof useAssets>;
+  readonly assets: ReturnType<typeof useAssets>;
   readonly size: number;
 }
 
-function FoundAssets({ name, address, query, size }: FoundAssetsProps) {
-  const { fetchNextPage, hasNextPage, isFetching, isFetchNextPageError } = query;
+function FoundAssets({ pack: { id, name }, address, assets, size }: FoundAssetsProps) {
+  const { query, isSamePlace } = assets;
+  // Until the new list is there the last one is shown, and it stays at its own place.
+  const list = query.data?.pages[0]?.list ?? "";
+  const key = `${id} ${list}`;
+  const remember = useCallback(
+    (anchor: CellAnchor | null) => void lastPlaces.set(key, anchor),
+    [key],
+  );
+  const { fetchNextPage, hasNextPage, isFetching, isError, isFetchNextPageError } = query;
   const readNext = useCallback(() => void fetchNextPage(), [fetchNextPage]);
-  const canReadOn = hasNextPage && !isFetching && !isFetchNextPageError;
+  const canReadOn = hasNextPage && !isFetching && !isError;
   return (
     <Loaded query={query}>
       {({ pages }) => (
         <>
+          {isError && !isFetchNextPageError && <Failed query={query} />}
           <PackGrid
-            // Another list begins at its own top.
-            key={pages[0]?.list}
+            // Another list begins at its own place.
+            key={list}
             name={name}
             parts={pages}
             address={address}
             size={size}
+            start={isSamePlace ? (lastPlaces.get(key) ?? null) : null}
+            onMove={remember}
+            hasMore={hasNextPage}
             readMore={canReadOn ? readNext : null}
           />
           {isFetchNextPageError && (

@@ -1,12 +1,17 @@
+import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
+import type { FacetsView } from "../../../src/api/contract.ts";
+import { isToldAbove } from "../page.tsx";
 import { formatCount } from "../words.ts";
 import { FILTERS_ID } from "./filters.tsx";
 import { MAX_SIZE, MIN_SIZE } from "./shelf-places.ts";
 
 export interface ListBarProps {
-  /** How much was found, for a person. Nothing until it is known. */
-  readonly children: ReactNode;
+  /** How much matches. */
+  readonly found: UseQueryResult<FacetsView>;
+  /** Says that for a person. */
+  readonly children: (found: FacetsView) => ReactNode;
   /** Null when there is nothing to clear, or when that is offered in place of the list. */
   readonly onClear: (() => void) | null;
   readonly size: number;
@@ -14,14 +19,23 @@ export interface ListBarProps {
 }
 
 /** The line above the cells, which stays in view. */
-export function ListBar({ children, onClear, size, onSize }: ListBarProps) {
+export function ListBar({ found, children, onClear, size, onSize }: ListBarProps) {
+  const isUncounted = found.isError && !isToldAbove(found.error);
   return (
     <div className="bar">
       <button type="button" className="plain open-filters" popoverTarget={FILTERS_ID}>
         Filters
       </button>
       {/* Always there, so that a screen reader says what changes in it. */}
-      <p role="status">{children}</p>
+      <p role="status">
+        {isUncounted && "The number of matches could not be read."}
+        {found.data !== undefined && !isUncounted && children(found.data)}
+      </p>
+      {isUncounted && (
+        <button type="button" className="plain" onClick={() => void found.refetch()}>
+          Count Again
+        </button>
+      )}
       {onClear !== null && (
         <button type="button" className="plain" onClick={onClear}>
           Clear Search and Filters

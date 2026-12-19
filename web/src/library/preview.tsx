@@ -8,6 +8,9 @@ import { type PreviewSize, readPreview, type Size } from "./read-preview.ts";
 /** Long enough to scroll back and forth. The server and the browser have them afterwards too. */
 const KEPT_MS = 60_000;
 
+/** A preview that is on the disk is there sooner, and then nothing flashes before it. */
+const MOMENT_MS = 1000;
+
 /** The smaller one is sharp up to 256 real pixels. An animation is only small, or it loads long. */
 export function chooseSize({ kind }: AssetCardView, side: number): PreviewSize {
   if (kind === "animation" || kind === "spritesheet") return 256;
@@ -48,10 +51,25 @@ export interface PreviewProps {
 export function Preview({ card, side, isPlaying }: PreviewProps) {
   const { data, isError } = usePreview(card, chooseSize(card, side));
   if (!canHavePreview(card) || data?.blob === null || isError) return <NoPreview card={card} />;
-  if (data === undefined) return null;
+  if (data === undefined) return <Waiting card={card} />;
   const className = card.isPixelArt ? "pixel-art" : undefined;
   if (!data.isAnimated) return <Picture blob={data.blob} className={className} />;
   return <Animation blob={data.blob} className={className} isPlaying={isPlaying} />;
+}
+
+/** Says what will be there when the picture takes longer than a moment (AC-U104). */
+function Waiting({ card }: { readonly card: AssetCardView }) {
+  return useMoment() ? <NoPreview card={card} /> : null;
+}
+
+/** Whether something takes so long that a person has to be told what is missing (AC-U104). */
+export function useMoment(): boolean {
+  const [isLong, setIsLong] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setIsLong(true), MOMENT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return isLong;
 }
 
 function NoPreview({ card: { kind, path } }: { readonly card: AssetCardView }) {

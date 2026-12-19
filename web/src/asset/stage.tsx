@@ -2,7 +2,14 @@ import { useRef, useState } from "react";
 
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
 import { lessMotion } from "../library/cells.tsx";
-import { Animation, canHavePreview, chooseSize, Picture, usePreview } from "../library/preview.tsx";
+import {
+  Animation,
+  canHavePreview,
+  chooseSize,
+  Picture,
+  useMoment,
+  usePreview,
+} from "../library/preview.tsx";
 import type { LoadedPreview, Size } from "../library/read-preview.ts";
 import { soundOf, viewableModelOf } from "./files.ts";
 import { fitPicture } from "./fit-picture.ts";
@@ -38,7 +45,12 @@ function PreviewStage({ asset }: StageProps) {
   }
   if (data?.blob === null) return <Unseen kind={kind}>{data.reason}</Unseen>;
   if (data !== undefined) return <PictureStage asset={asset} preview={data} />;
-  return error === null ? <div className="stage" /> : <Unseen kind={kind}>{error.message}</Unseen>;
+  return error === null ? <Waiting kind={kind} /> : <Unseen kind={kind}>{error.message}</Unseen>;
+}
+
+function Waiting({ kind }: Pick<AssetDetailsView, "kind">) {
+  if (!useMoment()) return <div className="stage" />;
+  return <Unseen kind={kind}>The picture is not there yet.</Unseen>;
 }
 
 interface PictureStageProps extends StageProps {

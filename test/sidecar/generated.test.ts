@@ -244,6 +244,7 @@ interface PlacedFile {
   readonly asset: string;
   readonly isGroupedByPerson: boolean;
   readonly license: string | null;
+  readonly own: string | null;
   /** A person confirmed the license that applies, or a record of a person stands behind it. */
   readonly isHeld: boolean;
 }
@@ -279,13 +280,24 @@ async function placedFiles(ctx: Context, packId: string): Promise<ReadonlyMap<st
         asset,
         isGroupedByPerson: grouped_by !== null,
         license: names.get(own ?? pack.license_id ?? "") ?? null,
+        own: own === null ? null : (names.get(own) ?? null),
         isHeld: effective.get(path)?.state === "confirmed" || decided.has(own ? asset : packId),
       },
     ]),
   );
 }
 
-test("AC-S16 the license of an entry reaches its files in any order, or the report says why not", () =>
+async function packLicenseName({ db }: Context, packId: string): Promise<string | null> {
+  const row = await db
+    .selectFrom("packs")
+    .leftJoin("licenses", "licenses.id", "packs.license_id")
+    .select("licenses.name")
+    .where("packs.id", "=", packId)
+    .executeTakeFirstOrThrow();
+  return row.name;
+}
+
+test("AC-S10 AC-S16 the license of an entry reaches its files in any order, or the report says why not", () =>
   withImportLibrary(async (lib) => {
     const { ctx } = lib;
     for (let n = 0; n < 40; n += 1) {
@@ -294,7 +306,7 @@ test("AC-S16 the license of an entry reaches its files in any order, or the repo
     }
     await scanAndImport(lib);
     const archives = await archiveRows(ctx);
-    const counts = { given: 0, stricter: 0, held: 0, mixed: 0, earlier: 0 };
+    const counts = { given: 0, stricter: 0, held: 0, mixed: 0, earlier: 0, refused: 0, beaten: 0 };
     for (let seed = 0; seed < archives.length * 8; seed += 1) {
       const archive = archives[seed % archives.length];
       const packId = archive?.pack_id ?? "";
@@ -307,15 +319,19 @@ test("AC-S16 the license of an entry reaches its files in any order, or the repo
         readonly standalone?: boolean;
         readonly license?: { readonly name: string };
       }[];
+      // Some packs have no group of a person, so entries are refused for their licenses alone.
+      const isUntouched = (seed % archives.length) % 3 === 0;
       // Splits and merges come before, between and after the applications of the same sidecar.
       for (let round = 0; round < 3; round += 1) {
-        if (random() < 0.7) await decide(ctx, packId, random);
+        if (random() < 0.7 && !isUntouched) await decide(ctx, packId, random);
         const before = await placedFiles(ctx, packId);
         const sidecar = parseSidecar(JSON.stringify(content));
         const { warnings } = await applySidecar(ctx, archive?.id ?? "", sidecar, PAGES_ALLOWED);
         const after = await placedFiles(ctx, packId);
         const membersOf = (places: typeof after, path: string) =>
           [...places].filter(([, file]) => file.asset === places.get(path)?.asset);
+        // The license of the pack is settled before the entries are compared.
+        const packLicense = await packLicenseName(ctx, packId);
         for (const [index, entry] of entries.entries()) {
           const { files, license } = entry;
           const members = new Set(files);
@@ -325,13 +341,28 @@ test("AC-S16 the license of an entry reaches its files in any order, or the repo
             const all = membersOf(before, path);
             return all.length !== members.size || all.some(([other]) => !members.has(other));
           });
-          if (!isGroup || !isKeptOut || !license) continue;
-          const label = `The entry "${files[0]}" was not applied`;
+          const licenses = [...members].map((path) => before.get(path)?.own ?? packLicense);
+          const isRefused = !isKeptOut && new Set(licenses).size > 1;
+          if (!isGroup || !license || !(isKeptOut || isRefused)) continue;
+          const label = isRefused
+            ? `The files of the entry "${files[0]}" were not grouped`
+            : `The entry "${files[0]}" was not applied`;
           const told = warnings.filter(
             (warning) => warning.startsWith(label) && warning.includes(`"${license.name}"`),
           );
           const context = `Seed ${seed}, round ${round}, entry ${index}: ${JSON.stringify({ content, warnings })}`;
           assert.ok(told.length > 0, context);
+          const isBeaten = told.some((warning) => /an earlier entry has one of its/.test(warning));
+          if (isRefused && isBeaten) {
+            const others = entries.slice(0, index).flatMap((other) => other.files);
+            assert.ok(
+              others.some((path) => members.has(path)),
+              context,
+            );
+            counts.beaten += 1;
+            continue;
+          }
+          if (isRefused) counts.refused += 1;
           for (const path of members) {
             const is = after.get(path);
             const was = before.get(path)?.license ?? "";

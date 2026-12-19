@@ -16,10 +16,16 @@ export function Login() {
     onSuccess: () => setPassword(""),
   });
 
-  // Closing it this way gives the focus back to where the person was typing (AC-U18).
   useEffect(() => {
     if (isNeeded && !dialog.current?.open) dialog.current?.showModal();
-    if (!isNeeded) dialog.current?.close();
+    if (isNeeded || !dialog.current?.open) return;
+    // Closing it this way gives the focus back to where the person was typing (AC-U18).
+    dialog.current.close();
+    // Chromium gives it back without a caret, so that typing does nothing, until it is set anew.
+    const field = document.activeElement;
+    if (!(field instanceof HTMLElement)) return;
+    field.blur();
+    field.focus({ preventScroll: true });
   }, [isNeeded]);
 
   const submit = (event: SubmitEvent): void => {

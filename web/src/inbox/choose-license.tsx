@@ -235,7 +235,7 @@ function ChoiceForm({ item: { key, packs }, tell, tryIt, onDone }: ChoiceFormPro
   const isAllSelected = chosen.length === packs.length;
 
   return (
-    <form className="choice" onSubmit={submit}>
+    <form className="choose-license" onSubmit={submit}>
       <fieldset>
         <legend>Packs</legend>
         {packs.length > 1 && (

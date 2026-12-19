@@ -3,7 +3,12 @@ import { test } from "node:test";
 
 import type { AssetCardView } from "../../src/api/contract.ts";
 import { cellsBetween, packCells } from "../../web/src/library/layout.ts";
-import { anchorIn, packParts, topOfAnchor } from "../../web/src/library/pack-cells.ts";
+import {
+  anchorIn,
+  packParts,
+  topAfterAnchor,
+  topOfAnchor,
+} from "../../web/src/library/pack-cells.ts";
 import { seededRandom } from "../support/generated-packs.ts";
 
 const SIDES = [16, 64, 128, 300, 900];
@@ -100,4 +105,24 @@ test("at the very top nothing is kept, so that the head of the page stays in vie
   const place = { packed: packParts(partsOf(200, 200), 12), unit: 70 };
   assert.equal(anchorIn(place, { top: 0, bottom: 800 }, []), null);
   assert.equal(anchorIn(place, { top: -120, bottom: 680 }, []), null);
+});
+
+test("AC-U102 when the asset at the top is gone, the next one is there", () => {
+  const [{ items } = assert.fail()] = partsOf(600, 600);
+  const before = { packed: packParts([{ items }], 12), unit: 70 };
+  const anchor = anchorIn(before, { top: 1500, bottom: 2300 }, []) ?? assert.fail();
+  const index = items.findIndex(({ id }) => id === anchor.assetId);
+  // The one after it is gone too.
+  const left = [...items.slice(0, index), ...items.slice(index + 2)];
+  const after = { packed: packParts([{ items: left }], 12), unit: 70 };
+  assert.equal(topOfAnchor(after, anchor), null);
+  const next = after.packed.cells.find(({ card }) => card.id === items[index + 2]?.id);
+  assert.ok(next);
+  assert.equal(topAfterAnchor(after, anchor), next.y * 70 - anchor.offset);
+  const none = { packed: packParts([{ items: items.slice(0, index) }], 12), unit: 70 };
+  assert.equal(
+    topAfterAnchor(none, anchor),
+    none.packed.rows * 70,
+    "The end, without any after it.",
+  );
 });

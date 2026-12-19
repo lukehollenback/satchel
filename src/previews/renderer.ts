@@ -166,7 +166,8 @@ export function createRenderer(options: RendererOptions = {}): Renderer {
   ): Promise<RenderReply> {
     const reply = await draw(worker, request, "", signal);
     if (reply.isLast) worker.child.kill("SIGKILL");
-    if (worker.child.killed || !worker.child.connected) await worker.ended;
+    // `killed` alone does not tell, because it stays false when the process has ended itself.
+    if (reply.isLast || worker.child.killed || !worker.child.connected) await worker.ended;
     else keepIdle(worker);
     return reply;
   }

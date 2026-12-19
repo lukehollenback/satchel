@@ -1,8 +1,6 @@
 import {
   type FocusEvent,
   type KeyboardEvent,
-  type RefObject,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -15,9 +13,17 @@ import { AssetCell } from "./cells.tsx";
 import { useFocusBack } from "./focus-back.ts";
 import { readArrow } from "./keys.ts";
 import { cellsBetween, nextCell } from "./layout.ts";
-import { anchorIn, type PackPart, type PlacedCells, packParts, topOfAnchor } from "./pack-cells.ts";
+import {
+  anchorIn,
+  type CellAnchor,
+  type PackPart,
+  packParts,
+  topAfterAnchor,
+  topOfAnchor,
+} from "./pack-cells.ts";
+import { isLeft, useKeptPlace } from "./place.ts";
 import { gridFor } from "./shelf-places.ts";
-import { mainOf, scrolledInto, useView } from "./view.ts";
+import { mainOf, useView } from "./view.ts";
 
 /** More assets are read when fewer than this many pixels are left below the view. */
 const AHEAD = 2000;
@@ -27,7 +33,12 @@ export interface PackGridProps {
   readonly parts: readonly PackPart[];
   readonly address: Address;
   readonly size: number;
-  /** Null when there are no more, and while they cannot be asked for. */
+  /** Where the view begins, or null for the top. Only its first value counts. */
+  readonly start: CellAnchor | null;
+  /** Told after each scroll, for who wants to come back. */
+  readonly onMove: (anchor: CellAnchor | null) => void;
+  readonly hasMore: boolean;
+  /** Null while no more can be asked for. */
   readonly readMore: (() => void) | null;
 }
 
@@ -37,7 +48,8 @@ interface ActiveCell {
 }
 
 /** All assets of a pack. Only those near the view are in the page. */
-export function PackGrid({ name, parts, address, size, readMore }: PackGridProps) {
+export function PackGrid(props: PackGridProps) {
+  const { name, parts, address, size, start, onMove, hasMore, readMore } = props;
   const list = useRef<HTMLUListElement>(null);
   const { view, look } = useView(list);
   const [active, setActive] = useState<ActiveCell | null>(null);
@@ -51,12 +63,26 @@ export function PackGrid({ name, parts, address, size, readMore }: PackGridProps
   );
   const { packed } = placed;
   const height = packed.rows * unit;
-  useSteadyView({ list, placed, width, look, preferred: [address.asset ?? null, focusedId] });
-
+  const preferred = `${address.asset ?? ""} ${focusedId ?? ""}`;
+  const latest = useRef(preferred);
+  useLayoutEffect(() => {
+    latest.current = preferred;
+  });
+  const placing = useMemo(
+    () => ({
+      anchorAt: (top: number) => {
+        const { clientHeight } = mainOf(list.current as HTMLElement);
+        return anchorIn(placed, { top, bottom: top + clientHeight }, latest.current.split(" "));
+      },
+      topOf: (anchor: CellAnchor) => topOfAnchor(placed, anchor),
+      topAfter: (anchor: CellAnchor) => topAfterAnchor(placed, anchor),
+      hadMore: ({ cells }: CellAnchor) => placed.packed.cells.length < cells.length,
+    }),
+    [placed],
+  );
   const isNearEnd = view !== null && view.bottom + AHEAD > height;
-  useEffect(() => {
-    if (isNearEnd && width > 0) readMore?.();
-  }, [readMore, isNearEnd, width]);
+  const more = { hasMore, readMore, isNearEnd };
+  useKeptPlace({ list, placing, width, look, start, onMove, ...more, preferred });
 
   const moveFocus = (event: KeyboardEvent): void => {
     const arrow = readArrow(event);
@@ -93,7 +119,9 @@ export function PackGrid({ name, parts, address, size, readMore }: PackGridProps
       style={{ height }}
       onKeyDown={moveFocus}
       onFocus={noteFocus}
-      onBlur={() => setActive((last) => last && { ...last, hasFocus: false })}
+      onBlur={(event) => {
+        if (isLeft(event)) setActive((last) => last && { ...last, hasFocus: false });
+      }}
     >
       {cells.map((cell) => (
         <AssetCell
@@ -106,59 +134,4 @@ export function PackGrid({ name, parts, address, size, readMore }: PackGridProps
       ))}
     </ul>
   );
-}
-
-interface SteadyViewOptions {
-  readonly list: RefObject<HTMLElement | null>;
-  readonly placed: PlacedCells;
-  /** 0 until it is known. */
-  readonly width: number;
-  readonly look: () => void;
-  /** The ids of the assets that matter most, the first one before the others. */
-  readonly preferred: readonly (string | null)[];
-}
-
-/**
- * When all cells get another place, the first of the preferred ones that can be seen stays where it
- * is, or else the one at the top (AC-U95).
- */
-function useSteadyView({ list, placed, width, look, preferred }: SteadyViewOptions): void {
-  /** What a person saw last, and with which cells. */
-  const seen = useRef<{ readonly placed: PlacedCells; readonly top: number } | null>(null);
-  /** What stayed at the last change, and where the view was put for it. */
-  const held = useRef<{ readonly assetId: string; readonly top: number } | null>(null);
-  const latest = useRef(preferred);
-  useLayoutEffect(() => {
-    latest.current = preferred;
-  });
-
-  useLayoutEffect(() => {
-    const element = list.current;
-    if (element === null || width === 0) return;
-    const main = mainOf(element);
-    const before = seen.current;
-    // More cells below the others move nothing.
-    if (before !== null && before.placed.unit !== placed.unit) {
-      const view = { top: before.top, bottom: before.top + main.clientHeight };
-      // Until a person scrolls it is the same one, or many small changes would add up to a large one.
-      const last = held.current?.top === before.top ? held.current.assetId : null;
-      const anchor = anchorIn(before.placed, view, [...latest.current, last]);
-      const top = anchor && topOfAnchor(placed, anchor);
-      if (top !== null) main.scrollTop += top - scrolledInto(element);
-      held.current = anchor && { assetId: anchor.assetId, top: scrolledInto(element) };
-      look();
-    }
-    const follow = (): void => {
-      seen.current = { placed, top: scrolledInto(element) };
-    };
-    follow();
-    // Also when what is above the cells opens or closes.
-    const sizes = new ResizeObserver(follow);
-    if (element.parentElement !== null) sizes.observe(element.parentElement);
-    main.addEventListener("scroll", follow, { passive: true });
-    return () => {
-      sizes.disconnect();
-      main.removeEventListener("scroll", follow);
-    };
-  }, [list, placed, width, look]);
 }

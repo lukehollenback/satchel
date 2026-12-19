@@ -26,7 +26,7 @@ export function AssetFiles({ files }: { readonly files: Files }) {
   return (
     <section>
       <h2>{formatCount(files.length, "File")}</h2>
-      <ul className="files">
+      <ul className="file-list">
         {shown.map(({ id, path, size, isMissing }) => (
           <li key={id}>
             <bdi>{path}</bdi>

@@ -1,7 +1,8 @@
 import { LICENSE_STATE_LABELS, type LicenseState } from "./words.ts";
 
 export interface LicenseStateLabelProps {
-  readonly state: LicenseState;
+  /** Null for a license that no pack has, so there is nothing to confirm. */
+  readonly state: LicenseState | null;
   /** Null without a license, as the API says it. */
   readonly hasCopy: boolean | null;
 }
@@ -10,7 +11,11 @@ export interface LicenseStateLabelProps {
 export function LicenseStateLabel({ state, hasCopy }: LicenseStateLabelProps) {
   return (
     <span className="license-state">
-      <span className={state === "confirmed" ? "good" : "warn"}>{LICENSE_STATE_LABELS[state]}</span>
+      {state !== null && (
+        <span className={state === "confirmed" ? "good" : "warn"}>
+          {LICENSE_STATE_LABELS[state]}
+        </span>
+      )}
       {hasCopy === false && <span className="warn">Copy missing</span>}
     </span>
   );

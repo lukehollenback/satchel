@@ -63,32 +63,7 @@
   display: none;
 }
 
-.term-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px 20px;
-  margin: 6px 0 0;
-}
-
-.term-summary > div {
-  display: flex;
-  gap: 7px;
-}
-
-.term-summary dt {
-  color: var(--quiet);
-}
-
-.term-summary dd {
-  margin: 0;
-  font-weight: 600;
-}
-
-.term-summary .unstated {
-  color: var(--warn);
-}
-
-.choice {
+.choose-license {
   display: grid;
   flex: 0 0 100%;
   grid-template-columns: 90px minmax(0, 1fr);
@@ -99,48 +74,48 @@
   border-radius: var(--radius);
 }
 
-.choice fieldset {
+.choose-license fieldset {
   display: contents;
 }
 
-.choice fieldset,
-.choice ul,
-.choice p,
-.choice > .act {
+.choose-license fieldset,
+.choose-license ul,
+.choose-license p,
+.choose-license > .act {
   grid-column: 1 / -1;
 }
 
-.choice legend {
+.choose-license legend {
   padding: 0;
 }
 
-.choice ul {
+.choose-license ul {
   max-height: 260px;
   overflow: auto;
 }
 
-.choice li label {
+.choose-license li label {
   display: flex;
   align-items: baseline;
   gap: 9px;
   padding: 4px 0;
 }
 
-.choice li bdi {
+.choose-license li bdi {
   min-width: 0;
 }
 
-.choice input[type="checkbox"] {
+.choose-license input[type="checkbox"] {
   flex: none;
   accent-color: var(--act);
 }
 
-.choice :is(input, select) {
+.choose-license :is(input, select) {
   min-width: 0;
 }
 
-.choice select,
-.choice input:not([type="checkbox"]) {
+.choose-license select,
+.choose-license input:not([type="checkbox"]) {
   width: 100%;
   background: var(--ground);
   border: 1px solid var(--line);
@@ -148,7 +123,7 @@
   padding: 8px 12px;
 }
 
-.choice button {
+.choose-license button {
   justify-self: start;
 }
 
@@ -196,7 +171,7 @@
     gap: 6px 14px;
   }
 
-  .choice {
+  .choose-license {
     grid-template-columns: minmax(0, 1fr);
   }
 }

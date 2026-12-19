@@ -8,6 +8,7 @@ import { RecentActivity } from "./activity.tsx";
 import type { ChooseItem } from "./choose-license.tsx";
 import type { Tell } from "./item-actions.tsx";
 import { Item } from "./items.tsx";
+import { Upload } from "./upload.tsx";
 import "./inbox.css";
 
 const LICENSE_TYPES: ReadonlySet<InboxItemView["type"]> = new Set([
@@ -28,6 +29,7 @@ export function InboxPage() {
       <p role="status" className="told">
         {told}
       </p>
+      <Upload tell={setTold} />
       <Loaded query={inbox}>{({ items }) => <Work items={items} tell={setTold} />}</Loaded>
       <RecentActivity />
     </Page>

@@ -238,7 +238,7 @@ test("the files of an asset are listed with their sizes", TEST_TIMEOUT, async (t
   const page = await site.open("/", { viewport: DESKTOP });
   const panel = await openAsset(page, "Walk");
   await panel.getByRole("heading", { name: "120 Files" }).waitFor();
-  const files = panel.locator(".files > li");
+  const files = panel.locator(".file-list > li");
   assert.equal(await files.count(), 50);
   assert.match(await files.first().innerText(), /000\.dat.*1 byte/s);
   await files.nth(1).getByText("Gone from the disk").waitFor();

@@ -7,6 +7,7 @@ import { ensureLicense } from "../../src/query/licenses.ts";
 import { refreshPackStatus } from "../../src/query/packs.ts";
 import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
 import { openSite, type Site } from "../support/browser.ts";
+import { mergeShown } from "../support/grouping.ts";
 import {
   boxOf,
   cellsIn,
@@ -31,18 +32,26 @@ const scrollTo = (page: Page, top: number) =>
   page.evaluate(`document.querySelector("main").scrollTop = ${top}`);
 const assets = (page: Page) => cellsIn(page.getByRole("list", { name: /^Assets of / }));
 
-/** The assets that a person can see a part of, in the order of the page. */
-const seen = (page: Page) =>
+/** The assets that a person can see a part of, or all of, in the order of the page. */
+const seen = (page: Page, how: "part" | "whole" = "part") =>
   page.evaluate<readonly string[]>(`(() => {
     const view = document.querySelector("main").getBoundingClientRect();
-    const bar = document.querySelector(".bar").getBoundingClientRect().bottom;
+    // It stays over the first cells. Before the pack is there, it is not either.
+    const bar = document.querySelector(".bar")?.getBoundingClientRect().bottom ?? Infinity;
     return [...document.querySelectorAll("[data-asset]")]
       .filter((cell) => {
         const { top, bottom } = cell.getBoundingClientRect();
-        return bottom > bar && top < view.bottom;
+        return ${how === "part" ? "bottom > bar && top < view.bottom" : "top >= bar && bottom <= view.bottom"};
       })
       .map((cell) => cell.dataset.asset);
   })()`);
+
+/** Waits until a scroll has shown other cells than this one. Before they are drawn, there is none. */
+const untilGoneFrom = (page: Page, id: string) =>
+  until(async () => {
+    const shown = await seen(page);
+    return shown.length > 20 && !shown.includes(id);
+  }, "the cells there");
 
 async function describePack(site: Site, packId: string, values: Record<string, string>) {
   await site.ctx.db.updateTable("packs").set(values).where("id", "=", packId).execute();
@@ -103,7 +112,7 @@ test(
     await refreshPackStatus(site.ctx, packId);
     const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
     const check = async (place: ReturnType<typeof panelOf>) => {
-      const terms = place.locator(".terms > div");
+      const terms = place.locator(".all-terms > div");
       await terms.first().waitFor();
       const shown = new Map(
         (await terms.allInnerTexts()).map((text) => {
@@ -136,38 +145,47 @@ test(
   },
 );
 
-test("AC-U92 an HTML file of a pack is downloaded and not opened", TEST_TIMEOUT, async (t) => {
-  const site = await openSite(t, {
-    archives: {
-      "castle.zip": {
-        "Wall.png": await makePng(16, 16),
-        "License.html": "<script>document.title = 'opened'</script>",
-        "Readme.txt": "Hello.",
+test(
+  "AC-U92 an HTML file of a pack is text or a download and never a page",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t, {
+      archives: {
+        "castle.zip": {
+          "Wall.png": await makePng(16, 16),
+          "License.html": "<script>document.title = 'opened'</script>",
+          "Readme.txt": "Hello.",
+        },
+        "drawn.zip": {
+          "Gate.svg":
+            '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><script/></svg>',
+        },
       },
-      "drawn.zip": {
-        "Gate.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><script/></svg>',
-      },
-    },
-  });
-  const packs = await site.ctx.db.selectFrom("packs").select(["id", "name"]).execute();
-  const idOf = (name: string) => packs.find((pack) => pack.name.toLowerCase() === name)?.id;
-  const page = await site.open(`/packs/${idOf("castle")}`);
-  const tabs: string[] = [];
-  page.context().on("page", (tab) => tabs.push(tab.url()));
-  await page.getByText("About This Pack").click();
-  for (const name of ["License.html", "Readme.txt"]) {
+    });
+    const packs = await site.ctx.db.selectFrom("packs").select(["id", "name"]).execute();
+    const idOf = (name: string) => packs.find((pack) => pack.name.toLowerCase() === name)?.id;
+    const page = await site.open(`/packs/${idOf("castle")}`);
+    const tabs: string[] = [];
+    page.context().on("page", (tab) => tabs.push(tab.url()));
+    await page.getByText("About This Pack").click();
+    await page.getByRole("button", { name: "License.html" }).click();
+    await page
+      .getByRole("document")
+      .getByText("<script>document.title = 'opened'</script>")
+      .waitFor();
+    const saved = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Save File" }).click();
+    assert.equal((await saved).suggestedFilename(), "License.html");
+    assert.doesNotMatch(await page.title(), /opened/);
+    await page.goto(`/packs/${idOf("drawn")}`);
+    await assets(page).first().click();
     const coming = page.waitForEvent("download");
-    await page.getByRole("link", { name: `Download ${name}` }).click();
-    assert.equal((await coming).suggestedFilename(), name);
-  }
-  await page.goto(`/packs/${idOf("drawn")}`);
-  await assets(page).first().click();
-  const coming = page.waitForEvent("download");
-  await panelOf(page).getByRole("link", { name: "Download Gate.svg" }).click();
-  assert.equal((await coming).suggestedFilename(), "Gate.svg");
-  assert.deepEqual(tabs, []);
-  assert.match(page.url(), /\/packs\//);
-});
+    await panelOf(page).getByRole("link", { name: "Download Gate.svg" }).click();
+    assert.equal((await coming).suggestedFilename(), "Gate.svg");
+    assert.deepEqual(tabs, []);
+    assert.match(page.url(), /\/packs\//);
+  },
+);
 
 test(
   "AC-U95 the assets are read 200 at a time, and only those near the view are in the page",
@@ -186,8 +204,9 @@ test(
     assert.ok(asked.length < 5, "The rest is read when a person comes near the end.");
     assert.ok(asked.every((url) => url.searchParams.get("limit") === "200"));
     const reached = new Set<string>();
-    for (let top = 0; reached.size < 1000; top += 500) {
-      assert.ok(top < 20_000, `The end is reached, after ${reached.size}.`);
+    let top = 0;
+    for (let tries = 0; reached.size < 1000; tries += 1) {
+      assert.ok(tries < 100, `The end is reached, after ${reached.size}.`);
       await scrollTo(page, top);
       await until(async () => {
         const [isFull, isNear] = await page.evaluate<[boolean, boolean]>(`(() => {
@@ -203,7 +222,8 @@ test(
         return isFull && isNear;
       }, `the assets at ${top}`);
       for (const id of await seen(page)) reached.add(id);
-      if (top > 8000) await until(async () => asked.length === 5, "the last part");
+      // It can be less far than asked for, while the next part is under way.
+      top = 500 + (await page.evaluate<number>('document.querySelector("main").scrollTop'));
     }
     assert.equal(asked.length, 5);
   },
@@ -272,7 +292,7 @@ test(
     await assets(page).first().waitFor();
     await scrollTo(page, 2500);
     await until(async () => (await seen(page)).length > 20, "the cells there");
-    const [top = assert.fail()] = await seen(page);
+    const [top = assert.fail()] = await seen(page, "whole");
     const size = page.getByRole("slider", { name: "Size" });
     for (const value of ["132", "52", "100"]) {
       await size.fill(value);
@@ -294,7 +314,7 @@ test(
     await assets(page).first().waitFor();
     await scrollTo(page, 2500);
     await until(async () => (await seen(page)).length > 20, "the cells there");
-    const [top = assert.fail()] = await seen(page);
+    const [top = assert.fail()] = await seen(page, "whole");
     const cell = page.locator(`[data-asset="${top}"]`);
     const before = await boxOf(cell);
     const size = page.getByRole("slider", { name: "Size" });
@@ -303,6 +323,67 @@ test(
       await until(async () => (await seen(page)).includes(top), `the asset after ${key}`);
     }
     await until(async () => Math.abs((await boxOf(cell)).y - before.y) < 3, "the same height");
+  },
+);
+
+test("AC-U26 back leads to the place in a pack that a person left", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
+  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  await until(async () => (await seen(page)).length > 20, "the cells");
+  const [first = assert.fail()] = await seen(page);
+  await scrollTo(page, 2500);
+  await untilGoneFrom(page, first);
+  const [top = assert.fail()] = await seen(page);
+  const height = (await boxOf(page.locator(`[data-asset="${top}"]`))).y;
+  await page.getByRole("link", { name: "Licenses" }).click();
+  await page.getByRole("heading", { level: 1, name: "Licenses" }).waitFor();
+  await page.goBack();
+  await until(async () => (await seen(page)).includes(top), "the asset at the top");
+  const back = (await boxOf(page.locator(`[data-asset="${top}"]`))).y;
+  assert.ok(Math.abs(back - height) < 3);
+
+  // A search and a link start at the top.
+  await page.getByRole("searchbox").fill("stone");
+  await page.waitForURL("**/*query=stone");
+  await until(async () => (await seen(page)).includes(first), "the start of the search");
+  await scrollTo(page, 2500);
+  await untilGoneFrom(page, first);
+  await page.getByRole("link", { name: "Back to Library" }).click();
+  await page.getByRole("link", { name: "Castle", exact: true }).click();
+  await until(async () => (await seen(page)).includes(first), "the start of the pack");
+});
+
+test(
+  "AC-U102 Show Changes keeps the place in a pack, also when the asset there is gone",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
+    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    await assets(page).first().waitFor();
+    await scrollTo(page, 1500);
+    await until(async () => (await seen(page)).length > 20, "the cells there");
+    // More may be read ahead, and then the number of parts is known.
+    await page.waitForLoadState("networkidle");
+    const shown = await seen(page);
+    const [stays = assert.fail(), last = assert.fail()] = [shown.at(40), shown.at(-1)];
+    const cell = page.locator(`[data-asset="${stays}"]`);
+    const before = await boxOf(cell);
+    let parts = 0;
+    page.on("request", (request) => {
+      if (/\/packs\/[^/]+\/assets/.test(request.url())) parts += 1;
+    });
+    // Everything from the first rows that are in view, whichever of them held the place.
+    await mergeShown(site.ctx, last, shown.slice(0, 30));
+    await page.clock.fastForward(5000);
+    await page.getByRole("button", { name: "Show Changes" }).click();
+    await page.locator(`[data-asset="${shown[0]}"]`).waitFor({ state: "detached" });
+    await until(async () => (await seen(page)).includes(stays), "those after it");
+    const after = await boxOf(cell);
+    assert.ok(after.y <= before.y && before.y - after.y < 400, "The next one took its place.");
+    await page.waitForLoadState("networkidle");
+    assert.ok(parts <= 5, `No more is read for that than was there, and not ${parts} parts.`);
   },
 );
 

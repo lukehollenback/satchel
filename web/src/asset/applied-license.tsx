@@ -1,6 +1,7 @@
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
 import { LicenseStateLabel } from "../license-state.tsx";
 import { Link } from "../navigation.tsx";
+import { toneOf } from "../term-tone.ts";
 import { TERM_VALUE_LABELS } from "../words.ts";
 
 type License = AssetDetailsView["license"];
@@ -23,15 +24,13 @@ export function AppliedLicense({ license }: { readonly license: License }) {
 /** Every term, also those that the license does not state (AC-L16). */
 export function LicenseTerms({ terms }: { readonly terms: readonly Term[] }) {
   return (
-    <dl className="terms">
+    <dl className="all-terms">
       {terms.map(({ key, label, value, note }) => (
         <div key={key}>
           <dt>{label}</dt>
-          <dd className={value === "unknown" ? "unstated" : "stated"}>
-            {TERM_VALUE_LABELS[value]}
-          </dd>
+          <dd className={toneOf(key, value)}>{TERM_VALUE_LABELS[value]}</dd>
           {note !== null && (
-            <dd className="note quiet" dir="auto">
+            <dd className="term-note quiet" dir="auto">
               {note}
             </dd>
           )}

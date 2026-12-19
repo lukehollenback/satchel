@@ -105,7 +105,7 @@ export async function searchShelves(
       return match && isShown ? [{ rank: match.rank, nameKey: naturalSortKey(name), id }] : [];
     })
     .sort(comparePlaces);
-  const start = after === null ? 0 : places.findIndex((place) => comparePlaces(place, after) > 0);
+  const start = after === null ? 0 : findStart(places, after);
   const shown = start === -1 ? [] : places.slice(start, start + page.limit);
   const last = shown.at(-1);
   const hasMore = last !== undefined && last !== places.at(-1);
@@ -122,6 +122,15 @@ export async function searchShelves(
     }),
     nextCursor: hasMore ? encodeCursor(key, { order: orderOf(search), place: last }) : null,
   };
+}
+
+/**
+ * Where a list goes on after the last pack that was given. Any change of the library moves all ranks,
+ * so it is where that pack stands now. Only when it is gone does its old place count.
+ */
+function findStart(places: readonly SortPlace[], after: SortPlace): number {
+  const last = places.findIndex(({ id }) => id === after.id);
+  return last === -1 ? places.findIndex((place) => comparePlaces(place, after) > 0) : last + 1;
 }
 
 /** The assets of one pack that match: the best first when there is a query, otherwise by name. */
@@ -420,7 +429,10 @@ interface FoundAsset extends SortPlace {
   readonly packId: string;
 }
 
-/** The first assets of each pack that match, after a place in the list if one is given. */
+/**
+ * The first assets of each pack that match, after an asset of the list if one is given. They begin
+ * after the place that it has now, and after its old one when it no longer matches.
+ */
 async function findAssets(
   ctx: Context,
   search: Search,
@@ -434,6 +446,9 @@ async function findAssets(
   if (search.match !== null) {
     return findTextMatches(ctx, search, isFound, packIds, limit, after);
   }
+  const nameKeyNow = ({ id, nameKey }: SortPlace) => sql`coalesce(
+    (SELECT s.name_key FROM asset_search AS s WHERE s.asset_id = ${id} AND ${isFound}), ${nameKey}
+  )`;
   const found: FoundAsset[] = [];
   for (const packId of packIds) {
     // An index holds the assets of a pack by name, so each pack is read only as far as needed.
@@ -441,7 +456,7 @@ async function findAssets(
       SELECT s.asset_id AS id, s.pack_id AS "packId", s.name_key AS "nameKey", 0 AS rank
       FROM asset_search AS s
       WHERE s.pack_id = ${packId} AND ${isFound}
-        ${after ? sql`AND (s.name_key, s.asset_id) > (${after.nameKey}, ${after.id})` : sql``}
+        ${after ? sql`AND (s.name_key, s.asset_id) > (${nameKeyNow(after)}, ${after.id})` : sql``}
       ORDER BY s.name_key, s.asset_id LIMIT ${limit}
     `.execute(ctx.db);
     found.push(...rows);
@@ -463,17 +478,25 @@ async function findTextMatches(
 ): Promise<readonly FoundAsset[]> {
   const inPacks = sql`assets_fts MATCH ${match} AND ${isRowOf(packIds)}`;
   const rank = isRanked ? sql`ranks.rank` : sql`0`;
+  const now = (column: "rank" | "name_key", old: number | string, id: string) =>
+    sql`coalesce((SELECT ${sql.ref(column)} FROM matches WHERE asset_id = ${id}), ${old})`;
+  const isAfter = ({ rank, nameKey, id }: SortPlace) => sql`WHERE (rank, name_key, asset_id) > (
+    ${now("rank", rank, id)}, ${now("name_key", nameKey, id)}, ${id}
+  )`;
   const { rows } = await sql<FoundAsset>`
     WITH ${isRanked ? sql`ranks AS MATERIALIZED (SELECT rowid AS row_no, ${RANK} AS rank FROM assets_fts WHERE ${inPacks}),` : sql``}
-    places AS (
-      SELECT s.asset_id, s.pack_id, s.name_key, ${rank} AS rank, row_number() OVER (
-        PARTITION BY s.pack_id ORDER BY ${rank}, s.name_key, s.asset_id
-      ) AS place
+    matches AS MATERIALIZED (
+      SELECT s.asset_id, s.pack_id, s.name_key, ${rank} AS rank
       FROM ${isRanked ? sql`ranks CROSS JOIN asset_search AS s ON s.row_no = ranks.row_no` : sql`asset_search AS s`}
       WHERE s.pack_id IN (${sql.join(packIds)})
         AND ${isFound}
         ${isRanked ? sql`` : sql`AND +s.row_no IN (SELECT rowid FROM assets_fts WHERE ${inPacks})`}
-        ${after ? sql`AND (${rank}, s.name_key, s.asset_id) > (${after.rank}, ${after.nameKey}, ${after.id})` : sql``}
+    ),
+    places AS (
+      SELECT *, row_number() OVER (
+        PARTITION BY pack_id ORDER BY rank, name_key, asset_id
+      ) AS place
+      FROM matches ${after ? isAfter(after) : sql``}
     )
     SELECT asset_id AS id, pack_id AS "packId", name_key AS "nameKey", rank FROM places
     WHERE place <= ${limit} ORDER BY pack_id, place

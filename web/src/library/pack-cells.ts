@@ -54,6 +54,8 @@ export interface CellAnchor {
   readonly assetId: string;
   /** From the top of the view to the top of the cell, in pixels. Negative when that is above it. */
   readonly offset: number;
+  /** All cells at that time, in the order of the list, for when its own is gone. */
+  readonly cells: readonly Cell[];
 }
 
 const isSeen = ({ y, h }: Cell, unit: number, top: number, bottom: number): boolean =>
@@ -71,6 +73,7 @@ export function anchorIn(
   const toAnchor = ({ card, y }: Cell): CellAnchor => ({
     assetId: card.id,
     offset: y * unit - top,
+    cells: packed.cells,
   });
   for (const id of preferred) {
     const cell = id ? packed.cells.find(({ card }) => card.id === id) : undefined;
@@ -86,10 +89,22 @@ export function anchorIn(
 /** Where the view has to begin for that, or null when the asset is not there. */
 export function topOfAnchor(
   { packed, unit }: PlacedCells,
-  { assetId, offset }: CellAnchor,
+  { assetId, offset }: Pick<CellAnchor, "assetId" | "offset">,
 ): number | null {
   const cell = packed.cells.find(({ card }) => card.id === assetId);
   if (cell === undefined) return null;
   // A cell that got smaller is not left above the view.
   return cell.y * unit - Math.max(offset, unit / 2 - cell.h * unit);
+}
+
+/** Where the next asset is that followed the lost one and is still there, or else the end. */
+export function topAfterAnchor(
+  { packed, unit }: PlacedCells,
+  { assetId, offset, cells }: CellAnchor,
+): number {
+  const ids = new Set(packed.cells.map(({ card }) => card.id));
+  const lost = cells.findIndex(({ card }) => card.id === assetId);
+  const next = cells.slice(lost + 1).find(({ card }) => ids.has(card.id));
+  const top = next && topOfAnchor({ packed, unit }, { assetId: next.card.id, offset });
+  return top ?? packed.rows * unit;
 }

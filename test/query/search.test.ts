@@ -271,6 +271,105 @@ test("AC-Q3 a list keeps the order it began with when the number of matches chan
     }
   }));
 
+/** What can change a library while a person scrolls, apart from the list itself. */
+const CHANGES: Readonly<Record<string, (ctx: Context) => Promise<unknown>>> = {
+  "an import with matches": (ctx) =>
+    addPack(
+      ctx,
+      "Pack 99",
+      Array.from({ length: 30 }, (_, n) => ({ name: `Brick wall ${n}` })),
+    ),
+  "an import without matches": (ctx) =>
+    addPack(
+      ctx,
+      "Pack 98",
+      Array.from({ length: 60 }, (_, n) => ({ name: `Long pine tree ${n}` })),
+    ),
+};
+
+for (const [what, change] of Object.entries(CHANGES)) {
+  test(`AC-U100 ${what} between two parts gives nothing twice and skips nothing`, () =>
+    withLibrary(async (ctx) => {
+      const packId = await addTenMatches(ctx);
+      for (const query of ["wall", "wa"]) {
+        const shelves = { limit: 4, perShelf: 1 };
+        const pack = { query, packId };
+        const all = await searchShelves(ctx, { query }, { ...shelves, limit: 100 });
+        const inPack = await listPackAssets(ctx, pack, { limit: 100 });
+        const first = await searchShelves(ctx, { query }, shelves);
+        const start = await listPackAssets(ctx, pack, { limit: 4 });
+        await change(ctx);
+
+        const given = first.items.map((shelf) => shelf.packId);
+        const rest = await readAll((cursor = first.nextCursor ?? "") =>
+          searchShelves(ctx, { query }, { ...shelves, cursor }),
+        );
+        const ids = [...given, ...rest.map((shelf) => shelf.packId)];
+        assert.equal(new Set(ids).size, ids.length, "No pack comes twice.");
+        const missing = all.items.filter((shelf) => !ids.includes(shelf.packId));
+        assert.deepEqual(missing, [], "None is missing.");
+
+        const end = await readAll((cursor = start.nextCursor ?? "") =>
+          listPackAssets(ctx, pack, { limit: 4, cursor }),
+        );
+        const names = (items: readonly { name: string }[]) => items.map(({ name }) => name);
+        assert.deepEqual(names([...start.items, ...end]), names(inPack.items));
+      }
+    }));
+}
+
+test("AC-U100 a list goes on where its last item stands now, or stood when it is gone", () =>
+  withLibrary(async (ctx) => {
+    for (const name of ["A", "B", "C", "D", "E", "F"]) await addPack(ctx, name, [{ name: "Wall" }]);
+    const assets = ["A", "B", "C", "D", "E", "F"].map((name) => ({ name }));
+    const packId = await addPack(ctx, "Zoo", assets);
+    const shelves = { limit: 2, perShelf: 1 };
+    for (const query of ["", "wall"]) {
+      const filter = { query, kinds: ["sprite"] } as const;
+      const first = await searchShelves(ctx, filter, shelves);
+      const [, last = assert.fail()] = first.items;
+      const goOn = async () => {
+        const cursor = first.nextCursor ?? "";
+        const { items } = await searchShelves(ctx, filter, { ...shelves, cursor });
+        return items.map((shelf) => shelf.name);
+      };
+      const rename = async (name: string) => {
+        await writeFields(ctx, "pack", last.packId, { name });
+        await refreshPackSearch(ctx, last.packId);
+      };
+      assert.deepEqual(await goOn(), ["C", "D"]);
+      await rename("Cellar");
+      assert.deepEqual(await goOn(), ["D", "E"]);
+      await setKinds(ctx, last.packId, "model");
+      assert.deepEqual(await goOn(), ["C", "D"], "It is gone, so its old place counts.");
+      await setKinds(ctx, last.packId, "sprite");
+      await rename("B");
+    }
+
+    const inPack = { packId, kinds: ["sprite"] } as const;
+    const start = await listPackAssets(ctx, inPack, { limit: 2 });
+    const last = start.items[1]?.id ?? "";
+    const goOn = async () => {
+      const cursor = start.nextCursor ?? "";
+      const { items } = await listPackAssets(ctx, inPack, { limit: 2, cursor });
+      return items.map((asset) => asset.name);
+    };
+    await writeFields(ctx, "asset", last, { name: "Cellar" });
+    await refreshPackSearch(ctx, packId);
+    assert.deepEqual(await goOn(), ["D", "E"]);
+    await writeFields(ctx, "asset", last, { kind: "model" });
+    await refreshPackSearch(ctx, packId);
+    assert.deepEqual(await goOn(), ["C", "D"]);
+  }));
+
+/** Gives the assets of a pack another kind, so that a filter by kind finds them or not. */
+async function setKinds(ctx: Context, packId: string, kind: "model" | "sprite"): Promise<void> {
+  for (const { id } of (await listPackAssets(ctx, { packId }, { limit: 100 })).items) {
+    await writeFields(ctx, "asset", id, { kind });
+  }
+  await refreshPackSearch(ctx, packId);
+}
+
 test("AC-Q3 a cursor of another search or of another list is refused", () =>
   withLibrary(async (ctx) => {
     const packId = await addTenMatches(ctx);

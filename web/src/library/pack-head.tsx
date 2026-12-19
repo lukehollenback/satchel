@@ -2,9 +2,10 @@ import type { ReactNode } from "react";
 
 import type { PackDetailsView } from "../../../src/api/contract.ts";
 import { AppliedLicense, LicenseTerms } from "../asset/applied-license.tsx";
-import { Download } from "../asset/download.tsx";
 import { TagList } from "../asset/tag-list.tsx";
-import { formatCount, formatSize, nameOfFile } from "../words.ts";
+import { DocumentLinks } from "../licenses/document-links.tsx";
+import { TermFlags } from "../term-flags.tsx";
+import { formatSize } from "../words.ts";
 
 type Entitlement = NonNullable<PackDetailsView["entitlement"]>;
 type Archive = PackDetailsView["archives"][number];
@@ -55,6 +56,7 @@ export function PackHead({ pack, back }: PackHeadProps) {
         )}
       </p>
       <AppliedLicense license={license} />
+      {license !== null && <TermFlags terms={license.terms} />}
       <details>
         <summary>About This Pack</summary>
         <About pack={pack} />
@@ -84,24 +86,15 @@ function About({ pack }: { readonly pack: PackDetailsView }) {
       {documents.length > 0 && (
         <section>
           <h2>License Files and Readmes</h2>
-          <ul className="files">
-            {documents.map(({ fileId, path, size }) => (
-              <li key={fileId}>
-                <bdi>{path}</bdi>
-                <span className="quiet">{formatSize(size)}</span>
-                <Download fileId={fileId} name={nameOfFile(path)} />
-              </li>
-            ))}
-          </ul>
-          {moreDocuments > 0 && (
-            <p className="quiet">And {formatCount(moreDocuments, "other file")}.</p>
-          )}
+          <div className="lines">
+            <DocumentLinks documents={documents} moreDocuments={moreDocuments} />
+          </div>
         </section>
       )}
       {archives.length > 0 && (
         <section>
           <h2>{archives.length === 1 ? "Archive" : "Archives"}</h2>
-          <ul className="files">
+          <ul className="file-list">
             {archives.map(({ id, path, size, state }) => (
               <li key={id}>
                 <bdi>{path}</bdi>

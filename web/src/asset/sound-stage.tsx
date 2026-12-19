@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
+import { fileAddress } from "../licenses/file-address.ts";
 import { FILE_GONE } from "./files.ts";
 import { Unseen } from "./stage-frame.tsx";
 
@@ -21,7 +22,7 @@ export function SoundStage({ asset: { kind, name }, file }: SoundStageProps) {
         controls
         preload="metadata"
         aria-label={name}
-        src={`/api/v1/files/${file.id}/content`}
+        src={fileAddress(file.id)}
         onError={() => setCanPlay(false)}
       />
     </div>

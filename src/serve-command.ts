@@ -163,6 +163,8 @@ function limitArrival({ incoming, outgoing }: HttpBindings, arrivalMs: number): 
     if (!outgoing.headersSent) socket.write(LATE_ANSWER);
     socket.destroySoon();
   }, arrivalMs);
+  // A request whose body was refused early may never say that it closed, and nothing waits for it.
+  timer.unref();
   incoming.once("close", () => clearTimeout(timer));
 }
 

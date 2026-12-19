@@ -10,6 +10,11 @@ export interface ChangeSteps<TInput, TResult> {
   readonly onSent?: (result: TResult, input: TInput) => void;
   /** Comes when the new state was read, or could not be read. */
   readonly onRead?: (result: TResult, input: TInput, isRead: boolean) => void;
+  /**
+   * Comes at once when it failed. `isRefused` says that the server answered, so nothing was done.
+   * Without an answer, nobody knows.
+   */
+  readonly onFailed?: (isRefused: boolean) => void;
   /** The page was out of date, and shows the new state by now. The message is the server's. */
   readonly onConflict?: (message: string) => void;
 }
@@ -30,6 +35,7 @@ export function useChange<TInput, TResult>({
   send,
   onSent,
   onRead,
+  onFailed,
   onConflict,
 }: ChangeSteps<TInput, TResult>): Change<TInput> {
   const client = useQueryClient();
@@ -54,6 +60,7 @@ export function useChange<TInput, TResult>({
       onRead?.(result, input, isRead);
     },
     onError: async (error) => {
+      onFailed?.(isRefusal(error));
       if (!isConflict(error)) return;
       await refresh();
       onConflict?.(error.message);
@@ -72,6 +79,11 @@ export function useChange<TInput, TResult>({
     error,
     reset,
   };
+}
+
+/** Something that broke in the server or in front of it may have broken after the change. */
+function isRefusal(error: Error): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
 }
 
 function isConflict(error: Error): boolean {

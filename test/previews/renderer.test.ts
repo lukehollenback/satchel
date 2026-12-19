@@ -102,11 +102,12 @@ test("AC-Q11 a picture inside an SVG cannot use up the memory", async () => {
   const picture = (await makePng(8000, 8000)).toString("base64");
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">
     <image width="20" height="20" href="data:image/png;base64,${picture}"/></svg>`;
+  const small = request(await makePng(10, 10));
   const renderer = createRenderer({ memoryLimitBytes: 250_000_000 });
   assert.deepEqual(await renderer.render(request(svg), never), {
     failed: "Drawing it needed more than 250 MB of memory.",
   });
-  webpOf(await renderer.render(request(await makePng(10, 10)), never));
+  webpOf(await renderer.render(small, never));
 });
 
 test("a process that says it is done for is not used again", async () => {
@@ -116,6 +117,19 @@ test("a process that says it is done for is not used again", async () => {
   const first = await pid("draw");
   assert.equal(await pid("last"), first);
   assert.notEqual(await pid("draw"), first);
+});
+
+test("AC-Q12 a process that ended before it could be killed is not used again", async (t) => {
+  const { kill } = ChildProcess.prototype;
+  // Windows refuses to kill a process that has just ended itself, and then Node does not mark it.
+  t.mock.method(ChildProcess.prototype, "kill", function (this: ChildProcess, signal: "SIGKILL") {
+    kill.call(this, signal);
+    Object.assign(this, { killed: false });
+    return false;
+  });
+  const renderer = createRenderer({ program: STUCK });
+  const last = webpOf(await renderer.render(request("last"), never));
+  assert.notDeepEqual(webpOf(await renderer.render(request("draw"), never)), last);
 });
 
 test("AC-Q11 a process that reports several errors does not end Satchel", async (t) => {

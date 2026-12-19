@@ -276,7 +276,7 @@ test("AC-S16 an entry changes no asset that a person grouped, and claims none of
   });
   const filesOf = (list: typeof result.groups) => list.map((entry) => entry.files);
   assert.deepEqual(filesOf(result.kept), [["a.dat", "c.dat"], ["b.dat"]]);
-  assert.deepEqual(result.refused, []);
+  assert.deepEqual([result.refused, [...result.beaten]], [[], []]);
   assert.deepEqual(filesOf(result.wholeAssets), [["a.dat", "b.dat"], ["e.dat"]]);
   assert.deepEqual(filesOf(result.groups), [["c.dat", "d.dat"]]);
   assert.deepEqual(result.ignored, ["a.dat", "b.dat"]);
