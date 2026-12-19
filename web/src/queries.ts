@@ -19,6 +19,8 @@ declare module "@tanstack/react-query" {
       readonly isLive?: boolean;
       /** The same for ever under its key, so a change of the library does not make it old. */
       readonly isFixed?: boolean;
+      /** About how Satchel was started, which no change of the library makes old (AC-U122). */
+      readonly isOfServer?: boolean;
     };
   }
 }
@@ -47,6 +49,8 @@ export function createQueryClient(): QueryClient {
 
 export interface ReadOptions {
   readonly isLive?: boolean;
+  /** Asks again whenever it is shown, because nothing tells that Satchel was started anew. */
+  readonly isOfServer?: boolean;
   /** Goes on showing the answer to the last question until there is one to the new question. */
   readonly keepsLast?: boolean;
   /** False while there is nothing to ask for. */
@@ -73,14 +77,15 @@ function useLast<Q extends Pick<UseQueryResult, "data" | "isError">>(path: strin
 export function useRead<T>(
   path: string,
   params: URLSearchParams = new URLSearchParams(),
-  { isLive = false, keepsLast = false, isNeeded = true }: ReadOptions = {},
+  { isLive = false, isOfServer = false, keepsLast = false, isNeeded = true }: ReadOptions = {},
 ): UseQueryResult<T> {
   const query = useQuery({
     queryKey: [path, params.toString()],
     queryFn: ({ signal }) => readJson<T>(path, params, signal),
-    meta: { isLive },
+    meta: { isLive, isOfServer },
     enabled: isNeeded,
     ...(keepsLast ? { placeholderData: lastFrom(path) } : {}),
+    ...(isOfServer ? { refetchOnMount: "always", refetchOnWindowFocus: "always" } : {}),
   });
   const kept = useLast(path, query);
   return keepsLast ? kept : query;

@@ -2,7 +2,7 @@
 
 A self-hosted game asset library. People browse it in a web UI, agents use it over MCP, and license and AI-training terms are part of the data model.
 
-> **Status** → early development. Milestone 2 (browse) is in progress. There is an HTTP API and the start of the web UI, and no MCP endpoint yet.
+> **Status** → early development. Milestone 2 (browse) is in progress. The web UI shows the library and settles licenses, and there is no MCP endpoint yet.
 
 ## What works today
 
@@ -12,15 +12,18 @@ Satchel imports game asset archives from a folder and keeps a catalog of them in
 - Packs are unpacked, cataloged and grouped into assets with a name and a kind.
 - A possible newer version of a pack is held for you to decide.
 - A sidecar (`<archive>.satchel.json`) carries a pack's metadata, and can arrive with its archive or later.
-- `satchel serve` also answers an HTTP API: search, previews, files, licenses and the archives that wait for a decision. It listens only to its own computer until you change that, and can ask for a password.
-- The web UI opens in a browser, with a search, a login and a light and a dark theme. Its pages only list packs and licenses so far.
+- The web UI shows a shelf of real previews for each pack, with search and filters, in a light and a dark theme.
+- Its Inbox has everything that needs a person: licenses to confirm, possible updates and failed imports. Archives and folders can be uploaded there.
+- Each license has a page with what it allows, saved copies of its text and the packs that have it, and one person confirms it for all of them.
+- `satchel serve` has these pages and the HTTP API behind them. It listens only to its own computer until you change that, and can ask for a password.
 - It runs with Node or in a container.
 
 → [Importing](docs/importing.md) explains how to use it.
 
 ## What does not exist yet
 
-- Most of the web UI: pictures of the assets, the Inbox, confirming licenses and settings.
+- The page of a pack with all of its assets, and the view of a single asset.
+- Policies that hide what your project may not use.
 - An MCP endpoint.
 - Export of a library, and restoring one.
 
@@ -49,7 +52,7 @@ Open `http://localhost:8480`, and copy archives into `~/satchel/library/download
 ## Documentation
 
 - [Spec](docs/specs/satchel.md) → what Satchel does, with numbered acceptance criteria.
-- [Importing](docs/importing.md) → for the person who runs Satchel.
+- [Importing](docs/importing.md) → for the person who runs Satchel: start it, open it from another device, and get archives in.
 - [Rules](docs/RULES.md) → how changes are made in this repo.
 
 ## Development
