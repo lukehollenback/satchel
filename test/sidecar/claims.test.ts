@@ -82,3 +82,17 @@ test("AC-S22 a dismissed notice about claims stays away until another sidecar ma
     await scanAndImport(lib);
     assert.deepEqual(await namesIn(ctx), ["Castle", "Forest"], "The one without a file is gone.");
   }));
+
+test("AC-U189 the page of a pack lists only that pack in the notice about claims", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    for (const name of ["Forest", "Cave"]) await addPack(lib, name, REVIEWED);
+    await scanAndImport(lib);
+    const whole = (await claimed(ctx)) ?? assert.fail();
+    assert.equal(whole.packCount, 2);
+    const { ofPack } = await readNotices(ctx);
+    for (const pack of whole.packs) {
+      const shown = ofPack(pack.id).find((item) => item.type === "sidecar-claims");
+      assert.deepEqual(shown, { ...whole, packs: [pack] });
+    }
+  }));

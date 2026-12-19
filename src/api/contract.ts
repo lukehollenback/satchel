@@ -706,7 +706,10 @@ const inboxItemSchema = z.discriminatedUnion("type", [
     ...inboxItemFields,
     /** Their sidecars claim what only a person can say. A restore can keep that (spec §6.4). */
     type: z.literal("sidecar-claims"),
+    /** Only the one of the page in the details of a pack and of an asset. */
     packs: z.array(z.strictObject({ id: idSchema, name: text })).readonly(),
+    /** How many packs it is about, also where `packs` has one of them. */
+    packCount: count,
   }),
   z.strictObject({
     ...inboxItemFields,
