@@ -48,9 +48,15 @@ export interface PreviewProps {
 }
 
 /** The picture of an asset, or its kind and file name when there is none (AC-Q6). */
-export function Preview({ card, side, isPlaying }: PreviewProps) {
+export function Preview(props: PreviewProps) {
+  // Nothing is kept for what has no picture, which can be most of a pack.
+  if (!canHavePreview(props.card)) return <NoPreview card={props.card} />;
+  return <ReadPreview {...props} />;
+}
+
+function ReadPreview({ card, side, isPlaying }: PreviewProps) {
   const { data, isError } = usePreview(card, chooseSize(card, side));
-  if (!canHavePreview(card) || data?.blob === null || isError) return <NoPreview card={card} />;
+  if (data?.blob === null || isError) return <NoPreview card={card} />;
   if (data === undefined) return <Waiting card={card} />;
   const className = card.isPixelArt ? "pixel-art" : undefined;
   if (!data.isAnimated) return <Picture blob={data.blob} className={className} />;

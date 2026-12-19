@@ -128,11 +128,22 @@ export function useConnection() {
   return useSyncExternalStore(connection.subscribe, connection.get);
 }
 
+/**
+ * Calls `listener` when `hasOutdatedLists` can have another answer, and returns what ends that. A
+ * list has thousands of pictures, and each of them has several events but makes nothing old. To go
+ * through all that is kept each time would make the page slow (AC-U146).
+ */
+export function followOutdated(client: QueryClient, listener: () => void): () => void {
+  return client.getQueryCache().subscribe(({ query }) => {
+    if (canChange(query) || isActivity(query)) listener();
+  });
+}
+
 /** Whether the page shows something old, and what shows the new state. */
 export function useChanges(): { readonly hasChanges: boolean; readonly show: () => void } {
   const client = useQueryClient();
   const subscribe = useCallback(
-    (listener: () => void) => client.getQueryCache().subscribe(listener),
+    (listener: () => void) => followOutdated(client, listener),
     [client],
   );
   const hasChanges = useSyncExternalStore(subscribe, () => hasOutdatedLists(client));
