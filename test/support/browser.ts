@@ -28,7 +28,10 @@ export interface Site extends Serving {
   readonly address: string;
   /** Imports an archive as a person does, and waits until it is in the library. */
   readonly add: (name: string, entries: ZipEntries) => Promise<void>;
-  /** Opens a page in a browser of its own. Give it a path such as `/inbox`. */
+  /**
+   * Opens a page in a browser of its own. Give it a path such as `/inbox`, and a `baseURL` when
+   * something stands between the browser and the server.
+   */
   readonly open: (path: string, options?: OpenOptions) => Promise<Page>;
 }
 
@@ -59,9 +62,12 @@ export async function openSite(
   t.after(() => assert.deepEqual(problems, [], "The pages had no problem."));
   const address = await addressOf(serving.output);
 
-  const open: Site["open"] = async (path, { expected = [], ...options } = {}) => {
+  const open: Site["open"] = async (
+    path,
+    { expected = [], baseURL = address, ...options } = {},
+  ) => {
     browser ??= launchBrowser();
-    const context = await (await browser).newContext({ baseURL: address, ...options });
+    const context = await (await browser).newContext({ baseURL, ...options });
     contexts.push(context);
     context.setDefaultTimeout(STEP_TIMEOUT_MS);
     const note = (problem: string): void => {
@@ -69,7 +75,7 @@ export async function openSite(
     };
     context.on("request", (request) => {
       const { protocol, origin } = new URL(request.url());
-      if (protocol !== "data:" && protocol !== "blob:" && origin !== address) {
+      if (protocol !== "data:" && protocol !== "blob:" && origin !== baseURL) {
         note(`Asked another host → ${request.url()}`);
       }
     });

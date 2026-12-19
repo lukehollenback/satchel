@@ -1,6 +1,5 @@
 import {
   type ChangeEvent,
-  type ReactNode,
   type RefObject,
   useEffect,
   useId,
@@ -10,26 +9,22 @@ import {
   useSyncExternalStore,
 } from "react";
 
-import type { ApiError } from "../api.ts";
+import { BarButton } from "../bar-button.tsx";
 import { formatCount, formatNumber, formatSize } from "../words.ts";
 import { draggedFiles, takeChosen, takeDropped } from "./chosen-files.ts";
-import type { Tell } from "./item-actions.tsx";
 import { Name } from "./item-frame.tsx";
 import { uploads } from "./page-uploads.ts";
-import type { ChangedName, UploadProblem, UploadRow, UploadState } from "./upload-queue.ts";
-import type { UploadView } from "./uploads.ts";
+import type { ChangedName, DropView, Hold, SendingRow, UnitRow, UploadView } from "./uploads.ts";
 import "./upload.css";
 
 const MAX_NAMES_TOLD = 5;
-
-type RunningView = Extract<UploadView, { readonly kind: "upload" }>;
+const IMPORT_GOES_ON = "The import goes on by itself and shows under Recent Activity.";
 
 /** Takes what is dropped or chosen, and shows how it arrives (spec §11.3). */
-export function Upload({ tell }: { readonly tell: Tell }) {
+export function Upload() {
   const views = useSyncExternalStore(uploads.subscribe, uploads.get);
   const isOver = useDrop();
   const choose = useRef<HTMLButtonElement>(null);
-  useOutcomes(views, tell);
   return (
     <section className={isOver ? "upload over" : "upload"} aria-label="Upload">
       <div className="choose">
@@ -81,39 +76,6 @@ function useDrop(): boolean {
   return isOver;
 }
 
-/** Tells how uploads ended, also those that ended while another page was shown. */
-function useOutcomes(views: readonly UploadView[], tell: Tell): void {
-  useEffect(() => {
-    const ended = views.filter(hasEnded);
-    if (ended.length === 0) return;
-    tell(ended.map((view) => <Outcome key={view.key} view={view} />));
-    for (const { key } of ended) uploads.forget(key);
-  }, [views, tell]);
-}
-
-function hasEnded(view: UploadView): view is RunningView {
-  return view.kind === "upload" && ["added", "cancelled"].includes(view.state.phase);
-}
-
-function Outcome({ view: { state, emptyFolders } }: { readonly view: RunningView }) {
-  const { phase, names, renamed } = state;
-  if (phase === "cancelled") {
-    return (
-      <span className="outcome">
-        The upload of <Names names={names} /> was cancelled, so nothing was added.
-      </span>
-    );
-  }
-  return (
-    <span className="outcome">
-      <Names names={names} /> {names.length === 1 ? "was" : "were"} uploaded. The import goes on by
-      itself and shows under Recent Activity. <Renamed names={renamed} />{" "}
-      {emptyFolders > 0 &&
-        `${formatCount(emptyFolders, "empty folder")} ${emptyFolders === 1 ? "was" : "were"} left out.`}
-    </span>
-  );
-}
-
 interface ChooseButtonProps {
   readonly label: string;
   readonly isFolder?: boolean;
@@ -152,8 +114,15 @@ interface UploadPartProps {
   readonly focusAfter: RefObject<HTMLElement | null>;
 }
 
+/** What was dropped together, until the person closes it (AC-U118). */
 function UploadPart({ view, focusAfter }: UploadPartProps) {
   const part = useRef<HTMLDivElement>(null);
+  const [isAsking, setAsking] = useState(false);
+  const { key } = view;
+  const isDrop = view.kind === "drop";
+  const canClose = view.kind === "empty" || (isDrop && view.phase === "ended");
+  const canCancel = view.kind === "reading" || (isDrop && !canClose && !view.isCancelled);
+  const isAsked = isAsking && canCancel;
   useLayoutEffect(() => {
     const leaving = part.current;
     const next = focusAfter.current;
@@ -161,186 +130,206 @@ function UploadPart({ view, focusAfter }: UploadPartProps) {
       if (leaving?.contains(document.activeElement)) next?.focus();
     };
   }, [focusAfter]);
+  // The button with the focus may be gone then, and the keyboard goes on from here.
+  const keepFocus = (): void => part.current?.focus();
+  useLayoutEffect(() => {
+    if (!canCancel && part.current?.contains(document.activeElement)) part.current.focus();
+  }, [canCancel]);
+
+  const cancel = (): void => {
+    if (isDrop && view.hasSent) setAsking(true);
+    else uploads.cancel(key);
+  };
   const id = useId();
-  const { title, body, actions } = describe(view, () => part.current?.focus());
   return (
     // biome-ignore lint/a11y/useSemanticElements: A fieldset is for a form.
     <div ref={part} className="one" role="group" aria-labelledby={id} tabIndex={-1}>
-      <h3 id={id}>{title}</h3>
-      {body}
-      <div className="acts">{actions}</div>
+      <div className="head">
+        <h3 id={id}>
+          <Title view={view} />
+        </h3>
+        {/* Each keeps its place when it is not there, so none appears where another one was. */}
+        <div className={canClose ? undefined : "unused"}>
+          <BarButton className="plain" onClick={() => uploads.forget(key)}>
+            Close
+          </BarButton>
+        </div>
+        <div className={canCancel ? undefined : "unused"}>
+          <BarButton className="plain" onClick={cancel}>
+            Cancel
+          </BarButton>
+        </div>
+      </div>
+      {isAsked && (
+        <Question
+          onAnswer={(isYes) => {
+            keepFocus();
+            setAsking(false);
+            if (isYes) uploads.cancel(key);
+          }}
+        />
+      )}
+      {view.kind === "empty" && <p>Only files can be uploaded, and the folder has none.</p>}
+      {isDrop && <Details view={view} keepFocus={keepFocus} />}
     </div>
   );
 }
 
-interface Description {
-  readonly title: ReactNode;
-  readonly body: ReactNode;
-  readonly actions: ReactNode;
-}
-
-/** `keepFocus` is for a button that goes away when it is used. */
-function describe(view: UploadView, keepFocus: () => void): Description {
-  const { key } = view;
-  const close = <Button label="Close" onClick={() => uploads.forget(key)} />;
-  const cancel = <Button label="Cancel" onClick={() => uploads.cancel(key)} />;
-  switch (view.kind) {
-    case "reading":
-      return { title: "Reading what you chose", body: null, actions: cancel };
-    case "empty":
-      return {
-        title: "There is nothing to upload",
-        body: <p>Only files can be uploaded, and the folder has none.</p>,
-        actions: close,
-      };
-    case "unreadable":
-      return {
-        title: "Nothing was uploaded",
-        body: <Unreadable paths={view.folders} />,
-        actions: close,
-      };
-    case "upload":
-      return describeUpload(view, { keepFocus, close, cancel });
-  }
-}
-
-interface Actions {
-  readonly keepFocus: () => void;
-  readonly close: ReactNode;
-  readonly cancel: ReactNode;
-}
-
-function describeUpload(view: RunningView, { keepFocus, close, cancel }: Actions): Description {
-  const { key, state, emptyFolders, isInLine } = view;
-  const { phase, problem, files, renamed } = state;
-  const goOn = (index?: number): void => {
-    keepFocus();
-    uploads.goOn(key, index);
-  };
-  const isRefused = problem?.kind === "refused";
-  const label = isInLine ? null : labelOfGoOn(state);
-  const listed = state.rows.filter((row) => row.state === "failed").length;
-  return {
-    title: <Title view={view} />,
-    body: (
-      <>
-        {problem !== null && <Problem problem={problem} />}
-        {!isRefused && <Progress state={state} />}
-        {emptyFolders > 0 && (
-          <p className="quiet">
-            {formatCount(emptyFolders, "empty folder")} {emptyFolders === 1 ? "is" : "are"} left
-            out, because only files can be uploaded.
-          </p>
-        )}
-        {renamed.length > 0 && (
-          <p className="quiet">
-            <Renamed names={renamed} />
-          </p>
-        )}
-        {!isRefused && phase !== "new" && phase !== "opening" && (
-          <Rows state={state} canSend={!isInLine} sendAgain={goOn} />
-        )}
-        {files.failed > listed && (
-          <p className="quiet">
-            {formatCount(files.failed, "file")} failed. Only the first {listed} are listed.
-          </p>
-        )}
-      </>
-    ),
-    actions: (
-      <>
-        {label !== null && <Button label={label} isMain onClick={() => goOn()} />}
-        {isRefused ? close : phase !== "adding" && cancel}
-      </>
-    ),
-  };
-}
-
-/** What the main button says, or null when there is nothing for a person to start. */
-function labelOfGoOn({ phase, problem, files }: UploadState): string | null {
-  switch (problem?.kind) {
-    case "refused":
-    case "not-added":
-      return "Try Again";
+function Title({ view }: { readonly view: UploadView }) {
+  if (view.kind === "reading") return "Reading what you chose";
+  if (view.kind === "empty") return "There is nothing to upload";
+  const names = <Names names={view.names} />;
+  switch (view.phase) {
+    case "waiting":
+      return (
+        <>
+          {names} {view.names.length === 1 ? "waits" : "wait"} for another upload
+        </>
+      );
+    case "running":
+      return <>Uploading {names}</>;
     case "held":
-    case "failing":
-      return "Go On";
-    case "lost":
-      return "Start Over";
-    default:
-      return phase === "stopped" && files.failed > 1 ? "Send All Again" : null;
+      return <>The upload of {names} needs you</>;
+    case "cancelling":
+      return <>Cancelling the upload of {names}</>;
+    case "ended":
+      return <>Upload of {names}</>;
   }
 }
 
-function Title({ view: { state, isInLine } }: { readonly view: RunningView }) {
-  const { phase, problem } = state;
-  const names = <Names names={state.names} />;
-  if (isInLine || phase === "new") return <>{names} waits for another upload</>;
-  if (problem?.kind === "refused") {
-    return (
-      <>
-        {names} {state.names.length === 1 ? "was" : "were"} not uploaded
-      </>
-    );
-  }
-  if (phase === "opening") return <>Checking the names of {names}</>;
-  if (phase === "adding") return <>Adding {names}</>;
-  if (phase === "sending") return <>Uploading {names}</>;
-  return <>The upload of {names} needs you</>;
-}
-
-function Problem({ problem: { kind, error } }: { readonly problem: UploadProblem }) {
+/** Its answers are at the other side than "Cancel", so one click cannot be both (AC-U116). */
+function Question({ onAnswer }: { readonly onAnswer: (isYes: boolean) => void }) {
+  const question = useRef<HTMLDivElement>(null);
+  const id = useId();
+  useEffect(() => question.current?.focus(), []);
   return (
-    <div role="alert">
-      <p className="bad">{describeProblem(kind, error)}</p>
-      {error.names !== undefined && (
-        <ul className="refused">
-          {error.names.items.map(({ path, message }) => (
-            <li key={path}>{message}</li>
-          ))}
-          {error.names.more > 0 && <li>and {formatNumber(error.names.more)} more</li>}
-        </ul>
-      )}
-      {error.code === "too_large" && (
-        <p>Upload less at a time, or make an archive of a folder with many files.</p>
-      )}
+    // biome-ignore lint/a11y/useSemanticElements: A fieldset is for a form.
+    <div ref={question} className="asks" role="group" aria-labelledby={id} tabIndex={-1}>
+      <p id={id}>Cancel what is not added yet? What was added stays.</p>
+      <BarButton className="act" onClick={() => onAnswer(true)}>
+        Cancel Upload
+      </BarButton>
+      <BarButton className="plain" onClick={() => onAnswer(false)}>
+        Keep Going
+      </BarButton>
     </div>
   );
 }
 
-function describeProblem(kind: UploadProblem["kind"], error: ApiError): string {
-  if (error.code === "login_required") {
-    return "Your session has ended. What has arrived stays for an hour. Log in and go on.";
-  }
-  if (kind === "held") return `${error.message} What has arrived stays for an hour. Then go on.`;
-  if (kind === "failing") {
-    return "Several files failed in a row, so no further file is sent. The reasons are below.";
-  }
-  if (error.names === undefined) return error.message;
-  const isOne = error.names.items.length === 1;
-  const what = isOne ? "This name" : "These names";
-  return kind === "refused"
-    ? `${what} cannot be taken, so nothing was sent.`
-    : `${what} cannot be taken any more, so nothing was added.`;
+interface DetailsProps {
+  readonly view: DropView;
+  /** For a button that goes away when it is used. */
+  readonly keepFocus: () => void;
 }
 
-function Progress({ state: { phase, files, bytes } }: { readonly state: UploadState }) {
-  if (phase === "new" || phase === "opening") {
-    return <p className="quiet">{describeAmount(files.total, bytes.total)}</p>;
-  }
+function Details({ view, keepFocus }: DetailsProps) {
+  const { phase, hold, emptyFolders, renamed, there, units } = view;
   return (
     <>
-      <p className="quiet">
-        {formatNumber(files.arrived)} of {formatCount(files.total, "file")} arrived,{" "}
-        {formatSize(bytes.sent)} of {formatSize(bytes.total)} sent
+      <div role="alert">
+        {hold !== null && (
+          <>
+            <p className="bad">{describeHold(hold)}</p>
+            <BarButton
+              className="act"
+              onClick={() => {
+                keepFocus();
+                uploads.goOn();
+              }}
+            >
+              Go On
+            </BarButton>
+          </>
+        )}
+      </div>
+      {/* Always there, so that a screen reader says what appears in it. */}
+      <p role="status">
+        {phase === "ended" && describeOutcome(view)}
+        {view.isRetrying && "There was no answer. The page tries again by itself."}
       </p>
-      {files.total > 1 && <Bar label="The whole upload" {...bytes} />}
+      {phase !== "ended" && <Progress view={view} />}
+      {there.length > 0 && units.total > 1 && (
+        <p className="quiet">
+          {formatCount(there.length, "name")} {wasOrWere(there.length)} in downloads already:{" "}
+          <ListedNames names={there} />
+        </p>
+      )}
+      <NotAdded view={view} keepFocus={keepFocus} />
+      <Sending rows={view.sending} />
+      {emptyFolders > 0 && (
+        <p className="quiet">
+          {formatCount(emptyFolders, "empty folder")} {wasOrWere(emptyFolders)} left out, because
+          only files can be uploaded.
+        </p>
+      )}
+      {renamed.length > 0 && (
+        <p className="quiet">
+          <Renamed names={renamed} />
+        </p>
+      )}
     </>
   );
 }
 
-function describeAmount(files: number, bytes: number): string {
-  return `${formatCount(files, "file")}, ${formatSize(bytes)}`;
+function describeHold({ kind, error }: Hold): string {
+  switch (kind) {
+    case "login":
+      return "Your session has ended. Log in, and then go on. What has arrived is not sent again.";
+    case "disk":
+      return `${error.message} Make room, and then go on.`;
+    case "failing":
+      return "Several failed one after the other, so nothing more is sent. The reasons are below.";
+  }
+}
+
+/** How an upload ended, for one archive or folder or for many (AC-U117, AC-U118). */
+function describeOutcome({ units, isCancelled }: DropView): string {
+  const { total, added, there, refused, failed, unsure } = units;
+  if (total === 1) {
+    if (added === 1) return `It was added. ${IMPORT_GOES_ON}`;
+    if (there === 1) return "It was in downloads already, so nothing was sent.";
+    if (unsure === 1) return "Nobody can tell whether it was added.";
+    return isCancelled ? "It was cancelled, so nothing was added." : "It was not added.";
+  }
+  const others = [
+    ...(there > 0 ? [`${formatNumber(there)} ${wasOrWere(there)} there already`] : []),
+    ...(refused > 0 ? [`${formatNumber(refused)} ${wasOrWere(refused)} refused`] : []),
+    ...(failed > 0 ? [`${formatNumber(failed)} failed`] : []),
+    ...(unsure > 0 ? [`${formatNumber(unsure)} may have been added`] : []),
+  ];
+  const rest = total - added;
+  const count =
+    rest === 0
+      ? `All ${formatNumber(total)} were added.`
+      : `${formatNumber(added)} of ${formatNumber(total)} ${wasOrWere(added)} added, and ${formatNumber(rest)} ${wasOrWere(rest)} not.`;
+  return [
+    ...(isCancelled ? ["It was cancelled."] : []),
+    count,
+    ...(others.length > 0 ? [`Of those, ${others.join(", ")}.`] : []),
+    ...(added > 0 ? [IMPORT_GOES_ON] : []),
+  ].join(" ");
+}
+
+function wasOrWere(count: number): string {
+  return count === 1 ? "was" : "were";
+}
+
+function Progress({ view: { units, files, bytes } }: { readonly view: DropView }) {
+  const texts = [
+    ...(units.total > 1
+      ? [`${formatNumber(units.added)} of ${formatNumber(units.total)} added`]
+      : []),
+    ...(files.total > 1
+      ? [`${formatNumber(files.arrived)} of ${formatCount(files.total, "file")} arrived`]
+      : []),
+    `${formatSize(bytes.sent)} of ${formatSize(bytes.total)} sent`,
+  ];
+  return (
+    <>
+      <p className="quiet">{texts.join(", ")}</p>
+      <Bar label="The whole upload" {...bytes} />
+    </>
+  );
 }
 
 interface BarProps {
@@ -354,71 +343,103 @@ function Bar({ label, sent, total }: BarProps) {
   return <progress aria-label={label} max={Math.max(total, 1)} value={total === 0 ? 1 : sent} />;
 }
 
-interface RowsProps {
-  readonly state: UploadState;
-  readonly canSend: boolean;
-  readonly sendAgain: (index: number) => void;
-}
-
-function Rows({ state: { rows }, canSend, sendAgain }: RowsProps) {
+/** The files that are on their way, of which there are two at most (AC-U88). */
+function Sending({ rows }: { readonly rows: readonly SendingRow[] }) {
   if (rows.length === 0) return null;
   return (
     <ul className="files" aria-label="Files">
-      {rows.map((row) => (
-        <li key={row.index}>
-          <Name>{row.path}</Name>
-          <span className={row.state === "failed" ? "bad" : "quiet"}>{describeRow(row)}</span>
-          {row.state === "sending" && (
-            <Bar label={`Progress of ${row.path}`} sent={row.sent} total={row.size} />
-          )}
-          {row.error !== null && (
-            <p>
-              {row.error.message}{" "}
-              {canSend && (
-                <button type="button" className="plain" onClick={() => sendAgain(row.index)}>
-                  Send Again
-                </button>
-              )}
-            </p>
-          )}
+      {rows.map(({ path, sent, size }) => (
+        <li key={path}>
+          <Name>{path}</Name>
+          <span className="quiet">
+            {formatSize(sent)} of {formatSize(size)}
+          </span>
+          <Bar label={`Progress of ${path}`} sent={sent} total={size} />
         </li>
       ))}
     </ul>
   );
 }
 
-function describeRow({ state, sent, size }: UploadRow): string {
-  switch (state) {
-    case "waiting":
-      return `Waiting, ${formatSize(size)}`;
-    case "sending":
-      return `${formatSize(sent)} of ${formatSize(size)}`;
-    case "arrived":
-      return `Arrived, ${formatSize(size)}`;
-    case "failed":
-      return "Failed";
-  }
-}
-
-function Unreadable({ paths }: { readonly paths: readonly string[] }) {
+function NotAdded({ view, keepFocus }: DetailsProps) {
+  const { key, notAdded, moreNotAdded, canSendAll } = view;
+  if (notAdded.length === 0) return null;
   return (
-    <div role="alert">
-      <p className="bad">
-        The browser cannot read {paths.length === 1 ? "this" : "these"}, so nothing was sent. Check
-        who may read it, and drop everything again.
-      </p>
-      <ul className="refused">
-        {paths.slice(0, MAX_NAMES_TOLD).map((path) => (
-          <li key={path}>
-            <Name>{path}</Name>
-          </li>
+    <div className="not-added">
+      <div className={canSendAll ? undefined : "unused"}>
+        <BarButton
+          className="plain"
+          onClick={() => {
+            keepFocus();
+            uploads.sendAgain(key);
+          }}
+        >
+          Send All Again
+        </BarButton>
+      </div>
+      <ul className="files" aria-label="Not Added">
+        {notAdded.map((row) => (
+          <NotAddedRow
+            key={row.index}
+            row={row}
+            sendAgain={() => {
+              keepFocus();
+              uploads.sendAgain(key, row.index);
+            }}
+          />
         ))}
-        {paths.length > MAX_NAMES_TOLD && (
-          <li>and {formatNumber(paths.length - MAX_NAMES_TOLD)} more</li>
-        )}
       </ul>
+      {moreNotAdded > 0 && (
+        <p className="quiet">
+          {formatNumber(moreNotAdded)} more {wasOrWere(moreNotAdded)} not added. Only the first{" "}
+          {notAdded.length} are listed.
+        </p>
+      )}
     </div>
   );
+}
+
+interface NotAddedRowProps {
+  readonly row: UnitRow;
+  readonly sendAgain: () => void;
+}
+
+function NotAddedRow({ row, sendAgain }: NotAddedRowProps) {
+  const { name, state, error, canSend } = row;
+  return (
+    <li>
+      <Name>{name}</Name>
+      <span className={isGood(state) ? "quiet" : "bad"}>{UNIT_LABELS[state]}</span>
+      {state === "unsure" && <p>It may have been added. Look under Recent Activity.</p>}
+      {error !== null && state !== "there" && (
+        <p>
+          {error.message}{" "}
+          {canSend && (
+            <BarButton className="plain" onClick={sendAgain}>
+              Send Again
+            </BarButton>
+          )}
+        </p>
+      )}
+    </li>
+  );
+}
+
+const UNIT_LABELS: Readonly<Record<UnitRow["state"], string>> = {
+  waiting: "Waits to be sent again",
+  opening: "Sent again",
+  sending: "Sent again",
+  adding: "Sent again",
+  added: "Added",
+  there: "There already",
+  refused: "Refused",
+  failed: "Failed",
+  unsure: "Not certain",
+  cancelled: "Cancelled",
+};
+
+function isGood(state: UnitRow["state"]): boolean {
+  return state !== "refused" && state !== "failed" && state !== "unsure";
 }
 
 /** The first name, and how many there are besides it. */
@@ -428,6 +449,22 @@ function Names({ names }: { readonly names: readonly string[] }) {
     <>
       <Name>{first}</Name>
       {others.length > 0 && ` and ${formatNumber(others.length)} more`}
+    </>
+  );
+}
+
+/** The first names with commas, and how many there are besides those. */
+function ListedNames({ names }: { readonly names: readonly string[] }) {
+  const more = names.length - MAX_NAMES_TOLD;
+  return (
+    <>
+      {names.slice(0, MAX_NAMES_TOLD).map((name, index) => (
+        <span key={name}>
+          {index > 0 && ", "}
+          <Name>{name}</Name>
+        </span>
+      ))}
+      {more > 0 && ` and ${formatNumber(more)} more`}.
     </>
   );
 }
@@ -447,19 +484,5 @@ function Renamed({ names }: { readonly names: readonly ChangedName[] }) {
       ))}
       {more > 0 && ` and ${formatNumber(more)} more were changed`}.
     </>
-  );
-}
-
-interface ButtonProps {
-  readonly label: string;
-  readonly isMain?: boolean;
-  readonly onClick: () => void;
-}
-
-function Button({ label, isMain = false, onClick }: ButtonProps) {
-  return (
-    <button type="button" className={isMain ? "act" : "plain"} onClick={onClick}>
-      {label}
-    </button>
   );
 }

@@ -2,8 +2,6 @@ import type { ApiError as ApiErrorBody } from "../../src/api/contract.ts";
 import { connection } from "./connection.ts";
 
 const API = "/api/v1";
-/** The name that the platform has for an abort because of the time. */
-const TIMEOUT = "TimeoutError";
 
 export type RefusedNames = NonNullable<ApiErrorBody["error"]["names"]>;
 
@@ -57,17 +55,10 @@ async function read<T>(
   signal?: AbortSignal,
   limitMs = READ_LIMIT_MS,
 ): Promise<T> {
-  const limit = new AbortController();
-  const timer = setTimeout(() => {
-    limit.abort(new DOMException(`There was no answer in ${limitMs} ms.`, TIMEOUT));
-  }, limitMs);
-  const signals = signal === undefined ? [limit.signal] : [limit.signal, signal];
   try {
-    return await request(path, { signal: AbortSignal.any(signals) }, accept);
+    return await request(path, {}, accept, { signal, limitMs });
   } catch (error) {
     if (!isOfEarlierSession(error)) throw error;
-  } finally {
-    clearTimeout(timer);
   }
   return read(path, accept, signal, limitMs);
 }
@@ -78,19 +69,26 @@ function isOfEarlierSession(error: unknown): boolean {
   return isRefused && connection.get().login === "none";
 }
 
-/** Changes something. It is sent once and never again by itself (spec §11). */
+/** Changes something. It is sent once and never again by itself, which only uploads do (spec §11). */
 export function sendJson<T = void>(
   method: "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body: unknown,
-  { keepalive = false }: SendOptions = {},
+  { keepalive = false, ...limits }: SendOptions = {},
 ): Promise<T> {
   const headers = { "Content-Type": "application/json" };
   const init = { method, headers, body: JSON.stringify(body), keepalive };
-  return request(path, init, acceptJson<T>);
+  return request(path, init, acceptJson<T>, limits);
 }
 
-interface SendOptions {
+interface Limits {
+  /** Aborted when the page no longer wants the answer. */
+  readonly signal?: AbortSignal | undefined;
+  /** Without an answer by then, Satchel cannot be reached. */
+  readonly limitMs?: number;
+}
+
+interface SendOptions extends Limits {
   /** Sends it also when the page is closed at that moment. */
   readonly keepalive?: boolean;
 }
@@ -109,17 +107,31 @@ function acceptBytes(turn: number, status: number, body: Uint8Array): Uint8Array
   return body;
 }
 
-async function request<T>(path: string, init: RequestInit, accept: Accept<T>): Promise<T> {
+async function request<T>(
+  path: string,
+  init: RequestInit,
+  accept: Accept<T>,
+  { signal, limitMs }: Limits,
+): Promise<T> {
   const turn = connection.startRequest();
+  const limit = limitMs === undefined ? null : new AbortController();
+  const timer = limit === null ? undefined : setTimeout(() => limit.abort(), limitMs);
+  const signals = [limit?.signal, signal].filter((one) => one !== undefined);
   let status: number;
   let body: Uint8Array;
   try {
-    const response = await fetch(addressOf(path), init);
+    const response = await fetch(addressOf(path), {
+      ...init,
+      ...(signals.length > 0 ? { signal: AbortSignal.any(signals) } : {}),
+    });
     status = response.status;
     body = new Uint8Array(await response.arrayBuffer());
   } catch (cause) {
-    if (isGivenUp(init.signal)) throw cause;
+    // That the page no longer wants the answer says nothing about the server.
+    if (signal?.aborted === true) throw cause;
     throw gotNoAnswer(cause);
+  } finally {
+    clearTimeout(timer);
   }
   return accept(turn, status, body);
 }
@@ -155,11 +167,6 @@ export function readAnswer<T>(turn: number, status: number, text: string): T {
   if (error.code === "login_required") connection.needsLogin(turn);
   else connection.gotRefusal();
   throw new ApiError(status, error.code, error.message, { names: error.names });
-}
-
-/** Whether the page no longer wants the answer. That says nothing about the server. */
-function isGivenUp(signal: AbortSignal | null | undefined): boolean {
-  return signal?.aborted === true && (signal.reason as Error | undefined)?.name !== TIMEOUT;
 }
 
 /** Notes that Satchel cannot be reached, and gives the error that says so. */

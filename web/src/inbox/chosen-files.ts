@@ -1,4 +1,4 @@
-import type { UploadFile } from "./upload-queue.ts";
+import type { UploadFile } from "./units.ts";
 import type { ReadChosen } from "./uploads.ts";
 
 /** What is dragged when it is files, and null for a text or a link. */

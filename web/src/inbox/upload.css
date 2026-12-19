@@ -39,16 +39,46 @@
   border-radius: 0 0 var(--radius) var(--radius);
 }
 
-.upload .acts {
+.upload .head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px 18px;
+}
+
+.upload .head h3 {
+  flex: 1;
+  min-width: 0;
+}
+
+.upload .unused {
+  visibility: hidden;
+}
+
+.upload .one [role="alert"]:not(:empty) {
+  margin-block: 10px;
+}
+
+.upload .asks {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 18px;
-  margin-top: 10px;
+  margin-block: 10px;
+  outline: none;
 }
 
-.upload .acts:empty {
-  display: none;
+.upload .asks p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* Only its room goes away, because a screen reader has to know it before it says anything. */
+.upload .one p:empty {
+  margin: 0;
+}
+
+.upload .not-added {
+  margin-top: 10px;
 }
 
 .upload ul {
@@ -78,11 +108,6 @@
   flex-basis: 100%;
 }
 
-.upload .refused {
-  max-height: 260px;
-  overflow: auto;
-}
-
 .upload progress {
   display: block;
   width: 100%;
@@ -105,8 +130,4 @@
 
 .upload progress::-moz-progress-bar {
   background: var(--act);
-}
-
-.told .outcome {
-  display: block;
 }

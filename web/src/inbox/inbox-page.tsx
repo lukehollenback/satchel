@@ -29,7 +29,7 @@ export function InboxPage() {
       <p role="status" className="told">
         {told}
       </p>
-      <Upload tell={setTold} />
+      <Upload />
       <Loaded query={inbox}>{({ items }) => <Work items={items} tell={setTold} />}</Loaded>
       <RecentActivity />
     </Page>

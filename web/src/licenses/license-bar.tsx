@@ -1,6 +1,7 @@
-import { type ReactNode, useId, useLayoutEffect, useRef } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 
 import type { LicenseDetailsView } from "../../../src/api/contract.ts";
+import { BarButton } from "../bar-button.tsx";
 import { formatCount, formatNumber } from "../words.ts";
 import { Problem } from "./problem.tsx";
 
@@ -96,34 +97,6 @@ export function LicenseBar(props: LicenseBarProps) {
         </BarButton>
       </div>
     </section>
-  );
-}
-
-interface BarButtonProps {
-  readonly className: string;
-  readonly isActive: boolean;
-  /** The text that says why it is not. */
-  readonly reasonId: string;
-  readonly onClick: () => void;
-  readonly children: ReactNode;
-}
-
-/** Can be reached when it is inactive too, so that the reason is read out and the focus stays. */
-function BarButton({ className, isActive, reasonId, onClick, children }: BarButtonProps) {
-  return (
-    <button
-      type="button"
-      className={className}
-      aria-disabled={!isActive}
-      aria-describedby={reasonId}
-      onClick={({ detail }) => {
-        // The second click of a double-click may have begun on the link that opened the page.
-        const isFirst = detail <= 1;
-        if (isActive && isFirst) onClick();
-      }}
-    >
-      {children}
-    </button>
   );
 }
 

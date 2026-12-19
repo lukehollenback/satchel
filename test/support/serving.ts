@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 
 import { readBuiltPages } from "../../src/api/pages.ts";
-import { loadConfig } from "../../src/config.ts";
+import { type Config, loadConfig } from "../../src/config.ts";
 import type { Context } from "../../src/context.ts";
 import { createContext, openDatabase, openDatabaseForReading } from "../../src/db/database.ts";
 import type { PageReader } from "../../src/licenses/read-page.ts";
@@ -16,6 +16,8 @@ import { writeTestPages } from "./pages.ts";
 import { FakeSignals, Output } from "./watching.ts";
 
 const FAST: ServeOptions = { settleMs: 0, debounceMs: 250, rescanMs: 60_000, retryMs: 10 };
+
+const SERVING = /^Satchel is at /;
 
 export interface Folders {
   readonly root: string;
@@ -47,7 +49,10 @@ export interface Serving {
   readonly ctx: Context;
   readonly output: Output;
   readonly signals: FakeSignals;
+  /** Of the first run, when it is started again. */
   readonly done: Promise<number>;
+  /** Stops it and starts it again with the same library, at the same address. */
+  readonly restart: (whileDown?: () => Promise<void>) => Promise<void>;
 }
 
 export interface ServingOptions extends Partial<ServeOptions> {
@@ -76,21 +81,40 @@ export async function startServing(
   closing.push(() => readingDb.destroy());
   const [ctx, reading] = [createContext(db, TEST_PERSON), createContext(readingDb, TEST_PERSON)];
   const [output, signals] = [new Output(), new FakeSignals()];
-  const done = serveCommand(
-    { ctx, reading, pages, config, line: output.line, readPage: readPage ?? null },
-    { ...FAST, ...options, signals },
-  );
+  const serve = (bind: Config["bind"]): Promise<number> =>
+    serveCommand(
+      {
+        ctx,
+        reading,
+        pages,
+        config: { ...config, bind },
+        line: output.line,
+        readPage: readPage ?? null,
+      },
+      { ...FAST, ...options, signals },
+    );
+  const done = serve(config.bind);
+  let running = done;
   closing.push(async () => {
     signals.send();
-    await done;
+    await running;
   });
-  return { root: folders.root, ctx, output, signals, done };
+  const restart: Serving["restart"] = async (whileDown) => {
+    const { port } = new URL(await addressOf(output));
+    const starts = output.matching(SERVING).length;
+    signals.send();
+    await running;
+    await whileDown?.();
+    running = serve({ ...config.bind, port: Number(port) });
+    await output.waitForCount(SERVING, starts + 1);
+  };
+  return { root: folders.root, ctx, output, signals, done, restart };
 }
 
 /** The address that the command printed. */
 export async function addressOf(output: Output): Promise<string> {
-  await output.waitFor(/^Satchel is at /);
-  return output.matching(/^Satchel is at /)[0]?.replace("Satchel is at ", "") ?? "";
+  await output.waitFor(SERVING);
+  return output.matching(SERVING)[0]?.replace("Satchel is at ", "") ?? "";
 }
 
 /** Puts an archive into `downloads/` as a whole, so that no scan finds half of it. */

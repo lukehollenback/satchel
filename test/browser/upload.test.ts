@@ -3,10 +3,11 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
 
-import type { FileChooser, Page, Request, Route } from "playwright-core";
+import type { FileChooser, Locator, Page, Request, Route } from "playwright-core";
 
 import { allowReading, CAN_DENY_READING, denyReading } from "../support/access.ts";
 import { writeZip } from "../support/archives.ts";
+import { type BadConnection, openBadConnection } from "../support/bad-connection.ts";
 import { openSite, type Site, type SiteOptions } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { dragOver, dropOn } from "../support/drop-files.ts";
@@ -15,24 +16,38 @@ import { tree } from "../support/workspace.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
 const PASSWORD = "correct horse";
+const OPEN = "**/api/v1/uploads";
 const FILE = "**/api/v1/uploads/*/files?*";
 const COMMIT = "**/api/v1/uploads/*/commit";
 const UNAUTHORIZED = /401 \(Unauthorized\)/;
 const CONFLICT = /409 \(Conflict\)/;
+const NOT_FOUND = /404 \(Not Found\)/;
+const TOO_LARGE = /413 \(Payload Too Large\)/;
 const FULL = /507 \(Insufficient Storage\)/;
 const FAILED = /net::ERR_|Failed to load resource/;
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const PUT_FILE = /^PUT \/api\/v1\/uploads\//;
+const POST_COMMIT = /^POST \/api\/v1\/uploads\/[^/]+\/commit/;
 
 const upload = (page: Page) => page.getByRole("region", { name: "Upload" });
-const button = (page: Page, name: string) =>
-  upload(page).getByRole("button", { name, exact: true });
-const rowOf = (page: Page, path: string) =>
+/** The part of the page about what was dropped together. */
+const partOf = (page: Page, heading: string | RegExp) =>
   upload(page)
-    .getByRole("list", { name: "Files" })
+    .getByRole("group")
+    .filter({ has: page.getByRole("heading", { name: heading }) });
+const button = (within: Page | Locator, name: string) =>
+  within.getByRole("button", { name, exact: true });
+const rowOf = (page: Page, list: "Files" | "Not Added", path: string) =>
+  upload(page)
+    .getByRole("list", { name: list })
     .getByRole("listitem")
     .filter({ has: page.getByText(path, { exact: true }) });
 const told = (page: Page, text: string | RegExp) =>
-  page.getByRole("main").getByRole("status").getByText(text);
+  upload(page).getByRole("status").getByText(text);
 const downloadsOf = ({ root }: Site): string => join(root, "library", "downloads");
+const visibleIn = async (site: Site): Promise<string[]> =>
+  (await readdir(downloadsOf(site))).filter((name) => !name.startsWith(".")).sort();
 
 /** Writes files that a person has on their computer, and gives the path of their folder. */
 async function makeFiles(site: Site, files: Readonly<Record<string, string>>): Promise<string> {
@@ -130,37 +145,73 @@ async function logIn(page: Page): Promise<void> {
   await login.waitFor({ state: "hidden" });
 }
 
+/** Opens the Inbox through something that loses what a test tells it to. */
+async function openBadly(
+  t: TestContext,
+): Promise<{ readonly site: Site; readonly page: Page; readonly connection: BadConnection }> {
+  const site = await openSite(t);
+  const connection = await openBadConnection(t, site.address);
+  const page = await site.open("/inbox", { baseURL: connection.address, expected: [FAILED] });
+  return { site, page, connection };
+}
+
+/** Moves the clock of the page on, a step at a time, until something is there. */
+async function passUntil(page: Page, stepMs: number, found: Locator): Promise<number> {
+  for (let passed = 0; ; passed += stepMs) {
+    if ((await found.count()) > 0) return passed;
+    await page.clock.fastForward(stepMs);
+    await new Promise((done) => setTimeout(done, 50));
+  }
+}
+
+/** Clicks twice as fast as a person does, at the same place, whatever is there by then. */
+async function clickTwice(target: Locator): Promise<void> {
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  assert.ok(box);
+  const { mouse } = target.page();
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await mouse.click(x, y);
+  await new Promise((done) => setTimeout(done, 120));
+  await mouse.click(x, y);
+}
+
 test(
-  "AC-U3 each file shows its progress and an upload that is cancelled leaves nothing in downloads",
+  "AC-U3 each file shows its progress, and what is cancelled leaves nothing",
   TEST_TIMEOUT,
   async (t) => {
     const { site, page } = await openInbox(t);
     // Large enough that a part of it is on its way while the rest waits.
-    const folder = await makeFiles(site, { "big.zip": "x".repeat(30_000_000), "small.zip": "s" });
+    const folder = await makeFiles(site, { "big.zip": "x".repeat(30_000_000) });
+    const [small = ""] = await makeArchives(site, ["small.zip"]);
     const session = await page.context().newCDPSession(page);
     await session.send("Network.enable");
     const slow = { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: 2e6 };
     await session.send("Network.emulateNetworkConditions", slow);
-    await dropOn(page, [join(folder, "big.zip"), join(folder, "small.zip")]);
-    await rowOf(page, "small.zip").getByText("Arrived, 1 byte").waitFor();
+    await dropOn(page, [join(folder, "big.zip"), small]);
+    await partOf(page, "Uploading big.zip and 1 more").waitFor();
+    await upload(page)
+      .getByText(/^1 of 2 added, 1 of 2 files arrived, /)
+      .waitFor();
     const bar = page.getByRole("progressbar", { name: "Progress of big.zip" });
-    await rowOf(page, "big.zip")
+    await rowOf(page, "Files", "big.zip")
       .getByText(/^[1-9][\d.]* MB of 28.6 MB$/)
       .waitFor({ timeout: 30_000 });
     const [value, max] = [await bar.getAttribute("value"), await bar.getAttribute("max")];
     assert.ok(Number(value) > 0 && Number(value) < 30_000_000, `${value}`);
     assert.equal(max, "30000000");
     await page.getByRole("progressbar", { name: "The whole upload" }).waitFor();
-    assert.deepEqual(await readdir(downloadsOf(site)), []);
-    await button(page, "Cancel").click();
-    await told(
-      page,
-      "The upload of big.zip and 1 more was cancelled, so nothing was added.",
-    ).waitFor();
+
+    await button(upload(page), "Cancel").click();
+    await upload(page).getByText("Cancel what is not added yet? What was added stays.").waitFor();
+    await button(upload(page), "Cancel Upload").click();
+    await told(page, /^It was cancelled\. 1 of 2 was added, and 1 was not\. The import/).waitFor();
     await waitUntilDropped(site);
-    assert.deepEqual(await readdir(downloadsOf(site)), []);
+    assert.deepEqual(await visibleIn(site), ["small.zip"]);
+    // The button that was used is gone, so the keyboard goes on in this part of the page.
+    await upload(page).locator("[role=group]:focus").waitFor();
+    await button(upload(page), "Close").click();
     assert.equal(await upload(page).getByRole("group").count(), 0);
-    // The button that was used is gone, so the keyboard goes on at the next choice.
     await upload(page).locator("button:focus", { hasText: "Choose Files" }).waitFor();
   },
 );
@@ -178,7 +229,8 @@ test(
     await dragOver(page, [join(folder, "Forest")]);
     await upload(page).getByText("Let go to upload it.").waitFor();
     await dropOn(page, [join(folder, "Forest")]);
-    await told(page, /^Forest was uploaded\. The import goes on by itself/).waitFor();
+    await partOf(page, "Upload of Forest").waitFor();
+    await told(page, /^It was added\. The import goes on by itself/).waitFor();
     assert.deepEqual(await tree(downloadsOf(site)), files);
     await site.output.waitFor(/^Imported → Forest /);
     await page.clock.fastForward(5000);
@@ -192,9 +244,9 @@ test("AC-U80 files and a folder can be chosen with a button", TEST_TIMEOUT, asyn
   const [castle = "", cave = ""] = await makeArchives(site, ["castle.zip", "cave.zip"]);
   const folder = await makeFiles(site, { "Forest/a.dat": "a", "Forest/in/b.dat": "b" });
   await choose(page, "Choose Files", [castle, cave]);
-  await told(page, /^castle\.zip and 1 more were uploaded\./).waitFor();
+  await told(page, /^All 2 were added\./).waitFor();
   await choose(page, "Choose Folder", join(folder, "Forest"));
-  await told(page, /^Forest was uploaded\./).waitFor();
+  await told(page, /^It was added\./).waitFor();
   const arrived = Object.keys(await tree(downloadsOf(site))).sort();
   assert.deepEqual(arrived, ["Forest/a.dat", "Forest/in/b.dat", "castle.zip", "cave.zip"]);
 });
@@ -210,70 +262,110 @@ test("AC-U80 a sidecar dropped with its archive is applied", TEST_TIMEOUT, async
   assert.deepEqual(packs, [{ name: "Forest of the Sidecar" }]);
 });
 
-test("AC-U81 a name that exists is told before anything is sent", TEST_TIMEOUT, async (t) => {
+test("AC-U81 dropping the same again brings only what is missing", TEST_TIMEOUT, async (t) => {
   const { site, page } = await openInbox(t, {}, [CONFLICT]);
-  await writeFile(join(downloadsOf(site), "castle.zip"), "not touched");
+  const archives = await makeArchives(site, ["a.zip", "b.zip", "c.zip", "d.zip", "e.zip"]);
+  await writeFile(`${archives[4]}.satchel.json`, JSON.stringify(sidecarJson({ name: "E" })));
+  const all = [...archives, `${archives[4]}.satchel.json`];
+  // As after an interruption, some are there already.
+  await dropOn(page, [...archives.slice(0, 3)]);
+  await told(page, "All 3 were added.").waitFor();
   const changes = noteChanges(page);
-  const [castle = "", cave = ""] = await makeArchives(site, ["castle.zip", "cave.zip"]);
   const folder = await makeFiles(site, { "notes.txt": "n" });
-  await dropOn(page, [castle, cave, join(folder, "notes.txt")]);
-  const alert = upload(page).getByRole("alert");
-  await alert.getByText("These names cannot be taken, so nothing was sent.").waitFor();
-  assert.deepEqual((await alert.getByRole("listitem").allTextContents()).sort(), [
-    '"castle.zip" is in downloads already.',
-    '"notes.txt" is no archive, folder or sidecar, so it would not be imported.',
+  await dropOn(page, [...all, join(folder, "notes.txt")]);
+  await told(
+    page,
+    "2 of 6 were added, and 4 were not. Of those, 3 were there already, 1 was refused.",
+  ).waitFor();
+  await upload(page).getByText("3 names were in downloads already: a.zip, b.zip, c.zip.").waitFor();
+  const reason = '"notes.txt" is no archive, folder or sidecar, so it would not be imported.';
+  await rowOf(page, "Not Added", "notes.txt").getByText(reason).waitFor();
+  const sent = namesOf(changes).filter((name) => name.startsWith("PUT"));
+  assert.deepEqual(sent.sort(), [
+    "PUT /uploads/:id/files d.zip",
+    "PUT /uploads/:id/files e.zip",
+    "PUT /uploads/:id/files e.zip.satchel.json",
   ]);
-  assert.deepEqual(namesOf(changes), ["POST /uploads"]);
-  await button(page, "Close").click();
-  await alert.waitFor({ state: "detached" });
-
-  // A person can also make room for it.
-  await dropOn(page, [castle]);
-  await upload(page).getByText("This name cannot be taken, so nothing was sent.").waitFor();
-  await rm(join(downloadsOf(site), "castle.zip"));
-  await button(page, "Try Again").click();
-  await told(page, /^castle\.zip was uploaded\./).waitFor();
+  const there = ["a.zip", "b.zip", "c.zip", "d.zip", "e.zip", "e.zip.satchel.json"];
+  assert.deepEqual(await visibleIn(site), there);
 });
 
-test("AC-U81 a name that is changed is told with the new one", TEST_TIMEOUT, async (t) => {
+test("AC-U118 changed names and outcomes stay until they are closed", TEST_TIMEOUT, async (t) => {
   const { site, page } = await openInbox(t);
-  const [path = ""] = await makeArchives(site, ["what.zip"]);
-  // Not from the disk, because Windows could not have it there.
+  const [path = "", other = ""] = await makeArchives(site, ["what.zip", "other.zip"]);
+  // Not from the disk, because Windows could not have it there. AC-U81 wants the new name told.
   const file = { name: "what?.zip", mimeType: "application/zip", buffer: await readFile(path) };
   await choose(page, "Choose Files", file);
-  await told(page, "what?.zip is now what_.zip").waitFor();
-  assert.deepEqual(await readdir(downloadsOf(site)), ["what_.zip"]);
+  await dropOn(page, [other]);
+  await partOf(page, "Upload of other.zip").waitFor();
+  const changed = partOf(page, "Upload of what?.zip");
+  await changed.getByText("what?.zip is now what_.zip").waitFor();
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.getByRole("heading", { level: 1, name: "Library" }).waitFor();
+  await page.getByRole("link", { name: "Inbox" }).click();
+  await changed.getByText("what?.zip is now what_.zip").waitFor();
+  await button(changed, "Close").click();
+  await changed.waitFor({ state: "detached" });
+  await partOf(page, "Upload of other.zip").waitFor();
+  assert.deepEqual(await visibleIn(site), ["other.zip", "what_.zip"]);
 });
 
-test("AC-U82 a file that failed is sent again without the others", TEST_TIMEOUT, async (t) => {
-  const { site, page } = await openInbox(t, {}, [FULL]);
+test("AC-U82 one that fails among many holds up no other", TEST_TIMEOUT, async (t) => {
+  const { site, page } = await openInbox(t, {}, [FAILED]);
+  const names = Array.from({ length: 40 }, (_, n) => `pack-${String(n).padStart(2, "0")}.zip`);
+  const archives = await makeArchives(site, names);
+  const bad = archives[7] ?? "";
+  const data = await readFile(bad);
+  const opened = deferred();
+  await page.route(OPEN, async (route) => {
+    await opened.promise;
+    await route.continue();
+  });
+  await dropOn(page, archives);
+  await partOf(page, "Uploading pack-00.zip and 39 more").waitFor();
+  // It goes away after the browser took it.
+  await rm(bad);
+  opened.resolve();
+  await told(page, "39 of 40 were added, and 1 was not. Of those, 1 failed.").waitFor();
+  const row = rowOf(page, "Not Added", "pack-07.zip");
+  await row.getByText(/^The browser cannot read this file/).waitFor();
+  assert.equal(await page.getByText("Satchel cannot be reached").count(), 0);
+  assert.deepEqual(
+    await visibleIn(site),
+    names.filter((name) => name !== "pack-07.zip"),
+  );
+  await waitUntilDropped(site);
+
+  // Only this one is chosen again.
+  await writeFile(bad, data);
+  await dropOn(page, [bad]);
+  await told(page, /^It was added\./).waitFor();
+  assert.deepEqual(await visibleIn(site), names);
+});
+
+test("AC-U82 one that failed is sent again without the others", TEST_TIMEOUT, async (t) => {
+  const { site, page } = await openInbox(t, {}, [/500 \(Internal/]);
   const changes = noteChanges(page);
-  const next = await holdFiles(page);
+  let isWrong = true;
+  await page.route(FILE, async (route) => {
+    const isBad = isWrong && route.request().url().endsWith("a.zip");
+    const error = { code: "internal", message: "Something went wrong in Satchel." };
+    await (isBad ? route.fulfill({ status: 500, json: { error } }) : route.continue());
+  });
   await dropOn(page, await makeArchives(site, ["a.zip", "b.zip", "c.zip"]));
-  const [a, b] = [await next("a.zip"), await next("b.zip")];
-  const error = { code: "disk_full", message: "The disk is full, so this could not be stored." };
-  await a.route.fulfill({ status: 507, json: { error } });
-  const c = await next("c.zip");
-  await rowOf(page, "a.zip").getByText(error.message).waitFor();
-  await Promise.all([b.route.continue(), c.route.continue()]);
-  await rowOf(page, "c.zip")
-    .getByText(/^Arrived/)
-    .waitFor();
-  await rowOf(page, "b.zip")
-    .getByText(/^Arrived/)
-    .waitFor();
-  assert.deepEqual(await readdir(downloadsOf(site)), []);
-  await rowOf(page, "a.zip").getByRole("button", { name: "Send Again" }).click();
-  await (await next("a.zip")).route.continue();
-  await told(page, "a.zip and 2 more were uploaded.").waitFor();
-  assert.deepEqual(namesOf(changes), [
-    "POST /uploads",
-    "PUT /uploads/:id/files a.zip",
-    "PUT /uploads/:id/files b.zip",
-    "PUT /uploads/:id/files c.zip",
-    "PUT /uploads/:id/files a.zip",
-    "POST /uploads/:id/commit",
-  ]);
+  await told(page, "2 of 3 were added, and 1 was not. Of those, 1 failed.").waitFor();
+  isWrong = false;
+  const row = rowOf(page, "Not Added", "a.zip");
+  await row.getByText("Something went wrong in Satchel.").waitFor();
+  await button(row, "Send Again").click();
+  await told(page, "All 3 were added.").waitFor();
+  // It keeps its place in the list, so that nothing moves under the pointer.
+  await row.getByText("Added", { exact: true }).waitFor();
+  const sent = namesOf(changes).filter((name) => name.startsWith("PUT"));
+  assert.deepEqual(
+    sent.sort(),
+    ["a", "a", "b", "c"].map((n) => `PUT /uploads/:id/files ${n}.zip`),
+  );
 });
 
 test("AC-U83 an upload goes on while other pages are shown", TEST_TIMEOUT, async (t) => {
@@ -286,39 +378,51 @@ test("AC-U83 an upload goes on while other pages are shown", TEST_TIMEOUT, async
   await a.route.continue();
   await site.output.waitFor(/^Imported → a\.zip /);
   await page.getByRole("link", { name: "Inbox" }).click();
-  await told(page, /^a\.zip was uploaded\./).waitFor();
+  await partOf(page, "Upload of a.zip").waitFor();
+  await told(page, /^It was added\./).waitFor();
 });
 
 test(
   "AC-U83 leaving asks first, and closing the page drops the upload",
   TEST_TIMEOUT,
   async (t) => {
-    const { site, page } = await openInbox(t);
-    const next = await holdFiles(page);
+    const { site, page } = await openInbox(t, {}, [FAILED]);
     const asked: string[] = [];
     let answer: "accept" | "dismiss" = "dismiss";
     page.on("dialog", async (dialog) => {
       asked.push(dialog.type());
       await dialog[answer]();
     });
+    const leave = async (): Promise<void> => {
+      await page.getByRole("heading", { level: 1 }).click();
+      await page.evaluate("location.reload()").catch(() => {});
+    };
     // Without a click the browser asks nothing. Nothing is lost yet, so this asks nothing either.
     await page.getByRole("heading", { level: 1 }).click();
     await page.reload();
     assert.deepEqual(asked, []);
 
+    // Also while it only waits for its next try, and nothing is being sent.
+    await page.route(OPEN, (route) => route.abort("connectionrefused"));
     await dropOn(page, await makeArchives(site, ["a.zip"]));
-    await next("a.zip");
-    await page.getByRole("heading", { level: 1 }).click();
-    await page.evaluate("location.reload()").catch(() => {});
-    await rowOf(page, "a.zip").waitFor();
+    await told(page, "There was no answer. The page tries again by itself.").waitFor();
+    await leave();
     assert.deepEqual(asked, ["beforeunload"]);
+
+    const next = await holdFiles(page);
+    await page.unroute(OPEN);
+    await page.clock.fastForward(MINUTE);
+    await next("a.zip");
+    await leave();
+    await rowOf(page, "Files", "a.zip").waitFor();
+    assert.deepEqual(asked, ["beforeunload", "beforeunload"]);
     const folder = join(site.root, "library", ".satchel-tmp", "uploads");
     assert.equal((await readdir(folder)).length, 1, "It goes on.");
 
     answer = "accept";
     await page.close({ runBeforeUnload: true });
     await waitUntilDropped(site);
-    assert.deepEqual(await readdir(downloadsOf(site)), []);
+    assert.deepEqual(await visibleIn(site), []);
   },
 );
 
@@ -326,7 +430,7 @@ test("AC-U84 logging out cancels the upload and asks nothing", TEST_TIMEOUT, asy
   const { site, page } = await openInbox(t, { env: { UI_PASSWORD: PASSWORD } }, [UNAUTHORIZED]);
   await logIn(page);
   const next = await holdFiles(page);
-  await dropOn(page, await makeArchives(site, ["a.zip", "b.zip"]));
+  await dropOn(page, await makeArchives(site, ["a.zip", "b.zip", "c.zip"]));
   await next("a.zip");
   const asked: string[] = [];
   page.on("dialog", async (dialog) => {
@@ -340,9 +444,9 @@ test("AC-U84 logging out cancels the upload and asks nothing", TEST_TIMEOUT, asy
   await waitUntilDropped(site);
   await logIn(page);
   await page.getByRole("link", { name: "Inbox" }).click();
-  await button(page, "Choose Files").waitFor();
-  assert.doesNotMatch(await page.content(), /[ab]\.zip/);
-  assert.deepEqual(await readdir(downloadsOf(site)), []);
+  await button(upload(page), "Choose Files").waitFor();
+  assert.doesNotMatch(await page.content(), /[abc]\.zip/);
+  assert.deepEqual(await visibleIn(site), []);
 });
 
 test("AC-U85 after a login the person goes on with what is missing", TEST_TIMEOUT, async (t) => {
@@ -351,69 +455,58 @@ test("AC-U85 after a login the person goes on with what is missing", TEST_TIMEOU
   await logIn(page);
   const changes = noteChanges(page);
   const next = await holdFiles(page);
-  // The last one is so large that the refusal comes while it is still being sent.
-  const folder = await makeFiles(site, { "c.zip": "c".repeat(30_000_000) });
-  const archives = await makeArchives(site, ["a.zip", "b.zip"]);
-  await dropOn(page, [...archives, join(folder, "c.zip")]);
-  for (const name of ["a.zip", "b.zip"]) {
-    await (await next(name)).route.continue();
-    await rowOf(page, name)
-      .getByText(/^Arrived/)
-      .waitFor();
-  }
-  const c = await next("c.zip");
+  // It is so large that the refusal comes while it is still being sent.
+  const folder = await makeFiles(site, {
+    "big.zip": "x".repeat(30_000_000),
+    "big.zip.satchel.json": "{}",
+  });
+  const [later = ""] = await makeArchives(site, ["later.zip"]);
+  await dropOn(page, [join(folder, "big.zip.satchel.json"), join(folder, "big.zip"), later]);
+  const [sidecar, big] = [await next("big.zip.satchel.json"), await next("big.zip")];
+  await sidecar.route.continue();
+  const small = await next("later.zip");
   await page.context().clearCookies();
-  await c.route.continue();
+  await big.route.continue();
   await page.getByRole("dialog", { name: "Log In" }).waitFor();
+  await small.route.continue();
   await page.unroute(FILE);
+  await upload(page)
+    .getByText(/^Your session has ended\. Log in, and then go on\./)
+    .waitFor();
   const before = changes.length;
   await logIn(page);
-  await button(page, "Go On").waitFor();
+  await page.clock.fastForward(5 * MINUTE);
   assert.deepEqual(namesOf(changes.slice(before)), ["POST /login"], "Nothing goes on by itself.");
-  await button(page, "Go On").click();
-  await told(page, /^a\.zip and 2 more were uploaded\./).waitFor();
-  assert.deepEqual(namesOf(changes.slice(before)), [
+  await button(upload(page), "Go On").click();
+  await told(page, "All 2 were added.").waitFor();
+  assert.deepEqual(namesOf(changes.slice(before)).sort(), [
     "POST /login",
-    "PUT /uploads/:id/files c.zip",
     "POST /uploads/:id/commit",
+    "POST /uploads/:id/commit",
+    "PUT /uploads/:id/files big.zip",
+    "PUT /uploads/:id/files later.zip",
   ]);
 });
 
-test("AC-U85 a connection that breaks keeps what arrived", TEST_TIMEOUT, async (t) => {
-  const { site, page } = await openInbox(t, {}, [FAILED]);
-  const next = await holdFiles(page);
-  await dropOn(page, await makeArchives(site, ["a.zip", "b.zip"]));
-  await (await next("a.zip")).route.continue();
-  await rowOf(page, "a.zip")
-    .getByText(/^Arrived/)
-    .waitFor();
-  await (await next("b.zip")).route.abort("connectionreset");
-  await upload(page)
-    .getByText(/^Satchel cannot be reached\..* What has arrived stays/)
-    .waitFor();
-  await button(page, "Go On").click();
-  await (await next("b.zip")).route.continue();
-  await told(page, /^a\.zip and 1 more were uploaded\./).waitFor();
-});
-
-test("AC-U86 a folder that cannot be read is named and nothing is uploaded", {
+test("AC-U86 a folder that cannot be read is refused, and the others go on", {
   ...TEST_TIMEOUT,
   skip: !CAN_DENY_READING,
 }, async (t) => {
   const { site, page } = await openInbox(t);
-  const changes = noteChanges(page);
   const folder = await makeFiles(site, { "Forest/a.dat": "a", "Forest/locked/b.dat": "b" });
   const locked = join(folder, "Forest", "locked");
   const paths = [join(folder, "Forest"), ...(await makeArchives(site, ["a.zip"]))];
   denyReading(locked);
   try {
     await dropOn(page, paths);
-    await upload(page).getByRole("alert").getByText("Forest/locked", { exact: true }).waitFor();
-    await upload(page).getByRole("heading", { name: "Nothing was uploaded" }).waitFor();
+    await rowOf(page, "Not Added", "Forest")
+      .getByText(/^The browser cannot read "Forest\/locked"\./)
+      .waitFor();
+    await told(page, "1 of 2 was added, and 1 was not. Of those, 1 was refused.").waitFor();
   } finally {
     allowReading(locked);
   }
-  assert.deepEqual(changes, []);
+  assert.deepEqual(await visibleIn(site), ["a.zip"]);
 });
 
 test("AC-U86 empty folders are told", TEST_TIMEOUT, async (t) => {
@@ -422,56 +515,206 @@ test("AC-U86 empty folders are told", TEST_TIMEOUT, async (t) => {
   await mkdir(join(folder, "Forest", "empty"));
   await mkdir(join(folder, "Nothing"));
   await dropOn(page, [join(folder, "Nothing")]);
-  await upload(page).getByRole("heading", { name: "There is nothing to upload" }).waitFor();
-  const next = await holdFiles(page);
+  await partOf(page, "There is nothing to upload").waitFor();
   await dropOn(page, [join(folder, "Forest"), join(folder, "Nothing")]);
-  const file = await next("Forest/a.dat");
-  await upload(page)
-    .getByText(/^2 empty folders are left out/)
-    .waitFor();
-  await file.route.continue();
-  await told(page, /^Forest was uploaded\..*2 empty folders were left out/).waitFor();
+  const part = partOf(page, "Upload of Forest");
+  await part.getByText(/^2 empty folders were left out/).waitFor();
 });
 
-test("AC-U86 a file that is gone is no server that is gone", TEST_TIMEOUT, async (t) => {
-  const { site, page } = await openInbox(t, {}, [FAILED]);
-  const [a = ""] = await makeArchives(site, ["a.zip"]);
-  const opened = deferred();
-  await page.route("**/api/v1/uploads", async (route) => {
-    await opened.promise;
-    await route.continue();
-  });
-  await dropOn(page, [a]);
-  await upload(page).getByRole("heading", { name: "Checking the names of a.zip" }).waitFor();
-  await rm(a);
-  opened.resolve();
-  await rowOf(page, "a.zip")
-    .getByText(/^The browser cannot read this file/)
-    .waitFor();
-  assert.equal(await page.getByText("Satchel cannot be reached").count(), 0);
-});
+test(
+  "AC-U87 AC-U113 a restart in the middle ends with every file there",
+  TEST_TIMEOUT,
+  async (t) => {
+    const { site, page } = await openInbox(t, {}, [NOT_FOUND, FAILED]);
+    const changes = noteChanges(page);
+    const next = await holdFiles(page);
+    const names = ["a.zip", "b.zip", "c.zip", "d.zip", "e.zip"];
+    await dropOn(page, await makeArchives(site, names));
+    await (await next("a.zip")).route.continue();
+    await upload(page)
+      .getByText(/^1 of 5 added/)
+      .waitFor();
+    const [b, c] = [await next("b.zip"), await next("c.zip")];
+    await site.restart(async () => {
+      await b.route.continue();
+      await told(page, "There was no answer. The page tries again by itself.").waitFor();
+      await page.clock.fastForward(2 * SECOND);
+      await page.clock.fastForward(5 * SECOND);
+    });
+    // This one only hears from the new server, which does not know it.
+    await c.route.continue();
+    await page.unroute(FILE);
+    await passUntil(page, 5 * SECOND, told(page, "All 5 were added."));
+    assert.deepEqual(await visibleIn(site), names);
+    const opened = namesOf(changes).filter((name) => name === "POST /uploads");
+    assert.ok(opened.length >= 7, "Both that were lost began anew.");
+    await waitUntilDropped(site);
+  },
+);
 
-test("AC-U87 an upload that the server dropped is started over", TEST_TIMEOUT, async (t) => {
-  const { site, page } = await openInbox(t, {}, [/404 \(Not Found\)/]);
+test(
+  "AC-U114 AC-U110 a connection that goes silent in a file is given up",
+  TEST_TIMEOUT,
+  async (t) => {
+    const { site, page, connection } = await openBadly(t);
+    const content = "x".repeat(30_000_000);
+    const folder = await makeFiles(site, { "Forest/big.dat": content });
+    const silent = connection.goSilent(PUT_FILE, 5_000_000);
+    await dropOn(page, [join(folder, "Forest")]);
+    await silent;
+    // The server still waits for the rest of it, because nobody told it either.
+    const note = told(page, "There was no answer. The page tries again by itself.");
+    await page.clock.fastForward(MINUTE);
+    assert.equal(await note.count(), 0, "A minute is not long.");
+    const passed = await passUntil(page, 30 * SECOND, note);
+    assert.ok(passed <= 2 * MINUTE, `${passed} ms`);
+    await page.clock.fastForward(2 * SECOND);
+    await told(page, /^It was added\./).waitFor({ timeout: 30_000 });
+    assert.deepEqual(await tree(downloadsOf(site)), { "Forest/big.dat": content });
+  },
+);
+
+test("AC-U120 a file whose answer was lost is not sent again", TEST_TIMEOUT, async (t) => {
+  const { site, page, connection } = await openBadly(t);
   const changes = noteChanges(page);
-  const next = await holdFiles(page);
-  await dropOn(page, await makeArchives(site, ["a.zip", "b.zip"]));
-  const [a, b] = [await next("a.zip"), await next("b.zip")];
-  const { pathname } = new URL(a.route.request().url());
-  const dropped = await fetch(`${site.address}${pathname.replace(/\/files$/, "")}`, {
-    method: "DELETE",
-    headers: { "Content-Type": "application/json", Origin: site.address },
-    body: "{}",
+  const getAnswers = connection.loseAnswers(PUT_FILE);
+  await dropOn(page, await makeArchives(site, ["a.zip"]));
+  await told(page, "There was no answer. The page tries again by itself.").waitFor();
+  getAnswers();
+  await page.clock.fastForward(2 * SECOND);
+  await told(page, /^It was added\./).waitFor();
+  assert.deepEqual(namesOf(changes), [
+    "POST /uploads",
+    "PUT /uploads/:id/files a.zip",
+    "POST /uploads/:id/commit",
+  ]);
+});
+
+test(
+  "AC-U112 AC-U111 the answer to a commit that is lost is asked for again",
+  TEST_TIMEOUT,
+  async (t) => {
+    const { site, page, connection } = await openBadly(t);
+    const changes = noteChanges(page);
+    const getAnswers = connection.loseAnswers(POST_COMMIT);
+    await dropOn(page, await makeArchives(site, ["a.zip"]));
+    await told(page, "There was no answer. The page tries again by itself.").waitFor();
+    getAnswers();
+    await page.clock.fastForward(2 * SECOND);
+    await told(page, /^It was added\./).waitFor();
+    assert.deepEqual(await visibleIn(site), ["a.zip"]);
+    assert.equal(namesOf(changes).filter((name) => name.startsWith("PUT")).length, 1);
+  },
+);
+
+test(
+  "AC-U112 after a lost commit and a restart the page does not guess",
+  TEST_TIMEOUT,
+  async (t) => {
+    const { site, page, connection } = await openBadly(t);
+    const changes = noteChanges(page);
+    const getAnswers = connection.loseAnswers(POST_COMMIT);
+    await dropOn(page, await makeArchives(site, ["a.zip"]));
+    await told(page, "There was no answer. The page tries again by itself.").waitFor();
+    getAnswers();
+    await site.restart();
+    const row = rowOf(page, "Not Added", "a.zip");
+    const unsure = row.getByText("It may have been added. Look under Recent Activity.");
+    await passUntil(page, 5 * SECOND, unsure);
+    const before = changes.length;
+    await page.clock.fastForward(10 * MINUTE);
+    assert.equal(changes.length, before, "It is not sent again by itself.");
+    assert.equal(await button(row, "Send Again").count(), 0);
+    assert.deepEqual(await visibleIn(site), ["a.zip"]);
+  },
+);
+
+test("AC-U115 a full disk waits for the person", TEST_TIMEOUT, async (t) => {
+  const { site, page } = await openInbox(t, {}, [FULL]);
+  let isFull = true;
+  const error = { code: "disk_full", message: "The disk is full, so this could not be stored." };
+  await page.route(COMMIT, (route) =>
+    isFull ? route.fulfill({ status: 507, json: { error } }) : route.continue(),
+  );
+  await dropOn(page, await makeArchives(site, ["a.zip", "b.zip", "c.zip"]));
+  const alert = upload(page).getByRole("alert");
+  await alert.getByText("The disk is full, so this could not be stored. Make room").waitFor();
+  await partOf(page, "The upload of a.zip and 2 more needs you").waitFor();
+  isFull = false;
+  await button(alert, "Go On").click();
+  await told(page, "All 3 were added.").waitFor();
+});
+
+test("AC-U116 two fast clicks do no more than one", TEST_TIMEOUT, async (t) => {
+  const { site, page } = await openInbox(t, {}, [/500 \(Internal/, FULL]);
+  const error = { code: "internal", message: "It went wrong." };
+  const full = { code: "disk_full", message: "The disk is full." };
+  let answer: "wrong" | "full" | "good" = "wrong";
+  const held: Route[] = [];
+  let isHolding = false;
+  await page.route(FILE, async (route) => {
+    if (isHolding) held.push(route);
+    else if (answer === "wrong") await route.fulfill({ status: 500, json: { error } });
+    else if (answer === "full") await route.fulfill({ status: 507, json: { error: full } });
+    else await route.continue();
   });
-  assert.equal(dropped.status, 204);
-  await a.route.continue();
-  await upload(page).getByText("Satchel does not have this upload any more.").waitFor();
-  // The page gave this one up itself.
-  await b.route.abort().catch(() => {});
-  await page.unroute(FILE);
-  await button(page, "Start Over").click();
-  await told(page, /^a\.zip and 1 more were uploaded\./).waitFor();
-  assert.equal(namesOf(changes).filter((name) => name === "POST /uploads").length, 2);
+  const names = ["a.zip", "b.zip", "c.zip"];
+  await dropOn(page, await makeArchives(site, names));
+  const failed = upload(page).getByText("Failed", { exact: true });
+  await told(page, /^0 of 3 were added, and 3 were not\. Of those, 3 failed\./).waitFor();
+
+  // The rows below it have the same button.
+  isHolding = true;
+  await clickTwice(button(rowOf(page, "Not Added", "a.zip"), "Send Again"));
+  await rowOf(page, "Files", "a.zip").waitFor();
+  assert.deepEqual([await failed.count(), held.length], [2, 1]);
+
+  // "Cancel" asks, and the second click is no answer.
+  const question = upload(page).getByText("Cancel what is not added yet?");
+  const part = partOf(page, /a\.zip and 2 more/);
+  await page.evaluate("0");
+  answer = "good";
+  isHolding = false;
+  await held.shift()?.continue();
+  await told(page, "1 of 3 was added, and 2 were not.").waitFor();
+  isHolding = true;
+  await clickTwice(button(part, "Send All Again"));
+  await rowOf(page, "Files", "b.zip").waitFor();
+  await rowOf(page, "Files", "c.zip").waitFor();
+  assert.equal(held.length, 2);
+  await clickTwice(button(part, "Cancel"));
+  await question.waitFor();
+  await partOf(page, /^Uploading a\.zip/).waitFor();
+  await clickTwice(button(part, "Keep Going"));
+  await question.waitFor({ state: "detached" });
+  await partOf(page, /^Uploading a\.zip/).waitFor();
+
+  // "Go On" goes away with its text, and what is below moves up.
+  answer = "full";
+  isHolding = false;
+  for (const route of held.splice(0)) {
+    await route.fulfill({ status: 507, json: { error: full } });
+  }
+  await button(part, "Go On").waitFor();
+  isHolding = true;
+  await clickTwice(button(part, "Go On"));
+  await rowOf(page, "Files", "b.zip").waitFor();
+  assert.equal(held.length, 2);
+
+  await button(part, "Cancel").click();
+  await question.waitFor();
+  await clickTwice(button(part, "Cancel Upload"));
+  await told(page, /^It was cancelled\. 1 of 3 was added, and 2 were not\./).waitFor();
+
+  // The part below moves to the place of the one that is closed.
+  answer = "good";
+  isHolding = false;
+  await dropOn(page, await makeArchives(site, ["d.zip"]));
+  await partOf(page, "Upload of d.zip").waitFor();
+  await clickTwice(button(part, "Close"));
+  await part.waitFor({ state: "detached" });
+  assert.equal(await upload(page).getByRole("group").count(), 1);
+  await partOf(page, "Upload of d.zip").waitFor();
 });
 
 test("AC-U88 many files show the total and no line for each", TEST_TIMEOUT, async (t) => {
@@ -489,57 +732,68 @@ test("AC-U88 many files show the total and no line for each", TEST_TIMEOUT, asyn
     .getByText(/^0 of 3,000 files arrived, 0 bytes of 2.9 KB sent$/)
     .waitFor();
   const rows = upload(page).getByRole("list", { name: "Files" }).getByRole("listitem");
+  await rows.nth(1).waitFor();
   assert.equal(await rows.count(), 2);
   const names = await rows.locator("bdi").allTextContents();
   const held = await Promise.all(names.map((name) => next(name)));
   await page.unroute(FILE);
   for (const { route } of held) await route.continue();
-  await upload(page).getByRole("heading", { name: "Adding Forest" }).waitFor({ timeout: 50_000 });
+  await upload(page)
+    .getByText(/^3,000 of 3,000 files arrived/)
+    .waitFor({ timeout: 50_000 });
   assert.equal(await rows.count(), 0);
   commit.resolve();
-  await told(page, /^Forest was uploaded\./).waitFor();
+  await told(page, /^It was added\./).waitFor();
   assert.equal((await readdir(join(downloadsOf(site), "Forest"))).length, 3000);
 });
 
 test("AC-U89 what is dropped meanwhile waits for its turn", TEST_TIMEOUT, async (t) => {
   const { site, page } = await openInbox(t);
   const next = await holdFiles(page);
-  const [a = "", b = ""] = await makeArchives(site, ["a.zip", "b.zip"]);
-  await dropOn(page, [a]);
-  const first = await next("a.zip");
-  await dropOn(page, [b]);
-  await upload(page).getByRole("heading", { name: "b.zip waits for another upload" }).waitFor();
-  await first.route.continue();
-  await (await next("b.zip")).route.continue();
-  await told(page, /^b\.zip was uploaded\./).waitFor();
-  assert.deepEqual((await readdir(downloadsOf(site))).sort(), ["a.zip", "b.zip"]);
+  const [a = "", b = "", c = ""] = await makeArchives(site, ["a.zip", "b.zip", "c.zip"]);
+  await dropOn(page, [a, b]);
+  const first = [await next("a.zip"), await next("b.zip")];
+  await dropOn(page, [c]);
+  await partOf(page, "c.zip waits for another upload").waitFor();
+  for (const { route } of first) await route.continue();
+  await (await next("c.zip")).route.continue();
+  await partOf(page, "Upload of c.zip").waitFor();
+  assert.deepEqual(await visibleIn(site), ["a.zip", "b.zip", "c.zip"]);
 });
 
-test("AC-U90 an upload that is too large as a whole says why", TEST_TIMEOUT, async (t) => {
+test("AC-U90 one that is too large says why, and the others go on", TEST_TIMEOUT, async (t) => {
   const { site, page } = await openInbox(t, { env: { EXTRACT_MAX_BYTES: "1000" } }, [
-    /413 \(Payload Too Large\)|400 \(Bad Request\)/,
+    TOO_LARGE,
+    /400 \(Bad Request\)/,
   ]);
-  const folder = await makeFiles(site, { "big.zip": "x".repeat(2000) });
-  await dropOn(page, [join(folder, "big.zip")]);
-  await upload(page)
-    .getByText(/more than the limit of 1000\. EXTRACT_MAX_BYTES raises it/)
+  const folder = await makeFiles(site, { "big.zip": "x".repeat(2048) });
+  await dropOn(page, [join(folder, "big.zip"), ...(await makeArchives(site, ["small.zip"]))]);
+  await rowOf(page, "Not Added", "big.zip")
+    .getByText(
+      "This has 2 KB, and an archive or folder may have at most 1,000 bytes. EXTRACT_MAX_BYTES raises the limit.",
+    )
     .waitFor();
-  await button(page, "Close").click();
+  await told(page, "1 of 2 was added, and 1 was not. Of those, 1 was refused.").waitFor();
+  await button(upload(page), "Close").click();
 
   // Made in the page, because so many files take long to write. A real list of them would, too.
   const dropMany = (count: number, name: string) =>
     page.evaluate(`(() => {
-      const input = document.querySelector("input[type=file]");
-      const value = Array.from({ length: ${count} }, (_, n) => new File([], "${name}" + n + ".zip"));
+      const input = document.querySelector("input[webkitdirectory]");
+      const value = Array.from({ length: ${count} }, (_, n) => {
+        const file = new File([], "${name}" + n + ".dat");
+        Object.defineProperty(file, "webkitRelativePath", { value: "Forest/" + file.name });
+        return file;
+      });
       Object.defineProperty(input, "files", { value, configurable: true });
       input.dispatchEvent(new Event("change", { bubbles: true }));
       delete input.files;
     })()`);
-  const alert = upload(page).getByRole("alert");
+  const row = rowOf(page, "Not Added", "Forest");
   await dropMany(50_001, "a");
-  await alert.getByText(/50000|50,000/).waitFor();
-  await button(page, "Close").click();
+  await row.getByText(/50000|50,000/).waitFor();
+  await button(upload(page), "Close").click();
   await dropMany(20_000, "a".repeat(120));
-  await alert.getByText("The request has more than 2 MiB.").waitFor();
+  await row.getByText("The request has more than 2 MiB.").waitFor();
   assert.equal(await page.getByText("Satchel cannot be reached").count(), 0);
 });

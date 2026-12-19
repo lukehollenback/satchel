@@ -1,48 +1,129 @@
-import {
-  createUploadQueue,
-  type UploadFile,
-  type UploadQueue,
-  type UploadRequests,
-  type UploadState,
-} from "./upload-queue.ts";
+import type {
+  OpenedUploadView,
+  OpenUploadRequest,
+  UploadedFileView,
+} from "../../../src/api/contract.ts";
+import { normalizeRelPath, toSafeRelPath } from "../../../src/paths.ts";
+import { ApiError } from "../api.ts";
+import { type QueuedFile, type UnitEnd, type UnitState, UnitUpload } from "./unit-upload.ts";
+import { type ChosenFiles, splitIntoUnits, type UploadFile } from "./units.ts";
 
+// Everything that this page uploads (spec §11.3). It knows neither React nor the DOM, and gets the
+// requests and the clock from outside.
+
+const MAX_SENDING = 2;
+/** So many units can be open at once, so that a slow commit does not hold up the next files. */
+const MAX_ACTIVE = 4;
+/** How long to wait before the next try, and then always as long as the last one says. */
+const RETRY_MS = [2000, 5000, 15_000, 30_000, 60_000] as const;
+/** After so long without an answer a commit is asked for again. It does not begin anew then. */
+const COMMIT_LIMIT_MS = 120_000;
+const MAX_BREAKS = 5;
+const MAX_RESTARTS = 3;
+/** After so many the reason is hardly the units. */
+const MAX_FAILURES_IN_A_ROW = 5;
+const MAX_LISTED = 20;
 /** Progress comes far more often than anybody can see. */
-const PROGRESS_EVERY_MS = 100;
+const SHOW_EVERY_MS = 100;
 
-/** What a person dropped or chose together. */
-export interface ChosenFiles {
-  readonly files: readonly UploadFile[];
-  readonly emptyFolders: readonly string[];
-  /** Folders and files that the browser could not read. */
-  readonly unreadable: readonly string[];
+export interface SendOptions {
+  readonly signal: AbortSignal;
+  /** Told how many bytes are on their way so far. */
+  readonly onProgress: (bytes: number) => void;
+}
+
+/**
+ * What the server is asked for. Each one fails with an `ApiError`, whose code is `offline` when
+ * there was no answer, or with the reason of a signal that was aborted.
+ */
+export interface UploadRequests {
+  readonly open: (files: OpenUploadRequest["files"]) => Promise<OpenedUploadView>;
+  readonly send: (id: string, file: UploadFile, options: SendOptions) => Promise<void>;
+  readonly check: (id: string, path: string, signal: AbortSignal) => Promise<UploadedFileView>;
+  readonly commit: (id: string, signal: AbortSignal) => Promise<void>;
+  readonly drop: (id: string) => Promise<void>;
+}
+
+export interface Clock {
+  readonly now: () => number;
+  /** Returns what calls it off. */
+  readonly wait: (ms: number, work: () => void) => () => void;
 }
 
 export type ReadChosen = (signal: AbortSignal) => Promise<ChosenFiles>;
 
-export type UploadView = { readonly key: number } & (
-  | { readonly kind: "reading" }
-  /** Nothing is uploaded, because a part of a folder would become a pack (AC-U86). */
-  | { readonly kind: "unreadable"; readonly folders: readonly string[] }
-  | { readonly kind: "empty" }
-  | {
-      readonly kind: "upload";
-      readonly state: UploadState;
-      readonly emptyFolders: number;
-      /** Whether it goes on by itself once the one before it ended. */
-      readonly isInLine: boolean;
-    }
-);
+/** Why nothing goes on until a person did something (AC-U115). */
+export interface Hold {
+  readonly kind: "login" | "disk" | "failing";
+  readonly error: ApiError;
+}
 
-/** The uploads of this page, one after the other. They live longer than the Inbox (AC-U83). */
+export interface SendingRow {
+  readonly path: string;
+  readonly sent: number;
+  readonly size: number;
+}
+
+/** A unit that was not added, at least once. It keeps its place in the list (AC-U116). */
+export interface UnitRow {
+  readonly index: number;
+  readonly name: string;
+  readonly state: UnitState;
+  readonly error: ApiError | null;
+  readonly canSend: boolean;
+}
+
+export interface ChangedName {
+  readonly from: string;
+  readonly to: string;
+}
+
+/** What was dropped together. */
+export interface DropView {
+  readonly kind: "drop";
+  readonly key: number;
+  /** `waiting` is for another drop, and `held` for the person. */
+  readonly phase: "waiting" | "running" | "held" | "cancelling" | "ended";
+  readonly names: readonly string[];
+  readonly units: Readonly<Record<UnitEnd, number>> & { readonly total: number };
+  /** Without those that will not be added. */
+  readonly files: { readonly arrived: number; readonly total: number };
+  readonly bytes: { readonly sent: number; readonly total: number };
+  readonly hold: Hold | null;
+  /** Whether there was no answer, and the page tries again by itself. */
+  readonly isRetrying: boolean;
+  /** Whether something was sent, so that cancelling loses something. */
+  readonly hasSent: boolean;
+  readonly isCancelled: boolean;
+  readonly sending: readonly SendingRow[];
+  readonly notAdded: readonly UnitRow[];
+  /** How many more were not added than are listed. */
+  readonly moreNotAdded: number;
+  readonly canSendAll: boolean;
+  /** Names that were in `downloads/` already. */
+  readonly there: readonly string[];
+  readonly renamed: readonly ChangedName[];
+  readonly emptyFolders: number;
+}
+
+export type UploadView =
+  | { readonly kind: "reading"; readonly key: number }
+  | { readonly kind: "empty"; readonly key: number }
+  | DropView;
+
+/** The uploads of this page. They live longer than the Inbox (AC-U83). */
 export interface Uploads {
   readonly get: () => readonly UploadView[];
   /** Returns what ends it. */
   readonly subscribe: (listener: () => void) => () => void;
   readonly add: (read: ReadChosen) => void;
-  /** Sends one file that failed, or everything that is missing. */
-  readonly goOn: (key: number, index?: number) => void;
+  /** Goes on after a person did what was needed. */
+  readonly goOn: () => void;
+  /** Tries one unit again, or all that were not added. */
+  readonly sendAgain: (key: number, index?: number) => void;
+  /** Drops what is not added yet. */
   readonly cancel: (key: number) => void;
-  /** Takes away one that ended, once the person knows. */
+  /** Takes away one that ended, or that is still being read. */
   readonly forget: (key: number) => void;
   /** Ends when the server was told. None is shown from the start. */
   readonly cancelAll: () => Promise<void>;
@@ -50,29 +131,72 @@ export interface Uploads {
   readonly hasUnfinished: () => boolean;
 }
 
-export function createUploads(requests: UploadRequests): Uploads {
-  return new UploadLine(requests);
+export function createUploads(requests: UploadRequests, clock: Clock): Uploads {
+  return new UploadLine(requests, clock);
 }
 
-interface Entry {
+/** What was dropped together, with what is remembered of its units for the person. */
+class Drop {
   readonly key: number;
-  readonly reading: AbortController;
-  queue: UploadQueue | null;
-  isInLine: boolean;
-  view: UploadView;
+  readonly units: readonly UnitUpload[];
+  readonly names: readonly string[];
+  readonly emptyFolders: number;
+  /** Units that were not added, in that order. They stay in it when they are sent again. */
+  listed: readonly UnitUpload[] = [];
+  there: readonly string[] = [];
+  renamed: readonly ChangedName[] = [];
+  hasSent = false;
+  isCancelled = false;
+
+  constructor(key: number, chosen: ChosenFiles) {
+    this.key = key;
+    this.units = splitIntoUnits(chosen).map((unit) => new UnitUpload(unit));
+    this.names = this.units.map(({ name }) => name);
+    this.emptyFolders = chosen.emptyFolders.length;
+  }
+
+  get isFinished(): boolean {
+    return this.units.every((unit) => unit.isFinished);
+  }
+
+  /** Whether another unit of this drop gets the same name, so that it is what is in the way. */
+  hasTwin(unit: UnitUpload): boolean {
+    const name = diskName(unit);
+    return this.units.some((other) => other !== unit && diskName(other) === name);
+  }
+
+  noteRenamed(changes: readonly ChangedName[]): void {
+    const isNew = ({ from }: ChangedName): boolean =>
+      !this.renamed.some((change) => change.from === from);
+    const added = changes.filter(isNew);
+    if (added.length > 0) this.renamed = [...this.renamed, ...added];
+  }
 }
+
+type Entry =
+  | { readonly kind: "reading" | "empty"; readonly key: number; readonly reading: AbortController }
+  | { readonly kind: "drop"; readonly key: number; readonly drop: Drop };
 
 class UploadLine implements Uploads {
   readonly #requests: UploadRequests;
+  readonly #clock: Clock;
   readonly #listeners = new Set<() => void>();
   #entries: readonly Entry[] = [];
-  #line: readonly Entry[] = [];
+  /** Units that the server knows or is asked to open, and the drop of each. */
+  readonly #active = new Map<UnitUpload, Drop>();
+  #hold: Hold | null = null;
+  /** How often there was no answer since the last one. */
+  #tries = 0;
+  #stopRetry: (() => void) | null = null;
+  #failuresInARow = 0;
   #shown: readonly UploadView[] = [];
-  #timer: ReturnType<typeof setTimeout> | undefined;
+  #shownAt = Number.NEGATIVE_INFINITY;
+  #stopShow: (() => void) | null = null;
   #keys = 0;
 
-  constructor(requests: UploadRequests) {
+  constructor(requests: UploadRequests, clock: Clock) {
     this.#requests = requests;
+    this.#clock = clock;
   }
 
   readonly get = (): readonly UploadView[] => this.#shown;
@@ -84,154 +208,461 @@ class UploadLine implements Uploads {
 
   readonly add = (read: ReadChosen): void => {
     this.#keys += 1;
-    const key = this.#keys;
-    const entry: Entry = {
-      key,
-      reading: new AbortController(),
-      queue: null,
-      isInLine: false,
-      view: { key, kind: "reading" },
-    };
-    this.#entries = [...this.#entries.filter(({ view }) => !isRefused(view)), entry];
+    const entry: Entry = { kind: "reading", key: this.#keys, reading: new AbortController() };
+    this.#entries = [...this.#entries, entry];
     this.#show();
-    void this.#read(entry, read);
+    void this.#read(entry.key, read, entry.reading);
   };
 
-  readonly goOn = (key: number, index?: number): void => {
-    const entry = this.#find(key);
-    if (!entry?.queue) return;
-    entry.queue.retry(index);
-    if (isActive(entry.view)) entry.queue.start();
-    // The others wait for one that is in the way, so it cannot wait for them.
-    else if (isInTheWay(entry.view)) this.#lineUp(entry, [entry, ...this.#line]);
-    else this.#lineUp(entry, [...this.#line, entry]);
+  readonly goOn = (): void => {
+    this.#hold = null;
+    this.#failuresInARow = 0;
+    this.#stopRetrying();
+    this.#goOn();
+    this.#show();
+  };
+
+  readonly sendAgain = (key: number, index?: number): void => {
+    const drop = this.#find(key);
+    if (drop === null || drop.isCancelled) return;
+    const units = index === undefined ? drop.units : drop.units.slice(index, index + 1);
+    if (index === undefined) drop.listed = [];
+    for (const unit of units) if (canSend(unit)) unit.wait();
+    this.#goOn();
+    this.#show();
   };
 
   readonly cancel = (key: number): void => {
-    const entry = this.#find(key);
-    if (entry === undefined) return;
-    entry.reading.abort();
-    if (entry.queue === null) {
+    const drop = this.#find(key);
+    if (drop === null) {
       this.forget(key);
       return;
     }
-    this.#leaveLine(entry);
-    void entry.queue.cancel();
+    drop.isCancelled = true;
+    for (const unit of drop.units) {
+      if (unit.state === "adding") {
+        unit.isLeaving = true;
+        if (!unit.isCommitRunning) void this.#leave(unit, drop);
+      } else if (!unit.isFinished) this.#end(unit, drop, "cancelled");
+    }
+    this.#goOn();
+    this.#show();
   };
 
   readonly forget = (key: number): void => {
+    for (const entry of this.#entries) {
+      if (entry.key === key && entry.kind !== "drop") entry.reading.abort();
+    }
     this.#entries = this.#entries.filter((entry) => entry.key !== key);
-    this.#line = this.#line.filter((entry) => entry.key !== key);
     this.#show();
-    this.#startNext();
   };
 
   readonly cancelAll = async (): Promise<void> => {
     const entries = this.#entries;
+    const active = [...this.#active.keys()];
     this.#entries = [];
-    this.#line = [];
+    this.#active.clear();
+    this.#hold = null;
+    this.#stopRetrying();
     this.#show();
-    for (const { reading } of entries) reading.abort();
-    await Promise.all(entries.map(({ queue }) => queue?.cancel()));
+    for (const entry of entries) if (entry.kind !== "drop") entry.reading.abort();
+    // The requests have to leave at once, because the page may be closing.
+    await Promise.all(
+      active.map(async (unit) => {
+        const { id, opening, isCommitRunning } = unit;
+        unit.end("cancelled", null);
+        if (id !== null && !isCommitRunning) await this.#dropThere(id);
+        // It is dropped as soon as the server told its id.
+        await opening;
+      }),
+    );
   };
 
-  readonly hasUnfinished = (): boolean => this.#entries.some(({ view }) => isUnfinished(view));
+  readonly hasUnfinished = (): boolean =>
+    this.#entries.some((entry) =>
+      entry.kind === "drop" ? !entry.drop.isFinished : entry.kind === "reading",
+    );
 
-  async #read(entry: Entry, read: ReadChosen): Promise<void> {
-    const { key, reading } = entry;
-    const { files, emptyFolders, unreadable } = await read(reading.signal);
+  #find(key: number): Drop | null {
+    const entry = this.#entries.find((one) => one.key === key);
+    return entry?.kind === "drop" ? entry.drop : null;
+  }
+
+  async #read(key: number, read: ReadChosen, reading: AbortController): Promise<void> {
+    const chosen = await read(reading.signal);
     if (reading.signal.aborted) return;
-    if (unreadable.length > 0 || files.length === 0) {
-      entry.view =
-        unreadable.length > 0
-          ? { key, kind: "unreadable", folders: unreadable }
-          : { key, kind: "empty" };
-      this.#show();
-      return;
+    const isEmpty = chosen.files.length === 0 && chosen.unreadable.length === 0;
+    const drop = new Drop(key, chosen);
+    for (const unit of drop.units) {
+      const error = explainUnreadable(unit.unit.unreadable);
+      if (error !== null) this.#end(unit, drop, "refused", error);
     }
-    const look = (state: UploadState): UploadView => ({
-      key,
-      kind: "upload",
-      state,
-      emptyFolders: emptyFolders.length,
-      isInLine: entry.isInLine,
-    });
-    entry.queue = createUploadQueue(files, this.#requests, (state) => {
-      const before = entry.view;
-      entry.view = look(state);
-      if (isOnlyProgress(before, entry.view)) this.#showSoon();
-      else this.#show();
-      this.#startNext();
-    });
-    entry.view = look(entry.queue.state());
-    this.#lineUp(entry, [...this.#line, entry]);
-  }
-
-  #find(key: number): Entry | undefined {
-    return this.#entries.find((entry) => entry.key === key);
-  }
-
-  #lineUp(entry: Entry, line: readonly Entry[]): void {
-    // It can be in the line already, and keeps its first place in it.
-    this.#line = [...new Set(line)];
-    this.#setInLine(entry, true);
-    this.#startNext();
+    const entry: Entry = isEmpty ? { kind: "empty", key, reading } : { kind: "drop", key, drop };
+    this.#entries = this.#entries.map((one) => (one.key === key ? entry : one));
+    this.#goOn();
     this.#show();
   }
 
-  #leaveLine(entry: Entry): void {
-    this.#line = this.#line.filter((other) => other !== entry);
-    this.#setInLine(entry, false);
+  /**
+   * Starts everything that can be started now. What has to be done next is only read from the state
+   * of the units, so it does not matter what was interrupted, and where.
+   */
+  #goOn(): void {
+    if (!this.hasUnfinished()) this.#hold = null;
+    this.#showSoon();
+    if (this.#hold !== null || this.#stopRetry !== null) return;
+    for (const [unit, drop] of this.#active) {
+      if (unit.state === "opening" && unit.opening === null) this.#open(unit, drop);
+      if (unit.state === "adding" && !unit.isCommitRunning) void this.#commit(unit, drop);
+    }
+    let free = MAX_SENDING;
+    for (const unit of this.#active.keys()) {
+      // One that is being opened will send a file at once.
+      free -= unit.state === "opening" ? 1 : unit.sending.size;
+    }
+    for (const [unit, drop] of this.#active) {
+      while (free > 0) {
+        const started = unit.startFile();
+        if (started === null) break;
+        free -= 1;
+        void this.#send(unit, drop, ...started);
+      }
+    }
+    for (const [unit, drop] of this.#listWaiting()) {
+      if (free <= 0 || this.#active.size >= MAX_ACTIVE) break;
+      free -= 1;
+      unit.state = "opening";
+      this.#active.set(unit, drop);
+      this.#open(unit, drop);
+    }
   }
 
-  #setInLine(entry: Entry, isInLine: boolean): void {
-    entry.isInLine = isInLine;
-    if (entry.view.kind === "upload") entry.view = { ...entry.view, isInLine };
+  *#listWaiting(): Generator<readonly [UnitUpload, Drop]> {
+    for (const entry of this.#entries) {
+      if (entry.kind !== "drop") continue;
+      for (const unit of entry.drop.units) if (unit.state === "waiting") yield [unit, entry.drop];
+    }
   }
 
-  /** One at a time, so that no more than two files of this page are ever sent at once. */
-  #startNext(): void {
-    const [next] = this.#line;
-    if (next === undefined) return;
-    if (this.#entries.some((entry) => entry !== next && isInTheWay(entry.view))) return;
-    this.#leaveLine(next);
-    next.queue?.start();
+  #open(unit: UnitUpload, drop: Drop): void {
+    const open = async (): Promise<void> => {
+      const files = unit.unit.files.map(({ path, data }) => ({ path, size: data.size }));
+      try {
+        const opened = await this.#ask(() => this.#requests.open(files));
+        if (unit.state !== "opening") {
+          await this.#dropThere(opened.id);
+          return;
+        }
+        unit.opened(opened);
+        drop.noteRenamed(listChanges(opened.renamed));
+      } catch (error) {
+        if (unit.state !== "opening") return;
+        this.#takeFailure(unit, drop, error);
+      }
+    };
+    unit.opening = open().finally(() => {
+      unit.opening = null;
+      this.#goOn();
+    });
+  }
+
+  async #send(unit: UnitUpload, drop: Drop, file: QueuedFile, signal: AbortSignal): Promise<void> {
+    const onProgress = (bytes: number): void => {
+      if (signal.aborted) return;
+      // What is sent around the file is counted too.
+      file.sent = Math.min(bytes, file.data.size);
+      drop.hasSent = true;
+      this.#showSoon();
+    };
+    const id = unit.id ?? "";
+    try {
+      if (!(file.isUnsure && (await this.#isThere(id, file, signal)))) {
+        await this.#ask(() => this.#requests.send(id, file, { signal, onProgress }));
+      }
+      if (signal.aborted) return;
+      file.isUnsure = false;
+      drop.hasSent = true;
+      unit.fileArrived(file);
+    } catch (error) {
+      if (signal.aborted) return;
+      file.isUnsure = isNoAnswer(error);
+      unit.putBack(file);
+      this.#takeFailure(unit, drop, error);
+    }
+    this.#goOn();
+  }
+
+  /** Asks what became of a file whose answer did not come (AC-U120). */
+  async #isThere(id: string, file: QueuedFile, signal: AbortSignal): Promise<boolean> {
+    const { state } = await this.#ask(() => this.#requests.check(id, file.path, signal));
+    if (state === "here") return true;
+    file.breaks += 1;
+    if (file.breaks >= MAX_BREAKS) {
+      throw new ApiError(
+        0,
+        "broken",
+        `The connection broke off ${MAX_BREAKS} times while "${file.path}" was sent, although Satchel answers. Something in between may not let it through, for example a proxy with a limit for the size.`,
+      );
+    }
+    return false;
+  }
+
+  async #commit(unit: UnitUpload, drop: Drop): Promise<void> {
+    const limit = new AbortController();
+    const stopLimit = this.#clock.wait(COMMIT_LIMIT_MS, () => limit.abort());
+    const id = unit.id ?? "";
+    unit.isCommitRunning = true;
+    try {
+      await this.#ask(() => this.#requests.commit(id, limit.signal));
+      this.#end(unit, drop, "added");
+    } catch (error) {
+      const isLate = limit.signal.aborted;
+      if (isLate || isNoAnswer(error)) unit.isCommitUnsure = true;
+      if (unit.isLeaving) await this.#leave(unit, drop);
+      // One that only takes long is asked for again at once.
+      else if (!isLate) this.#takeFailure(unit, drop, error);
+    } finally {
+      stopLimit();
+      unit.isCommitRunning = false;
+    }
+    this.#goOn();
+  }
+
+  /** Ends a unit that was cancelled after its commit was asked for. */
+  async #leave(unit: UnitUpload, drop: Drop): Promise<void> {
+    if (!unit.isCommitUnsure || unit.id === null) {
+      this.#end(unit, drop, "cancelled");
+      return;
+    }
+    const { id } = unit;
+    // So that nothing asks for the commit meanwhile.
+    unit.isCommitRunning = true;
+    // What can be dropped was not added.
+    if (await this.#dropThere(id)) unit.id = null;
+    this.#end(unit, drop, unit.id === null ? "cancelled" : "unsure");
+    unit.isCommitRunning = false;
+    this.#goOn();
+  }
+
+  /** Notes whether Satchel answers, which a refusal does too. */
+  async #ask<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      const answer = await work();
+      this.#tries = 0;
+      return answer;
+    } catch (error) {
+      if (error instanceof ApiError && error.status > 0) this.#tries = 0;
+      throw error;
+    }
+  }
+
+  #takeFailure(unit: UnitUpload, drop: Drop, error: unknown): void {
+    if (!(error instanceof ApiError)) throw error;
+    switch (error.code) {
+      case "offline":
+        this.#retryLater();
+        return;
+      case "login_required":
+        this.#hold = { kind: "login", error };
+        return;
+      case "disk_full":
+        this.#hold = { kind: "disk", error };
+        return;
+      case "not_found":
+        this.#beginAnew(unit, drop, error);
+        return;
+      case "names_refused":
+        this.#end(unit, drop, isThereAlready(unit, drop, error) ? "there" : "refused", error);
+        return;
+      default:
+        this.#end(unit, drop, isRefusal(unit, error) ? "refused" : "failed", error);
+    }
+  }
+
+  /** The server does not have it any more, for example after it was started again (AC-U87). */
+  #beginAnew(unit: UnitUpload, drop: Drop, error: ApiError): void {
+    if (unit.isCommitUnsure) this.#end(unit, drop, "unsure");
+    else if (unit.restarts >= MAX_RESTARTS) this.#end(unit, drop, "failed", error);
+    else unit.beginAnew();
+  }
+
+  #retryLater(): void {
+    if (this.#stopRetry !== null) return;
+    const ms = RETRY_MS[Math.min(this.#tries, RETRY_MS.length - 1)] ?? 0;
+    this.#tries += 1;
+    this.#stopRetry = this.#clock.wait(ms, () => {
+      this.#stopRetry = null;
+      this.#goOn();
+    });
+  }
+
+  #stopRetrying(): void {
+    this.#stopRetry?.();
+    this.#stopRetry = null;
+    this.#tries = 0;
+  }
+
+  #end(unit: UnitUpload, drop: Drop, state: UnitEnd, error: ApiError | null = null): void {
+    const { id } = unit;
+    unit.end(state, error);
+    this.#active.delete(unit);
+    if (id !== null && state !== "added" && state !== "unsure") void this.#dropThere(id);
+    if (state === "added") {
+      drop.hasSent = true;
+      this.#failuresInARow = 0;
+    }
+    if (state === "there") drop.there = [...drop.there, unit.name];
+    if (isNotAdded(unit) && !drop.listed.includes(unit)) drop.listed = [...drop.listed, unit];
+    if (state !== "failed" || error === null) return;
+    this.#failuresInARow += 1;
+    if (this.#failuresInARow >= MAX_FAILURES_IN_A_ROW) this.#hold ??= { kind: "failing", error };
+  }
+
+  /** Tells whether the server had it. It drops by itself what it hears nothing of for an hour. */
+  async #dropThere(id: string): Promise<boolean> {
+    try {
+      await this.#requests.drop(id);
+      return true;
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      return false;
+    }
   }
 
   #showSoon(): void {
-    this.#timer ??= setTimeout(() => this.#show(), PROGRESS_EVERY_MS);
+    const ms = this.#shownAt + SHOW_EVERY_MS - this.#clock.now();
+    if (ms <= 0) this.#show();
+    else this.#stopShow ??= this.#clock.wait(ms, () => this.#show());
   }
 
   #show(): void {
-    clearTimeout(this.#timer);
-    this.#timer = undefined;
-    this.#shown = this.#entries.map(({ view }) => view);
+    this.#stopShow?.();
+    this.#stopShow = null;
+    this.#shownAt = this.#clock.now();
+    let isFirst = true;
+    this.#shown = this.#entries.map((entry) => {
+      if (entry.kind !== "drop") return { kind: entry.kind, key: entry.key };
+      const view = this.#look(entry.drop, isFirst);
+      if (view.phase !== "ended") isFirst = false;
+      return view;
+    });
     for (const listener of this.#listeners) listener();
+  }
+
+  /** `isFirst` says whether it is the first one that is not finished, which tells the problems. */
+  #look(drop: Drop, isFirst: boolean): DropView {
+    const units = { added: 0, there: 0, refused: 0, failed: 0, unsure: 0, cancelled: 0 };
+    const files = { arrived: 0, total: 0 };
+    const bytes = { sent: 0, total: 0 };
+    const sending: SendingRow[] = [];
+    let isActive = false;
+    for (const unit of drop.units) {
+      const { state } = unit;
+      if (isEnd(state)) units[state] += 1;
+      else if (state !== "waiting") isActive = true;
+      if (unit.isFinished && state !== "added") continue;
+      files.arrived += unit.arrived.files;
+      files.total += unit.unit.files.length;
+      bytes.sent += unit.bytesSent;
+      bytes.total += unit.size;
+      for (const { path, sent, data } of unit.sending.keys()) {
+        sending.push({ path, sent, size: data.size });
+      }
+    }
+    const listed = drop.listed.slice(0, MAX_LISTED);
+    const isEnded = drop.isFinished;
+    const hold = isFirst && !isEnded && !drop.isCancelled ? this.#hold : null;
+    return {
+      kind: "drop",
+      key: drop.key,
+      phase: isEnded
+        ? "ended"
+        : drop.isCancelled
+          ? "cancelling"
+          : hold !== null
+            ? "held"
+            : isFirst || isActive
+              ? "running"
+              : "waiting",
+      names: drop.names,
+      units: { ...units, total: drop.units.length },
+      files,
+      bytes,
+      hold,
+      isRetrying: isActive && this.#tries > 0,
+      hasSent: drop.hasSent,
+      isCancelled: drop.isCancelled,
+      sending,
+      notAdded: listed.map((unit) => ({
+        index: drop.units.indexOf(unit),
+        name: unit.name,
+        state: unit.state,
+        error: unit.error,
+        canSend: !drop.isCancelled && canSend(unit),
+      })),
+      moreNotAdded: drop.listed.slice(MAX_LISTED).filter(isNotAdded).length,
+      canSendAll: !drop.isCancelled && drop.listed.filter(canSend).length > 1,
+      there: drop.there,
+      renamed: drop.renamed,
+      emptyFolders: drop.emptyFolders,
+    };
   }
 }
 
-function isActive(view: UploadView): boolean {
-  return view.kind === "upload" && ["opening", "sending", "adding"].includes(view.state.phase);
+function isEnd(state: UnitState): state is UnitEnd {
+  return !["waiting", "opening", "sending", "adding"].includes(state);
 }
 
-/** The next one would meet the same login or the same silence (AC-U89). */
-function isInTheWay(view: UploadView): boolean {
-  return isActive(view) || (view.kind === "upload" && view.state.problem?.kind === "held");
+function isNotAdded({ state }: UnitUpload): boolean {
+  return state === "refused" || state === "failed" || state === "unsure";
 }
 
-/** Whether nothing came of it, so there is nothing to lose. */
-function isRefused(view: UploadView): boolean {
-  if (view.kind !== "upload") return view.kind !== "reading";
-  return view.state.problem?.kind === "refused";
+/** Nobody can tell whether an unsure one is there, and what was not read has to be chosen again. */
+function canSend({ state, unit }: UnitUpload): boolean {
+  return (state === "refused" || state === "failed") && unit.unreadable.length === 0;
 }
 
-function isUnfinished(view: UploadView): boolean {
-  if (isRefused(view)) return false;
-  return view.kind !== "upload" || !["added", "cancelled"].includes(view.state.phase);
+function isNoAnswer(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "offline";
 }
 
-function isOnlyProgress(before: UploadView, after: UploadView): boolean {
-  if (before.kind !== "upload" || after.kind !== "upload") return false;
-  const [a, b] = [before.state, after.state];
-  return a.phase === b.phase && a.problem === b.problem && a.files.failed === b.files.failed;
+/** Whether it would be refused each time, so that it says nothing about the others. */
+function isRefusal({ id }: UnitUpload, { code }: ApiError): boolean {
+  return code === "too_large" || (code === "bad_request" && id === null);
+}
+
+/** Whether all names of it are taken, and not by a unit of the same drop. */
+function isThereAlready(unit: UnitUpload, drop: Drop, { names }: ApiError): boolean {
+  if (names === undefined || names.more > 0) return false;
+  const tops = new Set(unit.unit.files.map(({ path }) => path.split("/", 1)[0]));
+  const isTaken = names.items.every(({ problem }) => problem === "exists");
+  return isTaken && names.items.length === tops.size && !drop.hasTwin(unit);
+}
+
+/** The name that it gets, as a disk compares names that ignores capital letters. */
+function diskName({ name }: UnitUpload): string {
+  return toSafeRelPath(name).toLowerCase();
+}
+
+function explainUnreadable(paths: readonly string[]): ApiError | null {
+  const [first, ...others] = paths;
+  if (first === undefined) return null;
+  const more = others.length === 0 ? "" : ` and ${others.length} more`;
+  return new ApiError(
+    0,
+    "unreadable",
+    `The browser cannot read "${first}"${more}. Check who may read it, and drop it again.`,
+  );
+}
+
+/** Each name that got another one, once, however many files are in that folder (AC-U81). */
+function listChanges(renamed: OpenedUploadView["renamed"]): readonly ChangedName[] {
+  const changes = new Map<string, string>();
+  for (const { path, storedAs } of renamed) {
+    const before = normalizeRelPath(path).split("/");
+    for (const [depth, name] of storedAs.split("/").entries()) {
+      if (before[depth] !== name) changes.set(before.slice(0, depth + 1).join("/"), name);
+    }
+  }
+  return [...changes].map(([from, to]) => ({ from, to }));
 }
