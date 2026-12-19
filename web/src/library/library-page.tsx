@@ -14,6 +14,7 @@ import { formatCount } from "../words.ts";
 import { type Beside, classOfLibrary, useBeside } from "./beside.ts";
 import { useCellSize } from "./cell-size.ts";
 import { Filters } from "./filters.tsx";
+import { GroupHeads } from "./group-head.tsx";
 import { useLibraryKeys } from "./keys.ts";
 import { ListBar, NothingMatches } from "./list-bar.tsx";
 import { type Anchor, assetsPerShelf } from "./shelf-places.ts";
@@ -138,6 +139,11 @@ function FullLibrary({ address, all, shelves, beside }: FullLibraryProps) {
     <>
       <h1 className="unseen">Library</h1>
       <Filters filter={filter} all={all} found={found.data ?? null} onChange={change} />
+      <GroupHeads
+        filter={filter}
+        // The answer to the filter before this one says nothing about it.
+        isFound={!found.isPlaceholderData && (found.data?.total ?? 0) > 0}
+      />
       <ListBar
         found={found}
         onClear={isFiltered && !isNothing ? clear : null}

@@ -10,7 +10,7 @@ import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { dropOn } from "../support/drop-files.ts";
 import { makeFont } from "../support/fonts.ts";
-import { cellsIn, NO_PREVIEW, panelOf } from "../support/library-page.ts";
+import { cellOf, cellsIn, NO_PREVIEW, panelOf } from "../support/library-page.ts";
 import { addEvidence, packIdOf } from "../support/license-page.ts";
 import { makePng, makeWav } from "../support/media.ts";
 import { plainModel } from "../support/models.ts";
@@ -182,7 +182,7 @@ test("AC-U2 what opens on the page of a pack has names", MODEL_TIMEOUT, async (t
     ["Square", ".stage model-viewer"],
     ["Castle Walk", ".stage img"],
   ] as const) {
-    await page.locator(`[data-asset][aria-label="${name}"]`).click();
+    await cellOf(page, name).click();
     await panelOf(page).getByRole("heading", { level: 1, name }).waitFor();
     await panelOf(page).locator(shown).first().waitFor();
     await assertNamed(page, `The asset "${name}"`);
@@ -200,7 +200,7 @@ test("AC-U2 splitting and merging have names", TEST_TIMEOUT, async (t) => {
     { name: "Wall", paths: ["wall.dat"] },
   ]);
   const page = await site.open(`/packs/${packId}`);
-  await page.locator('[data-asset][aria-label^="Gate,"]').click();
+  await cellOf(page, "Gate").click();
   const panel = panelOf(page);
   await panel.getByRole("button", { name: "Split Asset" }).click();
   await panel.getByRole("form", { name: "Split Asset" }).getByRole("checkbox").first().check();

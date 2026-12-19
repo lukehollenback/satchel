@@ -11,7 +11,7 @@ import { refreshPackStatus } from "../../src/query/packs.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { assetNamed, editAssetShown } from "../support/edits.ts";
-import { endSessionAt, panelOf, until } from "../support/library-page.ts";
+import { cellOf, endSessionAt, panelOf, until } from "../support/library-page.ts";
 import { addPack } from "../support/searchable-packs.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -154,7 +154,7 @@ test("AC-U175 a new name is in the library at once", TEST_TIMEOUT, async (t) => 
   await button(panel, "Edit").click();
   await form.getByLabel("Name", { exact: true }).fill("Old Gate");
   await button(form, "Save").dblclick();
-  await page.locator('[data-asset][aria-label^="Old Gate,"]').waitFor();
+  await cellOf(page, "Old Gate").waitFor();
   assert.deepEqual(saves, [{ name: "Old Gate" }], "Once, and only what was changed.");
 });
 
@@ -284,7 +284,7 @@ test(
     const site = await openSite(t);
     await addPack(site.ctx, "Castle", gateAndWall);
     const { page, panel, id, form } = await openPanel(site, "Gate");
-    const wall = page.locator('[data-asset][aria-label^="Wall,"]');
+    const wall = cellOf(page, "Wall");
     const question = panel.getByRole("region", { name: "Changes Not Saved" });
     const asked = () => new URL(page.url()).searchParams.get("asset");
 

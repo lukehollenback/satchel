@@ -1,18 +1,24 @@
 /* What is known about a pack, between the filters and its assets. */
-.library:has(> .pack-head) {
-  grid-template-rows: auto auto minmax(min-content, 1fr);
-}
-
-.library:has(> .pack-head) > .filters {
-  grid-row: 1 / 4;
-}
-
 .pack-head {
   display: grid;
   gap: 6px;
   min-width: 0;
   padding-bottom: 8px;
   overflow-wrap: anywhere;
+}
+
+.pack-title {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+}
+
+.pack-title > h1 {
+  min-width: 0;
+}
+
+.pack-title > button {
+  flex: none;
 }
 
 .pack-head > .facts {

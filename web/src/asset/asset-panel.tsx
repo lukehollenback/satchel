@@ -10,6 +10,7 @@ import { Loaded } from "../page.tsx";
 import { useRead } from "../queries.ts";
 import { Sheet } from "../sheet.tsx";
 import { useEditState } from "../use-edit.ts";
+import { useEditFocus } from "../use-edit-focus.ts";
 import { LicenseCard } from "./applied-license.tsx";
 import { AssetEdit, Unsaved, type UnsavedProps } from "./asset-edit.tsx";
 import { AssetFacts } from "./asset-facts.tsx";
@@ -111,7 +112,7 @@ function OpenAsset({ id, address, top, done, unsaved, onRegrouped }: OpenAssetPr
   const [regrouping, setRegrouping] = useState<{ id: string; form: RegroupForm } | null>(null);
   const form = regrouping?.id === id ? regrouping.form : null;
   const { isOpen: isEditing, open: startEditing } = useEditState(id);
-  useFocusOfEdit(top, id, isEditing);
+  useEditFocus(top, ".asset", id, isEditing);
   const close = (): void => {
     const { asset: _, ...closed } = address;
     go(closed);
@@ -134,7 +135,8 @@ function OpenAsset({ id, address, top, done, unsaved, onRegrouped }: OpenAssetPr
         {asset.data !== undefined && !isEditing && form === null && (
           <button
             type="button"
-            className="round edit-asset"
+            className="round"
+            data-edit
             aria-label="Edit"
             title="Edit"
             onClick={startEditing}
@@ -167,22 +169,6 @@ function OpenAsset({ id, address, top, done, unsaved, onRegrouped }: OpenAssetPr
       </Loaded>
     </Sheet>
   );
-}
-
-/** The first field when a person begins to edit, and "Edit" again when they are done. */
-function useFocusOfEdit(top: RefObject<HTMLElement | null>, id: string, isEditing: boolean): void {
-  const before = useRef({ id, isEditing });
-  useEffect(() => {
-    const last = before.current;
-    before.current = { id, isEditing };
-    if (last.id !== id || last.isEditing === isEditing) return;
-    const panel = top.current?.closest(".asset");
-    const focused = document.activeElement;
-    // Who went on elsewhere while it was saved stays there.
-    if (focused !== document.body && !panel?.contains(focused)) return;
-    const next = isEditing ? "form input" : ".edit-asset";
-    panel?.querySelector<HTMLElement>(next)?.focus();
-  }, [top, id, isEditing]);
 }
 
 interface AssetDetailsProps {

@@ -11,7 +11,7 @@ import { LeavingButton } from "../leaving-button.tsx";
 import { cameFromHistory, go, Link } from "../navigation.tsx";
 import { Failed, Loaded, Page } from "../page.tsx";
 import { useRead, useReadParts } from "../queries.ts";
-import { formatCount } from "../words.ts";
+import { formatCount, STATUS_LABELS } from "../words.ts";
 import { type Beside, classOfLibrary, useBeside } from "./beside.ts";
 import { useCellSize } from "./cell-size.ts";
 import { Filters } from "./filters.tsx";
@@ -130,7 +130,7 @@ function OpenPack({ pack, back, address, all, assets, beside }: OpenPackProps) {
         {all.total === 0 ? (
           <div className="nothing">
             <Glyph name="asset" size={48} />
-            <h2>No Assets</h2>
+            <h2>{pack.status === "ignored" ? STATUS_LABELS.ignored : "No Assets"}</h2>
           </div>
         ) : isNothing ? (
           <NothingMatches onClear={clear} />
