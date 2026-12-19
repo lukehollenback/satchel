@@ -36,6 +36,8 @@ export function Item(props: ItemProps) {
       return <FailedImport item={item} tell={tell} />;
     case "sidecar":
       return <SidecarProblem item={item} tell={tell} isHeld={isHeld} />;
+    case "sidecar-claims":
+      return <SidecarClaims item={item} tell={tell} />;
     case "file-missing":
       return <FileMissing item={item} tell={tell} />;
     case "ready-for-review":
@@ -248,6 +250,19 @@ function SidecarProblem({
       }
     >
       <p>{detail}</p>
+    </ItemFrame>
+  );
+}
+
+function SidecarClaims({ item, tell }: DecisionProps<"sidecar-claims">) {
+  const actions = useItemActions(item, "The notice", tell);
+  return (
+    <ItemFrame
+      title="Sidecar Not Trusted"
+      problem={actions.problem}
+      actions={<ActionButton label="Dismiss" actions={actions} action={dismissal(item)} />}
+    >
+      <p>{formatCount(item.packs.length, "pack")}</p>
     </ItemFrame>
   );
 }

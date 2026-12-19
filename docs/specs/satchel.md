@@ -407,7 +407,7 @@ Only `format`, `version`, `archive.name` and `pack.name` are required. An asset 
 | Sidecar | `origins` | A list of provenances, so that one that many values share is written once |
 | Sidecar | `licenses` | Licenses in full, each once. A pack or an entry with a `license` of the same slug, or else the same name, has the details, terms and copies from here that it does not give itself. |
 | Provenance | `set_at`, `accepted_at`, `evidence` | When the value was written and accepted, and what supports it |
-| Pack, entry | `field_provenance` | For a field, the number of its provenance in `origins`, from 0, or null when there is no record of it. A field that is not named has the provenance of the entry, or else that of the sidecar. A field that is named and has no value was emptied, also the list of tags. |
+| Pack, entry | `field_provenance` | For a field, the number of its provenance in `origins`, from 0, or null when there is no record of it. A field that is not named has the provenance of the entry, or else that of the sidecar. A field that is named and has no value was emptied, also the list of tags. `tags` and `primary_file` have a record of their own only when they are named here. |
 | Pack, entry | `tag_sources` | The source and confidence of each tag that has others than the provenance of the field `tags` |
 | Entry | `grouped_by` | `human` when a person split or merged the asset |
 | Entry | `frames`, `forms` | The frame number and the form of each file, in the order of `files`, where they are not what the rules of §5.4 give. An import does not look at them. |

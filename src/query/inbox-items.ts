@@ -5,7 +5,7 @@ import type { AssetKind } from "../rules/kinds.ts";
 import { sortNaturally } from "../rules/search-words.ts";
 import { parseKeptFolders } from "./archives.ts";
 import { inChunks } from "./chunks.ts";
-import { licenseCopyItemKey } from "./inbox-dismissals.ts";
+import { LOST_CLAIMS_KEY, licenseCopyItemKey } from "./inbox-dismissals.ts";
 import { type LicenseSummary, listLicenses } from "./license-admin.ts";
 import { LICENSE_COPY_KEY } from "./license-copy-jobs.ts";
 import { listUses, type StoredUse } from "./license-uses.ts";
@@ -90,6 +90,10 @@ export type InboxItem = InboxItemBase &
         readonly detail: string;
       }
     | {
+        readonly type: "sidecar-claims";
+        readonly packs: readonly { readonly id: string; readonly name: string }[];
+      }
+    | {
         readonly type: "file-missing";
         readonly packId: string;
         readonly files: number;
@@ -124,6 +128,7 @@ export async function listAllNotices(ctx: Context): Promise<readonly Notice[]> {
     ...(await findPossibleUpdates(ctx)),
     ...(await findFailedImports(ctx)),
     ...(await findSidecarProblems(ctx)),
+    ...(await findLostClaims(ctx)),
     ...(await findMissingFiles(ctx)),
     ...(await findPacksToReview(ctx)),
   ];
@@ -448,6 +453,41 @@ function namePaths(title: string, firstPaths: string, count: number): string | n
   const more = count - names.length;
   return `${title}: ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
 }
+
+/**
+ * Packs whose applied sidecar claims what only a person can say (AC-S22). One that waits, was
+ * refused or is gone cannot be restored, and has a notice of its own when somebody can help it.
+ */
+async function findLostClaims({ db }: Context): Promise<readonly Notice[]> {
+  const rows = await db
+    .selectFrom("archives")
+    .innerJoin("packs", "packs.id", "archives.pack_id")
+    .select(["packs.id", "packs.name", "sidecar_claims_at as claimedAt"])
+    .where("archives.state", "=", "imported")
+    .where("sidecar_claims_at", "is not", null)
+    .where("sidecar_path", "is not", null)
+    .where("sidecar_pending", "=", 0)
+    .where("sidecar_refused", "is", null)
+    .execute();
+  if (rows.length === 0) return [];
+  const packs = sortNaturally(rows, (row) => row.name).map(nameOf);
+  return [
+    {
+      item: {
+        type: "sidecar-claims",
+        key: LOST_CLAIMS_KEY,
+        fingerprint: rows.reduce((last, { claimedAt }) => maxOf(last, claimedAt ?? ""), ""),
+        ...aboutPacks(packs),
+        canDismiss: true,
+        packs,
+      },
+      packIds: packs.map((pack) => pack.id),
+      licenseId: null,
+    },
+  ];
+}
+
+const maxOf = (a: string, b: string): string => (a > b ? a : b);
 
 /**
  * Packs with files that are gone, apart from those of ignored assets (AC-U186). One index holds

@@ -19,6 +19,7 @@ import {
 import { applySidecar } from "../sidecar/apply.ts";
 import { type Sidecar, SidecarError } from "../sidecar/schema.ts";
 import { openSidecar, readSidecarFile, type SidecarFile } from "../sidecar/sidecar-file.ts";
+import { claimsAuthority } from "../sidecar/trust.ts";
 import { isStillRecorded } from "./snapshot.ts";
 
 /**
@@ -144,7 +145,7 @@ export async function applyLateSidecar(
       archiveId,
       await applySidecar(tx, archiveId, sidecar, config, licenseFiles),
     );
-    await markSidecarApplied(tx, archiveId, file);
+    await markSidecarApplied(tx, archiveId, file, claimsAuthority(sidecar));
   });
   return "applied";
 }

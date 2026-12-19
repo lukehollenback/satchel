@@ -18,6 +18,7 @@ const LICENSE_TYPES: ReadonlySet<InboxItemView["type"]> = new Set([
 ]);
 
 const PACK_TYPES: ReadonlySet<InboxItemView["type"]> = new Set([
+  "sidecar-claims",
   "file-missing",
   "ready-for-review",
 ]);

@@ -33,12 +33,18 @@ interface SeenSidecar {
   readonly fingerprint: string;
 }
 
-/** Remembers the sidecar that was applied, so that it is never applied or listed again. */
+/**
+ * Remembers the sidecar that was applied, so that it is never applied or listed again.
+ * `hasLostClaims` is whether something that only a person can say was lowered, so that it waits for
+ * a person (spec §6.4).
+ */
 export async function markSidecarApplied(
   ctx: Context,
   archiveId: string,
   { path, fingerprint }: SeenSidecar,
+  hasLostClaims: boolean,
 ): Promise<void> {
+  const at = ctx.now().toISOString();
   await ctx.db
     .updateTable("archives")
     .set({
@@ -46,9 +52,11 @@ export async function markSidecarApplied(
       sidecar_sha256: fingerprint,
       sidecar_pending: 0,
       sidecar_listed: null,
-      sidecar_noted_at: ctx.now().toISOString(),
+      sidecar_noted_at: at,
       sidecar_refused: null,
       sidecar_error: null,
+      sidecar_claims_at: hasLostClaims ? at : null,
+      sidecar_writing: null,
       ...touchStamp(ctx),
     })
     .where("id", "=", archiveId)

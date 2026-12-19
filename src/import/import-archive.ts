@@ -68,6 +68,7 @@ import { APPLY_SIDECAR_JOB, markSidecarApplied, markSidecarRefused } from "../qu
 import { isLicenseFile } from "../rules/evidence.ts";
 import { applySidecar, type SidecarReport } from "../sidecar/apply.ts";
 import type { Sidecar } from "../sidecar/schema.ts";
+import { claimsAuthority } from "../sidecar/trust.ts";
 import { type FoundSidecar, findSidecar, type Pause, type RefusedSidecar } from "./find-sidecar.ts";
 import { flushFiles, flushFolders } from "./flush.ts";
 import { holdsOnlyMarkedFiles, markerName, removeMarker, writeMarker } from "./import-marker.ts";
@@ -329,8 +330,9 @@ async function runImport(run: ImportRun): Promise<string> {
       sidecar,
     };
     await markArchiveImported(tx, target.id, { report, possibleUpdateOf });
-    if (found?.sidecar) await markSidecarApplied(tx, target.id, found.file);
-    else if (found) await markSidecarRefused(tx, target.id, found.file, found.problem);
+    if (found?.sidecar) {
+      await markSidecarApplied(tx, target.id, found.file, claimsAuthority(found.sidecar));
+    } else if (found) await markSidecarRefused(tx, target.id, found.file, found.problem);
     await tx.events.record(tx, {
       type: "pack.imported",
       entity: "pack",

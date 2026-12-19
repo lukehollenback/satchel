@@ -131,7 +131,10 @@ const copySchema = z
     sha256: sha256.nullish(),
     file: path.nullish(),
   })
-  .refine((copy) => copy.text != null || copy.sha256 != null, "Expected a text or a sha256.");
+  .refine((copy) => copy.text != null || copy.sha256 != null, {
+    path: ["text"],
+    error: "Expected a text or a sha256.",
+  });
 
 const licenseDetailsSchema = z.strictObject({
   slug: z

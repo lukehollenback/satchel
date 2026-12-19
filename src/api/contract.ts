@@ -505,6 +505,12 @@ const inboxItemSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     ...inboxItemFields,
+    /** Their sidecars claim what only a person can say. A restore can keep that (spec §6.4). */
+    type: z.literal("sidecar-claims"),
+    packs: z.array(z.strictObject({ id: idSchema, name: text })).readonly(),
+  }),
+  z.strictObject({
+    ...inboxItemFields,
     type: z.literal("file-missing"),
     packId: idSchema,
     /** How many files are gone, and of how many assets. Without those of ignored assets. */

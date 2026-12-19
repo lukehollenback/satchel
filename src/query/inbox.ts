@@ -172,10 +172,14 @@ async function listDismissals({ db }: Context): Promise<ReadonlyMap<string, stri
 }
 
 /**
- * The fingerprint of these is the time when the last file went or the last pack became ready. So a
- * dismissal holds while there is nothing newer, also when the newest one was settled.
+ * The fingerprint of these is the time when the last sidecar was not trusted, the last file went or
+ * the last pack became ready. So a dismissal holds while there is nothing newer, also when the newest one was settled.
  */
-const TIMED: ReadonlySet<InboxItem["type"]> = new Set(["file-missing", "ready-for-review"]);
+const TIMED: ReadonlySet<InboxItem["type"]> = new Set([
+  "sidecar-claims",
+  "file-missing",
+  "ready-for-review",
+]);
 
 function isDismissed(
   { type, key, fingerprint }: InboxItem,
