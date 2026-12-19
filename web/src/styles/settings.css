@@ -45,3 +45,12 @@
 .left-out li {
   min-width: 0;
 }
+
+@media (max-width: 900px) {
+  /* Made for a finger, as the packs below it are (AC-U169). */
+  .left-out h4 > a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+  }
+}

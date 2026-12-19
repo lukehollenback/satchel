@@ -125,6 +125,7 @@ function ReviewForm({ id, item: { packs }, tell, review, toggle }: ReviewFormPro
         throw error;
       }
       if (answer === null) return;
+      packReviews.change(id, { isLost: false });
       const left = answer.outdated.length;
       const done = chosen.length - left;
       // Before the item leaves, so that the focus is on it and goes on from there.

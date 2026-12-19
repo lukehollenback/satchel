@@ -31,20 +31,47 @@ export function PackReview({ pack, children }: PackReviewProps) {
       {/* Takes the focus of a button that goes away once it was used. */}
       <div className="pack-acts" tabIndex={-1}>
         {children}
-        {canMark && (
-          <LeavingButton isWaiting={isPending} onClick={change(() => reviewPack({ id, revision }))}>
-            Mark as Reviewed
-          </LeavingButton>
-        )}
-        {canSendBack && (
-          <LeavingButton isWaiting={isPending} onClick={change(() => sendBackPack(id))}>
-            Send Back to Agents
-          </LeavingButton>
+        {(canMark || canSendBack) && (
+          <>
+            <Place label="Send Back to Agents" isThere={canSendBack}>
+              <LeavingButton isWaiting={isPending} onClick={change(() => sendBackPack(id))}>
+                Send Back to Agents
+              </LeavingButton>
+            </Place>
+            <Place label="Mark as Reviewed" isThere={canMark}>
+              <LeavingButton
+                isWaiting={isPending}
+                onClick={change(() => reviewPack({ id, revision }))}
+              >
+                Mark as Reviewed
+              </LeavingButton>
+            </Place>
+          </>
         )}
       </div>
       <p className="no" role="alert">
         {outdated ?? problemOf(error)}
       </p>
     </>
+  );
+}
+
+interface PlaceProps {
+  /** What the button says, which makes its place as wide as it is. */
+  readonly label: string;
+  readonly isThere: boolean;
+  readonly children: ReactNode;
+}
+
+/**
+ * Stays free while its button is gone, so a second click never meets the other one, however late it
+ * comes (AC-U203).
+ */
+function Place({ label, isThere, children }: PlaceProps) {
+  if (isThere) return children;
+  return (
+    <span className="plain free-place" aria-hidden="true">
+      {label}
+    </span>
   );
 }
