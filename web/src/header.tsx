@@ -62,7 +62,13 @@ export function Header({ address }: { readonly address: Address }) {
     if (!currentTarget.contains(relatedTarget)) setIsSearching(false);
   };
   const press = (event: KeyboardEvent): void => {
-    if (event.key !== "Escape" || !isOpen) return;
+    // A key that only ends the choice of a letter, in Japanese for example, is not for the search.
+    if (!isOpen || event.nativeEvent.isComposing) return;
+    if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+      // The keyboard of a phone goes away with the focus, and what was found can be seen.
+      document.querySelector("main")?.focus({ preventScroll: true });
+    }
+    if (event.key !== "Escape") return;
     event.preventDefault();
     close({ hasKeyboard: true });
   };

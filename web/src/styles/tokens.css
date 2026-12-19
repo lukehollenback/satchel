@@ -29,7 +29,7 @@
   /* A panel on the ground. */
   --glass: light-dark(rgb(255 255 255 / 52%), rgb(32 54 64 / 60%));
   /* Something that stands out of a panel, such as what the pointer is over. It is too thin for text
-     right on the ground. */
+     right on the ground, which a test of AC-U120 checks. */
   --raised: light-dark(rgb(255 255 255 / 42%), rgb(200 232 240 / 5.5%));
   /* Something that is let in: a field, a cell, a tag. */
   --slot: light-dark(rgb(20 60 75 / 7%), rgb(4 16 22 / 36%));
@@ -97,7 +97,8 @@
 @media (max-width: 900px) and (max-height: 480px) {
   :root {
     --bar-height: 44px;
-    --tabs-height: 44px;
+    /* With its edges, so that the pages in it are 40 px high (AC-U169). */
+    --tabs-height: 48px;
   }
 }
 

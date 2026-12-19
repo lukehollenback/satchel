@@ -314,6 +314,29 @@ test("AC-U120 the pages use no color that was not measured", async () => {
   }
 });
 
+/** Text that lets its ground through has less contrast than what was measured. */
+test("AC-U120 no text is made pale, also not that of an inactive button", async () => {
+  const isWithoutText = /\.glyph|::before/;
+  // Those who change the library take it out.
+  const LEFT = [".choice:disabled"];
+  const inactive: string[] = [];
+  for (const [name, sheet] of await readSheets()) {
+    for (const rule of rulesOf(sheet)) {
+      const opacity = tokenIn(rule.body, "opacity") ?? "1";
+      for (const selector of selectorsOf(rule)) {
+        // With 0 it is not there for the eye, as a field is that only its glyph or label stands for.
+        const isFine =
+          ["0", "1"].includes(opacity) || isWithoutText.test(selector) || LEFT.includes(selector);
+        assert.ok(isFine, `"${selector}" in ${name} has opacity ${opacity}.`);
+      }
+      if (/:disabled|aria-disabled/.test(rule.selector)) {
+        inactive.push(nameOf(tokenIn(rule.body, "color") ?? ""));
+      }
+    }
+  }
+  assert.ok(inactive.includes("quiet"), "An inactive button has a color that was measured.");
+});
+
 test("the pages take shapes, colors and fonts from the tokens", async () => {
   const OWN = {
     "border-radius": /^(?:(?:var\(--(?:pill|panel|inner|cell)\)|0) ?)+$/,

@@ -1010,9 +1010,9 @@ Proposals from agents come with milestone 5.
 - **AC-U15** A dismissed license copy stays dismissed when Satchel tries the page again and it ends in the same way.
 - **AC-U16** An address opens the same view again after a reload and with back and forward, with its search, filters and open asset.
 - **AC-U17** No page asks any server but Satchel for anything, and the policy that it is sent with forbids it.
-- **AC-U18** A session that ends while a person types opens the login over the page. After it, what was typed is still there, and nothing was sent by itself.
+- **AC-U18** A session that ends while a person types opens the login over the page. After it, what was typed is still there, and nothing was sent by itself. Nothing on the page ever lies over the login, also when the window changes its size.
 - **AC-U19** A change of the library is offered with "Show Changes" and not forced. The list on the page stays as it is until then, and shows the change afterwards.
-- **AC-U20** The first visit follows the theme of the system. Light, Dark or System can be chosen in Settings, and the choice is still there after a reload.
+- **AC-U20** The first visit follows the theme of the system. Light, Dark or System can be chosen in Settings, and the choice is still there after a reload, from the first picture on.
 - **AC-U21** A server that cannot be reached is told in one line, once, while the page keeps what it shows. The line goes away by itself when the server answers again.
 - **AC-U22** A hidden page asks the server for nothing, and asks again as soon as it can be seen.
 - **AC-U23** "Log Out" is shown only when a password is set. After it the login is open, the page holds nothing of the library, and the session of this browser is gone.
@@ -1105,7 +1105,7 @@ Proposals from agents come with milestone 5.
 - **AC-U117** After "Cancel" the page says how many were added and how many not. What was added stays, and nothing else is in `downloads/`.
 - **AC-U118** How an upload ended and which names were changed stays readable until the person closes it, also when another upload ends.
 - **AC-U119** A request that is refused before all of its body arrived gets its answer, and ends neither late nor with a lost connection. The rest is thrown away and never kept in memory.
-- **AC-U120** Text in each color of the pages has a contrast of at least 4.5 to 1 on each surface that it stands on, in both themes.
+- **AC-U120** Text in each color of the pages has a contrast of at least 4.5 to 1 on each surface that it stands on, in both themes, also on a button that cannot be pressed now.
 - **AC-U121** Settings shows the folders and, for each optional tool, the variable that names it and whether it was found. A path without a program is named. It says whether a password is set, and without one that anyone who can reach the port can change the library.
 - **AC-U122** Settings shows what Satchel was started with last, without a reload, when the page is opened again and after a restart that it noticed. A change of the library offers nothing there.
 - **AC-U123** When the answer about a file is lost, a file that arrived is not sent again, and a refusal is told with its reason. A file that breaks off 5 times while Satchel answers fails.
@@ -1198,9 +1198,9 @@ When something fails before step 4, nothing was visible. When it fails in step 4
 
 **Small windows.** At 900 px and below, the pages are laid out for a hand.
 
-- A floating bar at the bottom has the four pages, each with its glyph and name, and a round button for the search. The search opens in place of the bar, over the keyboard of the device, and closing it clears it and brings the bar back.
+- A floating bar at the bottom has the four pages, each with its glyph and name, and a round button for the search. The search opens in place of the bar, over the keyboard of the device, and closing it clears it and brings the bar back. Enter puts that keyboard away and keeps what was found.
 - A floating bar at the top has the logo, and in the library the button for the filters with the number of those that are set.
-- The filters and an open asset are sheets from the bottom. A tap beside a sheet closes it. The sheet of the filters has "Clear", "Close" and "Show 24 Assets".
+- The filters and an open asset are sheets from the bottom, which stand on the keyboard of the device. A tap beside a sheet closes it. The sheet of the filters has "Clear", "Close" and "Show 24 Assets".
 - The two buttons of a notice stand side by side, and one below the other only where the list of notices is narrower than 420 px, also in the panel of an asset on a large window.
 - What is pressed is at least 40 px high. Nothing needs a pointer that hovers. The bars keep clear of the edges that the device reserves.
 
@@ -1216,7 +1216,7 @@ When something fails before step 4, nothing was visible. When it fails in step 4
 - **AC-U167** The font of the pages comes from Satchel, with its license.
 - **AC-U168** The choice of a kind of subject in the Inbox stays after a reload, and its number at All equals the one in the navigation.
 - **AC-U169** At 900 px and below, the pages, the search and the filters are reached in the bars at the bottom and the top, no page is wider than a window of 320 px, the end of each page can be scrolled above the bar at the bottom, and everything that is pressed is at least 40 px high.
-- **AC-U170** On a small window the filters and an open asset are sheets that close with a tap beside them, with Escape and with a button, and the focus goes back to what opened them.
+- **AC-U170** On a small window the filters and an open asset are sheets that close with a tap beside them, with Escape and with a button, and the focus goes back to what opened them. One that the browser closes by itself while something is typed in it stays, with what was typed. An open asset is scrolled as far as before when the window becomes small.
 - **AC-U171** "Show 1 Asset" closes the sheet of the filters and has the number of assets that match.
 - **AC-U186** Files that are gone are one notice for each pack, about the asset when all of them are of one, without those of ignored assets. A dismissal holds when one of them comes back, and ends when another one is gone or an asset with some stops being ignored.
 - **AC-U187** A dismissal of "Not Reviewed" holds when some of its packs are reviewed, and ends when another pack is ready.
@@ -1225,7 +1225,7 @@ When something fails before step 4, nothing was visible. When it fails in step 4
 - **AC-U190** The ground of the pictures in the library has a contrast of at least 2 to 1 with white and with black, in both themes.
 - **AC-U172** With less transparency asked for, no surface lets anything shine through. With less motion asked for, nothing moves by itself.
 - **AC-U173** The page "Icon Key" has every glyph once with its meaning, and the question of each term.
-- **AC-U174** Everything in the header and the bars can be reached by keyboard, also with the search open on a small window.
+- **AC-U174** Everything in the header and the bars can be reached by keyboard, also with the search open on a small window. A key that only ends the choice of a letter in an input method does nothing else.
 
 ## 12. Free Core & Team Tier
 

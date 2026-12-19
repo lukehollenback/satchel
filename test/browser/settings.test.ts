@@ -34,6 +34,10 @@ async function answerWith(page: Page, change: (settings: Settings) => Settings):
   });
 }
 
+/** What is said about the tools with a glyph beside it. */
+const statesWithGlyph = (page: Page): Promise<string[]> =>
+  page.locator(".state:has(.glyph)").allTextContents();
+
 const withPassword = (settings: Settings): Settings => ({ ...settings, hasPassword: true });
 
 test("AC-A3 Settings lists each optional tool as missing", TEST_TIMEOUT, async (t) => {
@@ -45,6 +49,7 @@ test("AC-A3 Settings lists each optional tool as missing", TEST_TIMEOUT, async (
     await tool.getByText(TOOLS[place] ?? "", { exact: true }).waitFor();
   }
   assert.equal(await page.getByText("Found", { exact: true }).count(), 0);
+  assert.deepEqual(await statesWithGlyph(page), ["Missing", "Missing", "Missing"]);
 });
 
 test("AC-U121 Settings says what is set", TEST_TIMEOUT, async (t) => {
@@ -63,6 +68,8 @@ test("AC-U121 Settings says what is set", TEST_TIMEOUT, async (t) => {
   await setting(page, "Downloads").getByText(downloads, { exact: true }).waitFor();
   await setting(page, "7-Zip").getByText("Found", { exact: true }).waitFor();
   await setting(page, "FFmpeg").getByText("Missing", { exact: true }).waitFor();
+  // Nothing is the matter with a tool that is there.
+  assert.deepEqual(await statesWithGlyph(page), ["Missing", "Missing"]);
   await setting(page, "FFmpeg").getByText(absent, { exact: true }).waitFor();
 
   const password = setting(page, "Password");
@@ -84,6 +91,22 @@ test("AC-U121 Settings says that a password is set", TEST_TIMEOUT, async (t) => 
   await password.getByRole("button", { name: "Log Out" }).waitFor();
   assert.equal(await noPassword(page).count(), 0);
   assert.doesNotMatch(await page.content(), /correct horse/);
+});
+
+test("AC-U121 the choice of the theme shows its glyphs and the focus", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const page = await site.open("/settings", { viewport: { width: 390, height: 844 } });
+  const choices = page.getByRole("group", { name: "Theme" });
+  const marked = choices.getByRole("button").filter({ has: page.locator(".glyph") });
+  assert.deepEqual(await marked.allTextContents(), ["Light", "Dark"]);
+  // The row can be scrolled on a small window, so a ring around a button would be cut off.
+  await choices.getByRole("button", { name: "Dark" }).focus();
+  await page.keyboard.press("Shift+Tab");
+  const ring = await page.evaluate<readonly string[]>(`(() => {
+    const { outlineStyle, outlineOffset } = getComputedStyle(document.activeElement);
+    return [document.activeElement.textContent, outlineStyle, outlineOffset];
+  })()`);
+  assert.deepEqual(ring, ["Light", "solid", "-2px"]);
 });
 
 test("AC-U122 Settings shows what Satchel was started with last", TEST_TIMEOUT, async (t) => {
