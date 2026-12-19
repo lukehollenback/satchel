@@ -100,6 +100,10 @@ function GroupHead({ group }: { readonly group: Group }) {
   const hadFocus = useRef(false);
   const { isOpen, open } = useEditState(data?.id ?? "");
   useFocusHandedOn(place);
+  useLayoutEffect(() => {
+    // No form took the place of the last one, so the next one is opened by a person.
+    if (!isOpen) hadFocus.current = false;
+  }, [isOpen]);
   useEditFocus(place, ".group-head", "", isOpen);
   return (
     <section ref={place} className="group-head" hidden={data === undefined}>

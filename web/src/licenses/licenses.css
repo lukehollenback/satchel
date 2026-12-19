@@ -392,6 +392,14 @@
   backdrop-filter: var(--frost);
 }
 
+/*
+ * It is always in view, in the room that the page keeps for it. The browser counts that room as
+ * covered, and would scroll the page for nothing when one of its buttons gets the focus.
+ */
+:is(.license-bar, .policy-page .form-acts) button {
+  scroll-margin-block-end: -100vh;
+}
+
 .license-bar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

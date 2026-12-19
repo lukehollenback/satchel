@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 
 import type { FacetsView } from "../../../src/api/contract.ts";
 import {
@@ -47,10 +47,17 @@ export function Filters(props: FiltersProps) {
   const close = (): void => setIsOpen(false);
   const set = countSet(filter);
   const { query, ...choices } = filter;
+  const button = useRef<HTMLButtonElement>(null);
+  const hadFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (isSmall && hadFocus.current) button.current?.focus();
+    hadFocus.current = false;
+  }, [isSmall]);
   return (
     <>
       <InTopBar>
         <button
+          ref={button}
           type="button"
           className="round filter-button"
           aria-label={set === 0 ? "Filters" : `Filters, ${set} Set`}
@@ -81,6 +88,7 @@ export function Filters(props: FiltersProps) {
             </div>
           )}
           <Facets {...props} />
+          {!isSmall && <NotedFocus hadFocus={hadFocus} />}
           {isSmall && (
             <div className="done">
               <button type="button" className="act" onClick={close}>
@@ -92,6 +100,21 @@ export function Filters(props: FiltersProps) {
       )}
     </>
   );
+}
+
+/**
+ * Notes whether the panel goes away with the focus in it, because the window got small. Then the
+ * button that opens it has the focus, which is in the page only after that (AC-U194).
+ */
+function NotedFocus({ hadFocus }: { readonly hadFocus: RefObject<boolean> }) {
+  const mark = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const panel = mark.current?.parentElement;
+    return () => {
+      hadFocus.current = panel?.contains(document.activeElement) ?? false;
+    };
+  }, [hadFocus]);
+  return <span ref={mark} hidden />;
 }
 
 /** How many choices are set, without the search. */

@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 
 import { PageRefusedError } from "../../src/licenses/read-page.ts";
 import { getLicense } from "../../src/query/license-admin.ts";
 import { ensureLicense } from "../../src/query/licenses.ts";
+import { getPack } from "../../src/query/pack-details.ts";
 import { openSite } from "../support/browser.ts";
+import { deferred } from "../support/deferred.ts";
 import {
+  boxOf,
   cellOf,
   drawn,
   hasFocus,
@@ -19,6 +22,7 @@ import {
 } from "../support/library-page.ts";
 import {
   ADDRESS,
+  addEvidence,
   button,
   dismissNews,
   heading,
@@ -39,6 +43,7 @@ import { addPack } from "../support/searchable-packs.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
 const DESKTOP = { width: 1400, height: 900 };
+const PHONE = { width: 390, height: 844 };
 const POLL_MS = 5000;
 const FAILED = /500 \(Internal Server Error\)/;
 const CONFLICT = /409 \(Conflict\)/;
@@ -56,6 +61,116 @@ const answerLate = (page: Page, url: string | RegExp) =>
     await drawn(page);
     await route.continue();
   });
+
+/** Whether a person can see all of it, below the bars at the top and above those at the bottom. */
+async function assertInView(page: Page, place: Locator, what: string): Promise<void> {
+  const { y, height } = await boxOf(place);
+  const { height: end } = page.viewportSize() ?? DESKTOP;
+  assert.ok(y > 50 && y + height < end, `${what} is at ${y} of ${end} px.`);
+}
+
+test(
+  "AC-U194 the focus in the filters goes on when the window gets small",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    await addPack(site.ctx, "Castle", plainAssets(3));
+    const page = await site.open("/", { viewport: DESKTOP });
+    await button(page, /^Sprites/).focus();
+    await page.setViewportSize(PHONE);
+    const opener = button(page, "Filters");
+    await untilFocused(opener, "the button that opens the filters");
+    await page.setViewportSize(DESKTOP);
+    await button(page, /^Sprites/).waitFor();
+    // Who is somewhere else stays there.
+    await cellOf(page, "Stone 1").focus();
+    await page.setViewportSize(PHONE);
+    await opener.waitFor();
+    await untilFocused(cellOf(page, "Stone 1"), "the cell");
+  },
+);
+
+test("AC-U194 Edit shows its first field wherever the list is", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", plainAssets(900), { collection: "Rocks" });
+  for (let n = 1; n <= 12; n += 1) {
+    await addPack(site.ctx, `Pack ${n}`, plainAssets(60), { collection: "Rocks" });
+  }
+  const { collection } = await getPack(site.ctx, packId);
+  for (const [path, around] of [
+    [`/packs/${packId}`, ".pack-head"],
+    [`/?collectionId=${collection?.id}`, ".group-head"],
+  ] as const) {
+    for (const viewport of [DESKTOP, PHONE]) {
+      const page = await site.open(path, { viewport });
+      const head = page.locator(around);
+      const form = head.getByRole("form");
+      const name = form.getByLabel("Name", { exact: true });
+      const edit = head.getByRole("button", { name: "Edit", exact: true });
+      await edit.click();
+      await name.fill(`${viewport.width} ${around}`);
+      const held = deferred();
+      await page.route(/\/api\/v1\/(packs|collections)\/[^/]+$/, async (route) => {
+        if (route.request().method() === "PATCH") await held.promise;
+        await route.continue();
+      });
+      await page.keyboard.press("Enter");
+      await until(async () => {
+        await page.evaluate('document.querySelector("main").scrollTop = 1500');
+        await drawn(page);
+        return (await topOf(page)) === 1500;
+      }, "the scroll");
+      held.resolve();
+      await form.waitFor({ state: "detached" });
+      await untilFocused(edit, "Edit");
+      await drawn(page);
+      assert.ok((await boxOf(edit)).y < 0, "The list stays where it is.");
+      await page.keyboard.press("Enter");
+      await untilFocused(name, "the name");
+      for (let frames = 0; frames < 3; frames += 1) await drawn(page);
+      await assertInView(page, name, `The name on ${path} at ${viewport.width} px`);
+      await page.close();
+    }
+  }
+});
+
+/** The first term that a person can see, or that with this id, and where it is. */
+const termAt = (page: Page, id?: string) =>
+  page.evaluate<{ readonly id: string; readonly y: number }>(`(() => {
+    const covered = parseFloat(getComputedStyle(document.querySelector("main")).scrollPaddingTop);
+    const terms = [...document.querySelectorAll(".term-name > [id^=term-]")];
+    const found = terms.find((one) => ${JSON.stringify(id ?? null)} === null
+      ? one.getBoundingClientRect().top >= covered
+      : one.id === ${JSON.stringify(id ?? null)});
+    return { id: found.id, y: found.getBoundingClientRect().top };
+  })()`);
+
+test("AC-U194 the terms of a license stay when their fields go away", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const id = await addEvidence(site);
+  for (const viewport of [{ width: 1440, height: 600 }, PHONE]) {
+    for (const way of ["Save", "Enter", "Cancel"]) {
+      const page = await site.open(`/licenses/${id}`, { viewport });
+      await button(page, "Edit").click();
+      const note = page.getByLabel("Note on AI Training");
+      await note.fill(`${way} at ${viewport.width}`);
+      // The heading of the terms is above the view.
+      await page.evaluate(`document.querySelector("#term-attribution_required").scrollIntoView()`);
+      for (let frames = 0; frames < 2; frames += 1) await drawn(page);
+      const before = await termAt(page);
+      // The buttons are in view already, so to reach them scrolls nothing either.
+      const press = button(page, way === "Cancel" ? "Cancel" : "Save");
+      if (way === "Enter") await press.press("Enter");
+      else await press.click();
+      await note.waitFor({ state: "detached" });
+      for (let frames = 0; frames < 3; frames += 1) await drawn(page);
+      const { y } = await termAt(page, before.id);
+      const told = `${way} at ${viewport.width} px: ${before.id} from ${before.y} to ${y}`;
+      assert.ok(Math.abs(y - before.y) <= 1, told);
+      await page.close();
+    }
+  }
+});
 
 test("AC-U130 after Show Changes the keyboard goes on in the list", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);

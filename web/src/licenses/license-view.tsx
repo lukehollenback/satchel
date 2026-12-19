@@ -20,6 +20,7 @@ import { keyOfRead } from "../queries.ts";
 import { formatCount } from "../words.ts";
 import { CopySection } from "./copy-section.tsx";
 import { changeDraft, moveDraft, useLicenseDraft } from "./draft-store.ts";
+import { useKeptRow } from "./kept-row.ts";
 import { LicenseBar } from "./license-bar.tsx";
 import { describeChanges, describeDetails, termNews } from "./license-changes.ts";
 import { LicenseDetails } from "./license-details.tsx";
@@ -77,6 +78,7 @@ export function LicenseView({ license, readAt }: LicenseViewProps) {
   const form = useRef<HTMLFormElement>(null);
   const copyField = useRef<HTMLTextAreaElement>(null);
   const hadFocus = useRef(false);
+  useKeptRow(form, isEditing);
   const client = useQueryClient();
   const address = keyOfRead(`/licenses/${id}`);
   /** Also when the page was left in the meantime. */
