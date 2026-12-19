@@ -131,6 +131,11 @@ await measure(
   write,
 );
 const merged = await getTagNamed(ctx, "elsewhere");
-await measure("Remove a tag", reading, () => removeTag(ctx, merged), write);
+await measure(
+  "Remove a tag",
+  reading,
+  () => removeTag(ctx, { ...merged, count: merged.assets }),
+  write,
+);
 await readingDb.destroy();
 await db.destroy();

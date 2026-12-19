@@ -243,7 +243,7 @@ test("AC-D11 nobody but a person can edit", () =>
         editLicense(other, { licenseId, revision, details: { name } }, PAGES_ALLOWED),
         renameCollection(other, { id: collectionId, revision, name }),
         renameTag(other, { id: tag.id, revision, name }),
-        removeTag(other, { id: tag.id, revision }),
+        removeTag(other, { id: tag.id, revision, count: 1 }),
       ];
       for (const edit of edits) await assert.rejects(edit, /^Error: Only a human can /);
     }

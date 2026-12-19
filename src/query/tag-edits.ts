@@ -2,11 +2,12 @@ import { sql } from "kysely";
 
 import { type ActorSource, assertHuman, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
+import { formatCount } from "../format.ts";
 import { foldName } from "../rules/words.ts";
 import { inChunks } from "./chunks.ts";
 import type { NamedGroup, Renaming } from "./collections.ts";
 import { assertSeen } from "./edits.ts";
-import { NameTakenError, NotFoundError } from "./errors.ts";
+import { EditConflictError, NameTakenError, NotFoundError } from "./errors.ts";
 import { dropFormerName, keepFormerName, passFormerNames } from "./former-names.ts";
 import { revisionOf } from "./revision.ts";
 import { refreshAssetSearch } from "./search-index.ts";
@@ -132,15 +133,24 @@ export async function renameTag(
   });
 }
 
-/** Takes a tag away from every pack and asset that has it. No sidecar brings it back (AC-D14). */
+/**
+ * Takes a tag away from every pack and asset that has it. No sidecar brings it back (AC-D14), so
+ * it is refused when `count` is not the number of assets that have it now (AC-D22).
+ */
 export async function removeTag(
   ctx: Context,
-  { id, revision }: Pick<Renaming, "id" | "revision">,
+  { id, revision, count }: Pick<Renaming, "id" | "revision"> & { readonly count: number },
 ): Promise<void> {
   assertHuman(ctx, "remove a tag");
   await inTransaction(ctx, async (tx) => {
     const tag = await loadGroup(tx, id);
     assertSeen(`The tag "${tag.name}"`, tag.revision, revision);
+    const present = await countAny(tx, tag.ids);
+    if (present !== count) {
+      throw new EditConflictError(
+        `The tag "${tag.name}" is on ${formatCount(present, "asset")} now and not on ${count}, so it was not removed. Look at it again.`,
+      );
+    }
     const reached = await listReached(tx, tag.ids);
     for (const table of ["pack_tags", "asset_tags"] as const) {
       for (;;) {

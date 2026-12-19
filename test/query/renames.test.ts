@@ -160,13 +160,36 @@ test("AC-D10 a tag that a person gave stays theirs after a merge", () =>
     assert.deepEqual(await ownTags(ctx), { Oak: "tree:human" });
   }));
 
+test("AC-D22 a tag is not removed from more or fewer assets than were shown", () =>
+  withContext(async (ctx) => {
+    await addPack(ctx, "Forest", [{ name: "Oak", tags: ["tree"] }]);
+    const shown = await getTagNamed(ctx, "tree");
+    await addPack(ctx, "City", [{ name: "Elm" }, { name: "Ash" }], { tags: ["tree"] });
+    const now = await getTagNamed(ctx, "tree");
+    assert.deepEqual([shown.assets, now.assets], [1, 3]);
+    const before = await contentOf(ctx);
+    for (const count of [shown.assets, 4]) {
+      await assert.rejects(removeTag(ctx, { ...now, count }), (error) => {
+        assert.ok(error instanceof EditConflictError);
+        assert.match(
+          error.message,
+          new RegExp(`is on 3 assets now and not on ${count}, so it was`),
+        );
+        return true;
+      });
+    }
+    assert.deepEqual(await contentOf(ctx), before);
+    await removeTag(ctx, { ...now, count: 3 });
+    await assert.rejects(getTagNamed(ctx, "tree"), NotFoundError);
+  }));
+
 test("AC-D8 AC-D14 a removed tag is gone from everything until a person types it again", () =>
   withContext(async (ctx) => {
     const packId = await addPack(ctx, "Forest", [{ name: "Oak", tags: ["tree", "old"] }], {
       tags: ["tree"],
     });
-    const { id, revision } = await getTagNamed(ctx, "tree");
-    await removeTag(ctx, { id, revision });
+    const { id, revision, assets } = await getTagNamed(ctx, "tree");
+    await removeTag(ctx, { id, revision, count: assets });
     assert.deepEqual(await namesFound(ctx, "tree"), []);
     assert.deepEqual(await ownTags(ctx), { Oak: "old:importer" });
     assert.deepEqual(

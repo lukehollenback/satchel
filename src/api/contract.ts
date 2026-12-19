@@ -206,7 +206,16 @@ export const editLicenseRequestSchema = z.strictObject({
     .optional(),
   terms: termChangesSchema.optional(),
 });
-export const removeTagQuerySchema = z.strictObject({ revision: once(revisionSchema) });
+export const removeTagQuerySchema = z.strictObject({
+  revision: once(revisionSchema),
+  /** The `assets` of the tag that were shown. Another number by now is a 409. */
+  count: once(
+    z
+      .string()
+      .regex(/^\d{1,9}$/, "Expected a whole number.")
+      .transform(Number),
+  ),
+});
 export const tagNamedQuerySchema = z.strictObject({ name: once(z.string().min(1).max(MAX_LABEL)) });
 export const suggestionsQuerySchema = z.strictObject({
   field: once(z.enum(["vendor", "style", "collection"])),
