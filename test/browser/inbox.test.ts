@@ -310,7 +310,7 @@ test("AC-U37 a new license is made once and what was typed stays", TEST_TIMEOUT,
   await button(item, "Choose License").click();
   await item.getByLabel("License", { exact: true }).selectOption({ label: "New License" });
   await item.getByLabel("Name").fill("MIT License");
-  await item.getByLabel("Address", { exact: true }).fill("https://example.com/license");
+  await item.getByLabel("Source", { exact: true }).fill("https://example.com/license");
   const choose = button(item, "Choose for 1 Pack");
   await choose.click();
   await item
@@ -852,7 +852,7 @@ test("AC-U152 a choice stays after a look at another page", TEST_TIMEOUT, async 
   const item = itemOf(page, "No License", vendor);
   await item.getByLabel("Cave").uncheck();
   await item.getByLabel("Name").fill("Example License");
-  await item.getByLabel("Address", { exact: true }).fill("https://example.com/license");
+  await item.getByLabel("Source", { exact: true }).fill("https://example.com/license");
 
   await openPage(page, "Licenses");
   // One that comes now was not seen when the packs were selected.
@@ -864,7 +864,7 @@ test("AC-U152 a choice stays after a look at another page", TEST_TIMEOUT, async 
   await item.getByLabel("Name").waitFor();
   assert.equal(await item.getByLabel("Name").inputValue(), "Example License");
   assert.equal(
-    await item.getByLabel("Address", { exact: true }).inputValue(),
+    await item.getByLabel("Source", { exact: true }).inputValue(),
     "https://example.com/license",
   );
   const selected = await Promise.all(

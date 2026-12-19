@@ -85,7 +85,7 @@ export async function payloadsOf(
 }
 
 /** Everything that an edit can write, to show that one wrote nothing. */
-export async function contentOf({ db }: Context): Promise<unknown> {
+export async function contentOf({ db }: Context) {
   return {
     packs: await db.selectFrom("packs").selectAll().orderBy("id").execute(),
     assets: await db.selectFrom("assets").selectAll().orderBy("id").execute(),
