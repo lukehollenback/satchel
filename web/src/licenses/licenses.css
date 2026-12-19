@@ -11,6 +11,13 @@
   min-width: min(100%, 200px);
 }
 
+/* They go below a long name together, and at the edge. */
+.license-links {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
 /* ---- The list ---- */
 
 .license-list {

@@ -180,17 +180,19 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
     <>
       <div className="license-head">
         <h1 dir="auto">{name}</h1>
-        {/* It keeps its room, so that a second click there does not meet the link. */}
-        <button type="button" className={isEditing ? "plain unused" : "plain"} onClick={edit}>
-          <Glyph name="edit" />
-          Edit
-        </button>
-        {url !== null && (
-          <a className="plain" href={url} target="_blank" rel="noreferrer">
-            <Glyph name="external" />
-            Source
-          </a>
-        )}
+        <div className="license-links">
+          {/* It keeps its room, so that a second click there does not meet the link. */}
+          <button type="button" className={isEditing ? "plain unused" : "plain"} onClick={edit}>
+            <Glyph name="edit" />
+            Edit
+          </button>
+          {url !== null && (
+            <a className="plain" href={url} target="_blank" rel="noreferrer">
+              <Glyph name="external" />
+              Source
+            </a>
+          )}
+        </div>
       </div>
       <p className="facts">
         {state !== null && <LicenseStateLabel state={state} hasCopy={null} />}
