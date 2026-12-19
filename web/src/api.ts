@@ -54,20 +54,27 @@ export async function readBytes(
   return read(path, acceptBytes, signal, limitMs);
 }
 
+/** Finds out why the browser could not read a file by itself. Throws when Satchel refuses it. */
+export async function tryFile(path: string, signal?: AbortSignal): Promise<void> {
+  // The first byte is enough, also of a long piece of music.
+  await read(path, acceptBytes, signal, READ_LIMIT_MS, { headers: { Range: "bytes=0-0" } });
+}
+
 async function read<T>(
   path: string,
   accept: Accept<T>,
   signal?: AbortSignal,
   limitMs = READ_LIMIT_MS,
+  init: RequestInit = {},
 ): Promise<T> {
   try {
     return await withLimit(limitMs, signal, (limited) =>
-      request(path, { signal: limited }, accept),
+      request(path, { ...init, signal: limited }, accept),
     );
   } catch (error) {
     if (!isOfEarlierSession(error)) throw error;
   }
-  return read(path, accept, signal, limitMs);
+  return read(path, accept, signal, limitMs, init);
 }
 
 /** Whether it was refused for a session that a login has replaced in the meantime (AC-U46). */
