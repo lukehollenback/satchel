@@ -25,6 +25,11 @@ export function focusPanelField(): void {
   document.querySelector<HTMLElement>(`${PANEL} form input`)?.focus();
 }
 
+/** Goes back to the question that waits for an answer in the panel. */
+export function focusQuestion(): void {
+  document.querySelector<HTMLElement>(`${PANEL} .unsaved > .act`)?.focus();
+}
+
 interface UnsavedProps {
   readonly onKeep: () => void;
   readonly onDiscard: () => void;
@@ -59,7 +64,7 @@ export interface SidePanelProps extends OpenPanel {
 export function SidePanel(props: SidePanelProps) {
   const { label, id, top, title, isEditing, onEdit, editFrom, lead, unsaved, onClose } = props;
   useEditFocus(top, PANEL, id, isEditing, editFrom === undefined ? {} : { from: editFrom });
-  const focusLastField = useLastField(top);
+  useLastField(top, unsaved !== null);
   return (
     <Sheet
       label={label}
@@ -87,15 +92,7 @@ export function SidePanel(props: SidePanelProps) {
         </button>
       </div>
       {lead}
-      {unsaved !== null && (
-        <Unsaved
-          {...unsaved}
-          onKeep={() => {
-            unsaved.onKeep();
-            focusLastField();
-          }}
-        />
-      )}
+      {unsaved !== null && <Unsaved {...unsaved} />}
       {props.children}
     </Sheet>
   );
@@ -118,8 +115,11 @@ function Unsaved({ onKeep, onDiscard }: UnsavedProps) {
   );
 }
 
-/** Gives what goes back to the field of the form that had the focus last, or else to the first. */
-function useLastField(top: RefObject<HTMLElement | null>): () => void {
+/**
+ * Once the question is gone and the form stays, the focus goes back to the field that had it last, or
+ * else to the first. The question can also go away with a step back in the browser.
+ */
+function useLastField(top: RefObject<HTMLElement | null>, isAsked: boolean): void {
   const last = useRef<Element | null>(null);
   useEffect(() => {
     const panel = top.current?.closest<HTMLElement>(PANEL);
@@ -129,10 +129,15 @@ function useLastField(top: RefObject<HTMLElement | null>): () => void {
     panel?.addEventListener("focusin", note);
     return () => panel?.removeEventListener("focusin", note);
   }, [top]);
-  return () => {
+  const wasAsked = useRef(isAsked);
+  useEffect(() => {
+    const isOver = wasAsked.current && !isAsked;
+    wasAsked.current = isAsked;
+    // Who went on with something else is not called back.
+    if (!isOver || document.activeElement !== document.body) return;
     const panel = top.current?.closest(PANEL);
     const isThere = panel?.contains(last.current) === true;
     const field = isThere ? last.current : panel?.querySelector("form input");
     if (field instanceof HTMLElement) field.focus();
-  };
+  }, [top, isAsked]);
 }

@@ -5,12 +5,14 @@ import type { Locator, Page } from "playwright-core";
 
 import { savePackEntitlement } from "../../src/query/entitlements.ts";
 import { getPack } from "../../src/query/pack-details.ts";
+import { refreshPackStatus } from "../../src/query/packs.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { editPackShown } from "../support/edits.ts";
 import {
   cellOf,
   drawn,
+  endSessionAt,
   infoOf,
   NO_PREVIEW,
   openInfo,
@@ -20,17 +22,19 @@ import {
   plainAssets,
   scrollTo,
   tabTo,
+  until,
   untilFocused,
 } from "../support/library-page.ts";
 import { licenseIdOf, propose } from "../support/licenses.ts";
 import { addPack } from "../support/searchable-packs.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
+const PASSWORD = "correct horse";
 const DESKTOP = { width: 1400, height: 900 };
 const PHONE = { width: 390, height: 844 };
 const WINDOWS = [DESKTOP, PHONE];
 
-const button = (place: Locator, name: string): Locator =>
+const button = (place: Locator, name: string | RegExp): Locator =>
   place.getByRole("button", { name, exact: true });
 const headOf = (page: Page): Locator => page.locator(".pack-head");
 const editForm = (page: Page): Locator =>
@@ -41,6 +45,9 @@ const field = (form: Locator, name: string): Locator => form.getByLabel(name, { 
 const question = (page: Page): Locator =>
   page.getByRole("region", { name: "Changes Not Saved", exact: true });
 const searchOf = (page: Page): string => new URL(page.url()).search;
+/** A step back in the history takes the browser a moment longer than the page. */
+const untilSearch = (page: Page, search: string): Promise<void> =>
+  until(async () => searchOf(page) === search, `the address with "${search}"`);
 const gone = (place: Locator): Promise<void> => place.waitFor({ state: "detached" });
 const untilOpen = (page: Page, isOpen: boolean): Promise<void> =>
   infoOf(page)
@@ -69,13 +76,13 @@ test("AC-U212 AC-U214 Info opens the panel of a pack and closes it", TEST_TIMEOU
     await panel.getByRole("heading", { level: 1, name: "Castle" }).waitFor();
     await untilFocused(panel, "the panel");
     await untilOpen(page, true);
-    assert.equal(searchOf(page), "?info=true");
+    await untilSearch(page, "?info=true");
 
     await page.reload();
     await panel.getByRole("heading", { name: "License Terms" }).waitFor();
     await button(panel, "Close").click();
     await gone(panel);
-    assert.equal(searchOf(page), "");
+    await untilSearch(page, "");
     await untilFocused(infoOf(page), "what opens it");
     await page.goBack();
     await panel.waitFor();
@@ -153,7 +160,7 @@ test("AC-U213 AC-U214 Edit shows the form in the panel", TEST_TIMEOUT, async (t)
       await button(form, way).click();
       await gone(panel);
       await untilFocused(edit, "Edit");
-      assert.equal(searchOf(page), "");
+      await untilSearch(page, "");
       await headOf(page)
         .getByText(way === "Save" ? vendor : `Save at ${viewport.width}`)
         .waitFor();
@@ -243,7 +250,7 @@ test("AC-U213 an asset waits for what was typed about a pack", TEST_TIMEOUT, asy
     await gone(question(page));
     await untilFocused(typed, "the field");
     assert.equal(await typed.inputValue(), "Team");
-    assert.equal(searchOf(page), "?info=true");
+    await untilSearch(page, about === "pack" ? "?edit=true" : "?info=true");
 
     // Closed, another page and back, and nothing is lost.
     await button(packPanelOf(page), "Close").click();
@@ -304,7 +311,324 @@ test("AC-U213 a form that was saved on the way closes its panel", TEST_TIMEOUT, 
   held.resolve();
   await gone(packPanelOf(page));
   await headOf(page).getByText("Stone Works").waitFor();
-  assert.equal(searchOf(page), "");
+  await untilSearch(page, "");
+});
+
+/** Opens a pack from the library, so that there is a page to go back to. */
+async function enter(page: Page, name = "Castle"): Promise<void> {
+  await page.getByRole("link", { name, exact: true }).first().click();
+  await infoOf(page).waitFor();
+}
+
+const leave = (page: Page): Promise<void> => page.getByRole("link", { name: "← Library" }).click();
+
+const closePanel = async (panel: Locator): Promise<void> => {
+  await button(panel, "Close").click();
+  await gone(panel);
+};
+
+test(
+  "AC-U213 the form of a pack begins only when it takes the place of an asset",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    // Only an imported pack is there to review.
+    await refreshPackStatus(site.ctx, await addCastle(site));
+    for (const way of ["back", "Close", "another asset"]) {
+      const page = await site.open("/", { viewport: DESKTOP, expected: [NO_PREVIEW] });
+      await enter(page);
+      await button(headOf(page), "Mark as Reviewed").waitFor();
+      await cellOf(page, "Stone 3").click();
+      await button(panelOf(page), "Edit").click();
+      await field(panelOf(page), "Name").fill("Old Stone");
+      await button(headOf(page), "Edit").click();
+      await question(page).waitFor();
+      if (way === "back") {
+        await page.goBack();
+        await gone(question(page));
+        await untilFocused(field(panelOf(page), "Name"), "the field");
+        await closePanel(panelOf(page));
+      } else if (way === "Close") {
+        await closePanel(panelOf(page));
+        await untilFocused(page.getByRole("main"), "the page");
+      } else {
+        await cellOf(page, "Stone 5").click();
+        await button(question(page), "Discard Changes").click();
+        await panelOf(page).getByRole("heading", { level: 1, name: "Stone 5" }).waitFor();
+        await closePanel(panelOf(page));
+      }
+      assert.equal(await button(headOf(page), "Mark as Reviewed").count(), 1, way);
+      const panel = await openInfo(page);
+      await panel.getByRole("heading", { name: "License Terms" }).waitFor();
+      assert.equal(await editForm(page).count(), 0, way);
+      await closePanel(panel);
+      await leave(page);
+      await enter(page);
+      await drawn(page);
+      assert.equal(await packPanelOf(page).count(), 0, way);
+      await page.close();
+    }
+  },
+);
+
+test(
+  "AC-U213 the form of a pack waits for what was typed about its purchase",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addCastle(site);
+    for (const way of ["the panel", "the head", "the head, with the panel closed"]) {
+      const page = await site.open(`/packs/${packId}`, {
+        viewport: DESKTOP,
+        expected: [NO_PREVIEW],
+      });
+      const panel = await openInfo(page);
+      const account = field(purchaseForm(page), "Account");
+      const isClosed = way.endsWith("closed");
+      const pressEdit = (): Promise<void> =>
+        button(way === "the panel" ? panel.locator(".side-top") : headOf(page), "Edit").click();
+
+      // Nothing was typed, so there is nothing to ask.
+      await button(panel, "Add Purchase").click();
+      await purchaseForm(page).waitFor();
+      await pressEdit();
+      await untilFocused(field(editForm(page), "Name"), "the first field");
+      await button(editForm(page), "Cancel").click();
+      await button(panel, "Add Purchase").click();
+      await account.fill("Team");
+      if (isClosed) await closePanel(panel);
+
+      await pressEdit();
+      await button(question(page), "Keep Editing").waitFor();
+      assert.equal(await account.inputValue(), "Team", way);
+      assert.equal(await editForm(page).count(), 0, way);
+      // A second press changes nothing about that.
+      await pressEdit();
+      await untilFocused(button(question(page), "Keep Editing"), "the question");
+      await button(question(page), "Keep Editing").click();
+      await gone(question(page));
+      assert.equal(await account.inputValue(), "Team", way);
+      if (!isClosed) await untilFocused(account, "the field");
+      await untilSearch(page, "?info=true");
+
+      if (isClosed) await closePanel(panel);
+      await pressEdit();
+      await button(question(page), "Discard Changes").click();
+      await untilFocused(field(editForm(page), "Name"), "the first field of the pack");
+      await button(editForm(page), "Cancel").click();
+      if (isClosed) {
+        await gone(panel);
+        await openInfo(page);
+      }
+      await button(panel, "Add Purchase").waitFor();
+      assert.equal(await purchaseForm(page).count(), 0, way);
+      await page.close();
+    }
+  },
+);
+
+test("AC-U213 back leaves a pack after any number of edits", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addCastle(site);
+  const page = await site.open("/", { viewport: DESKTOP, expected: [NO_PREVIEW] });
+  const form = editForm(page);
+  const atLibrary = () => page.getByRole("heading", { level: 1, name: "Library" }).waitFor();
+  await enter(page);
+  for (const [n, way] of ["Save", "Cancel", "Save"].entries()) {
+    await button(headOf(page), "Edit").click();
+    await field(form, "Vendor").fill(`Stone ${n}`);
+    await button(form, way).click();
+    await gone(packPanelOf(page));
+    await untilSearch(page, "");
+  }
+  await page.goBack();
+  await atLibrary();
+
+  // Forward shows the pack, and then the form.
+  await page.goForward();
+  await infoOf(page).waitFor();
+  assert.equal(await packPanelOf(page).count(), 0);
+  await page.goForward();
+  await form.waitFor();
+  await field(form, "Version").fill("2.1");
+  await page.goBack();
+  await gone(packPanelOf(page));
+  await page.goForward();
+  await form.waitFor();
+  assert.equal(await field(form, "Version").inputValue(), "2.1");
+
+  // Who goes on after a question does not collect addresses either.
+  await cellOf(page, "Stone 3").click();
+  await button(question(page), "Keep Editing").click();
+  await gone(question(page));
+  await button(form, "Save").click();
+  await gone(packPanelOf(page));
+  await page.goBack();
+  await atLibrary();
+});
+
+test(
+  "AC-U213 a pack without a license has nothing typed about a purchase",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addCastle(site);
+    // Only the license of an imported pack can be changed.
+    await refreshPackStatus(site.ctx, packId);
+    for (const isOpen of [true, false]) {
+      await propose(site.ctx, packId, await licenseIdOf(site.ctx, "mit"));
+      const page = await site.open("/", { viewport: DESKTOP, expected: [NO_PREVIEW] });
+      await enter(page);
+      await button(await openInfo(page), "Add Purchase").click();
+      await field(purchaseForm(page), "Account").fill("Team");
+      if (!isOpen) await closePanel(packPanelOf(page));
+      await editPackShown(site.ctx, packId, { licenseId: null });
+      await page.clock.fastForward(5000);
+      await page.getByRole("button", { name: "Show Changes", exact: true }).click();
+      await headOf(page).getByText("MIT License").first().waitFor({ state: "detached" });
+      if (isOpen) await gone(purchaseForm(page));
+      await cellOf(page, "Stone 3").click();
+      await panelOf(page).getByRole("heading", { level: 1, name: "Stone 3" }).waitFor();
+      assert.equal(await question(page).count(), 0);
+      await closePanel(panelOf(page));
+      await leave(page);
+      await enter(page);
+      await drawn(page);
+      assert.equal(await packPanelOf(page).count(), 0);
+      await page.close();
+    }
+  },
+);
+
+test("AC-U212 Info leads to the question that waits", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addCastle(site);
+  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP, expected: [NO_PREVIEW] });
+  await cellOf(page, "Stone 3").click();
+  await button(panelOf(page), "Edit").click();
+  await field(panelOf(page), "Name").fill("Old Stone");
+  for (const press of ["first", "second", "third"]) {
+    await infoOf(page).click();
+    await untilFocused(button(question(page), "Keep Editing"), `the question, ${press} press`);
+    assert.equal(await infoOf(page).getAttribute("aria-expanded"), "false", press);
+    assert.equal(await field(panelOf(page), "Name").inputValue(), "Old Stone");
+  }
+  await button(question(page), "Discard Changes").click();
+  await packPanelOf(page).waitFor();
+  await untilOpen(page, true);
+});
+
+test("AC-U213 Edit goes on with the form that waits for an answer", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addCastle(site);
+  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP, expected: [NO_PREVIEW] });
+  for (const opener of ["Info", "Edit"]) {
+    if (opener === "Info") await button(await openInfo(page), "Edit").click();
+    else await button(headOf(page), "Edit").click();
+    await field(editForm(page), "Vendor").fill(`Stone Works ${opener}`);
+    await cellOf(page, "Stone 3").click();
+    await question(page).waitFor();
+    await button(headOf(page), "Edit").click();
+    await gone(question(page));
+    await untilFocused(field(editForm(page), "Name"), "the first field");
+    assert.equal(await field(editForm(page), "Vendor").inputValue(), `Stone Works ${opener}`);
+    await button(editForm(page), "Save").click();
+    await gone(editForm(page));
+    if (opener === "Info") {
+      await packPanelOf(page).getByRole("heading", { name: "License Terms" }).waitFor();
+      await closePanel(packPanelOf(page));
+    } else await gone(packPanelOf(page));
+  }
+});
+
+test("AC-U213 a form without anything typed is gone with the page", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addCastle(site);
+  const page = await site.open("/", { viewport: DESKTOP, expected: [NO_PREVIEW] });
+  await enter(page);
+  for (const opener of ["Edit", "Add Purchase"]) {
+    for (const way of ["← Library", "Settings"]) {
+      if (opener === "Edit") await button(headOf(page), "Edit").click();
+      else await button(await openInfo(page), opener).click();
+      await packPanelOf(page).getByRole("form").waitFor();
+      await page.getByRole("link", { name: way, exact: true }).click();
+      await gone(packPanelOf(page));
+      if (way === "Settings")
+        await page.getByRole("link", { name: "Library", exact: true }).click();
+      await enter(page);
+      await drawn(page);
+      assert.equal(await packPanelOf(page).count(), 0, `${opener}, ${way}`);
+      const panel = await openInfo(page);
+      assert.equal(await panel.getByRole("form").count(), 0, `${opener}, ${way}`);
+      await closePanel(panel);
+    }
+  }
+});
+
+test("AC-U213 what was typed about two packs stays apart", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addCastle(site);
+  await addPack(site.ctx, "Quarry", plainAssets(5));
+  const page = await site.open("/", { viewport: DESKTOP, expected: [NO_PREVIEW] });
+  const vendor = field(editForm(page), "Vendor");
+  for (const name of ["Castle", "Quarry"]) {
+    await enter(page, name);
+    await drawn(page);
+    assert.equal(await packPanelOf(page).count(), 0, name);
+    await button(headOf(page), "Edit").click();
+    await vendor.fill(`Typed in ${name}`);
+    await leave(page);
+  }
+  for (const name of ["Castle", "Quarry"]) {
+    await enter(page, name);
+    await vendor.waitFor();
+    assert.equal(await vendor.inputValue(), `Typed in ${name}`);
+    await button(editForm(page), "Save").click();
+    await gone(packPanelOf(page));
+    await headOf(page).getByText(`Typed in ${name}`).waitFor();
+    await leave(page);
+  }
+});
+
+test("AC-U177 AC-U213 what was typed about a pack survives a login", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t, { env: { UI_PASSWORD: PASSWORD } });
+  const packId = await addCastle(site);
+  for (const viewport of WINDOWS) {
+    const page = await site.open(`/packs/${packId}`, {
+      viewport,
+      expected: [NO_PREVIEW, /401 \(Unauthorized\)/],
+    });
+    const dialog = page.getByRole("dialog", { name: "Log In" });
+    const logIn = async (): Promise<void> => {
+      await dialog.getByLabel("Password").fill(PASSWORD);
+      await button(dialog, "Log In").click();
+      await dialog.waitFor({ state: "hidden" });
+    };
+    await logIn();
+    for (const about of ["pack", "purchase"]) {
+      const isPack = about === "pack";
+      const form = isPack ? editForm(page) : purchaseForm(page);
+      const typed = field(form, isPack ? "Vendor" : "Account");
+      const text = `${about} at ${viewport.width}`;
+      if (isPack) await button(headOf(page), "Edit").click();
+      else
+        await button((await openInfo(page)).locator(".purchase-part"), /Edit|Add Purchase/).click();
+      await typed.fill(text);
+      await endSessionAt(page, isPack ? "**/api/v1/packs/*" : "**/api/v1/packs/*/entitlement");
+      await button(form, "Save").click();
+      await logIn();
+      await form
+        .getByRole("alert")
+        .getByText(/session had ended/)
+        .waitFor();
+      assert.equal(await typed.inputValue(), text);
+      await button(form, "Save").click();
+      await gone(form);
+      await (isPack ? headOf(page) : packPanelOf(page)).getByText(text).waitFor();
+    }
+    await page.context().clearCookies();
+    await page.close();
+  }
 });
 
 test("AC-U214 the list stays when the panel of a pack comes and goes", TEST_TIMEOUT, async (t) => {

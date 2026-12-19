@@ -99,6 +99,14 @@ test("AC-U212 an address has one panel, and an asset comes before the pack", () 
   assert.deepEqual(read(`/packs/${ID}?info=true&asset=${OTHER_ID}`), asset);
   assert.equal(writeAddress({ ...asset, info: true }), `/packs/${ID}?asset=${OTHER_ID}`);
   assert.equal(writeAddress(withPanel(asset, ID)), `/packs/${ID}?info=true`);
+  // The form is in the same panel, with the info below it or without.
+  for (const query of ["edit=true", "info=true&edit=true"]) {
+    const form = read(`/packs/${ID}?${query}`);
+    assert.equal(idInPanel(form), ID);
+    assert.equal(writeAddress(form), `/packs/${ID}?${query}`);
+    assert.equal(writeAddress(withPanel(form, undefined)), `/packs/${ID}`);
+    assert.deepEqual(read(`/packs/${ID}?${query}&asset=${OTHER_ID}`), asset);
+  }
   for (const id of [ID, OTHER_ID, undefined]) {
     assert.equal(idInPanel(withPanel({ ...asset, info: true }, id)), id);
   }

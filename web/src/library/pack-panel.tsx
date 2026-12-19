@@ -4,13 +4,13 @@ import { TagList } from "../asset/tag-list.tsx";
 import { DocumentLinks } from "../licenses/document-links.tsx";
 import { blockedByOf, type Judged } from "../policies/policy-result.tsx";
 import { type OpenPanel, SidePanel } from "../side-panel.tsx";
-import { useEditState } from "../use-edit.ts";
 import { formatSize } from "../words.ts";
 import { PackEdit } from "./pack-edit.tsx";
-import { HEAD_EDIT, useClosingWithForm } from "./pack-panel-steps.ts";
+import { editPack, HEAD_EDIT, useFormInPanel } from "./pack-panel-steps.ts";
 import { PackRestore } from "./pack-restore.tsx";
 import { ReviewState } from "./pack-review.tsx";
 import { Purchase } from "./purchase.tsx";
+import type { ShownPanel } from "./shown-panel.ts";
 
 type Archive = PackDetailsView["archives"][number];
 
@@ -28,19 +28,22 @@ export interface JudgedPack {
   readonly policy: Judged;
 }
 
+export interface PackPanelProps extends JudgedPack, OpenPanel {
+  readonly panel: ShownPanel;
+}
+
 /** What is needed less often about a pack, or its fields (spec §11, AC-U212). */
-export function PackPanel({ pack, policy, ...panel }: JudgedPack & OpenPanel) {
+export function PackPanel({ pack, policy, panel, ...open }: PackPanelProps) {
   const { id, name } = pack;
-  const { isOpen: isEditing, open } = useEditState(id);
-  useClosingWithForm(id, isEditing);
+  const isEditing = useFormInPanel(id, panel.shown.edit === true);
   return (
     <SidePanel
-      {...panel}
+      {...open}
       label="Pack"
       id={id}
       title={isEditing ? <h1>Edit Pack</h1> : <h1 dir="auto">{name}</h1>}
       isEditing={isEditing}
-      onEdit={open}
+      onEdit={() => editPack(panel, id)}
       editFrom={HEAD_EDIT}
     >
       {isEditing ? <PackEdit pack={pack} /> : <PackInfo pack={pack} policy={policy} />}

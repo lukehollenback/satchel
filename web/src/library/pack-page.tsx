@@ -29,6 +29,7 @@ import { countsOf, ListBar, NothingMatches } from "./list-bar.tsx";
 import type { CellAnchor } from "./pack-cells.ts";
 import { PackGrid } from "./pack-grid.tsx";
 import { PackHead } from "./pack-head.tsx";
+import { type ShownPanel, useShownPanel } from "./shown-panel.ts";
 import { SidePanels } from "./side-panels.tsx";
 import { useStart } from "./start-place.ts";
 
@@ -72,6 +73,7 @@ export function PackPage({ id, address }: PackPageProps) {
   const assets = useAssets(id, filterOfAssets(address));
   useLibraryKeys(address);
   const beside = useBeside(address);
+  const panel = useShownPanel(address);
   const policy = judgedOf(address.filter, pack);
   const back = (
     <Link to={{ page: "library", filter: address.filter }} className="back">
@@ -97,6 +99,7 @@ export function PackPage({ id, address }: PackPageProps) {
                   problem={<Failed query={pack} />}
                   back={back}
                   address={address}
+                  panel={panel}
                   all={facets}
                   assets={assets}
                   beside={beside}
@@ -107,7 +110,7 @@ export function PackPage({ id, address }: PackPageProps) {
         </Loaded>
       </Page>
       <SidePanels
-        address={address}
+        panel={panel}
         pack={pack.data === undefined ? null : { pack: pack.data, policy }}
       />
     </>
@@ -121,6 +124,7 @@ interface OpenPackProps {
   readonly problem: ReactNode;
   readonly back: ReactNode;
   readonly address: Address;
+  readonly panel: ShownPanel;
   /** What the pack has without any filter. */
   readonly all: FacetsView;
   readonly assets: ReturnType<typeof useAssets>;
@@ -128,7 +132,7 @@ interface OpenPackProps {
 }
 
 function OpenPack(props: OpenPackProps) {
-  const { pack, policy, problem, back, address, all, assets, beside } = props;
+  const { pack, policy, problem, back, address, panel, all, assets, beside } = props;
   const filter = filterOfAssets(address);
   const { collectionId } = address.filter;
   const isFiltered = isNarrowed(filter);
@@ -156,7 +160,7 @@ function OpenPack(props: OpenPackProps) {
         found={countsOf(found)}
         onChange={change}
       />
-      <PackHead pack={pack} policy={policy} address={address} problem={problem} back={back} />
+      <PackHead pack={pack} policy={policy} panel={panel} problem={problem} back={back} />
       <ListBar
         found={found}
         isJudging={isJudging(filter, assets.query)}

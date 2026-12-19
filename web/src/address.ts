@@ -32,6 +32,8 @@ export interface Address {
   readonly asset?: string;
   /** Whether the panel of the pack is open. An open asset takes its place (AC-U212). */
   readonly info?: true;
+  /** Whether that panel has the form of the pack, with the info below it or without (AC-U213). */
+  readonly edit?: true;
   /** The kind of subject whose notices the Inbox shows. Without it, all of them. */
   readonly about?: SubjectKind;
   /** Empty on every page but the library and a pack. */
@@ -44,13 +46,13 @@ export function nameOfPage({ page, id = "" }: Address): string {
 }
 
 /** The id of what the panel beside the library or a pack shows. Only one is open at a time. */
-export function idInPanel({ id, asset, info }: Address): string | undefined {
-  return asset ?? (info === true ? id : undefined);
+export function idInPanel({ id, asset, info, edit }: Address): string | undefined {
+  return asset ?? (info || edit ? id : undefined);
 }
 
 /** The address with this in the panel, the pack itself or an asset. Without an id, none is open. */
 export function withPanel(address: Address, id: string | undefined): Address {
-  const { asset: _, info: __, ...closed } = address;
+  const { asset: _, info: __, edit: ___, ...closed } = address;
   if (id === undefined) return closed;
   return id === address.id ? { ...closed, info: true } : { ...closed, asset: id };
 }
@@ -70,21 +72,27 @@ export function readAddress(url: URL): Address {
   }
   if (path.page !== "library" && path.page !== "pack") return { ...path, filter: {} };
   const asset = readId(url.searchParams, "asset");
-  const hasInfo = path.page === "pack" && url.searchParams.get("info") === "true";
+  const isOfPack = path.page === "pack" && asset === undefined;
+  const has = (name: string): boolean => isOfPack && url.searchParams.get(name) === "true";
   return {
     ...path,
     ...(asset === undefined ? {} : { asset }),
-    ...(asset === undefined && hasInfo ? { info: true } : {}),
+    ...(has("info") ? { info: true } : {}),
+    ...(has("edit") ? { edit: true } : {}),
     filter: readFilter(url.searchParams),
   };
 }
 
 /** The shortest form, which `readAddress` reads back to the same. */
-export function writeAddress({ page, id, asset, info, about, filter }: Address): string {
+export function writeAddress(address: Address): string {
+  const { page, id, asset, info, edit, about, filter } = address;
   const path = writePagePath(id === undefined ? { page } : { page, id });
   const params = filterParams(filter);
   if (asset !== undefined) params.append("asset", asset);
-  else if (info === true) params.append("info", "true");
+  else {
+    if (info) params.append("info", "true");
+    if (edit) params.append("edit", "true");
+  }
   if (about !== undefined) params.append("about", about);
   return params.size === 0 ? path : `${path}?${params}`;
 }

@@ -26,6 +26,7 @@ import { useLibraryKeys } from "./keys.ts";
 import { countsOf, ListBar, NothingMatches } from "./list-bar.tsx";
 import { type Anchor, assetsPerShelf } from "./shelf-places.ts";
 import { Shelves } from "./shelves.tsx";
+import { useShownPanel } from "./shown-panel.ts";
 import { SidePanels } from "./side-panels.tsx";
 import { useStart } from "./start-place.ts";
 
@@ -78,6 +79,7 @@ export function LibraryPage({ address }: { readonly address: Address }) {
   const shelves = useShelves(address.filter);
   useLibraryKeys(address);
   const beside = useBeside(address);
+  const panel = useShownPanel(address);
   return (
     <>
       <FollowedPolicy filter={address.filter} />
@@ -92,7 +94,7 @@ export function LibraryPage({ address }: { readonly address: Address }) {
           }
         </Loaded>
       </Page>
-      <SidePanels address={address} />
+      <SidePanels panel={panel} />
     </>
   );
 }

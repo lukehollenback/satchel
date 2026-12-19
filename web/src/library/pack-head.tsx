@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { type Address, idInPanel } from "../address.ts";
+import { idInPanel } from "../address.ts";
 import { EditButton } from "../edit-button.tsx";
 import { Glyph } from "../glyph.tsx";
 import { ItemNotices } from "../inbox/item-notice.tsx";
@@ -11,11 +11,12 @@ import { TermMarks } from "../term-marks.tsx";
 import { useEditState } from "../use-edit.ts";
 import { STATUS_LABELS } from "../words.ts";
 import type { JudgedPack } from "./pack-panel.tsx";
-import { editInPanel, toggleInfo } from "./pack-panel-steps.ts";
+import { editPack, toggleInfo } from "./pack-panel-steps.ts";
 import { PackReview } from "./pack-review.tsx";
+import type { ShownPanel } from "./shown-panel.ts";
 
 export interface PackHeadProps extends JudgedPack {
-  readonly address: Address;
+  readonly panel: ShownPanel;
   /** Why the pack could not be read again, with what asks once more. */
   readonly problem: ReactNode;
   /** The link to where it was opened from. */
@@ -23,21 +24,21 @@ export interface PackHeadProps extends JudgedPack {
 }
 
 /** What is known about a pack. What is needed less often is in its panel (AC-U95, AC-U212). */
-export function PackHead({ pack, policy, address, problem, back }: PackHeadProps) {
+export function PackHead({ pack, policy, panel, problem, back }: PackHeadProps) {
   const { id, name } = pack;
-  const { isOpen: isEditing, open } = useEditState(id);
+  const { isOpen: isEditing } = useEditState(id);
   return (
     <div className="pack-head">
       {back}
       <div className="pack-title">
         <h1 dir="auto">{name}</h1>
         <PackReview pack={pack} isEditing={isEditing}>
-          <EditButton onClick={() => editInPanel(address, id, open)} />
+          <EditButton onClick={() => editPack(panel, id)} />
           <button
             type="button"
             className="plain"
-            aria-expanded={idInPanel(address) === id}
-            onClick={() => toggleInfo(address, id)}
+            aria-expanded={idInPanel(panel.shown) === id}
+            onClick={() => toggleInfo(panel, id)}
           >
             <Glyph name="info" />
             Info

@@ -1,10 +1,11 @@
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useRef } from "react";
 
-import { type Address, idInPanel, withPanel } from "../address.ts";
-import { go, readCurrentAddress } from "../navigation.tsx";
-import { focusPanelField } from "../side-panel.tsx";
-import { endUntouchedEdit, isBeingEdited } from "../use-edit.ts";
+import { idInPanel, withPanel } from "../address.ts";
+import { go, goBackTo, readCurrentAddress } from "../navigation.tsx";
+import { focusPanelField, focusQuestion } from "../side-panel.tsx";
+import { endUntouchedEdit, isBeingEdited, useEditState } from "../use-edit.ts";
 import { purchaseIdOf } from "./purchase.tsx";
+import { editsOfPack, type ShownPanel } from "./shown-panel.ts";
 
 // What opens and closes the panel of a pack (spec §11, AC-U212, AC-U213).
 
@@ -12,48 +13,50 @@ import { purchaseIdOf } from "./purchase.tsx";
 export const HEAD_EDIT = ".pack-acts > [data-edit]";
 const HEAD_INFO = ".pack-acts > [aria-expanded]";
 
-/** The packs whose panel "Edit" in the head opened. It closes with the form. */
-const openedForForm = new Set<string>();
-
-export const isOpenedForForm = (packId: string): boolean => openedForForm.has(packId);
-
-/** What can be typed in the panel of a pack is kept under these. */
-export const editsOfPack = (packId: string): readonly string[] => [packId, purchaseIdOf(packId)];
-
 /** "Info" in the head. The second press closes the panel. */
-export function toggleInfo(address: Address, packId: string): void {
-  const isOpen = idInPanel(address) === packId;
-  if (!isOpen) openedForForm.delete(packId);
-  go(withPanel(address, isOpen ? undefined : packId));
+export function toggleInfo({ address, shown, question }: ShownPanel, packId: string): void {
+  if (question !== null) focusQuestion();
+  else go(withPanel(address, idInPanel(shown) === packId ? undefined : packId));
 }
 
-/** "Edit" in the head. `begin` shows the fields in the panel. */
-export function editInPanel(address: Address, packId: string, begin: () => void): void {
-  const isOpen = idInPanel(address) === packId;
-  if (isOpen && isBeingEdited(packId)) {
+/** "Edit" in the head and in the panel. It asks for the form, which then begins with its panel. */
+export function editPack({ address, shown, question }: ShownPanel, packId: string): void {
+  const isShown = idInPanel(shown) === packId;
+  if (isShown && isBeingEdited(packId)) {
+    question?.onKeep();
     focusPanelField();
-    return;
+  } else if (question !== null) {
+    focusQuestion();
+  } else {
+    // The info is there again after the form, and back closes both.
+    const below = withPanel(address, isShown ? packId : undefined);
+    go({ ...below, edit: true }, { isReplacing: isShown });
   }
-  if (!isOpen) openedForForm.add(packId);
-  begin();
-  go(withPanel(address, packId));
 }
 
-/** To be called when the panel is gone. Only what was typed is kept. */
-export function leavePackPanel(packId: string): void {
-  openedForForm.delete(packId);
-  for (const id of editsOfPack(packId)) endUntouchedEdit(id);
-}
-
-/** Closes a panel that was there for the form alone, as soon as that is saved or cancelled. */
-export function useClosingWithForm(packId: string, isEditing: boolean): void {
+/**
+ * Begins the form when the panel `wantsForm`, and leads away from it once it was saved or cancelled.
+ * Says whether the fields are there. However the panel goes away, only what was typed is kept.
+ */
+export function useFormInPanel(packId: string, wantsForm: boolean): boolean {
+  const { isOpen, open } = useEditState(packId);
+  const hasBegun = useRef(false);
   useLayoutEffect(() => {
-    const address = readCurrentAddress();
-    if (isEditing || !isOpenedForForm(packId) || idInPanel(address) !== packId) return;
-    go(withPanel(address, undefined), { isReplacing: true });
-  }, [packId, isEditing]);
+    if (wantsForm && !isOpen) {
+      if (hasBegun.current) {
+        const { edit: _, ...below } = readCurrentAddress();
+        goBackTo(below);
+      } else {
+        endUntouchedEdit(purchaseIdOf(packId));
+        open();
+      }
+    }
+    hasBegun.current = wantsForm && isOpen;
+  });
+  useLayoutEffect(() => () => editsOfPack(packId).forEach(endUntouchedEdit), [packId]);
+  return isOpen;
 }
 
 /** The button in the head that opened the panel. */
-export const openerOf = (packId: string): HTMLElement | null =>
-  document.querySelector<HTMLElement>(isOpenedForForm(packId) ? HEAD_EDIT : HEAD_INFO);
+export const openerOf = (isForForm: boolean): HTMLElement | null =>
+  document.querySelector<HTMLElement>(isForForm ? HEAD_EDIT : HEAD_INFO);

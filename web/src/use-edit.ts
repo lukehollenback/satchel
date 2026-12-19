@@ -101,6 +101,16 @@ export function useUnsaved(ids: readonly string[]): readonly string[] {
   });
 }
 
+/** Whether something was typed in any of these and not saved. */
+export function useHasTyped(ids: readonly string[]): boolean {
+  return useSyncExternalStore(drafts.subscribe, () =>
+    ids.some((id) => {
+      const draft = drafts.get(id);
+      return draft !== undefined && hasTyped(draft);
+    }),
+  );
+}
+
 /** To be called when what was edited is gone for good. */
 export const dropEdit = drafts.drop;
 
