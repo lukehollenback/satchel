@@ -5,7 +5,7 @@ import type { LicensesTable } from "../db/schema.ts";
 import { duplicateDismissal, licenseCopyItemKey } from "./inbox-dismissals.ts";
 import { duplicateCopies } from "./license-copies.ts";
 import { duplicateLastVisit } from "./license-copy-jobs.ts";
-import { findLicenseByName, insertLicense, type TermStatements } from "./licenses.ts";
+import { findLicenseWithName, insertLicense, type TermStatements } from "./licenses.ts";
 
 /**
  * Makes a local license with all that the curated one has, and moves the packs, assets and
@@ -14,11 +14,17 @@ import { findLicenseByName, insertLicense, type TermStatements } from "./license
  */
 export async function moveToLocalCopy(
   ctx: Context,
-  license: Selectable<LicensesTable>,
+  license: {
+    readonly id: string;
+    /** The name that the edit gives the copy, which has to be free. */
+    readonly name: string | undefined;
+    /** The curated license with what the edit changes about it. */
+    readonly values: Selectable<LicensesTable>;
+  },
   terms: TermStatements,
 ): Promise<string> {
-  const name = await findFreeCopyName(ctx, license.name);
-  const localId = await insertLicense(ctx, { ...license, name, slug: null }, terms);
+  const name = license.name ?? (await findFreeCopyName(ctx, license.values.name));
+  const localId = await insertLicense(ctx, { ...license.values, name, slug: null }, terms);
   const copyIds = await duplicateCopies(ctx, license.id, localId);
   await duplicateLastVisit(ctx, license.id, localId);
   await duplicateDismissal(ctx, licenseCopyItemKey(license.id), licenseCopyItemKey(localId));
@@ -48,6 +54,6 @@ export async function moveToLocalCopy(
 async function findFreeCopyName(ctx: Context, name: string): Promise<string> {
   for (let number = 1; ; number += 1) {
     const candidate = `${name} (local copy${number === 1 ? "" : ` ${number}`})`;
-    if (!(await findLicenseByName(ctx, candidate))) return candidate;
+    if (!(await findLicenseWithName(ctx, candidate))) return candidate;
   }
 }

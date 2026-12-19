@@ -132,7 +132,7 @@ test("AC-L16 AC-U31 terms are shown in words and saved together", TEST_TIMEOUT, 
   await button(page, "Save").click();
   await said(page, "Saved").waitFor();
   await waitUntilActive(confirm);
-  assert.deepEqual(changes, [`PATCH /licenses/${id}/terms`]);
+  assert.deepEqual(changes, [`PATCH /licenses/${id}`]);
   assert.equal(await news(page).count(), 0, "What a person did is no news.");
   const stored = await getLicense(site.ctx, id);
   const saved = (key: string) => {
@@ -409,7 +409,7 @@ test("AC-L21 AC-U32 typed terms are still there after a refusal", TEST_TIMEOUT, 
   await assertChecked(answer(page, "Changes", "Yes"), true, "Typed over a newer answer");
   await assertChecked(answer(page, "Seat Limit", "Yes"), true, "New");
   assert.equal(await page.getByLabel("Note on AI Training").inputValue(), "Section 3.");
-  assert.deepEqual(changes, [`PATCH /licenses/${id}/terms`]);
+  assert.deepEqual(changes, [`PATCH /licenses/${id}`]);
 
   await dismissNews(page).click();
   await button(page, "Save").click();
@@ -734,7 +734,7 @@ test("AC-U77 an answer does not take a person back", TEST_TIMEOUT, async (t) => 
   await licenseRow(page, "MIT License").click();
   await startEditing(page);
   await answer(page, "AI Training", "No").click();
-  await leaveWhile("PATCH", /\/terms$/, () => button(page, "Save").click());
+  await leaveWhile("PATCH", /\/licenses\/[^/]+$/, () => button(page, "Save").click());
   // What was saved is there, and what was chosen came along.
   await page.getByRole("navigation").getByRole("link", { name: "Licenses" }).click();
   await licenseRow(page, "MIT License (local copy)").click();

@@ -1,0 +1,76 @@
+import { foldName } from "../rules/words.ts";
+import { EditConflictError, FieldsRefusedError } from "./errors.ts";
+
+// What all edits of a person have in common (spec §3.1).
+
+/** Refuses an edit when the person saw something else (AC-D7). `what` names it in a sentence. */
+export function assertSeen(what: string, current: string, shown: string): void {
+  if (current === shown) return;
+  throw new EditConflictError(
+    `${what} changed since the page was opened, so nothing was saved. Look at it again.`,
+  );
+}
+
+export interface Change {
+  readonly from: unknown;
+  readonly to: unknown;
+}
+
+type Given<T> = { readonly [K in keyof T]?: T[K] | undefined };
+
+/**
+ * The given fields that are not as they are already, each with what it was. `isSame` is for fields
+ * in which two values that look different can mean the same.
+ */
+export function findChanges<T extends object>(
+  form: T,
+  given: Given<T>,
+  isSame: Partial<Record<keyof T, (a: never, b: never) => boolean>> = {},
+): ReadonlyMap<keyof T & string, Change> {
+  const changes = new Map<keyof T & string, Change>();
+  for (const field of Object.keys(given) as (keyof T & string)[]) {
+    const [from, to] = [form[field], given[field]];
+    if (to === undefined) continue;
+    const compare = (isSame[field] ?? Object.is) as (a: unknown, b: unknown) => boolean;
+    if (!compare(from, to)) changes.set(field, { from, to });
+  }
+  return changes;
+}
+
+/** Whether two lists name the same tags, which do not differ by case or spacing. */
+export function areSameTags(a: readonly string[], b: readonly string[]): boolean {
+  const names = new Set(a.map(foldName));
+  const others = new Set(b.map(foldName));
+  return names.size === others.size && [...names].every((name) => others.has(name));
+}
+
+/** Whether two names mean the same collection. */
+export function isSameName(a: string | null, b: string | null): boolean {
+  return a === b || (a !== null && b !== null && foldName(a) === foldName(b));
+}
+
+/** Refuses an edit with all that is wrong with its fields at once. */
+export function assertNoProblems(problems: Readonly<Record<string, string>>): void {
+  if (Object.keys(problems).length > 0) throw new FieldsRefusedError(problems);
+}
+
+/** The new values of those changes that are plain columns, by the names of these. */
+export function pickColumns<T extends string>(
+  changes: ReadonlyMap<string, Change>,
+  columns: Readonly<Record<T, string>>,
+): Record<string, string | null> {
+  return Object.fromEntries(
+    Object.entries<string>(columns).flatMap(([field, column]) => {
+      const change = changes.get(field);
+      return change ? [[column, change.to as string | null]] : [];
+    }),
+  );
+}
+
+/** What the event of an edit keeps, so that a value that was replaced is not lost. */
+export function describeEdit(changes: ReadonlyMap<string, Change>): {
+  readonly fields: readonly string[];
+  readonly changes: Readonly<Record<string, Change>>;
+} {
+  return { fields: [...changes.keys()], changes: Object.fromEntries(changes) };
+}

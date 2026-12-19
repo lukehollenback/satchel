@@ -5,11 +5,11 @@ import { insertPackContents } from "../../src/query/assets.ts";
 import { recordProvenance } from "../../src/query/fields.ts";
 import {
   confirmLicense,
-  editLicenseTerms,
   getLicense,
   type LicenseConfirmation,
   type LicenseTermChanges,
 } from "../../src/query/license-admin.ts";
+import { editLicense } from "../../src/query/license-edit.ts";
 import { type LicenseState, setAssetLicense, setPackLicense } from "../../src/query/licenses.ts";
 import { createStagedPack, refreshPackStatus } from "../../src/query/packs.ts";
 import { refreshPackSearch } from "../../src/query/search-index.ts";
@@ -122,8 +122,8 @@ export async function editShown(
   licenseId: string,
   terms: LicenseTermChanges,
 ): Promise<string> {
-  const { revision } = await getLicense(ctx, licenseId);
-  return editLicenseTerms(ctx, { licenseId, revision, terms }, PAGES_ALLOWED);
+  const { editRevision: revision } = await getLicense(ctx, licenseId);
+  return editLicense(ctx, { licenseId, revision, terms }, PAGES_ALLOWED);
 }
 
 export interface TestCopy {

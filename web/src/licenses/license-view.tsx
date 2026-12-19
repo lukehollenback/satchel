@@ -5,7 +5,7 @@ import type {
   Confirmed,
   ConfirmLicenseRequest,
   Created,
-  EditTermsRequest,
+  EditLicenseRequest,
   LicenseDetailsView,
 } from "../../../src/api/contract.ts";
 import { sendJson } from "../api.ts";
@@ -39,7 +39,7 @@ import { problemOf, useChange } from "./use-change.ts";
 import { WhatChanged } from "./what-changed.tsx";
 
 interface TermsToSave {
-  readonly request: EditTermsRequest;
+  readonly request: EditLicenseRequest;
   /** What they were made from. */
   readonly drafts: TermDrafts;
 }
@@ -79,8 +79,7 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
   };
 
   const save = useChange({
-    send: ({ request }: TermsToSave) =>
-      sendJson<Created>("PATCH", `/licenses/${id}/terms`, request),
+    send: ({ request }: TermsToSave) => sendJson<Created>("PATCH", `/licenses/${id}`, request),
     onSent: (saved, { drafts }) => {
       changeDraft(id, (before) => noteOwn(before, license, { terms: drafts }));
       if (saved.id === id) return;
@@ -139,7 +138,7 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
     }
     clearResult();
     confirm.reset();
-    save.make({ request: { revision: license.revision, terms: edits }, drafts: draft.terms });
+    save.make({ request: { revision: license.editRevision, terms: edits }, drafts: draft.terms });
   };
 
   return (

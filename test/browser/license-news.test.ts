@@ -97,7 +97,7 @@ for (const width of WIDTHS) {
       const id = await addEvidence(site);
       const page = await site.open(`/licenses/${id}`, { viewport: { width, height: 800 } });
       const changes = noteChanges(page);
-      const save = `PATCH /licenses/${id}/terms`;
+      const save = `PATCH /licenses/${id}`;
 
       await startEditing(page);
       await answer(page, "AI Training", "No").click();
@@ -200,7 +200,7 @@ test(
     await news(page).getByText("Nothing was saved").waitFor();
     await page.mouse.click(...saving);
     await settle(page);
-    assert.deepEqual(changes, [`PATCH /licenses/${id}/terms`]);
+    assert.deepEqual(changes, [`PATCH /licenses/${id}`]);
     assert.ok(await save.isDisabled());
     await dismissNews(page).click();
     await save.click();
@@ -515,7 +515,7 @@ test(
     const page = await site.open(`/licenses/${id}`);
     const changes = noteChanges(page);
     const save = button(page, "Save");
-    const path = `PATCH /licenses/${id}/terms`;
+    const path = `PATCH /licenses/${id}`;
 
     // Packs can arrive every few seconds, so they hold nothing up.
     await startEditing(page);

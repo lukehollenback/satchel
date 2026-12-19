@@ -1,0 +1,37 @@
+import { z } from "zod";
+
+import { cleanText } from "./plain-text.ts";
+
+// What the values that describe a library may be, whether a sidecar or a person gives them (spec
+// §3.1 and §6). The pages use it too, so nothing here may need Node.
+
+export const MAX_LABEL = 300;
+export const MAX_PROSE = 10_000;
+const MAX_TAGS = 100;
+
+const BREAKS = /[\t\n\v\f\r\x85\u2028\u2029]+/g;
+const CONTROLS = /\p{Cc}/gu;
+
+const tooLong = (max: number): string =>
+  `Can have at most ${max.toLocaleString("en-US")} characters.`;
+
+/**
+ * Text for people on one line, so breaks become spaces and other control characters go. Half of a
+ * character pair, which JSON allows, would not survive storage.
+ */
+export const line = (max: number) =>
+  z
+    .string()
+    .max(max, tooLong(max))
+    .overwrite((value) => value.toWellFormed().replace(BREAKS, " ").replace(CONTROLS, "").trim());
+
+/** Longer text, which keeps its line breaks and tabs. */
+export const prose = z
+  .string()
+  .max(MAX_PROSE, tooLong(MAX_PROSE))
+  .overwrite((value) => cleanText(value).trim());
+
+/** A line that cannot be empty. */
+export const label = line(MAX_LABEL).min(1, "Cannot be empty.");
+
+export const tagList = z.array(label).max(MAX_TAGS, `Can have at most ${MAX_TAGS} tags.`);

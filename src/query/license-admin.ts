@@ -11,7 +11,7 @@ import {
 import { sortNaturally } from "../rules/search-words.ts";
 import { isWebAddress } from "../rules/web-address.ts";
 import { inChunks } from "./chunks.ts";
-import { InvalidInputError, NotFoundError } from "./errors.ts";
+import { InvalidInputError, NameTakenError, NotFoundError } from "./errors.ts";
 import { recordProvenance } from "./fields.ts";
 import {
   addLicenseCopy,
@@ -27,17 +27,17 @@ import {
   type PageReading,
   type VisitState,
 } from "./license-copy-jobs.ts";
-import { moveToLocalCopy } from "./license-local-copy.ts";
+import type { LicenseFacts } from "./license-edit.ts";
 import { describeUses, type LicenseUse, listUses, type StoredUse } from "./license-uses.ts";
-import { findLicenseByName, insertLicense, setPackLicense } from "./licenses.ts";
+import { findLicenseWithName, insertLicense, setPackLicense } from "./licenses.ts";
 import { revisionOf } from "./revision.ts";
-import { refreshLicenseStates } from "./search-index.ts";
+import { refreshStates } from "./search-index.ts";
 
 const MAX_PACKS_NAMED = 3;
 /** Far more than any license text. A page that is pasted whole can be large. */
 const MAX_PASTED_BYTES = 1024 * 1024;
 
-/** The library no longer is as the person saw it, or a name is taken. Nothing was changed. */
+/** The library no longer is as the person saw it. Nothing was changed. */
 export class LicenseConflictError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
@@ -64,16 +64,18 @@ export interface LicenseSummary {
   readonly packs: { readonly confirmed: number; readonly proposed: number };
   readonly hasCopy: boolean;
   /**
-   * Changes with what a page shows about the license itself: its name, address, terms and newest
-   * copy, and whether a curated one has any packs, because an edit takes those along. Edits and
-   * confirmations name the one that the person saw.
+   * Changes with what a page shows about the license itself: its details, terms and newest copy,
+   * and whether a curated one has any packs, because an edit takes those along. Confirmations name
+   * the one that the person saw.
    */
   readonly revision: string;
   /** All ten, in the order of the spec. */
   readonly terms: readonly LicenseTermView[];
 }
 
-export interface LicenseDetails extends LicenseSummary, VisitState {
+export interface LicenseDetails extends LicenseSummary, LicenseFacts, VisitState {
+  /** The same without the newest copy, for an edit, which cannot undo anything about that. */
+  readonly editRevision: string;
   readonly uses: readonly LicenseUse[];
   readonly copies: readonly LicenseCopyView[];
 }
@@ -97,9 +99,12 @@ export async function listLicenses(ctx: Context): Promise<readonly LicenseSummar
 export async function getLicense(ctx: Context, id: string): Promise<LicenseDetails> {
   const copies = await listLicenseCopies(ctx, id);
   // The revision has to be about the copies that are returned, so they are not read again.
-  const { summary, uses } = await readLicense(ctx, id, copies[0]?.id ?? null);
+  const reading = await readLicense(ctx, id, copies[0]?.id ?? null);
+  const { summary, facts, uses, editRevision } = reading;
   return {
     ...summary,
+    ...facts,
+    editRevision,
     uses: sortNaturally(await describeUses(ctx, id, uses), (use) => use.name),
     copies,
     ...(await getVisitState(ctx, id)),
@@ -109,18 +114,26 @@ export async function getLicense(ctx: Context, id: string): Promise<LicenseDetai
 interface LicenseReading {
   readonly license: Selectable<LicensesTable>;
   readonly summary: LicenseSummary;
+  readonly facts: LicenseFacts;
+  readonly editRevision: string;
   readonly uses: readonly StoredUse[];
 }
 
-async function readLicense(
+/** Everything about a license itself. The newest copy is looked up when it is not given. */
+export async function readLicense(
   ctx: Context,
   id: string,
-  newestCopyId: string | null,
+  newestCopyId?: string | null,
 ): Promise<LicenseReading> {
   const license = await getLicenseRow(ctx, id);
   const uses = await listUses(ctx, id);
-  const summary = toSummary(license, await listTerms(ctx, id), uses, newestCopyId);
-  return { license, summary, uses };
+  const copyId =
+    newestCopyId === undefined
+      ? ((await listNewestCopyIds(ctx, id)).get(id) ?? null)
+      : newestCopyId;
+  const summary = toSummary(license, await listTerms(ctx, id), uses, copyId);
+  const editRevision = revisionOf(describeContent(license, summary.terms, uses));
+  return { license, summary, facts: toFacts(license), editRevision, uses };
 }
 
 /** Refuses a change when the person saw another revision. `outcome` says what did not happen. */
@@ -141,13 +154,6 @@ export type LicenseTermChanges = Readonly<
   >
 >;
 
-/** Changes to the terms of a license, as a person saw it. */
-export interface LicenseEdit {
-  readonly licenseId: string;
-  readonly revision: string;
-  readonly terms: LicenseTermChanges;
-}
-
 export interface LicenseInput {
   readonly name: string;
   readonly url?: string | null | undefined;
@@ -162,12 +168,7 @@ export async function createLicense(
   assertHuman(ctx, "create a license");
   assertWebAddress(url);
   return inTransaction(ctx, async (tx) => {
-    const existing = await findLicenseByName(tx, name);
-    if (existing) {
-      throw new LicenseConflictError(
-        `The name "${name}" already means the license "${existing.name}". Choose another name.`,
-      );
-    }
+    await assertNameIsFree(tx, name);
     const id = await insertLicense(tx, { name, url }, terms);
     await tx.events.record(tx, {
       type: "license.created",
@@ -179,78 +180,28 @@ export async function createLicense(
   });
 }
 
-/** Refuses what no sidecar could give either. None and an empty one mean that there is none. */
-function assertWebAddress(url: string | null | undefined): void {
-  if (!url || isWebAddress(url)) return;
-  throw new InvalidInputError(
-    "The address has to start with http:// or https:// and be at most 2,048 characters long.",
-  );
+/**
+ * Refuses a name by which a sidecar could mean another license, because the two could not be told
+ * apart (spec §7). `ownId` is the license that gets the name.
+ */
+export async function assertNameIsFree(
+  ctx: Context,
+  name: string,
+  ownId: string | null = null,
+): Promise<void> {
+  const holder = await findLicenseWithName(ctx, name, ownId);
+  if (holder) throw new NameTakenError("license", name, holder);
 }
 
-/**
- * Changes terms of a license, and returns the id of the license that now has them. That is a new
- * local copy when the license is curated, and everything that had the curated one moves to it
- * (AC-L6). Confirmations stay, because only a person can come here (spec §7). An edit from a page
- * that is out of date is refused, so that it cannot undo a newer one (AC-L21).
- */
-export async function editLicenseTerms(
-  ctx: Context,
-  { licenseId: id, revision, terms }: LicenseEdit,
-  reading: PageReading,
-): Promise<string> {
-  assertHuman(ctx, "edit the terms of a license");
-  return inTransaction(ctx, async (tx) => {
-    const copyId = (await listNewestCopyIds(tx, id)).get(id) ?? null;
-    const { license, summary } = await readLicense(tx, id, copyId);
-    assertRevision(summary, revision, "nothing was saved");
-    const changes = summary.terms.flatMap((term) => {
-      const { key, value, note, sourceText } = term;
-      const given = terms[key];
-      if (!given) return [];
-      const to = {
-        value: given.value,
-        note: given.note === undefined ? note : given.note || null,
-        // The quote supported the old value, and beside another one it could contradict it.
-        sourceText: given.value === value ? sourceText : null,
-      };
-      if (to.value === value && to.note === note) return [];
-      return [{ key, from: { value, note, sourceText }, to }];
-    });
-    if (changes.length === 0) return id;
+/** Refuses what no sidecar could give either. None and an empty one mean that there is none. */
+function assertWebAddress(url: string | null | undefined): void {
+  const problem = describeAddressProblem(url);
+  if (problem !== null) throw new InvalidInputError(problem);
+}
 
-    const holderId = summary.isCurated
-      ? await moveToLocalCopy(
-          tx,
-          license,
-          Object.fromEntries(summary.terms.map(({ key, ...term }) => [key, term])),
-        )
-      : id;
-    for (const { key, to } of changes) {
-      await tx.db
-        .updateTable("license_terms")
-        .set({
-          value: to.value,
-          note: to.note,
-          source_text: to.sourceText,
-          ...touchStamp(tx),
-        })
-        .where("license_id", "=", holderId)
-        .where("term_key", "=", key)
-        .execute();
-    }
-    await tx.events.record(tx, {
-      type: "license.edited",
-      entity: "license",
-      entityId: holderId,
-      payload: {
-        copiedFrom: holderId === id ? null : id,
-        terms: Object.fromEntries(changes.map(({ key, from, to }) => [key, { from, to }])),
-      },
-    });
-    // A visit that waits for the curated license finds no pack there any more.
-    if (holderId !== id) await enqueueNewLicenseCopies(tx, { licenseId: holderId }, reading);
-    return holderId;
-  });
+export function describeAddressProblem(url: string | null | undefined): string | null {
+  if (!url || isWebAddress(url)) return null;
+  return "The address has to start with http:// or https:// and be at most 2,048 characters long.";
 }
 
 /**
@@ -272,7 +223,7 @@ export async function assignLicense(
     await getLicenseRow(tx, licenseId);
     const changed: string[] = [];
     const packs = await listPackLicenses(tx, [...new Set(packIds)]);
-    assertImported(packs);
+    assertNoneStaged(packs);
     const others = packs.filter((pack) => pack.licenseId !== seenLicenseId);
     if (seenLicenseId !== undefined && others.length > 0) {
       throw new LicenseConflictError(
@@ -294,7 +245,7 @@ export async function assignLicense(
       changed.push(id);
     }
     await recordProvenance(tx, "pack", changed, ["license"]);
-    await refreshLicenseStates(tx, changed);
+    await refreshStates(tx, changed);
     if (changed.length > 0) await enqueueNewLicenseCopies(tx, { licenseId }, reading);
   });
 }
@@ -373,7 +324,7 @@ export async function confirmLicense(
     const { summary, uses: allUses } = await readLicense(tx, licenseId, copyId);
     const ids = [...new Set(shown.map((pack) => pack.packId))];
     const chosen = await listPackLicenses(tx, ids);
-    assertImported(chosen);
+    assertNoneStaged(chosen);
     const wanted = new Set(ids);
     const described = await describeUses(
       tx,
@@ -402,7 +353,7 @@ export async function confirmLicense(
         },
       });
     }
-    await refreshLicenseStates(tx, confirmed);
+    await refreshStates(tx, confirmed);
     return { confirmed: confirmed.length };
   });
 }
@@ -426,7 +377,11 @@ function assertAsShown(
 }
 
 /** Nobody can have seen the files of a pack that is still waiting for its import (AC-L22). */
-function assertImported(packs: readonly PackLicense[]): void {
+export async function assertImported(ctx: Context, packIds: readonly string[]): Promise<void> {
+  assertNoneStaged(await listPackLicenses(ctx, packIds));
+}
+
+function assertNoneStaged(packs: readonly PackLicense[]): void {
   const staged = packs.filter((pack) => pack.status === "staged");
   if (staged.length === 0) return;
   throw new LicenseConflictError(
@@ -561,21 +516,39 @@ function toTermViews(rows: readonly TermRow[]): readonly LicenseTermView[] {
   });
 }
 
+function toFacts(license: Selectable<LicensesTable>): LicenseFacts {
+  const { name, version, publisher, spdx_id: spdxId, url, credit_text: creditText } = license;
+  return { name, version, publisher, spdxId, url, creditText };
+}
+
+/** What a person can edit, and whether an edit of a curated license takes packs along. */
+function describeContent(
+  license: Selectable<LicensesTable>,
+  terms: readonly LicenseTermView[],
+  uses: readonly StoredUse[],
+): unknown {
+  const statements = terms.map(({ key, value, note, sourceText }) => [
+    key,
+    value,
+    note,
+    sourceText,
+  ]);
+  return [
+    Object.values(toFacts(license)),
+    statements,
+    license.is_curated === 1 ? uses.length > 0 : null,
+  ];
+}
+
 function toSummary(
-  { id, slug, name, url, is_curated }: Selectable<LicensesTable>,
+  license: Selectable<LicensesTable>,
   terms: readonly TermRow[],
   uses: readonly StoredUse[],
   newestCopyId: string | null,
 ): LicenseSummary {
   const confirmed = uses.filter((use) => use.state === "confirmed").length;
   const views = toTermViews(terms);
-  const statements = views.map(({ key, value, note, sourceText }) => [
-    key,
-    value,
-    note,
-    sourceText,
-  ]);
-  const hasPacks = is_curated === 1 ? uses.length > 0 : null;
+  const { id, slug, name, url, is_curated } = license;
   return {
     id,
     slug,
@@ -584,7 +557,7 @@ function toSummary(
     isCurated: is_curated === 1,
     packs: { confirmed, proposed: uses.length - confirmed },
     hasCopy: newestCopyId !== null,
-    revision: revisionOf([name, url, statements, newestCopyId, hasPacks]),
+    revision: revisionOf([describeContent(license, views, uses), newestCopyId]),
     terms: views,
   };
 }
