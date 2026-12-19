@@ -4,6 +4,7 @@ import type { FacetsView } from "../../../src/api/contract.ts";
 import { isToldAbove } from "../api.ts";
 import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
+import { Judging } from "../policies/policy-result.tsx";
 import { MAX_SIZE, MIN_SIZE } from "./shelf-places.ts";
 import { mainOf } from "./view.ts";
 
@@ -12,7 +13,9 @@ const CLEAR = "Clear Search and Filters";
 export interface ListBarProps {
   /** How much matches. */
   readonly found: UseQueryResult<FacetsView>;
-  /** Says that for a person. */
+  /** Whether the results of the policy are still to come. It is said once here, for all cells. */
+  readonly isJudging: boolean;
+  /** Says what matches for a person. */
   readonly children: (found: FacetsView) => ReactNode;
   /** Null when there is nothing to clear, or when that is offered in place of the list. */
   readonly onClear: (() => void) | null;
@@ -25,7 +28,8 @@ export const countsOf = ({ data, isError }: UseQueryResult<FacetsView>): FacetsV
   isError ? null : (data ?? null);
 
 /** The line above the cells, which stays in view. */
-export function ListBar({ found, children, onClear, size, onSize }: ListBarProps) {
+export function ListBar(props: ListBarProps) {
+  const { found, isJudging, children, onClear, size, onSize } = props;
   const isUncounted = found.isError && !isToldAbove(found.error);
   const bar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -44,7 +48,8 @@ export function ListBar({ found, children, onClear, size, onSize }: ListBarProps
       {/* Always there, so that a screen reader says what changes in it. */}
       <p role="status">
         {isUncounted && "The number of matches could not be read."}
-        {found.data !== undefined && !isUncounted && children(found.data)}
+        {found.data !== undefined && !isUncounted && children(found.data)}{" "}
+        {isJudging && <Judging />}
       </p>
       {isUncounted && (
         <LeavingButton onClick={() => void found.refetch()}>Count Again</LeavingButton>

@@ -67,28 +67,32 @@ export interface ReadOptions<T = unknown> {
 /** What was read last from the same address, while the next answer is under way. */
 const lastFrom =
   (path: string, asked: string) =>
-  <T>(
-    last: T | undefined,
-    { queryKey: [from, lastAsked] }: Pick<Query, "queryKey"> = { queryKey: [] },
-  ) =>
-    from === path && last !== undefined ? lastAnswerFor(asked, String(lastAsked), last) : undefined;
+  <T>(last: T | undefined, query?: Pick<Query, "queryKey" | "state">): T | undefined => {
+    if (query === undefined || last === undefined) return undefined;
+    const [from, lastAsked] = query.queryKey;
+    const hasFailed = query.state.status === "error";
+    return from === path ? lastAnswerFor(asked, String(lastAsked), last, hasFailed) : undefined;
+  };
 
-/** Keeps what is shown also when the next question gets no answer, which the page has to tell. */
-function useLast<Q extends Pick<UseQueryResult, "data" | "isError">>(
-  path: string,
-  asked: string,
-  query: Q,
-): Q {
-  const { data, isError } = query;
+/**
+ * Keeps what is shown also when the next question gets no answer, or the same one none any more. The
+ * page has to tell that. When only a further part of a list failed, the parts before it still hold.
+ */
+function useLast<
+  Q extends Pick<UseQueryResult, "data" | "isError"> & { readonly isFetchNextPageError?: boolean },
+>(path: string, asked: string, query: Q): Q {
+  const { data, isError, isFetchNextPageError = false } = query;
   const [last, setLast] = useState({ path, asked, data });
   if (data !== undefined && (data !== last.data || asked !== last.asked)) {
     setLast({ path, asked, data });
   }
-  if (data !== undefined || !isError || last.path !== path) return query;
+  if (!isError || isFetchNextPageError || last.path !== path) return query;
+  const shown =
+    data === undefined
+      ? lastAnswerFor(asked, last.asked, last.data, true)
+      : lastAnswerFor(asked, asked, data, true);
   // Not a copy, because reading each field would make the page follow all of them.
-  return Object.create(query, {
-    data: { value: lastAnswerFor(asked, last.asked, last.data) },
-  }) as Q;
+  return Object.create(query, { data: { value: shown } }) as Q;
 }
 
 /** For every answer of an address, whatever its parameters are. */

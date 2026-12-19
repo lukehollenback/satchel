@@ -30,8 +30,8 @@ export const blockedByOf = (policy: Judged): PolicyVerdict["blockedBy"] =>
   policy === null || policy === "reading" ? [] : policy.blockedBy;
 
 /** Stands where the result will be. */
-export function Judging({ className = "" }: { readonly className?: string }) {
-  return <span className={`quiet loading ${className}`}>Loading…</span>;
+export function Judging() {
+  return <span className="quiet loading">Loading…</span>;
 }
 
 /** Whether the policy allows it, with the name of the policy. */

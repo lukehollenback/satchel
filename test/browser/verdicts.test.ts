@@ -13,7 +13,7 @@ import type {
 import type { Context } from "../../src/context.ts";
 import { ensureLicense } from "../../src/query/licenses.ts";
 import { refreshPackStatus } from "../../src/query/packs.ts";
-import { createPolicy, listPolicies } from "../../src/query/policies.ts";
+import { createPolicy, editPolicy, getPolicy, listPolicies } from "../../src/query/policies.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { assetNamed, editAssetShown } from "../support/edits.ts";
@@ -119,6 +119,26 @@ const PLACES: readonly Place[] = [
   },
 ];
 
+/** Waits until each of these parts has this result. The mark of a term has no text. */
+async function untilTold(parts: readonly Locator[], result: string): Promise<void> {
+  for (const part of parts) {
+    await part.locator(".allowed, .facts .state").getByText(result, { exact: true }).waitFor();
+  }
+}
+
+/** No result is on the page, and none comes a moment later either. */
+async function assertSilent(page: Page, when: string): Promise<void> {
+  await until(async () => (await verdictsOn(page)).length === 0, `no result ${when}`);
+  for (let frames = 0; frames < 3; frames += 1) await drawn(page);
+  assert.deepEqual(await verdictsOn(page), [], when);
+}
+
+/** Lets everything fail that is asked about this policy. */
+const failAbout = (page: Page, policyId: string) =>
+  page.route(isAbout(policyId), (route) =>
+    route.fulfill({ status: 500, json: { error: { code: "internal", message: FAILURE } } }),
+  );
+
 for (const { name, path, parts, results, asks } of PLACES) {
   test(`AC-U211 only the chosen policy is heard for ${name}`, TEST_TIMEOUT, async (t) => {
     const site = await openSite(t);
@@ -129,21 +149,9 @@ for (const { name, path, parts, results, asks } of PLACES) {
       expected: [/500 \(Internal Server Error\)/],
     });
     const all = parts(page);
-    const told = async (result: string): Promise<void> => {
-      for (const part of all) {
-        // Not the mark of a term, which has no text.
-        await part.locator(".allowed, .facts .state").getByText(result, { exact: true }).waitFor();
-      }
-    };
-    const reading = async (): Promise<void> => {
-      for (const part of all) await part.getByText("Loading…", { exact: true }).first().waitFor();
-    };
-    /** None comes a moment later either. */
-    const assertSilent = async (when: string): Promise<void> => {
-      await until(async () => (await verdictsOn(page)).length === 0, `no result ${when}`);
-      for (let frames = 0; frames < 3; frames += 1) await drawn(page);
-      assert.deepEqual(await verdictsOn(page), [], when);
-    };
+    const told = (result: string): Promise<void> => untilTold(all, result);
+    // Once for all shelves or cells, in the line above them.
+    const reading = [page.locator(".bar"), ...(name === "the library" ? [] : all)];
     await switcherOf(page).selectOption(FIRST);
     await told(results[0]);
     await cellOf(page, "Gate").waitFor();
@@ -160,8 +168,9 @@ for (const { name, path, parts, results, asks } of PLACES) {
       async () => asks.every((ask) => asked.some((one) => ask.test(one))),
       "all that has a result to be asked for",
     );
-    await assertSilent("while it is read");
-    await reading();
+    await assertSilent(page, "while it is read");
+    for (const part of reading) await part.getByText("Loading…", { exact: true }).waitFor();
+    assert.equal(await page.getByText("Loading…").count(), reading.length);
     // What no policy changes is still there.
     assert.equal(await cellsIn(page.locator("main")).count(), 3);
     held.resolve();
@@ -173,9 +182,7 @@ for (const { name, path, parts, results, asks } of PLACES) {
     );
 
     const third = await policyNamed(site.ctx, THIRD);
-    await page.route(isAbout(third), (route) =>
-      route.fulfill({ status: 500, json: { error: { code: "internal", message: FAILURE } } }),
-    );
+    await failAbout(page, third);
     await switcherOf(page).selectOption(THIRD);
     const failures = page.getByRole("alert").filter({ hasText: FAILURE });
     // The counts have words of their own, and the list and each part say why.
@@ -187,16 +194,58 @@ for (const { name, path, parts, results, asks } of PLACES) {
     for (const part of all) {
       if (name !== "the library") await part.getByRole("alert").getByText(FAILURE).waitFor();
     }
-    await assertSilent("after a failure");
+    await assertSilent(page, "after a failure");
     assert.equal(await page.locator("main").getByText("Loading…").count(), 0);
     assert.equal(await cellsIn(page.locator("main")).count(), 3);
 
-    await page.unroute(isAbout(third));
+    await page.unrouteAll();
     // Back to one that can be read.
     await switcherOf(page).selectOption(FIRST);
     await told(results[0]);
     await until(async () => (await failures.count()) === 0, "no failure any more");
   });
+}
+
+for (const { name, path, parts, results } of PLACES) {
+  test(
+    `AC-U211 an old result does not stay beside a failure for ${name}`,
+    TEST_TIMEOUT,
+    async (t) => {
+      const site = await openSite(t);
+      const { ctx } = site;
+      const ids = await addCastle(ctx);
+      const policyId = await policyNamed(ctx, FIRST);
+      for (const result of ["", "allowed"]) {
+        const address = new URL(path(ids), site.address);
+        address.searchParams.set("policy", policyId);
+        if (result !== "") address.searchParams.set("policyResult", result);
+        const page = await site.open(address.href.slice(address.origin.length), {
+          viewport: DESKTOP,
+          expected: [/500 \(Internal Server Error\)/],
+        });
+        await untilTold(parts(page), results[0]);
+        const policy = await getPolicy(ctx, policyId);
+        const rules = { ...policy.rules, attribution_required: ["no"] } as const;
+        const save = { id: policyId, name: FIRST, allowUnconfirmed: policy.allowUnconfirmed };
+        await editPolicy(ctx, { ...save, rules, revision: policy.revision });
+        await failAbout(page, policyId);
+        await page.clock.fastForward(POLL_MS);
+        await button(page, "Show Changes").click();
+        await page.getByRole("alert").getByText(FAILURE).first().waitFor();
+        await page.getByText("The number of matches could not be read.").waitFor();
+        await assertSilent(page, `after a failure with "${result}"`);
+        // A list that has only what it allowed says the same without a word.
+        assert.equal(await cellsIn(page.locator("main")).count(), result === "" ? 3 : 0);
+
+        await page.unrouteAll();
+        await page.reload();
+        if (result === "") await untilTold(parts(page), results[1]);
+        await page.close();
+        const { revision } = await getPolicy(ctx, policyId);
+        await editPolicy(ctx, { ...save, rules: policy.rules, revision });
+      }
+    },
+  );
 }
 
 test("AC-U211 what another policy blocks is not shown as its own", TEST_TIMEOUT, async (t) => {

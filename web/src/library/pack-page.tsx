@@ -17,7 +17,7 @@ import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
 import { cameFromHistory, go, Link } from "../navigation.tsx";
 import { Failed, Loaded, Page } from "../page.tsx";
-import { isJudging, type Judged, Judging, judgedOf } from "../policies/policy-result.tsx";
+import { isJudging, type Judged, judgedOf } from "../policies/policy-result.tsx";
 import { FollowedPolicy } from "../policies/use-policies.ts";
 import { useRead, useReadParts } from "../queries.ts";
 import { formatCount, STATUS_LABELS } from "../words.ts";
@@ -155,17 +155,12 @@ function OpenPack(props: OpenPackProps) {
       <PackHead pack={pack} policy={policy} problem={problem} back={back} />
       <ListBar
         found={found}
+        isJudging={isJudging(filter, assets.query)}
         onClear={isFiltered && !isNothing ? clear : null}
         size={size}
         onSize={setSize}
       >
-        {({ total }) => (
-          <>
-            <strong>{formatCount(total, "Asset")}</strong>{" "}
-            {/* The cells have no place to say it. */}
-            {isJudging(filter, assets.query) && <Judging />}
-          </>
-        )}
+        {({ total }) => <strong>{formatCount(total, "Asset")}</strong>}
       </ListBar>
       <div className="found">
         {all.total === 0 ? (

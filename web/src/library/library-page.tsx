@@ -151,6 +151,7 @@ function FullLibrary({ address, all, shelves, beside }: FullLibraryProps) {
       <GroupHeads filter={filter} />
       <ListBar
         found={found}
+        isJudging={isJudging(filter, shelves.query)}
         onClear={isFiltered && !isNothing ? clear : null}
         size={size}
         onSize={setSize}
@@ -208,7 +209,6 @@ function FoundShelves({ address, shelves, beside, packs, size }: FoundShelvesPro
             shelves={flatten(pages)}
             packs={packs}
             address={address}
-            isJudging={isJudging(address.filter, query)}
             beside={beside}
             size={size}
             start={start}
