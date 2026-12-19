@@ -31,8 +31,10 @@ export function textsIn(source: string): readonly string[] {
   const code = source.replaceAll(/\/\*[\s\S]*?\*\/|(?<=^|\s)\/\/.*$|<Glyph name="/gm, "");
   const between = [...code.matchAll(/(?<!\w)<\/?[A-Za-z][^<>]*>([^<>{}]*)(?=<\/?[A-Za-z])/g)];
   const attributes = [...code.matchAll(new RegExp(`\\b(?:${TOLD})="([^"]+)"`, "g"))];
-  return [...between, ...attributes]
-    .map(([, text = ""]) => text.replaceAll(/\s+/g, " ").trim())
-    // Code stands between two elements of a function too, and begins with what ends the first one.
-    .filter((text) => /\p{L}/u.test(text) && !/^[;),]/.test(text));
+  return (
+    [...between, ...attributes]
+      .map(([, text = ""]) => text.replaceAll(/\s+/g, " ").trim())
+      // Code stands between two elements of a function too, and begins with what ends the first one.
+      .filter((text) => /\p{L}/u.test(text) && !/^[;),]/.test(text))
+  );
 }
