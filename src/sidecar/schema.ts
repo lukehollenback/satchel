@@ -4,7 +4,14 @@ import { shorten } from "../archive/source.ts";
 import { ASSET_KINDS } from "../rules/kinds.ts";
 import { LICENSE_TERMS, type LicenseTermKey } from "../rules/license-terms.ts";
 import { cleanText } from "../rules/plain-text.ts";
-import { label, line, MAX_LABEL, prose, tagList as tags } from "../rules/value-fields.ts";
+import {
+  label,
+  line,
+  MAX_LABEL,
+  prose,
+  statedLine,
+  tagList as tags,
+} from "../rules/value-fields.ts";
 import { webAddressSchema as url } from "../rules/web-address.ts";
 
 // Anyone can write a sidecar (spec §6.4), so every string and list has a limit. They leave room
@@ -93,10 +100,10 @@ const entitlementSchema = z.strictObject({
 const packSchema = z.strictObject({
   name: label,
   description: prose.nullish(),
-  vendor: line(MAX_LABEL).nullish(),
-  collection: line(MAX_LABEL).nullish(),
+  vendor: statedLine.nullish(),
+  collection: statedLine.nullish(),
   source_url: url.nullish(),
-  version: line(MAX_LABEL).nullish(),
+  version: statedLine.nullish(),
   status: status.nullish(),
   tags: tags.nullish(),
   license: licenseSchema.nullish(),
@@ -108,10 +115,10 @@ const assetSchema = z
     files: z.array(path).min(1).max(MAX_FILES_PER_ASSET),
     primary_file: path.nullish(),
     standalone: z.boolean().nullish(),
-    name: line(MAX_LABEL).nullish(),
+    name: statedLine.nullish(),
     kind: z.enum(ASSET_KINDS).nullish(),
     description: prose.nullish(),
-    style: line(MAX_LABEL).nullish(),
+    style: statedLine.nullish(),
     status: status.nullish(),
     tags: tags.nullish(),
     license: licenseSchema.nullish(),

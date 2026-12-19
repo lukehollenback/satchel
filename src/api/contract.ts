@@ -4,7 +4,7 @@ import { ID_PATTERN } from "../rules/ids.ts";
 import { ASSET_KINDS } from "../rules/kinds.ts";
 import { LICENSE_TERMS } from "../rules/license-terms.ts";
 import { cleanText, isBlank } from "../rules/plain-text.ts";
-import { label, line, MAX_LABEL, MAX_PROSE, prose } from "../rules/value-fields.ts";
+import { label, MAX_LABEL, MAX_PROSE, optionalLine, prose } from "../rules/value-fields.ts";
 import { webAddressSchema } from "../rules/web-address.ts";
 
 // What the API takes and gives (spec §2.4 and §11). The web page uses these types too, so nothing
@@ -142,7 +142,7 @@ export const createLicenseRequestSchema = z.strictObject({
 
 /** A field that can be empty. An empty text is none, so both give null. */
 const clearable = (schema: typeof prose) => schema.transform((text) => text || null).nullable();
-const clearableLine = clearable(line(MAX_LABEL));
+const clearableLine = clearable(optionalLine);
 const clearableAddress = z
   .string()
   .trim()

@@ -217,6 +217,19 @@ test("AC-D19 a main file that a sidecar chose can be accepted", () =>
     assert.equal((await originsOf(ctx, await assetNamed(ctx, "Alone"))).primary_file, "importer");
   }));
 
+test("a value that nobody can see in a sidecar is none", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    const invisible = "\u200b\u2800";
+    const pack = { vendor: invisible, collection: invisible, version: invisible };
+    const entry = { files: ["a.dat"], name: invisible, style: invisible };
+    const { packId } = await importPack(lib, ["a"], sidecarJson(pack, [entry]));
+    const { vendor, collection, version } = await getPack(ctx, packId);
+    assert.deepEqual([vendor, collection, version], [null, null, null]);
+    const { name, style } = await getAsset(ctx, await assetNamed(ctx, "A"));
+    assert.deepEqual([name, style], ["A", null]);
+  }));
+
 test("AC-D19 what a person accepted as set aside or not stays so", () =>
   withImportLibrary(async (lib) => {
     const { ctx } = lib;

@@ -303,6 +303,23 @@ test("AC-D16 a pack comes back with what was set aside with it", () =>
     await editPackShown(ctx, packId, { isIgnored: false });
     assert.deepEqual(await namesFound(ctx, "forest"), ["Elm", "Oak", "Pine"]);
 
+    // Accepting what the import did is not setting it aside.
+    const papers = await addPack(importer, "Drafts", [
+      { name: "Sketch", status: "ignored" },
+      { name: "List" },
+      { name: "Plan", status: "ignored" },
+    ]);
+    await editAssetShown(ctx, await assetNamed(ctx, "Sketch"), { isIgnored: true });
+    const list = await assetNamed(ctx, "List");
+    await editAssetShown(ctx, list, { isIgnored: true });
+    await editPackShown(ctx, papers, { isIgnored: false });
+    assert.deepEqual(await namesFound(ctx, "drafts"), ["List"]);
+    // With nothing but the work of the import, all of them come back.
+    await setAssetStatus(importer, [list], "ignored");
+    await refreshPackStatus(ctx, papers);
+    await editPackShown(ctx, papers, { isIgnored: false });
+    assert.deepEqual(await namesFound(ctx, "drafts"), ["List", "Plan", "Sketch"]);
+
     const notes = await addPack(importer, "Papers", [{ name: "Read Me", status: "ignored" }]);
     await editPackShown(ctx, notes, { isIgnored: false });
     assert.deepEqual(await namesFound(ctx, "papers"), ["Read Me"]);

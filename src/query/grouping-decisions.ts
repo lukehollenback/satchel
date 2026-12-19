@@ -193,6 +193,10 @@ export async function mergeAssets(
     );
     const kind = chooseKind(asset, before.kind, merged.kind);
     await writeDerived(importer, asset, { mainId: merged.mainId, ...kind });
+    // What is recorded about the main file was said about another one.
+    if (merged.mainId !== before.mainId) {
+      await dropProvenance(tx, "asset", asset.id, "primary_file");
+    }
     const texts = await inheritTexts(tx, origins);
     const derived = lowestStatus(origins.map((origin) => origin.status));
     const needsReview = await carryStatus(importer, heir, { current: asset.status, derived });

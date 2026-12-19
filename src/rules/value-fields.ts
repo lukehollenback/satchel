@@ -36,5 +36,17 @@ export const label = line(MAX_LABEL)
   .min(1, "Cannot be empty.")
   .refine((value) => !isBlank(value), "Cannot be empty.");
 
+/** Whether a person would take a value for an empty one, although it is none. */
+const looksEmpty = (value: string): boolean => value !== "" && isBlank(value);
+
+/** A line that can be empty, as a person types it. */
+export const optionalLine = line(MAX_LABEL).refine(
+  (value) => !looksEmpty(value),
+  "Has nothing that can be seen.",
+);
+
+/** A line that can be empty, as a sidecar gives it. What nobody can see is empty too. */
+export const statedLine = line(MAX_LABEL).overwrite((value) => (looksEmpty(value) ? "" : value));
+
 export const TOO_MANY_TAGS = `Can have at most ${MAX_TAGS} tags.`;
 export const tagList = z.array(label).max(MAX_TAGS, TOO_MANY_TAGS);

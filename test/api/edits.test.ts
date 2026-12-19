@@ -12,7 +12,7 @@ import {
   suggestionsSchema,
 } from "../../src/api/contract.ts";
 import { assertRefused, openTestApi } from "../support/api.ts";
-import { assetNamed, contentOf } from "../support/edits.ts";
+import { assetNamed, contentOf, editPackShown } from "../support/edits.ts";
 import { addPack as addImportedPack, licenseIdOf } from "../support/licenses.ts";
 import { addPack } from "../support/searchable-packs.ts";
 
@@ -112,7 +112,22 @@ test("AC-D17 every field that is not valid is named, and a wrong request is not"
     "name",
     "tags",
   ]);
-  await refuse(`/packs/${packId}`, { revision, fields: { name: invisible } }, ["name"]);
+  await refuse(
+    `/packs/${packId}`,
+    { revision, fields: { name: invisible, vendor: invisible, collection: invisible } },
+    ["collection", "name", "vendor"],
+  );
+  // Some can only be judged by what is stored, and they are told with the others.
+  const tags = Array.from({ length: 101 }, (_, index) => `tag ${index}`);
+  await refuse(`/packs/${packId}`, { revision, fields: { sourceUrl: "nowhere", tags } }, [
+    "sourceUrl",
+    "tags",
+  ]);
+  await refuse(
+    `/assets/${assetId}`,
+    { revision, fields: { name: "", tags, licenseId: assetId, primaryFileId: packId } },
+    ["licenseId", "name", "primaryFileId", "tags"],
+  );
   await refuse(`/licenses/${licenseId}`, { revision, details: { name: invisible } }, ["name"]);
   for (const path of ["collections", "tags"]) {
     await refuse(`/${path}/${assetId}`, { revision, name: invisible }, ["name"]);
@@ -127,6 +142,18 @@ test("AC-D17 every field that is not valid is named, and a wrong request is not"
     assert.deepEqual([error.status, error.fields], [400, undefined]);
   }
   assert.deepEqual(await contentOf(api.ctx), before);
+});
+
+test("AC-D6 an empty text takes the vendor and the collection away", async (t) => {
+  const api = await openTestApi(t);
+  const packId = await addPack(api.ctx, "Forest", [{ name: "Oak" }], { collection: "Nature" });
+  await editPackShown(api.ctx, packId, { vendor: "Example Studio" });
+  const { editRevision: revision } = await api.read(`/packs/${packId}`, packDetailsSchema);
+  const fields = { vendor: "", collection: " " };
+  const answer = await api.post(`/packs/${packId}`, { revision, fields }, "PATCH");
+  assert.equal(answer.status, 200);
+  const { vendor, collection } = await api.read(`/packs/${packId}`, packDetailsSchema);
+  assert.deepEqual([vendor, collection], [null, null]);
 });
 
 test("AC-D10 AC-D17 collections and tags are renamed, merged and removed", async (t) => {

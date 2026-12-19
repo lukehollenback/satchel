@@ -46,11 +46,7 @@ export async function editAsset(
     assertSeen(`The asset "${form.name}"`, editRevisionOf(form), revision);
     const changes = findChanges(form, fields, { tags: areSameTags });
     const { tags, licenseId, primaryFileId, isIgnored } = fields;
-    assertNoProblems({
-      ...checkTags(tags, form.tags),
-      ...(changes.has("licenseId") ? await checkLicense(tx, licenseId) : {}),
-      ...(changes.has("primaryFileId") ? await checkMainFile(tx, id, primaryFileId) : {}),
-    });
+    assertNoProblems(await findProblems(tx, id, { form, fields }));
 
     const accepted = await acceptSame(tx, "asset", id, fields, changes);
     if (changes.size + accepted.length === 0) return id;
@@ -83,6 +79,30 @@ export async function editAsset(
     });
     return id;
   });
+}
+
+/** What is wrong with these values of an asset as it is now, by the name of the field (AC-D17). */
+export async function checkAssetFields(
+  ctx: Context,
+  assetId: string,
+  fields: AssetEdit["fields"],
+): Promise<Readonly<Record<string, string>>> {
+  const { form } = await loadAssetForm(ctx, assetId);
+  return findProblems(ctx, assetId, { form, fields });
+}
+
+async function findProblems(
+  ctx: Context,
+  assetId: string,
+  { form, fields }: { readonly form: AssetForm; readonly fields: AssetEdit["fields"] },
+): Promise<Readonly<Record<string, string>>> {
+  const changes = findChanges(form, fields);
+  const { tags, licenseId, primaryFileId } = fields;
+  return {
+    ...checkTags(tags, form.tags),
+    ...(changes.has("licenseId") ? await checkLicense(ctx, licenseId) : {}),
+    ...(changes.has("primaryFileId") ? await checkMainFile(ctx, assetId, primaryFileId) : {}),
+  };
 }
 
 /** What is wrong with a license that an asset or a pack should get, by the name of the field. */
