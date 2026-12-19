@@ -170,7 +170,7 @@ test("AC-U2 what opens on the page of a pack has names", MODEL_TIMEOUT, async (t
   const page = await site.open(`/packs/${id}`, { expected: [NO_PREVIEW] });
   await page.getByText("About This Pack").click();
   await page.getByRole("button", { name: "readme.txt" }).click();
-  await page.getByRole("document").waitFor();
+  await page.getByRole("document", { name: "readme.txt" }).waitFor();
   await assertNamed(page, "The page of a pack with a readme");
   // What each of them is shown with, once it is there.
   for (const [name, shown] of [
