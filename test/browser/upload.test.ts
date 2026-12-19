@@ -718,8 +718,9 @@ test(
     const getAnswers = connection.loseAnswers(POST_COMMIT);
     await dropOn(page, await makeArchives(site, ["a.zip"]));
     await told(page, "No Answer, Trying Again").waitFor();
-    getAnswers();
+    // In this order, because the first server would still know what it added.
     await site.restart();
+    getAnswers();
     const part = partIn(page, "a.zip", "Not Certain");
     const unsure = part.getByText("It may have been added. Look under Recent Activity.");
     await passUntil(page, 5 * SECOND, unsure);
