@@ -10,6 +10,7 @@ import { findOnDisk, isNotFound, pathExists } from "../library-files.ts";
 import { originalOf, SIDECAR_SUFFIX } from "../paths.ts";
 import { packNameOf } from "../plan-assets.ts";
 import { getImportTarget, type ImportTarget } from "../query/archives.ts";
+import { EXPORT_SENTENCES } from "../query/export-sentences.ts";
 import { type PackRecord, readPackRecord } from "../query/pack-record.ts";
 import { listPackFiles, type PackFile } from "../query/regroup.ts";
 import { areClaimsDismissed, type ExportOutcome } from "../query/sidecar-exports.ts";
@@ -29,8 +30,8 @@ import { inTurns, Turns } from "../turns.ts";
 
 /** Why a pack is left out of an export. The message is for a person. */
 class LeftOutError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
+  constructor(cause: keyof typeof EXPORT_SENTENCES, options?: ErrorOptions) {
+    super(EXPORT_SENTENCES[cause], options);
     this.name = "LeftOutError";
   }
 }
@@ -52,7 +53,7 @@ export async function exportSidecar(
       const outcome = await tryExport(ctx, config, archiveId);
       if (outcome !== "changed") return outcome;
     }
-    throw new LeftOutError("The pack changed while it was exported. Export again.");
+    throw new LeftOutError("changing");
   } catch (error) {
     return { is: "left_out", reason: explain(error) };
   }
@@ -108,7 +109,7 @@ async function tryExport(
     // Looked at again right before the file is replaced, because all of this can take long.
     const now = await getImportTarget(ctx, archiveId);
     if (!isSameSidecar(now, target)) return "changed";
-    if (!(await isStillRecorded(downloadsDir, now))) throw new LeftOutError(GONE);
+    if (!(await isStillRecorded(downloadsDir, now))) throw new LeftOutError("gone");
     if (replaced === null) {
       const current = await readSidecarFile(downloadsDir, now.path);
       if (current !== null || !(await giveFreeName(place.hidden, place.sidecar))) return "changed";
@@ -227,18 +228,10 @@ async function giveFreeName(from: string, to: string): Promise<boolean> {
 
 /** Refuses while a person has to decide about the sidecar that a scan saw (AC-S17). */
 function assertSettled(target: ImportTarget): void {
-  if (target.state !== "imported") throw new LeftOutError("The pack is not imported.");
-  if (target.sidecar_refused !== null) throw new LeftOutError(UNUSABLE);
-  if (target.sidecar_pending === 1) throw new LeftOutError(UNREAD);
+  if (target.state !== "imported") throw new LeftOutError("not_imported");
+  if (target.sidecar_refused !== null) throw new LeftOutError("unusable");
+  if (target.sidecar_pending === 1) throw new LeftOutError("pending");
 }
-
-const UNUSABLE = "Its sidecar cannot be used. Correct or remove it.";
-const UNREAD = "Its sidecar changed and was not applied. Apply or remove it.";
-const CLAIMS =
-  "Its sidecar claims what only a person can say. Restore it, or dismiss the notice about it.";
-
-/** The reason for a pack whose archive is not what it was. */
-export const GONE = "Its archive is not in the downloads folder any more, or was changed there.";
 
 const isSameSidecar = (now: ImportTarget, before: ImportTarget): boolean =>
   now.path === before.path &&
@@ -258,16 +251,16 @@ async function findReplaceable(
   { downloadsDir }: Config,
   target: ImportTarget,
 ): Promise<Replaced | null> {
-  if (!(await isStillRecorded(downloadsDir, target))) throw new LeftOutError(GONE);
+  if (!(await isStillRecorded(downloadsDir, target))) throw new LeftOutError("gone");
   const current = await readSidecarFile(downloadsDir, target.path);
   if (current === null) return null;
   const { fingerprint } = current;
   if (isWrittenByExport(target, fingerprint)) return { fingerprint, isOwn: true };
-  if (fingerprint !== target.sidecar_sha256) throw new LeftOutError(UNREAD);
+  if (fingerprint !== target.sidecar_sha256) throw new LeftOutError("pending");
   if (target.sidecar_trust !== "settled" && (await hasClaims(current))) {
     const { sidecar_claims_at: claimedAt } = target;
     const isDismissed = claimedAt !== null && (await areClaimsDismissed(ctx, claimedAt));
-    if (!isDismissed) throw new LeftOutError(CLAIMS);
+    if (!isDismissed) throw new LeftOutError("claims");
   }
   return { fingerprint, isOwn: false };
 }
@@ -277,7 +270,7 @@ async function hasClaims(file: SidecarFile): Promise<boolean> {
     return await inTurns(claimsAuthority(await openSidecar(file)));
   } catch (cause) {
     // An older version can have applied what this one refuses.
-    if (cause instanceof SidecarError) throw new LeftOutError(UNUSABLE, { cause });
+    if (cause instanceof SidecarError) throw new LeftOutError("unusable", { cause });
     throw cause;
   }
 }
@@ -303,7 +296,7 @@ async function removeUnfinished({ hidden, copy }: ReturnType<typeof hiddenFiles>
 
 async function findPlace(downloadsDir: string, { id, path }: ImportTarget): Promise<Place> {
   const archive = await findOnDisk(downloadsDir, path);
-  if (archive === null) throw new LeftOutError(GONE);
+  if (archive === null) throw new LeftOutError("gone");
   const folder = dirname(archive);
   // A disk can hold the name in another form than the stored one, and the sidecar is named alike.
   const known = await findOnDisk(downloadsDir, `${path}${SIDECAR_SUFFIX}`);
@@ -328,28 +321,30 @@ export async function serialize(
   await turns.pass();
   const bytes = Buffer.from(text);
   if (bytes.length > MAX_SIDECAR_BYTES) {
-    throw new LeftOutError("Its sidecar would be larger than 32 MiB.");
+    throw new LeftOutError("too_large");
   }
   const read = await inTurns(readSidecarText(bytes.toString()));
   if (!(await inTurns(isSameContent(read, content)))) {
-    throw new LeftOutError("Its sidecar would be read as something else than was written.");
+    throw new LeftOutError("unreadable");
   }
   return bytes;
 }
 
-const DISK_REASONS: Readonly<Record<string, string>> = {
-  ENOSPC: "The disk is full.",
-  EDQUOT: "The disk is full.",
-  EACCES: "Satchel may not write beside its archive, or another program uses the sidecar.",
-  EPERM: "Satchel may not write beside its archive, or another program uses the sidecar.",
-  EBUSY: "Another program uses its sidecar. Export again.",
-  EROFS: "The downloads folder cannot be written to.",
-  ENAMETOOLONG: "The name of its archive is too long for another file beside it.",
+const DISK_CAUSES: Readonly<Record<string, keyof typeof EXPORT_SENTENCES>> = {
+  ENOSPC: "disk_full",
+  EDQUOT: "disk_full",
+  EACCES: "no_access",
+  EPERM: "no_access",
+  EBUSY: "in_use",
+  EROFS: "read_only",
+  ENAMETOOLONG: "long_name",
 };
 
 function explain(error: unknown): string {
   if (error instanceof LeftOutError) return error.message;
   if (error instanceof SidecarError) return `Its sidecar would not be valid. ${error.message}`;
   const { code } = error as NodeJS.ErrnoException;
-  return DISK_REASONS[code ?? ""] ?? (error instanceof Error ? error.message : String(error));
+  const cause = DISK_CAUSES[code ?? ""];
+  if (cause !== undefined) return EXPORT_SENTENCES[cause];
+  return error instanceof Error ? error.message : String(error);
 }

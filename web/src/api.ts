@@ -190,3 +190,9 @@ export function gotNoAnswer(cause: unknown): ApiError {
     cause,
   });
 }
+
+/** Whether the whole page says it already. Then it is also read again by itself. */
+export function isToldAbove(error: unknown): boolean {
+  const code = error instanceof ApiError ? error.code : null;
+  return code === "offline" || code === "login_required";
+}

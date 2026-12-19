@@ -1,7 +1,7 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef } from "react";
 
-import { ApiError } from "./api.ts";
+import { isToldAbove } from "./api.ts";
 import { useFocusHandedOn } from "./hand-on-focus.ts";
 
 export interface PageProps {
@@ -34,12 +34,6 @@ export function Loaded<T>({ query, children }: LoadedProps<T>) {
   if (query.data !== undefined) return children(query.data);
   if (query.error === null) return <p className="quiet loading">Loading…</p>;
   return <Failed query={query} />;
-}
-
-/** Whether the whole page says it already. Then it is also read again by itself. */
-export function isToldAbove(error: unknown): boolean {
-  const code = error instanceof ApiError ? error.code : null;
-  return code === "offline" || code === "login_required";
 }
 
 /** Says why something could not be read, with a button to try again. */

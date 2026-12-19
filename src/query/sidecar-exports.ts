@@ -2,10 +2,12 @@ import { sql } from "kysely";
 
 import { auditStamp, type Context, touchStamp } from "../context.ts";
 import { inSnapshot, inTransaction } from "../db/database.ts";
+import type { ExportCause } from "../rules/export-causes.ts";
 import { sortNaturally } from "../rules/search-words.ts";
 import { ArchiveStateError } from "./archives.ts";
 import { inChunks } from "./chunks.ts";
 import { NotFoundError } from "./errors.ts";
+import { causeOf, EXPORT_SENTENCES } from "./export-sentences.ts";
 import { LOST_CLAIMS_KEY } from "./inbox-dismissals.ts";
 import { enqueueJob, restartJobCount } from "./jobs.ts";
 import { LICENSE_COPY_JOB } from "./license-copy-jobs.ts";
@@ -233,6 +235,7 @@ export interface SidecarExport {
   readonly leftOut: readonly {
     readonly packId: string;
     readonly packName: string;
+    readonly cause: ExportCause;
     readonly reason: string;
   }[];
   readonly moreLeftOut: number;
@@ -273,11 +276,10 @@ export async function readExport(ctx: Context): Promise<SidecarExport | null> {
       originals: packs.filter((pack) => pack.kept_original === 1).length,
       leftOut: sortNaturally(leftOut, (pack) => pack.packName)
         .slice(0, MAX_LEFT_OUT)
-        .map(({ packId, packName, reason }) => ({
-          packId,
-          packName,
-          reason: reason ?? "The export ended before this pack. Export again.",
-        })),
+        .map(({ packId, packName, reason }) => {
+          const sentence = reason ?? EXPORT_SENTENCES.ended;
+          return { packId, packName, cause: causeOf(sentence), reason: sentence };
+        }),
       moreLeftOut: Math.max(0, leftOut.length - MAX_LEFT_OUT),
     };
   });

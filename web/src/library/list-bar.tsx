@@ -1,10 +1,9 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
-
 import type { FacetsView } from "../../../src/api/contract.ts";
+import { isToldAbove } from "../api.ts";
 import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
-import { isToldAbove } from "../page.tsx";
 import { MAX_SIZE, MIN_SIZE } from "./shelf-places.ts";
 import { mainOf } from "./view.ts";
 

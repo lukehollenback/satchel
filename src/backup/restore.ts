@@ -3,6 +3,7 @@ import { type Context, withActor } from "../context.ts";
 import { inTransaction, rehearse } from "../db/database.ts";
 import { isStillRecorded } from "../import/snapshot.ts";
 import { ArchiveStateError, findArchiveOfPack, getImportTarget } from "../query/archives.ts";
+import { EXPORT_SENTENCES } from "../query/export-sentences.ts";
 import { enqueueJob, renewQueuedJob } from "../query/jobs.ts";
 import { enqueueNewLicenseCopies, enqueueVisitToNewAddress } from "../query/license-copy-jobs.ts";
 import { listUses } from "../query/license-uses.ts";
@@ -26,7 +27,6 @@ import { isAsShown, revisionOfRestore } from "../sidecar/restore-revision.ts";
 import { type Sidecar, SidecarError } from "../sidecar/schema.ts";
 import { openSidecar, readSidecarFile, type SidecarFile } from "../sidecar/sidecar-file.ts";
 import { inTurns } from "../turns.ts";
-import { GONE } from "./write-sidecar.ts";
 
 /** How many changes of a pack are listed. */
 const MAX_CHANGES = 200;
@@ -178,7 +178,8 @@ async function findSidecar(
   packId: string,
 ): Promise<FoundSidecar> {
   const archive = await findArchiveOfPack(ctx, packId);
-  if (!(await isStillRecorded(downloadsDir, archive))) throw new RestoreError(GONE);
+  if (!(await isStillRecorded(downloadsDir, archive)))
+    throw new RestoreError(EXPORT_SENTENCES.gone);
   const file = await readSidecarFile(downloadsDir, archive.path);
   if (file === null) throw new RestoreError("There is no sidecar beside its archive.");
   return { archiveId: archive.id, file, sidecar: await openSidecar(file) };

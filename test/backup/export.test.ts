@@ -3,12 +3,12 @@ import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-
 import { createBackupHandlers } from "../../src/backup/jobs.ts";
 import type { Context } from "../../src/context.ts";
 import { inTransaction } from "../../src/db/database.ts";
 import { createImportHandlers } from "../../src/import/import-archive.ts";
 import { JobRunner } from "../../src/jobs/job-runner.ts";
+import { causeOf, EXPORT_SENTENCES } from "../../src/query/export-sentences.ts";
 import { dismissInboxItem, listInbox } from "../../src/query/inbox.ts";
 import { EXPORT_JOB, readExport, requestExport } from "../../src/query/sidecar-exports.ts";
 import { requestSidecar } from "../../src/query/sidecars.ts";
@@ -194,7 +194,7 @@ test("AC-S33 claims are kept, although an older version applied them or they wer
     const done = await exportAll(lib);
     assert.equal(done.written, 1);
     assert.deepEqual(
-      done.leftOut.map(({ reason }) => /claims what only a person can say/.test(reason)),
+      done.leftOut.map(({ cause }) => cause === "claims"),
       [true, true],
     );
     for (const name of ["old", "away"]) assert.equal(await read(lib, name), claims);
@@ -548,3 +548,10 @@ test(
       assert.deepEqual([said?.actor, said?.set_at], ["indexer", "2026-01-01T13:53:19.000Z"]);
     }),
 );
+
+test("AC-S29 each sentence of an export has a short cause, and others keep their details", () => {
+  for (const [cause, sentence] of Object.entries(EXPORT_SENTENCES)) {
+    assert.equal(causeOf(sentence), cause);
+  }
+  assert.equal(causeOf("Its sidecar would not be valid. The name is missing."), "other");
+});
