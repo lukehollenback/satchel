@@ -372,7 +372,7 @@ A sidecar sits beside its archive as `<archive filename>.satchel.json`, or is up
 }
 ```
 
-Only `format`, `version`, `archive.name` and `pack.name` are required. An asset entry also needs `files`, and may have `primary_file`, `standalone`, `style`, `status` and `license`. A pack may have an `entitlement`, and a license a `slug` and `copies`, at most 50, each with its `text` of at most 2,097,152 characters and optionally its `source`, `url` and `taken_at` (§7.1). A value that is null, empty or absent says nothing. Files a sidecar does not mention go through normal grouping, and an asset it does not describe keeps what the importer derived. An exported sidecar also carries entitlements, per-field provenance and group membership, so a round trip loses nothing.
+Only `format`, `version`, `archive.name` and `pack.name` are required. An asset entry also needs `files`, and may have `primary_file`, `standalone`, `style`, `status` and `license`. A pack may have an `entitlement`, and a license a `slug` and `copies`, at most 50, each with its `text` of at most 2,097,152 characters and optionally its `source`, `url` and `taken_at` (§7.1). A value that is null, empty or absent says nothing. Files a sidecar does not mention go through normal grouping, and an asset it does not describe keeps what the importer derived. An exported sidecar also carries entitlements, per-field provenance and group membership, so a round trip loses nothing (§6.5).
 
 A sidecar is untrusted input. A file over 32 MiB, or one that is not a regular file, such as a symbolic link, is refused unread. One with more than 100,000 assets, 500,000 paths and tags or 100 different asset licenses, with a string over its limit, with an unknown field, or with an address that is not `http` or `https`, is refused once it is read, before anything in it is used. Control characters are removed from all of its text. A name or any other text of one line gets a space in place of a line break or tab, and descriptions, notes, quotes and the texts of licenses keep both. Nothing in a sidecar is used as a path on disk. File paths are only compared with the pack's own, and the names of the pack and its collection become folder names as plain lowercase words.
 
@@ -440,14 +440,38 @@ Anyone can write a sidecar, so by default it cannot claim a person's authority.
 | Provenance `human` | Becomes `importer` | Kept |
 | Provenance `accepted` | Dropped | Kept |
 | Source of a saved copy | Becomes `sidecar` | Kept |
+| `grouped_by` a person | Dropped | Kept |
+| Who confirmed a license, and when | Dropped | Kept |
 
 Values without provenance in the sidecar get the source `importer` and the actor `sidecar`.
 
-Trusted restore is an action a person takes in the UI for chosen packs. It has no MCP tool. It replaces current values, including newer edits by a person, so it first shows what would change.
+**Trusted restore** is an action a person takes in the UI for chosen packs. It has no MCP tool and no command. It makes a pack what its sidecar says, and replaces current values, including newer edits by a person. So it first shows what would change.
+
+- When a normal import or application lowers or drops a claim of the table, Satchel remembers that for the archive. Those packs are the notice "Sidecar Not Trusted" in the Inbox (§11.1). A sidecar without such a claim has nothing to restore.
+- Any imported pack whose sidecar is in `downloads/` and can be used can be restored, also without that notice, from its own page. A pack whose files are gone or were changed on the disk cannot.
+- **What would change** → for each chosen pack, each value with what it is and what it would be, the groups that would change, and how many of the values a person wrote or accepted. It is worked out by the same code that restores, in a transaction that is taken back, so it is what the restore does.
+- **The request** names for each pack the content of the sidecar and the state of the pack that were shown. A pack for which either is another one now is left as it is, and the answer names it.
+- **One pack at a time**, each in one transaction, as a job. A pack that fails leaves the others, and the activity says why.
+- **Groups** → each asset has exactly the files of its entry, in their order, also when a person split or merged since. An asset keeps its id as in §6.3. Files that the sidecar does not mention keep their assets.
+- **Values** → a value that the sidecar leaves out stays as it is.
+- **Licenses** → are matched as below. The terms, the details and the copies of a local license become those of the sidecar, and that can change other packs with the same license. What would change names them by number. When this changes the terms of a license that is confirmed for other packs, those go back to `proposed`. A curated license is never changed. When its terms are not those of the sidecar, the pack gets a local license with the terms of the sidecar.
+- **A confirmation** is kept only for the terms that it was given for. So a license is `confirmed` after a restore only when its terms are those of the sidecar.
 
 A license named in a sidecar is matched to an existing record by slug, then by exact name, then by a name that is itself the slug of a curated license, such as `MIT`. If the slug leads to a license with another name, the slug wins and a warning names both. Otherwise a new local license is created, and any term the sidecar does not give is `unknown`. Two sidecars naming the same license share one record. When a later sidecar gives different terms for an existing license, the existing terms are kept and the difference is reported. Copies of the text are treated alike → they are taken only by a local license that has no copy yet, and otherwise a warning says that they were left out (§7.1).
 
-### 6.5 Acceptance criteria
+### 6.5 Export
+
+An export writes the sidecar of each pack beside its archive or folder in `downloads/`, under the name that an import looks for. It is the backup of everything that people and agents added to the packs. `POST /export/sidecars` does it for all packs or for those that it names, and so does `satchel export`.
+
+- **What it holds** → for the pack its name, description, vendor, collection, source address, version, status, tags, license, entitlement and which of these has which provenance. For each asset, also one whose files went through the normal grouping, the same and its kind, style, files in their order, main file and who grouped it. A license has its details, terms with notes and quotes, saved copies, and for the pack and each override its state and who confirmed it when.
+- **What it does not hold** → policies, projects, licenses that no pack has, dismissals and the event log. They are in the database, so a full backup also has `DATA_DIR`. Settings says so.
+- **Writing** → to a hidden name beside it and then renamed, so there is never half of one. A sidecar with the same content is not written again. The archive itself is never touched.
+- **What it never replaces** → a sidecar that is listed as changed, refused or still waiting, because nobody took over what it says. The pack is left out, and the result names it.
+- **What cannot be written** → a pack whose archive is not in `downloads/`, or whose sidecar would be over a limit of §6, is left out and named. The limit counts here too, because a backup that nobody can read is none.
+- Satchel remembers the content that it wrote as applied. So a scan does nothing about it, also after a restart.
+- It runs as one job, which takes turns with imports. The activity says how many packs are done, and at the end how many were written, were the same already, or were left out and why.
+
+### 6.6 Acceptance criteria
 
 - **AC-S1** A pack imported with a sidecar takes its metadata and status from it, and `list_unindexed` does not offer it when that status is `analyzed`.
 - **AC-S2** A pack imported without a sidecar, then given one, ends up with the same metadata, groups and statuses as a pack that had it from the start, except where §6.3 says otherwise. Its folder and ids may differ.
@@ -465,6 +489,14 @@ A license named in a sidecar is matched to an existing record by slug, then by e
 - **AC-S14** An import that meets a sidecar that is still being written waits and applies it once it is complete, in the same start of its job. One that does not change is refused after one wait, and one that never stops changing, or that another program never lets go, after 30 seconds of waiting. The pack is then imported without it, and a later scan applies it once it can be used.
 - **AC-S15** While another program holds the sidecar of one archive, a scan imports the others. A new archive waits, and is imported with its sidecar once that is free. About an imported pack nothing is written and no job is queued, and the next scan finds everything as before.
 - **AC-S16** A late sidecar neither changes the files of an asset that a person split or merged, nor takes files from it or adds any. The report names each entry that asked for it, and what else the sidecar says is applied. The license of such an entry still applies to each asset whose files all belong to it, and the report says where it does not and why. So no file has a more permissive license than the sidecar gives it without a word, unless a person decided so.
+
+- **AC-S17** An export never replaces a sidecar that waits to be applied or was refused, leaves no half file behind when it is killed, and writes nothing that an import would refuse. Each pack that was left out is named with the reason.
+- **AC-S18** An exported sidecar is recognized as the applied one after a rescan and a restart. Copied with its archive into another library, it is imported like any other, without any claim of a person.
+- **AC-S19** A trusted restore changes exactly what was shown before, and showing it changes nothing.
+- **AC-S20** A pack or sidecar that changed since it was shown is not restored and is named, and the other packs are restored.
+- **AC-S21** A restore keeps no confirmation for terms that are not those it was given for, in the restored pack and in every other pack with the same license, and it changes no curated license.
+- **AC-S22** A pack whose sidecar claimed the authority of a person is listed for a restore until it is restored or the person dismisses it. One whose sidecar claims none is not.
+- **AC-S23** Export, restore and export again gives the same sidecars.
 
 ## 7. Licensing
 
@@ -491,6 +523,12 @@ The UI shows the values as Yes, No and Not Stated, never as a blank, each with i
 
 **Policies.** A policy lists the acceptable values (`yes`, `no`) for each term it cares about, and ignores terms it does not mention. A rule cannot list `unknown`. A license that is not `confirmed` fails every policy unless the policy sets `allow_unconfirmed`. Policies are created and edited only by people.
 
+- An asset without a license has `unknown` for every term and no confirmation.
+- The result for an asset is that it passes, or the list of what blocks it: `license_unconfirmed`, and each term whose value the policy does not accept, in the order of the table above. A missing license is `license_missing` instead of `license_unconfirmed`, also for a policy with `allow_unconfirmed` that mentions a term. The same function decides for a page, for an agent and for a project, behind the interface `PolicyEvaluator` (§12).
+- A policy has a name of its own, compared without case and spacing. One policy is the default, and always exactly one. It cannot be deleted before another one is the default, and neither can one that a project uses.
+- An edit names the revision of the policy that was shown, and is refused when it is another one now.
+- The starter policies are added to a library that has none. One that a person changed or deleted does not come back.
+
 **License proposals.** A sidecar assigns its license to the pack with the state `proposed`. An agent's `propose_license` only moves the state from `unknown` to `proposed` → the license, and any draft terms, stay in the proposal until a person acts. Confirming a proposal creates the license record if it is a draft, assigns it and confirms it, in one step that shows the terms and evidence. Confirming always records the person in the provenance of the license. Other open license proposals for that pack are then rejected. Rejecting the last open proposal returns the state to `unknown`, unless a license is assigned.
 
 **Bulk confirmation.** A person can select a license and confirm it for every pack that has it proposed, by sidecar or by an agent. It shows the pack count, the terms, the saved copy and the evidence. It can narrow the list to packs whose license file is identical, and it preselects only packs whose evidence is `same`. Those with `mentioned`, `different` and `none` are listed apart and unselected. A person confirms only what the page showed. So the request names the revision of the license and of each pack in its list, as they were shown. When any of them is different now, nothing is confirmed, and the error names the packs or says that the license changed.
@@ -508,6 +546,8 @@ The UI shows the values as Yes, No and Not Stated, never as a blank, each with i
 
 - The local copy of a curated license takes over its details, terms and saved copies, and is called "… (local copy)", with a number when that name is taken. Packs, asset overrides and entitlements of the curated license move to it with their states. A confirmation then points to the same text as before.
 - A new license needs a name that no sidecar would already match (§6.4), because the two could not be told apart.
+
+**Entitlements.** The entitlement of a pack says what was bought: store, account, order reference, purchase date, seats, receipt and notes. Each is optional. A person adds, changes and removes it on the page of the pack, for the license that applies there. It needs a license, so a pack without one refuses it. An edit names the revision of the entitlement that was shown, or that there was none. What a person wrote is protected, and no later sidecar replaces it. An entitlement changes no term, no confirmation and no policy result.
 
 **Evidence.** A pack's evidence is each of its license files, and each web address in its files or given for its license by its sidecar, when that is the address of a license in the catalog or of a saved copy of one. A pack keeps the address from the sidecar that was applied last and gave one. When that is the address it has already, nothing is written. An address that a sidecar gives for the license of a single asset is no evidence for the pack. Any other address, such as a store page, says nothing about a license. Addresses are the same when they differ only in `http` or `https`, `www.`, the case of the host, the part after `#` or a slash at the end.
 
@@ -552,7 +592,7 @@ A web page can change or vanish, and an archive often holds only a link to its l
 - A text is not saved again when it equals the newest copy of the license, so a page that goes back to an older text gives a new copy. A pack's file and the copies of a sidecar are compared with all copies, because they can be applied again.
 - A copy is shown as plain text, never as a page. The same holds for a file of a pack that is read on the page (§11). A character that turns the direction of text, such as U+202E, is written as its code in brackets, also in a comparison, because with it a text can read as something that it does not say.
 - Every license page has the same "Copy" section, with two fields. "Source" links to the address that the text came from or names the file in the pack, and a text that a person added without an address says "Added by hand". Without a copy it links to the address of the license, where a text can be found. "Copy" shows the whole text with the date and way it was saved, and older copies can be chosen. Without a copy the same field takes the pasted text.
-- A license without a copy is marked "Copy missing" wherever its state is shown, in the same way as "Not confirmed". The mark says what a person can do about it.
+- A license without a copy has the notice "License Copy Missing" (§11.1), in the same way as "License Not Confirmed", and it says what a person can do about it.
 - Satchel does not look for changes on its own. "Check for Changes" on the license page takes a new copy, and shows the difference when there is one. A new copy changes neither terms nor confirmations.
 - The license page says when the page was last visited and how that ended: a new copy was saved, the text was the same as the newest copy, the site refused, or the visit failed, the last two with the reason. It says so also when the license has a copy, and while a visit waits or runs it says that instead. Only the last visit is kept.
 - Confirming a license records which copy was the newest at that time. A license without a copy can be confirmed, and the page says that there is none.
@@ -592,6 +632,12 @@ A web page can change or vanish, and an archive often holds only a link to its l
 - **AC-L29** A page that failed is tried again at a start more than a day later. One that refused is only read again when a person asks.
 - **AC-L30** The license page shows the last visit to the page with its time and result, whichever of the four it was, and whether a visit waits or runs. Each result, and the end of each visit, gives another `libraryVersion`.
 - **AC-L31** A merged asset has the lowest license state of its parts. It is confirmed only when all of them were, with the oldest copy that one of them was confirmed with, or with none when one was confirmed without a copy. Assets under different licenses are not merged, and the refusal names the licenses.
+- **AC-L32** The policy results of a page, of a filter and of the counts are the same for every asset, and change with the terms, the license, the state of the license and the policy.
+- **AC-L33** There is always exactly one default policy. The default one and one that a project uses cannot be deleted, and the refusal says which of the two it is.
+- **AC-L34** A policy that was changed since it was shown is neither changed nor deleted, and a name that is taken is refused.
+- **AC-L35** The number of passing assets that the editor shows for rules that are not saved is the number that the saved policy has, and asking for it changes nothing.
+- **AC-L36** A starter policy that a person changed or deleted is as they left it after a restart.
+- **AC-L37** An entitlement can be added, changed and removed by a person, is refused for a pack without a license or when it is another one by now, and is not replaced by a later sidecar.
 
 ## 8. Search & Previews
 
@@ -604,6 +650,7 @@ Full-text search covers asset name, description, tags, pack and collection names
 - **Order of shelves** → without a query by the pack's name, and with one by the best match in the pack. Numbers in names sort in natural order, so "Pack 2" comes before "Pack 12". A query with more than 100,000 matches keeps the order of names, because a word that so many assets have does not say which is better.
 - **Order in a pack** → the best match first, or by name without a query. The assets on a shelf are the first ones of that list.
 - **Facets** → each list of choices is counted without its own filter, so a person sees what another choice would give.
+- **Policy** → a search can name a policy, and then each asset says whether it passes and what blocks it. The results are not filtered by that, unless the search asks for those that pass or those that are blocked. The facets have the number of each.
 - **Index** → it changes in the same transaction as the library, once for each pack that changed. A change of licenses alone writes only the license states. When a newer Satchel indexes differently, it builds the index again at its start. Words are also indexed by their first letter and their first two, because a person who begins to type matches most of the library.
 - **Counting** → the shelves and the facets of a search are added up from one count of its matches. It is kept until anything in the library changes, so another kind, license state, collection or page needs no new count.
 - **Preview file** → the preview of an asset is made from its primary file if that is a PNG, JPEG, WebP, GIF, SVG, TIFF or AVIF image or a TTF, OTF or WOFF font, otherwise from its first such image by path, otherwise from its first such font. An asset without one has no preview. WOFF2 is not among them, because nothing that Satchel ships can draw it.
@@ -650,6 +697,7 @@ Full-text search covers asset name, description, tags, pack and collection names
 - **AC-Q14** A font's preview is drawn with that font. One that cannot be drawn fails, and no other font is shown.
 - **AC-Q15** A preview that the browser captured is taken for models only, as a PNG of at most 2 MiB, and is drawn again before it is stored.
 - **AC-Q16** Requests for one preview share one drawing. It ends early only when nobody waits for it any more.
+- **AC-Q18** With a policy, a search over 400,000 assets stays within the time of AC-Q4, and the numbers of passing and blocked assets add up to the assets that match the rest of the search.
 - **AC-Q17** After a split or a merge, each asset has the preview of the files that it has now. A picture from a browser is not shown for a model whose files changed, and a new one is asked for.
 
 ## 9. MCP Server
@@ -698,6 +746,8 @@ An agent can describe a group before anyone accepts it, by passing the group's p
 
 A pack that arrived with a sidecar has no proposals. The Inbox lists it as ready for review, and a person can mark one pack or many as reviewed, which marks their fields as accepted. This is optional → `analyzed` assets are already searchable and, once their license is confirmed, usable.
 
+**Reviewing by hand** → marks every asset of the chosen packs that is `imported` or `analyzed` as `reviewed`, and the pack with them, and accepts the values that agents and the importer gave them. Ignored assets stay ignored. It changes no license and no license state. Sending packs back does the reverse for the status → `analyzed` and `reviewed` assets are `imported` again, and what was accepted or written by a person stays protected. A pack that is still `staged` refuses both.
+
 `agent_auto_accept` is off by default. When on, metadata and grouping proposals at or above the confidence threshold (default 0.8) apply at once and mark the asset `reviewed`.
 
 The repo ships `skills/index-asset-pack/SKILL.md`, which teaches any agent this procedure.
@@ -724,6 +774,7 @@ Starter styles → pixel art, low poly, hand-painted, stylized PBR, realistic PB
 - **AC-R5** Agent-sourced values carry a marker in the UI until reviewed.
 - **AC-R6** An agent can group files and describe the group in one pass, and a person can accept both in one review.
 - **AC-R7** Marking many sidecar packs as reviewed confirms no license.
+- **AC-R8** Marking packs as reviewed touches no pack that the person did not choose, writes one event for each pack, and changes nothing when it is asked for again.
 
 ## 11. Web UI & HTTP API
 
@@ -768,7 +819,24 @@ How the pages look and speak is in §11.4.
 - **Page of settings** → in groups: "Appearance" with the theme, "Folders", "Tools" with each optional tool as found or missing, "Access" with whether a password is set and "Log Out", and "About" with the link to "Icon Key". Each setting is one row with its name, its value and its variable (§2.2), and has no description. Without a password "Access" has the notice "No Password Set" with the fact "Anyone on the network can change the library." Apart from the theme nothing can be changed there, because Satchel reads these settings when it starts. They do not follow the library, so the page asks for them each time it is opened or can be seen again, and when Satchel answers again after it was gone.
 - **Page "Icon Key"** → every glyph with its one meaning, in groups, and the question that each term answers.
 
-The API is JSON under `/api/v1`, uses the query layer and zod schemas that MCP uses, and adds the human-only actions: accept and reject proposals, confirm licenses, edit policies, trusted restore. `POST /export/sidecars` writes a sidecar beside each pack's archive in `downloads/`, replacing any sidecar already there.
+**Policies on the pages.**
+
+- **Switcher** → "Policy" is the first of the filters of the library and of a pack, with "No Policy" and every policy. It is in the address, and goes along from the library to a pack and back. With a policy, the filters have "Allowed" and "Blocked" with their counts, a blocked cell is dimmed and has the glyph for it, and a shelf says how many of its assets are allowed.
+- **Asset and pack** → with a policy, the panel and the page of the pack say "Allowed" or "Blocked" with the name of the policy, and the terms that block are marked in the list of terms.
+- **Editor** → "Policies" is a part of the page Licenses with one row for each policy: its name, the marks of its rules, "Default", and how many assets pass. A policy opens on a page of its own with its name, one group of Any, Yes, No and "Yes or No" for each term, a switch "Allow Unconfirmed Licenses" and the number of assets that pass, which follows every change at once. "Save Policy" sends all of it.
+- **What a policy blocks** → is also listed there: each reason with the number of assets, the largest first, because a person wants to know which license to look at.
+
+**Purchase** → the entitlement is the part "Purchase" in "About This Pack", with "Add Purchase" or "Edit", and opens in place.
+
+**Review** → the notice "Not Reviewed" opens in place and lists the packs, all selected, with "Mark 12 Packs as Reviewed". The page of a pack has "Mark as Reviewed" or "Send Back to Agents" among its actions.
+
+**Backup** → Settings has "Export Sidecars", what became of the last export, and the packs that were left out. The notice "Sidecar Not Trusted" opens in place, lists the packs and shows for the selected ones what would change, and "Restore 12 Packs" is there only after that.
+
+| Address | Page |
+| --- | --- |
+| `/policies/new`, `/policies/:id` | A new policy, and one of them |
+
+The API is JSON under `/api/v1`, uses the query layer and zod schemas that MCP uses, and adds the human-only actions: accept and reject proposals, confirm licenses, edit policies, trusted restore.
 
 - **Changes** → the activity has a `libraryVersion`, which is another one after every change that is recorded as an event. So every change that a page can show records one (AC-A24). A preview that failed is recorded too, but changes nothing that a page shows, so it does not count. An open page asks for it every few seconds and offers the new state, so it costs one look at the newest events.
 - **Inbox** → the API gives the items of §11.1 in their order, and the activity has the number of those that need a person. A dismissal names the key and the fingerprint of the item that was shown, and gets 409 when the item is something else by now, was settled or cannot be dismissed. Importing or ignoring a held archive, trying an import again and applying a sidecar can name an item in the same way. Then the same check comes first, in the same transaction, and an item that was dismissed counts as settled.
@@ -861,6 +929,12 @@ Proposals from agents come with milestone 5.
 - **AC-U2** Every page can be used by keyboard alone, and images have text alternatives.
 - **AC-U3** Upload shows progress per file, and an interrupted upload leaves nothing in `downloads/`.
 - **AC-U4** Changing the policy switcher updates pass and fail markers and counts without a page reload.
+- **AC-U180** The switcher, the marks of blocked cells, the counts and the panel agree with each other, and a reload and back show the same policy.
+- **AC-U181** The editor shows how many assets pass before it is saved, and an answer about older rules never replaces that of newer ones. What was typed stays after a refusal.
+- **AC-U182** A purchase can be added, changed and removed on the page of the pack, and what was typed stays after a refusal.
+- **AC-U183** Only the packs that the person left selected are marked as reviewed or restored. A pack that becomes ready meanwhile is listed and not selected.
+- **AC-U184** Nothing can be restored before the page showed what would change for exactly those packs.
+- **AC-U185** An export can be started in Settings, and what it wrote and left out is shown there without a reload.
 - **AC-U5** A search shows only the packs with a match, each with its matching assets and their true number, the best match first.
 - **AC-U6** Packs that share an unconfirmed license make one Inbox item, and confirming it removes the item and the notice from the pages of all its packs.
 - **AC-U7** The number in the navigation equals the notices in the Inbox, and is absent when there are none.
@@ -1143,6 +1217,8 @@ How an existing library, with metadata from another tool, gets into Satchel.
 | A notice is shown in the Inbox and at its subject, in one form | A person meets the same thing in the same words, wherever they are |
 | Only what an asset itself needs marks its cell | With a mark for each unconfirmed license, most of a new library is marked, and the mark says nothing |
 | Title Case or a full sentence, nothing between | One rule for people and agents who write texts, and no explanations that pile up beside labels |
+| A policy marks, and filters only when asked | A person has to see what is blocked to do something about it. Agents do not see blocked assets unless they ask (AC-M1) |
+| A restore never confirms terms that nobody confirmed | A confirmation is a person's word about certain terms, also in a backup |
 | Satchel keeps license texts and never refreshes them by itself | The text at the time of import is what a person confirmed, and pages change or vanish |
 | No way around sites that refuse automatic reading | It would be dishonest toward the site. Pasting the text takes a minute, once per license |
 | rar only through `7zz` | No maintained built-in extractor; zip always works |
