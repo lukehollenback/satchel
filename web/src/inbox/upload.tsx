@@ -156,17 +156,17 @@ function UploadPart({ view, focusAfter }: UploadPartProps) {
         <h3 id={id}>
           <Title view={view} />
         </h3>
-        {/* Always there, so that a screen reader says what appears in it. */}
-        <p role="status">{describeStatus(view)}</p>
-        {/* They keep their place when they are not there, so no other button appears where one was. */}
-        <div className={canCancel ? undefined : "unused"}>
-          <BarButton className="plain" onClick={cancel}>
-            Cancel
-          </BarButton>
-        </div>
+        {/* Both keep their place when they are not there, so no button appears where one was. */}
         <div className={canClose ? undefined : "unused"}>
           <BarButton className="plain" onClick={() => uploads.forget(key)}>
             Close
+          </BarButton>
+        </div>
+        {/* Always there, so that a screen reader says what appears in it. */}
+        <p role="status">{describeStatus(view)}</p>
+        <div className={canCancel ? undefined : "unused"}>
+          <BarButton className="plain" onClick={cancel}>
+            Cancel
           </BarButton>
         </div>
       </div>
@@ -242,9 +242,10 @@ function Details({ view, keepFocus }: DetailsProps) {
   const { phase, leavesFolders, emptyFolders, renamed, there, isFolderThere, units } = view;
   return (
     <>
+      {/* Above what comes and goes while one of them is sent again, so it stays where it is. */}
+      <NotAdded view={view} keepFocus={keepFocus} />
       {phase !== "ended" && <Progress view={view} />}
       <Sending rows={view.sending} />
-      <NotAdded view={view} keepFocus={keepFocus} />
       {there.length > 0 && (
         <Fact label={units.total > 1 ? "Already There" : null}>
           {units.total > 1 && <FirstNames names={there} />}
@@ -389,10 +390,30 @@ function Sending({ rows }: { readonly rows: readonly SendingRow[] }) {
 }
 
 function NotAdded({ view, keepFocus }: DetailsProps) {
-  const { key, units, notAdded, moreNotAdded, canSendAll } = view;
-  if (notAdded.length === 0) return null;
+  const { key, phase, units, notAdded, moreNotAdded, canSendAll } = view;
+  // The name and the state of the only one are above it already, so it may have nothing to add.
+  const isOnly = units.total === 1;
+  const rows = isOnly ? notAdded.filter(hasMore) : notAdded;
+  if (rows.length === 0) return null;
+  const keepsPlace = phase !== "ended" || rows.some(({ canSend }) => canSend);
   return (
     <div className="not-added">
+      <ul className="files" aria-label="Not Added">
+        {rows.map((row) => (
+          <NotAddedRow
+            key={row.index}
+            row={row}
+            isOnly={isOnly}
+            keepsPlace={keepsPlace}
+            sendAgain={() => {
+              keepFocus();
+              uploads.sendAgain(key, row.index);
+            }}
+          />
+        ))}
+      </ul>
+      {moreNotAdded > 0 && <p className="quiet">{formatNumber(moreNotAdded)} More Not Added</p>}
+      {/* Below the rows, because it goes away when only one is left to be sent. */}
       {canSendAll && (
         <BarButton
           className="plain"
@@ -404,34 +425,32 @@ function NotAdded({ view, keepFocus }: DetailsProps) {
           Send All Again
         </BarButton>
       )}
-      <ul className="files" aria-label="Not Added">
-        {notAdded.map((row) => (
-          <NotAddedRow
-            key={row.index}
-            row={row}
-            isOnly={units.total === 1}
-            sendAgain={() => {
-              keepFocus();
-              uploads.sendAgain(key, row.index);
-            }}
-          />
-        ))}
-      </ul>
-      {moreNotAdded > 0 && <p className="quiet">{formatNumber(moreNotAdded)} More Not Added</p>}
     </div>
   );
 }
 
+/** Whether a row has something besides its name and its state. */
+function hasMore({ state, error, canSend }: UnitRow): boolean {
+  return canSend || state === "unsure" || (error !== null && state !== "there");
+}
+
 interface NotAddedRowProps {
   readonly row: UnitRow;
-  /** The name and the state of the only one are above it already. */
   readonly isOnly: boolean;
+  /** Whether a row below it has a button, or may get one. */
+  readonly keepsPlace: boolean;
   readonly sendAgain: () => void;
 }
 
 /** It stays in the list when it is sent again, so that nothing moves under the pointer (AC-U116). */
-function NotAddedRow({ row, isOnly, sendAgain }: NotAddedRowProps) {
-  const { name, state, error, canSend } = row;
+function NotAddedRow({ row, isOnly, keepsPlace, sendAgain }: NotAddedRowProps) {
+  const { name, state } = row;
+  const isMore = hasMore(row);
+  // What it said and had before it was sent again. Unseen, that keeps the height of the row.
+  const [before, setBefore] = useState(row);
+  if (isMore && before !== row) setBefore(row);
+  const more = isMore ? row : keepsPlace ? before : null;
+  const unused = isMore ? undefined : "unused";
   return (
     <li>
       {!isOnly && (
@@ -441,11 +460,15 @@ function NotAddedRow({ row, isOnly, sendAgain }: NotAddedRowProps) {
         </>
       )}
       {state === "unsure" && <p>It may have been added. Look under Recent Activity.</p>}
-      {error !== null && state !== "there" && <p>{error.message}</p>}
-      {canSend && (
-        <BarButton className="plain" onClick={sendAgain}>
-          Send Again
-        </BarButton>
+      {more !== null && more.error !== null && state !== "there" && (
+        <p className={unused}>{more.error.message}</p>
+      )}
+      {more?.canSend && (
+        <div className={unused}>
+          <BarButton className="plain" onClick={sendAgain}>
+            Send Again
+          </BarButton>
+        </div>
       )}
     </li>
   );
