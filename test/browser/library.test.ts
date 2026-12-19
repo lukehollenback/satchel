@@ -346,9 +346,12 @@ test("AC-U28 an empty library says how to add the first pack", TEST_TIMEOUT, asy
   await page.getByText(site.root, { exact: false }).waitFor();
   assert.match(await page.locator("main").innerText(), /downloads folder is .*downloads/);
   assert.equal(await page.getByText("Nothing Matches").count(), 0);
+  // Who uses Satchel from another computer cannot reach that folder.
+  await page.getByRole("main").getByRole("link", { name: "Inbox" }).click();
+  await page.getByRole("button", { name: "Choose Files" }).waitFor();
 
   await addPack(site.ctx, "Castle", plain(3));
-  await page.reload();
+  await page.goto("/?query=wall");
   await page.getByRole("heading", { name: "Nothing Matches" }).waitFor();
   await page.getByText("to see all 3 assets").waitFor();
   assert.equal(await page.getByText("Add Your First Pack").count(), 0);
