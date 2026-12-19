@@ -5,7 +5,7 @@ import { auditStamp, type Context, touchStamp } from "../context.ts";
 import { slugify } from "../paths.ts";
 import { Turns } from "../turns.ts";
 import { inChunks } from "./chunks.ts";
-import { assignCollection } from "./collections.ts";
+import { assignPackGroup, PACK_GROUP_KINDS } from "./pack-groups.ts";
 import type { AssetRecord, EntitlementRecord, PackRecord, ValueRecord } from "./pack-record.ts";
 import { type FilePlace, placeFiles, removeAssets, renewLosses } from "./regroup.ts";
 import { ensureTags } from "./tags.ts";
@@ -61,7 +61,7 @@ export async function writePackRecord(
 
 async function writePackValues(ctx: Context, before: PackRecord, after: PackRecord): Promise<void> {
   const { id } = after;
-  const { status: _, collection, name, ...values } = after.values;
+  const { status: _, collection: __, vendor: ___, name, ...values } = after.values;
   const licensing = {
     license_id: after.license?.id ?? null,
     license_state: after.license?.state ?? "unknown",
@@ -78,8 +78,9 @@ async function writePackValues(ctx: Context, before: PackRecord, after: PackReco
       .where("id", "=", id)
       .execute();
   }
-  if (collection !== before.values.collection) {
-    await assignCollection(ctx, id, collection ?? null);
+  for (const kind of PACK_GROUP_KINDS) {
+    const groupName = after.values[kind] ?? null;
+    if (groupName !== before.values[kind]) await assignPackGroup(ctx, kind, id, groupName);
   }
   await writeEntitlement(ctx, id, before.entitlement, after.entitlement);
 }

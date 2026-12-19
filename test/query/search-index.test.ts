@@ -268,6 +268,8 @@ function removeIndex(file: string): void {
     DROP TABLE asset_search; DROP TABLE assets_fts; DROP TABLE inbox_dismissals;
     DROP TABLE policies;
     ${dropTriggers(sqlite)}
+    ALTER TABLE packs DROP COLUMN vendor_id; DROP TABLE vendors;
+    ALTER TABLE packs ADD COLUMN vendor TEXT;
     DROP TABLE preview_failures; DROP TABLE license_copy_attempts;
     ALTER TABLE packs DROP COLUMN confirmed_copy_id;
     ALTER TABLE assets DROP COLUMN confirmed_copy_id;

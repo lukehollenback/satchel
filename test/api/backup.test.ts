@@ -60,7 +60,7 @@ test("AC-S19 AC-S20 a restore is shown, asked for with what was shown, and done 
   await runJobs(api);
   const packs = await packRows(ctx);
   const packIds = packs.map((pack) => pack.id);
-  for (const id of packIds) await writeFields(ctx, "pack", id, { vendor: "Later" });
+  for (const id of packIds) await writeFields(ctx, "pack", id, { version: "Later" });
 
   const answer = await api.post("/restore/foretold", { packIds });
   assert.equal(answer.status, 200);
@@ -73,7 +73,7 @@ test("AC-S19 AC-S20 a restore is shown, asked for with what was shown, and done 
   assert.deepEqual(first?.changes, [
     {
       subject: { about: "pack", id: packIds[0], name: packs[0]?.name, count: 1 },
-      field: "vendor",
+      field: "version",
       from: "Later",
       to: null,
       isPersonal: true,
@@ -84,7 +84,7 @@ test("AC-S19 AC-S20 a restore is shown, asked for with what was shown, and done 
   const request = {
     packs: foretold.packs.map(({ packId, sidecar, revision }) => ({ packId, sidecar, revision })),
   };
-  await writeFields(ctx, "pack", packIds[1] ?? "", { vendor: "Even later" });
+  await writeFields(ctx, "pack", packIds[1] ?? "", { version: "Even later" });
   const wakes = api.wakes();
   const restored = await api.post("/restore", request);
   assert.equal(restored.status, 202);
@@ -95,7 +95,7 @@ test("AC-S19 AC-S20 a restore is shown, asked for with what was shown, and done 
   assert.equal(api.wakes(), wakes + 1);
   const { libraryVersion } = await api.read("/activity", activitySchema);
   // It can also change after the second look, right before the job.
-  await writeFields(ctx, "pack", packIds[0] ?? "", { vendor: "Last" });
+  await writeFields(ctx, "pack", packIds[0] ?? "", { version: "Last" });
   await runJobs(api);
   const activity = await api.read("/activity", activitySchema);
   assert.deepEqual(

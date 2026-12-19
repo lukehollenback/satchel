@@ -15,6 +15,7 @@ import { type EntitlementView, loadEntitlement } from "./entitlements.ts";
 import { NotFoundError } from "./errors.ts";
 import { type InboxItem, type Notices, readNotices } from "./inbox.ts";
 import type { LicenseState } from "./licenses.ts";
+import { type Named, toNamed } from "./named.ts";
 import { listPackDocuments, NO_DOCUMENTS, type PackDocuments } from "./pack-documents.ts";
 import type { PackStatus } from "./packs.ts";
 import { openPolicy, type PolicyResult } from "./policy-judge.ts";
@@ -33,11 +34,11 @@ export interface PackDetails extends PackDocuments {
   readonly id: string;
   readonly name: string;
   readonly description: string | null;
-  readonly vendor: string | null;
+  readonly vendor: Named | null;
   readonly sourceUrl: string | null;
   readonly version: string | null;
   readonly status: PackStatus;
-  readonly collection: { readonly id: string; readonly name: string } | null;
+  readonly collection: Named | null;
   /** Those that a search can find. */
   readonly assets: number;
   readonly files: number;
@@ -72,14 +73,17 @@ async function readPack(
   const pack = await ctx.db
     .selectFrom("packs")
     .leftJoin("collections", "collections.id", "packs.collection_id")
-    .select(["packs.name", "packs.description", "packs.vendor", "packs.version", "packs.status"])
+    .leftJoin("vendors", "vendors.id", "packs.vendor_id")
+    .select(["packs.name", "packs.description", "packs.version", "packs.status"])
     .select(["packs.source_url", "packs.license_id", "packs.license_state", "packs.entitlement_id"])
     .select("packs.revision")
     .select(["collections.id as collectionId", "collections.name as collectionName"])
+    .select(["vendors.id as vendorId", "vendors.name as vendorName"])
     .where("packs.id", "=", id)
     .executeTakeFirst();
   if (!pack) throw new NotFoundError("pack", id);
-  const { collectionId, collectionName } = pack;
+  const vendor = toNamed(pack.vendorId, pack.vendorName);
+  const collection = toNamed(pack.collectionId, pack.collectionName);
   const license = await loadAppliedLicense(
     ctx,
     pack.license_id,
@@ -91,11 +95,11 @@ async function readPack(
     id,
     name: pack.name,
     description: pack.description,
-    vendor: pack.vendor,
+    vendor,
     sourceUrl: pack.source_url,
     version: pack.version,
     status: pack.status as PackStatus,
-    collection: collectionId === null ? null : { id: collectionId, name: collectionName ?? "" },
+    collection,
     assets: (await countPackAssets(ctx, id)).assets,
     files: await countPackFiles(ctx, id),
     license,
@@ -112,8 +116,8 @@ async function readPack(
     archives: await listPackArchives(ctx, id),
     editRevision: editRevisionOf({
       name: pack.name,
-      vendor: pack.vendor,
-      collection: collectionName,
+      vendor: pack.vendorName,
+      collection: pack.collectionName,
       description: pack.description,
       sourceUrl: pack.source_url,
       version: pack.version,

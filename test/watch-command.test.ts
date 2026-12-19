@@ -233,11 +233,11 @@ test("the watch command", { concurrency: true }, async (t) => {
       }
       const packs = [];
       for (const { id } of await packRows(ctx)) {
-        await writeFields(ctx, "pack", id, { vendor: "Later" });
+        await writeFields(ctx, "pack", id, { version: "Later" });
         packs.push(shown(await foretellRestore(ctx, config, id)));
       }
       await requestRestore(ctx, config, packs);
-      await writeFields(ctx, "pack", packs[0]?.packId ?? "", { vendor: "Even later" });
+      await writeFields(ctx, "pack", packs[0]?.packId ?? "", { version: "Even later" });
       // Anything that arrives wakes the runner, which has the restores in its queue.
       await arrive(lib, "ocean.zip", { "ocean.png": "ocean" });
       await output.waitFor(/^Not restored → castle\.zip → The pack or its sidecar changed/);

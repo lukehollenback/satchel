@@ -4,7 +4,7 @@ import { foldName } from "../rules/words.ts";
 // Names that a person took away. A sidecar does not know that, so it goes on to use them (spec
 // §3.1, AC-D14). No name is here that something has now, because whoever gives it drops it.
 
-export type NamedEntity = "collection" | "tag" | "license";
+export type NamedEntity = "collection" | "vendor" | "tag" | "license";
 
 /** Nothing for a person, who means what they say. */
 export async function listFormerNames(

@@ -13,10 +13,7 @@ export function PackFacts({ pack }: { readonly pack: PackDetailsView }) {
   return (
     <dl className="rows">
       {vendor !== null && (
-        <div className="kv">
-          <dt>Vendor</dt>
-          <dd dir="auto">{vendor}</dd>
-        </div>
+        <NamedFact label="Vendor" info={{ kind: "vendor", value: vendor.id }} name={vendor.name} />
       )}
       {collection !== null && (
         <NamedFact

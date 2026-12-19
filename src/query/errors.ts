@@ -30,12 +30,12 @@ export class NameTakenError extends Error {
   readonly taken: { readonly id: string; readonly name: string };
 
   constructor(
-    entity: "collection" | "tag" | "license" | "policy",
+    entity: "collection" | "vendor" | "tag" | "license" | "policy",
     name: string,
     { id, name: takenName }: { readonly id: string; readonly name: string },
   ) {
     super(
-      `The name "${name}" already means the ${entity} "${takenName}". Choose another name${entity === "collection" || entity === "tag" ? ", or merge the two" : ""}.`,
+      `The name "${name}" already means the ${entity} "${takenName}". Choose another name${entity === "license" || entity === "policy" ? "" : ", or merge the two"}.`,
     );
     this.name = "NameTakenError";
     this.taken = { id, name: takenName };
@@ -45,7 +45,16 @@ export class NameTakenError extends Error {
 /** An id that nothing in the library has, or not any more. */
 export class NotFoundError extends Error {
   constructor(
-    entity: "license" | "pack" | "asset" | "archive" | "file" | "collection" | "tag" | "policy",
+    entity:
+      | "license"
+      | "pack"
+      | "asset"
+      | "archive"
+      | "file"
+      | "collection"
+      | "vendor"
+      | "tag"
+      | "policy",
     id: string,
   ) {
     // An asset that was open in another tab can be gone after a merge (AC-I37).

@@ -13,6 +13,7 @@ import { dismissInboxItem, type InboxItem, listInbox } from "../../src/query/inb
 import { claimNextJob, enqueueJob, failJob, finishJob } from "../../src/query/jobs.ts";
 import { assignLicense, createLicense } from "../../src/query/license-admin.ts";
 import { LICENSE_COPY_KEY } from "../../src/query/license-copy-jobs.ts";
+import { assignPackGroup } from "../../src/query/pack-groups.ts";
 import { createStagedPack, setPackStatus } from "../../src/query/packs.ts";
 import { revisionOf } from "../../src/query/revision.ts";
 import { requestSidecar } from "../../src/query/sidecars.ts";
@@ -76,10 +77,6 @@ async function only(lib: ImportLibrary) {
   const [archive, ...others] = await archiveRows(lib.ctx);
   assert.ok(archive && others.length === 0, "Expected one archive.");
   return archive;
-}
-
-async function setVendor({ db }: Context, packId: string, vendor: string): Promise<void> {
-  await db.updateTable("packs").set({ vendor }).where("id", "=", packId).execute();
 }
 
 /** Stores that a page could not be saved, as the job that reads it does. */
@@ -159,12 +156,12 @@ test("packs without a license are one item for each vendor, until each has one",
       await addPack(ctx, "Alone"),
       await addPack(ctx, "Other"),
     ];
-    for (const packId of [two, ten]) await setVendor(ctx, packId, "Example Studio");
-    await setVendor(ctx, other, "Another Studio");
+    for (const packId of [two, ten]) await assignPackGroup(ctx, "vendor", packId, "Example Studio");
+    await assignPackGroup(ctx, "vendor", other, "Another Studio");
 
     const items = await itemsOf(ctx, "choose-license");
     assert.deepEqual(
-      items.map(({ vendor, packs }) => [vendor, packs]),
+      items.map(({ vendor, packs }) => [vendor?.name ?? null, packs]),
       [
         ["Another Studio", [{ id: other, name: "Other" }]],
         [

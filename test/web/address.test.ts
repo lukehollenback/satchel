@@ -93,10 +93,9 @@ test("AC-U16 AC-U215 every address is read back as it was written", () => {
       assert.equal(writeAddress(read(path)), path);
     }
     // The API takes the same names and values.
-    const { collectionId: _, vendorId: __, licenseId: ___, ...known } = filter;
-    const params = filterParams(known);
+    const params = filterParams(filter);
     const query = Object.fromEntries([...params.keys()].map((name) => [name, params.getAll(name)]));
-    assert.deepEqual(facetsQuerySchema.parse(query), known);
+    assert.deepEqual(facetsQuerySchema.parse(query), filter);
   }
 });
 

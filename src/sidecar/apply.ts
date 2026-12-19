@@ -3,7 +3,6 @@ import { inTransaction } from "../db/database.ts";
 import { packNameOf } from "../plan-assets.ts";
 import { getImportTarget, type ImportTarget } from "../query/archives.ts";
 import { setSidecarEvidence } from "../query/assets.ts";
-import { assignCollection } from "../query/collections.ts";
 import {
   type FieldOrigin,
   findDecided,
@@ -31,6 +30,7 @@ import {
   setPackEntitlement,
   setPackLicense,
 } from "../query/licenses.ts";
+import { assignPackGroup, PACK_GROUP_KINDS } from "../query/pack-groups.ts";
 import { getPackLicensing, raiseStatus, refreshPackStatus } from "../query/packs.ts";
 import {
   listPackAssets,
@@ -376,7 +376,6 @@ async function describePack(
   await writeStated(authors, "pack", packId, pack, [
     "name",
     "description",
-    "vendor",
     "source_url",
     "version",
   ]);
@@ -385,9 +384,11 @@ async function describePack(
     const author = authors.of(pack, field);
     return recordProvenance(author.ctx, "pack", [packId], [field], author.origin);
   };
-  if (pack.collection && !locked.has("collection")) {
-    await assignCollection(ctx, packId, pack.collection);
-    await record("collection");
+  for (const kind of PACK_GROUP_KINDS) {
+    const name = pack[kind];
+    if (!name || locked.has(kind)) continue;
+    await assignPackGroup(ctx, kind, packId, name);
+    await record(kind);
   }
   await replaceTags(ctx, "pack", tagsOf(authors, packId, pack));
 

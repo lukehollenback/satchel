@@ -23,7 +23,7 @@ function formOf(pack: PackDetailsView): PackForm {
   const { name, vendor, collection, sourceUrl, version, description, license } = pack;
   return {
     name,
-    vendor: vendor ?? "",
+    vendor: vendor?.name ?? "",
     collection: collection?.name ?? "",
     sourceUrl: sourceUrl ?? "",
     version: version ?? "",

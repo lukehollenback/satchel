@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { foretellRestore } from "../../src/backup/restore.ts";
 import { type Context, withActor } from "../../src/context.ts";
-import { assignCollection } from "../../src/query/collections.ts";
 import { InvalidInputError } from "../../src/query/errors.ts";
 import { acceptFields, recordProvenance, writeFields } from "../../src/query/fields.ts";
 import { getLicense, savePersonCopy } from "../../src/query/license-admin.ts";
 import { setPackEntitlement } from "../../src/query/licenses.ts";
+import { assignPackGroup } from "../../src/query/pack-groups.ts";
 import { refreshPackStatus } from "../../src/query/packs.ts";
 import { setAssetStatus, setPrimaryFile } from "../../src/query/regroup.ts";
 import { refreshPackSearch } from "../../src/query/search-index.ts";
@@ -112,12 +112,12 @@ async function fillLibrary(lib: ImportLibrary): Promise<void> {
   // A person writes, accepts and empties values, each at another time.
   await writeFields(at(ctx, "2026-02-01T00:00:00.000Z"), "pack", forest, {
     name: "The \u00fc Forest",
-    vendor: "A vendor",
     source_url: "https://example.com/forest",
   });
-  await assignCollection(ctx, forest, "Tile Sets");
+  await assignPackGroup(ctx, "collection", forest, "Tile Sets");
+  await assignPackGroup(ctx, "vendor", forest, "A vendor");
   const person = at(ctx, "2026-02-02T00:00:00.000Z");
-  await recordProvenance(person, "pack", [forest], ["collection"]);
+  await recordProvenance(person, "pack", [forest], ["collection", "vendor"]);
   await acceptFields(at(ctx, "2026-02-03T00:00:00.000Z"), "pack", forest);
   await ctx.db.updateTable("packs").set({ description: null }).where("id", "=", forest).execute();
   await recordProvenance(person, "pack", [forest], ["description"]);

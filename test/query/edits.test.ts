@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import { type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { getAsset } from "../../src/query/asset-details.ts";
-import { getCollection, renameCollection } from "../../src/query/collections.ts";
 import { editAsset } from "../../src/query/edit-asset.ts";
 import { editPack } from "../../src/query/edit-pack.ts";
 import { EditConflictError, FieldsRefusedError, NotFoundError } from "../../src/query/errors.ts";
@@ -11,6 +10,7 @@ import { recordProvenance, writeFields } from "../../src/query/fields.ts";
 import { assignLicense, LicenseConflictError } from "../../src/query/license-admin.ts";
 import { editLicense } from "../../src/query/license-edit.ts";
 import { getPack } from "../../src/query/pack-details.ts";
+import { getPackGroup, renamePackGroup } from "../../src/query/pack-groups.ts";
 import { createStagedPack, refreshPackStatus } from "../../src/query/packs.ts";
 import { setAssetStatus } from "../../src/query/regroup.ts";
 import { getTagNamed, removeTag, renameTag } from "../../src/query/tag-edits.ts";
@@ -118,7 +118,7 @@ test("AC-D6 AC-D8 AC-D11 an edit of a pack writes all of its fields at once", ()
     });
     const pack = await getPack(ctx, id);
     assert.deepEqual(
-      [pack.name, pack.vendor, pack.collection?.name, pack.description, pack.sourceUrl],
+      [pack.name, pack.vendor?.name, pack.collection?.name, pack.description, pack.sourceUrl],
       ["Deep Wood", "Example Studio", "Outdoors", "Trees.", "https://example.com/pack"],
     );
     assert.deepEqual([pack.version, pack.tags.map((tag) => tag.name)], ["2.1", ["moss"]]);
@@ -241,7 +241,7 @@ test("AC-D11 nobody but a person can edit", () =>
         editAsset(other, { assetId, revision, fields: { name } }, PAGES_ALLOWED),
         editPack(other, { packId, revision, fields: { name } }, PAGES_ALLOWED),
         editLicense(other, { licenseId, revision, details: { name } }, PAGES_ALLOWED),
-        renameCollection(other, { id: collectionId, revision, name }),
+        renamePackGroup(other, "collection", { id: collectionId, revision, name }),
         renameTag(other, { id: tag.id, revision, name }),
         removeTag(other, { id: tag.id, revision, count: 1 }),
       ];
@@ -333,9 +333,9 @@ test("AC-D13 a collection is gone with its last pack", () =>
     const folders = () => ctx.db.selectFrom("packs").select("root_path").orderBy("id").execute();
     const before = await folders();
     await editPackShown(ctx, one, { collection: null });
-    assert.equal((await getCollection(ctx, id)).packs, 1);
+    assert.equal((await getPackGroup(ctx, "collection", id)).packs, 1);
     await editPackShown(ctx, two, { collection: "Dry Lands" });
-    await assert.rejects(getCollection(ctx, id), NotFoundError);
+    await assert.rejects(getPackGroup(ctx, "collection", id), NotFoundError);
     const names = await ctx.db.selectFrom("collections").select("name").execute();
     assert.deepEqual(names, [{ name: "Dry Lands" }]);
     assert.deepEqual(await folders(), before);

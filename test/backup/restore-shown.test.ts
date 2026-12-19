@@ -89,7 +89,7 @@ test("AC-S19 what would change is listed with what a person decided first, and c
 
     await writeFields(ctx, "pack", id, { description: "Written later." });
     await writeFields(withActor(ctx, { source: "agent", name: "indexer" }), "pack", id, {
-      vendor: "A vendor",
+      version: "2",
     });
     const b = await splitShown(ctx, a, ["b-forest.dat"], "Part");
     const before = await takeEverything(lib);
@@ -106,7 +106,7 @@ test("AC-S19 what would change is listed with what a person decided first, and c
       ["part", "files", "b-forest.dat", null, true, false],
     ]);
     assert.ok(
-      told.some((row) => row.join() === ["pack", "vendor", "A vendor", null, false, false].join()),
+      told.some((row) => row.join() === ["pack", "version", "2", null, false, false].join()),
     );
     assert.equal(personal, changes.filter((change) => change.isPersonal).length);
     assert.deepEqual([moreChanges, problem, otherPacks], [0, null, 0]);
@@ -177,7 +177,7 @@ test("AC-S20 what changed since it was shown is named and left, and the others a
     const requests = [];
     for (const id of ids) requests.push(shown(await foretell(lib, id)));
 
-    await writeFields(ctx, "pack", value, { vendor: "Somebody" });
+    await writeFields(ctx, "pack", value, { version: "2" });
     const sidecars = await readSidecars(lib);
     const changed = { ...JSON.parse(sidecars["sidecar.zip.satchel.json"] ?? ""), complete: false };
     await writeSidecar(lib, "sidecar.zip", changed);

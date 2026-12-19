@@ -16,8 +16,8 @@ import {
   openDatabase,
   openDatabaseForReading,
 } from "../src/db/database.ts";
-import { assignCollection, getCollection, renameCollection } from "../src/query/collections.ts";
 import { writeFields } from "../src/query/fields.ts";
+import { assignPackGroup, getPackGroup, renamePackGroup } from "../src/query/pack-groups.ts";
 import { rebuildSearch } from "../src/query/search-index.ts";
 import { getTagNamed, removeTag, renameTag } from "../src/query/tag-edits.ts";
 import { replaceTags } from "../src/query/tags.ts";
@@ -82,7 +82,7 @@ const reading = createContext(readingDb, ctx.actor);
 await inTransaction(ctx, async (tx) => {
   const packs = await tx.db.selectFrom("packs").select("id").orderBy("id").execute();
   for (const [index, { id }] of packs.entries()) {
-    await assignCollection(tx, id, index === 0 ? "Other" : "Everything");
+    await assignPackGroup(tx, "collection", id, index === 0 ? "Other" : "Everything");
   }
   const assets = await tx.db.selectFrom("assets").select("id").execute();
   // One half has both tags, so a merge has to find out which record stays.
@@ -102,7 +102,7 @@ const collectionNamed = async (name: string) => {
     .select("id")
     .where("name", "=", name)
     .executeTakeFirstOrThrow();
-  return getCollection(ctx, row.id);
+  return getPackGroup(ctx, "collection", row.id);
 };
 const { id: anyPack } = await db.selectFrom("packs").select("id").executeTakeFirstOrThrow();
 let edits = 0;
@@ -111,7 +111,7 @@ const everything = await collectionNamed("Everything");
 await measure(
   "Rename a collection",
   reading,
-  () => renameCollection(ctx, { ...everything, name: "All of It" }),
+  () => renamePackGroup(ctx, "collection", { ...everything, name: "All of It" }),
   write,
 );
 const all = await collectionNamed("All of It");
@@ -119,7 +119,7 @@ const other = await collectionNamed("Other");
 await measure(
   "Merge a collection",
   reading,
-  () => renameCollection(ctx, { ...all, name: other.name, mergeInto: other.id }),
+  () => renamePackGroup(ctx, "collection", { ...all, name: other.name, mergeInto: other.id }),
   write,
 );
 const tag = await getTagNamed(ctx, "everywhere");

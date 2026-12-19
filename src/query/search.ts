@@ -17,6 +17,7 @@ import {
 } from "./cursors.ts";
 import { type Notices, readNotices } from "./inbox.ts";
 import type { LicenseState } from "./licenses.ts";
+import { type Named, toNamed } from "./named.ts";
 import type { PackStatus } from "./packs.ts";
 import { type OpenPolicy, openPolicy } from "./policy-judge.ts";
 import { readConsistently, remember } from "./remembered.ts";
@@ -28,8 +29,11 @@ export interface AssetFilter {
   /** Plain text. Every word of it has to be there, and the last one may be unfinished. */
   readonly query?: string;
   readonly kinds?: readonly AssetKind[];
-  readonly packId?: string;
-  readonly collectionId?: string;
+  readonly packIds?: readonly string[];
+  readonly collectionIds?: readonly string[];
+  readonly vendorIds?: readonly string[];
+  /** An asset has the one that applies to it, its own or else that of its pack. */
+  readonly licenseIds?: readonly string[];
   /** Names of tags. An asset also has the tags of its pack. */
   readonly tags?: readonly string[];
   /** Whether an asset needs all of the tags, which is the default, or any of them. */
@@ -45,8 +49,8 @@ export interface AssetFilter {
 export interface Shelf {
   readonly packId: string;
   readonly name: string;
-  readonly vendor: string | null;
-  readonly collection: { readonly id: string; readonly name: string } | null;
+  readonly vendor: Named | null;
+  readonly collection: Named | null;
   readonly licenseId: string | null;
   readonly licenseName: string | null;
   readonly licenseState: LicenseState;
@@ -64,6 +68,9 @@ export interface FacetCount<T> {
   readonly count: number;
 }
 
+/** A choice with the id of what it is, and its name for a person. */
+export type NamedFacetCount = FacetCount<string> & { readonly name: string };
+
 /**
  * How many assets match. Each list of choices is counted as if the filter did not have that part,
  * so that a person sees what another choice would give. Choices without a match are left out.
@@ -73,7 +80,10 @@ export interface Facets {
   readonly packs: number;
   readonly kinds: readonly FacetCount<AssetKind>[];
   readonly licenseStates: readonly FacetCount<LicenseState>[];
-  readonly collections: readonly (FacetCount<string> & { readonly name: string })[];
+  /** The licenses that apply. Assets without one are in no row, as in the next two lists. */
+  readonly licenses: readonly NamedFacetCount[];
+  readonly collections: readonly NamedFacetCount[];
+  readonly vendors: readonly NamedFacetCount[];
   /** Null without a policy. */
   readonly policy: { readonly allowed: number; readonly blocked: number } | null;
 }
@@ -125,13 +135,14 @@ async function readShelves(
   const search = await openSearch(ctx, filter, maxRanked, from?.order);
   const packs = await ctx.db
     .selectFrom("packs")
-    .select(["id", "name", "collection_id as collectionId"])
+    .select(["id", "name", "collection_id as collectionId", "vendor_id as vendorId"])
     .execute();
   const matches = addUpPacks(search, await countMatches(ctx, search));
   const places = packs
-    .flatMap(({ id, name, collectionId }): SortPlace[] => {
+    .flatMap(({ id, name, collectionId, vendorId }): SortPlace[] => {
       const match = matches.get(id);
-      const isShown = filter.collectionId === undefined || collectionId === filter.collectionId;
+      const isShown =
+        allows(filter.collectionIds, collectionId) && allows(filter.vendorIds, vendorId);
       return match && match.total > 0 && isShown
         ? [{ rank: match.rank, nameKey: naturalSortKey(name), id }]
         : [];
@@ -174,14 +185,14 @@ function findStart(places: readonly SortPlace[], after: SortPlace): number {
   return last === -1 ? places.findIndex((place) => comparePlaces(place, after) > 0) : last + 1;
 }
 
-/** The assets of one pack that match: the best first when there is a query, otherwise by name. */
+/** The assets of the pack `packId` that match: the best first when there is a query, otherwise by name. */
 export async function listPackAssets(
   ctx: Context,
   filter: AssetFilter & { readonly packId: string },
   page: { readonly cursor?: string; readonly limit: number },
   { maxRanked = MAX_RANKED }: SearchOptions = {},
 ): Promise<Page<AssetCard>> {
-  const key = keyOf("assets", filter);
+  const key = keyOf(`assets of ${filter.packId}`, filter);
   const from = page.cursor === undefined ? null : decodeCursor(key, page.cursor);
   const notices = await readNotices(ctx);
   // Both are remembered, which needs to be outside of the snapshot.
@@ -206,51 +217,67 @@ export function countFacets(ctx: Context, filter: AssetFilter): Promise<Facets> 
 }
 
 async function readFacets(ctx: Context, filter: AssetFilter): Promise<Facets> {
-  const { collectionId } = filter;
   const search = await openSearch(ctx, filter, MAX_RANKED);
   const matches = await countMatches(ctx, search);
   const packs = await ctx.db
     .selectFrom("packs")
-    .innerJoin("collections", "collections.id", "packs.collection_id")
-    .select(["packs.id", "collections.id as collectionId", "collections.name"])
+    .select(["id", "collection_id as collectionId", "vendor_id as vendorId"])
     .execute();
-  const collections = new Map(packs.map((pack) => [pack.id, pack]));
+  const groups = new Map(packs.map((pack) => [pack.id, pack]));
 
   const kindCounts = new Map<AssetKind, number>();
   const stateCounts = new Map<LicenseState, number>();
+  const licenseCounts = new Map<string, number>();
   const collectionCounts = new Map<string, number>();
+  const vendorCounts = new Map<string, number>();
   const packIds = new Set<string>();
   const policy = { allowed: 0, blocked: 0 };
   let total = 0;
   for (const match of matches) {
-    const { packId, kind, licenseState, count } = match;
-    const collection = collections.get(packId)?.collectionId;
+    const { packId, kind, licenseId, licenseState, count } = match;
+    const { collectionId = null, vendorId = null } = groups.get(packId) ?? {};
     const isKind = allows(filter.kinds, kind);
     const isState = allows(filter.licenseStates, licenseState);
-    const isCollection = collectionId === undefined || collection === collectionId;
+    const isLicense = allows(filter.licenseIds, licenseId);
+    const isCollection = allows(filter.collectionIds, collectionId);
+    const isVendor = allows(filter.vendorIds, vendorId);
+    const misses = [isKind, isState, isLicense, isCollection, isVendor].filter((is) => !is).length;
+    /** Whether the match has everything that is chosen in the other lists. */
+    const countsFor = (isThis: boolean): boolean => misses === 0 || (misses === 1 && !isThis);
     const result = judgeMatch(search, match);
-    if (isKind && isState && isCollection && result) policy[result] += count;
+    if (misses === 0 && result) policy[result] += count;
     if (!isChosen(filter, result)) continue;
-    if (isState && isCollection) add(kindCounts, kind, count);
-    if (isKind && isCollection) add(stateCounts, licenseState, count);
-    if (isKind && isState && collection !== undefined) add(collectionCounts, collection, count);
-    if (isKind && isState && isCollection) {
+    if (countsFor(isKind)) add(kindCounts, kind, count);
+    if (countsFor(isState)) add(stateCounts, licenseState, count);
+    if (countsFor(isLicense)) add(licenseCounts, licenseId, count);
+    if (countsFor(isCollection)) add(collectionCounts, collectionId, count);
+    if (countsFor(isVendor)) add(vendorCounts, vendorId, count);
+    if (misses === 0) {
       total += count;
       packIds.add(packId);
     }
   }
-  const names = new Map(packs.map((pack) => [pack.collectionId, pack.name]));
   return {
     total,
     packs: packIds.size,
     kinds: toFacet(kindCounts),
     licenseStates: toFacet(stateCounts),
-    collections: toFacet(collectionCounts).map((row) => ({
-      ...row,
-      name: names.get(row.value) ?? "",
-    })),
+    licenses: await withNames(ctx, "licenses", licenseCounts),
+    collections: await withNames(ctx, "collections", collectionCounts),
+    vendors: await withNames(ctx, "vendors", vendorCounts),
     policy: search.policy && policy,
   };
+}
+
+async function withNames(
+  { db }: Context,
+  table: "licenses" | "collections" | "vendors",
+  counts: ReadonlyMap<string, number>,
+): Promise<readonly NamedFacetCount[]> {
+  if (counts.size === 0) return [];
+  const rows = await db.selectFrom(table).select(["id", "name"]).execute();
+  const names = new Map(rows.map((row) => [row.id, row.name]));
+  return toFacet(counts).map((row) => ({ ...row, name: names.get(row.value) ?? "" }));
 }
 
 type PolicyOutcome = "allowed" | "blocked";
@@ -277,12 +304,12 @@ export function countAssetsByLicense(ctx: Context): Promise<readonly LicenseCoun
   return countMatches(ctx, { filter: {}, match: null, isRanked: false, policy: null });
 }
 
-/** Whether a choice allows a value. Without a choice, all are allowed. */
-const allows = <T>(chosen: readonly T[] | undefined, value: T): boolean =>
-  !chosen?.length || chosen.includes(value);
+/** Whether a choice allows a value, which is null for none. Without a choice, all are allowed. */
+const allows = <T>(chosen: readonly T[] | undefined, value: T | null): boolean =>
+  !chosen?.length || (value !== null && chosen.includes(value));
 
-function add<T>(counts: Map<T, number>, value: T, count: number): void {
-  counts.set(value, (counts.get(value) ?? 0) + count);
+function add<T>(counts: Map<T, number>, value: T | null, count: number): void {
+  if (value !== null) counts.set(value, (counts.get(value) ?? 0) + count);
 }
 
 /** The most frequent choice first. Equal ones keep a fixed order. */
@@ -336,16 +363,17 @@ const orderOf = ({ isRanked }: Search): SortOrder => (isRanked ? "rank" : "name"
 
 /** The same for two filters that find the same assets, however they are written. */
 function keyOf(list: string, filter: AssetFilter): string {
-  const { query = "", kinds, packId, collectionId, tags = [], tagMode, licenseStates } = filter;
-  const { policy } = filter;
+  const { query = "", kinds, tags = [], tagMode, licenseStates, policy } = filter;
   const sorted = (values: readonly string[] = []): readonly string[] => [...new Set(values)].sort();
   const tagNames = sorted(tags.map(foldName));
   return listKey([
     list,
     toMatch(query),
     sorted(kinds),
-    packId ?? null,
-    collectionId ?? null,
+    sorted(filter.packIds),
+    sorted(filter.collectionIds),
+    sorted(filter.vendorIds),
+    sorted(filter.licenseIds),
     tagNames,
     tagNames.length > 1 && tagMode === "any",
     sorted(licenseStates),
@@ -405,19 +433,27 @@ function matchesFilter(
   tagGroups: TagGroups,
   scope: "few packs" | "library",
 ): RawBuilder<boolean> {
-  const { kinds, licenseStates, statuses, packId, collectionId } = filter;
+  const { kinds, licenseStates, statuses, packIds, collectionIds, vendorIds, licenseIds } = filter;
   const conditions: RawBuilder<unknown>[] = [
     statuses?.length
       ? sql`s.status IN (${sql.join(statuses)})`
       : sql`s.status <> ${sql.lit("ignored")}`,
   ];
-  if (packId !== undefined) conditions.push(sql`s.pack_id = ${packId}`);
+  if (packIds?.length) conditions.push(sql`s.pack_id IN (${sql.join(packIds)})`);
   if (kinds?.length) conditions.push(sql`s.kind IN (${sql.join(kinds)})`);
   if (licenseStates?.length) {
     conditions.push(sql`s.license_state IN (${sql.join(licenseStates)})`);
   }
-  if (collectionId !== undefined) {
-    conditions.push(sql`s.pack_id IN (SELECT id FROM packs WHERE collection_id = ${collectionId})`);
+  if (licenseIds?.length) conditions.push(sql`s.license_id IN (${sql.join(licenseIds)})`);
+  if (collectionIds?.length) {
+    conditions.push(
+      sql`s.pack_id IN (SELECT id FROM packs WHERE collection_id IN (${sql.join(collectionIds)}))`,
+    );
+  }
+  if (vendorIds?.length) {
+    conditions.push(
+      sql`s.pack_id IN (SELECT id FROM packs WHERE vendor_id IN (${sql.join(vendorIds)}))`,
+    );
   }
   for (const ids of tagGroups) {
     const given = sql`(${sql.join(ids)})`;
@@ -461,13 +497,14 @@ interface MatchGroup {
 }
 
 /**
- * Counts the matches as if no kind, license state, collection or policy were chosen, because the
- * facets show those too. The shelves and the facets of a search are added up from this one result,
- * and so are those of the next choice. Reading every match is the slowest part of a search, so it
- * is done once.
+ * Counts the matches as if no kind, license, license state, collection, vendor or policy were
+ * chosen, because the facets show those too. The shelves and the facets of a search are added up
+ * from this one result, and so are those of the next choice. Reading every match is the slowest
+ * part of a search, so it is done once.
  */
 async function countMatches(ctx: Context, search: Search): Promise<readonly MatchGroup[]> {
-  const { kinds, licenseStates, collectionId, policy, ...common } = search.filter;
+  const { kinds, licenseStates, licenseIds, collectionIds, vendorIds, policy, ...common } =
+    search.filter;
   const key = keyOf(`matches by ${orderOf(search)}`, common);
   return remember(ctx, key, async () => {
     // Looked up in here and not before, or a tag that was added in between would be missing from a
@@ -518,11 +555,12 @@ function addUpPacks(
   search: Search,
   groups: readonly MatchGroup[],
 ): ReadonlyMap<string, PackMatches> {
-  const { kinds, licenseStates } = search.filter;
+  const { kinds, licenseStates, licenseIds } = search.filter;
   const packs = new Map<string, PackMatches>();
   for (const group of groups) {
-    const { packId, kind, licenseState, count, rank } = group;
+    const { packId, kind, licenseId, licenseState, count, rank } = group;
     if (!allows(kinds, kind) || !allows(licenseStates, licenseState)) continue;
+    if (!allows(licenseIds, licenseId)) continue;
     const outcome = judgeMatch(search, group);
     const isFound = isChosen(search.filter, outcome);
     const pack = packs.get(packId) ?? { total: 0, allowed: 0, rank: Number.POSITIVE_INFINITY };
@@ -636,25 +674,28 @@ async function describePacks(
     .selectFrom("packs")
     .leftJoin("licenses", "licenses.id", "packs.license_id")
     .leftJoin("collections", "collections.id", "packs.collection_id")
+    .leftJoin("vendors", "vendors.id", "packs.vendor_id")
     .select([
       "packs.id as packId",
       "packs.name",
-      "packs.vendor",
       "packs.license_id as licenseId",
       "licenses.name as licenseName",
       "packs.license_state as licenseState",
       "collections.id as collectionId",
       "collections.name as collectionName",
+      "vendors.id as vendorId",
+      "vendors.name as vendorName",
     ])
     .where("packs.id", "in", packIds)
     .execute();
   return new Map(
-    rows.map(({ collectionId, collectionName, ...row }) => [
+    rows.map(({ collectionId, collectionName, vendorId, vendorName, ...row }) => [
       row.packId,
       {
         ...row,
         licenseState: row.licenseState as LicenseState,
-        collection: collectionId === null ? null : { id: collectionId, name: collectionName ?? "" },
+        vendor: toNamed(vendorId, vendorName),
+        collection: toNamed(collectionId, collectionName),
       },
     ]),
   );

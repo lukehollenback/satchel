@@ -5,16 +5,16 @@ import { sql } from "kysely";
 
 import { type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { getAsset } from "../../src/query/asset-details.ts";
-import {
-  assignCollection,
-  getCollection,
-  type NamedGroup,
-  renameCollection,
-} from "../../src/query/collections.ts";
 import { editAsset } from "../../src/query/edit-asset.ts";
 import { editPack } from "../../src/query/edit-pack.ts";
 import { EditConflictError, NameTakenError, NotFoundError } from "../../src/query/errors.ts";
 import { getPack } from "../../src/query/pack-details.ts";
+import {
+  assignPackGroup,
+  getPackGroup,
+  type NamedGroup,
+  renamePackGroup,
+} from "../../src/query/pack-groups.ts";
 import { refreshAssetSearch } from "../../src/query/search-index.ts";
 import { suggestValues } from "../../src/query/suggestions.ts";
 import { getTagNamed, removeTag, renameTag } from "../../src/query/tag-edits.ts";
@@ -44,7 +44,7 @@ async function withContext(run: (ctx: Context) => Promise<void>): Promise<void> 
 }
 
 async function collectionOf(ctx: Context, packId: string): Promise<NamedGroup> {
-  return getCollection(ctx, (await getPack(ctx, packId)).collection?.id ?? "");
+  return getPackGroup(ctx, "collection", (await getPack(ctx, packId)).collection?.id ?? "");
 }
 
 /** The tags of each asset itself, with who gave them. */
@@ -75,11 +75,14 @@ test("AC-D8 AC-D13 a renamed collection is found by its new name, and its folder
     const folders = () => ctx.db.selectFrom("packs").select("root_path").orderBy("id").execute();
     const before = await folders();
     const renaming = { id: shown.id, revision: shown.revision, name: "Outdoors" };
-    assert.equal(await renameCollection(ctx, renaming), shown.id);
+    assert.equal(await renamePackGroup(ctx, "collection", renaming), shown.id);
     assert.deepEqual(await namesFound(ctx, "outdoors"), ["Cactus", "Oak"]);
     assert.deepEqual(await namesFound(ctx, "nature"), []);
     assert.deepEqual(await folders(), before);
-    await assert.rejects(renameCollection(ctx, { ...renaming, name: "Lost" }), EditConflictError);
+    await assert.rejects(
+      renamePackGroup(ctx, "collection", { ...renaming, name: "Lost" }),
+      EditConflictError,
+    );
     const [event] = await payloadsOf(ctx, "collection.renamed");
     assert.deepEqual(
       [event?.fields, event?.from.name, event?.to],
@@ -87,7 +90,11 @@ test("AC-D8 AC-D13 a renamed collection is found by its new name, and its folder
     );
     // Only the way of writing changes.
     const now = await collectionOf(ctx, one);
-    await renameCollection(ctx, { id: now.id, revision: now.revision, name: "OutDoors" });
+    await renamePackGroup(ctx, "collection", {
+      id: now.id,
+      revision: now.revision,
+      name: "OutDoors",
+    });
     assert.equal((await collectionOf(ctx, one)).name, "OutDoors");
     assert.deepEqual(await ctx.db.selectFrom("former_names").select("name_key").execute(), [
       { name_key: "nature" },
@@ -102,24 +109,30 @@ test("AC-D10 a collection takes a name that is taken only by a merge", () =>
     const target = await collectionOf(ctx, two);
     const before = await contentOf(ctx);
     const renaming = { id: from.id, revision: from.revision, name: "dry  lands" };
-    await assert.rejects(renameCollection(ctx, renaming), (error) => {
+    await assert.rejects(renamePackGroup(ctx, "collection", renaming), (error) => {
       assert.ok(error instanceof NameTakenError);
       assert.deepEqual(error.taken, { id: target.id, name: "Dry Lands" });
       return true;
     });
     assert.deepEqual(await contentOf(ctx), before);
     await assert.rejects(
-      renameCollection(ctx, { ...renaming, name: "Deserts", mergeInto: target.id }),
+      renamePackGroup(ctx, "collection", { ...renaming, name: "Deserts", mergeInto: target.id }),
       EditConflictError,
     );
-    await assert.rejects(renameCollection(ctx, { ...renaming, mergeInto: one }), NameTakenError);
+    await assert.rejects(
+      renamePackGroup(ctx, "collection", { ...renaming, mergeInto: one }),
+      NameTakenError,
+    );
     assert.deepEqual(await contentOf(ctx), before);
-    assert.equal(await renameCollection(ctx, { ...renaming, mergeInto: target.id }), target.id);
+    assert.equal(
+      await renamePackGroup(ctx, "collection", { ...renaming, mergeInto: target.id }),
+      target.id,
+    );
     assert.deepEqual(
       [(await collectionOf(ctx, one)).name, (await collectionOf(ctx, one)).packs],
       ["Dry Lands", 2],
     );
-    await assert.rejects(getCollection(ctx, from.id), NotFoundError);
+    await assert.rejects(getPackGroup(ctx, "collection", from.id), NotFoundError);
     assert.deepEqual(await namesFound(ctx, "lands"), ["House", "Oak"]);
   }));
 
@@ -223,14 +236,14 @@ test("AC-D14 former names lead to the present one, however often it changed", ()
     });
     const assetId = await assetNamed(ctx, "Oak");
     const give = async (name: string): Promise<readonly (string | undefined)[]> => {
-      await assignCollection(importer, packId, name);
+      await assignPackGroup(importer, "collection", packId, name);
       const origin = { source: "importer", confidence: null } as const;
       await replaceTags(importer, "asset", [{ id: assetId, tags: [name], ...origin }]);
       return [(await getPack(ctx, packId)).collection?.name, (await ownTags(ctx)).Oak];
     };
     const rename = async (name: string): Promise<void> => {
       const { id, revision } = await collectionOf(ctx, packId);
-      await renameCollection(ctx, { id, revision, name });
+      await renamePackGroup(ctx, "collection", { id, revision, name });
       const tagName = (await ownTags(ctx)).Oak?.split(":")[0] ?? "";
       const tag = await getTagNamed(ctx, tagName);
       await renameTag(ctx, { id: tag.id, revision: tag.revision, name });
@@ -381,10 +394,10 @@ test("AC-D12 a process that dies while it renames leaves the old state and a who
     'insert into "assets_fts"',
     2,
     `const { createContext } = await import(${urlOf("db/database.ts")});
-      const { getCollection, renameCollection } = await import(${urlOf("query/collections.ts")});
+      const { getPackGroup, renamePackGroup } = await import(${urlOf("query/pack-groups.ts")});
       const ctx = createContext(db, { source: "human", name: "test" });
       const { id } = await db.selectFrom("collections").select("id").executeTakeFirstOrThrow();
-      await renameCollection(ctx, { ...(await getCollection(ctx, id)), name: "Outdoors" });`,
+      await renamePackGroup(ctx, "collection", { ...(await getPackGroup(ctx, "collection", id)), name: "Outdoors" });`,
   );
   assert.deepEqual(await contentOf(ctx), before);
   assert.deepEqual(await namesFound(ctx, "outdoors"), []);

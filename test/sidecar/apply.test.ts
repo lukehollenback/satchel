@@ -5,6 +5,7 @@ import { withActor } from "../../src/context.ts";
 import type { ImportReport } from "../../src/import/import-archive.ts";
 import { acceptFields, recordProvenance, writeFields } from "../../src/query/fields.ts";
 import { setAssetLicense } from "../../src/query/licenses.ts";
+import { getPack } from "../../src/query/pack-details.ts";
 import { setAssetStatus } from "../../src/query/regroup.ts";
 import { replaceTags } from "../../src/query/tags.ts";
 import { applySidecar } from "../../src/sidecar/apply.ts";
@@ -470,8 +471,9 @@ test("AC-D4 applying never changes a protected field, lowers a status or replace
       ),
     );
     const [after] = await packRows(lib.ctx);
+    const { vendor } = await getPack(lib.ctx, after?.id ?? "");
     assert.deepEqual(
-      [after?.name, after?.slug, after?.vendor, after?.status, after?.license_state],
+      [after?.name, after?.slug, vendor?.name, after?.status, after?.license_state],
       ["Mine", "mine", "Example Studio", "reviewed", "confirmed"],
     );
     assert.equal(after?.license_id, pack?.license_id);

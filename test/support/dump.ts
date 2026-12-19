@@ -18,6 +18,7 @@ const byText = (a: unknown, b: unknown): number => (JSON.stringify(a) < JSON.str
 export async function dumpLibrary({ db }: Context) {
   const all = {
     collections: await db.selectFrom("collections").selectAll().execute(),
+    vendors: await db.selectFrom("vendors").selectAll().execute(),
     packs: await db.selectFrom("packs").selectAll().execute(),
     assets: await db.selectFrom("assets").selectAll().execute(),
     files: await db.selectFrom("files").selectAll().orderBy("rel_path").execute(),
@@ -45,6 +46,7 @@ export async function dumpLibrary({ db }: Context) {
     ...content(pack),
     license: slugOf(pack.license_id),
     collection: all.collections.find((row) => row.id === pack.collection_id)?.name ?? null,
+    vendor: all.vendors.find((row) => row.id === pack.vendor_id)?.name ?? null,
     entitlement: all.entitlements
       .filter((row) => row.id === pack.entitlement_id)
       .map((row) => ({ ...content(row), license: slugOf(row.license_id) })),
@@ -69,6 +71,7 @@ export async function dumpLibrary({ db }: Context) {
   return {
     packs: packs.sort(byText),
     collections: all.collections.map(content).sort(byText),
+    vendors: all.vendors.map(content).sort(byText),
     tags: all.tags.map(content).sort(byText),
     entitlements: all.entitlements.length,
     licenses: all.licenses

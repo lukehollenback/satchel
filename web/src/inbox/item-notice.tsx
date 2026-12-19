@@ -174,7 +174,7 @@ function subjectOf(item: InboxItemView, on: NoticePage | null): NoticeSubject | 
   const { about, subject } = item;
   if (subject === null) {
     const vendor = item.type === "choose-license" ? item.vendor : null;
-    return vendor === null ? undefined : { glyph: "vendor", name: vendor };
+    return vendor === null ? undefined : { glyph: "vendor", name: vendor.name };
   }
   const { id, name, assetKind } = subject;
   if (about === on?.type && id === on.id) return undefined;

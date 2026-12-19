@@ -7,6 +7,7 @@ import { type Activity, activitySchema } from "../../src/api/contract.ts";
 import { createLicenseCopyHandler } from "../../src/licenses/copy-job.ts";
 import { PageRefusedError } from "../../src/licenses/read-page.ts";
 import { assignLicense } from "../../src/query/license-admin.ts";
+import { assignPackGroup } from "../../src/query/pack-groups.ts";
 import { setPackStatus } from "../../src/query/packs.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import {
@@ -99,7 +100,7 @@ async function dropBroken(site: Site, name: string, content = "no zip"): Promise
 /** Gives a pack without a license, and a vendor when there is one. */
 async function addFrom(site: Site, name: string, vendor: string | null = null): Promise<string> {
   const id = await addPack(site.ctx, name);
-  await site.ctx.db.updateTable("packs").set({ vendor }).where("id", "=", id).execute();
+  await assignPackGroup(site.ctx, "vendor", id, vendor);
   return id;
 }
 
@@ -980,8 +981,9 @@ test("AC-U152 a choice stays after a look at another page", TEST_TIMEOUT, async 
   await openPage(page, "Licenses");
   const packs = await ctx.db
     .selectFrom("packs")
-    .select("id")
-    .where("vendor", "=", vendor)
+    .innerJoin("vendors", "vendors.id", "packs.vendor_id")
+    .select("packs.id")
+    .where("vendors.name", "=", vendor)
     .execute();
   const ids = packs.map(({ id }) => id);
   await assignLicense(ctx, ids, await licenseIdOf(ctx, "mit"), NO_PAGES);

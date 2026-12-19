@@ -3,11 +3,11 @@ import { test } from "node:test";
 
 import { type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { getAsset } from "../../src/query/asset-details.ts";
-import { getCollection, renameCollection } from "../../src/query/collections.ts";
 import { writeFields } from "../../src/query/fields.ts";
 import { mergeAssets } from "../../src/query/grouping-decisions.ts";
 import { listInbox } from "../../src/query/inbox.ts";
 import { getPack } from "../../src/query/pack-details.ts";
+import { getPackGroup, renamePackGroup } from "../../src/query/pack-groups.ts";
 import {
   createStagedPack,
   type PackStatus,
@@ -450,10 +450,14 @@ test("AC-R8 what a review does not accept keeps no pack out of it", () =>
     const shown = await shownPacks(ctx, [trees]);
     await renameTag(ctx, { ...(await getTagNamed(ctx, "forest")), name: "woods" });
     const collection = async () =>
-      getCollection(ctx, (await getPack(ctx, trees)).collection?.id ?? "");
-    await renameCollection(ctx, { ...(await collection()), name: "Outdoors" });
+      getPackGroup(ctx, "collection", (await getPack(ctx, trees)).collection?.id ?? "");
+    await renamePackGroup(ctx, "collection", { ...(await collection()), name: "Outdoors" });
     const mergeInto = (await getPack(ctx, doors)).collection?.id;
-    await renameCollection(ctx, { ...(await collection()), name: "Houses", mergeInto });
+    await renamePackGroup(ctx, "collection", {
+      ...(await collection()),
+      name: "Houses",
+      mergeInto,
+    });
     await propose(ctx, trees, await licenseIdOf(ctx, "mit"));
     await propose(ctx, trees, await licenseIdOf(ctx, "mit"), ["Oak"]);
     await writeFields(agent, "pack", doors, { description: "Of another pack." });

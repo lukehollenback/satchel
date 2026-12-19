@@ -1,8 +1,13 @@
 import type { Hono } from "hono";
 
-import { getCollection, renameCollection } from "../../query/collections.ts";
 import { checkAssetFields, editAsset } from "../../query/edit-asset.ts";
 import { checkPackFields, editPack } from "../../query/edit-pack.ts";
+import {
+  getPackGroup,
+  PACK_GROUP_KINDS,
+  PACK_GROUP_TABLES,
+  renamePackGroup,
+} from "../../query/pack-groups.ts";
 import { suggestValues } from "../../query/suggestions.ts";
 import { getTagNamed, removeTag, renameTag } from "../../query/tag-edits.ts";
 import type { RouteOptions } from "../app.ts";
@@ -12,6 +17,7 @@ import {
   editPackRequestSchema,
   type NamedGroup,
   noQuerySchema,
+  type PackGroup,
   removeTagQuerySchema,
   renameRequestSchema,
   type Suggestions,
@@ -45,16 +51,20 @@ export function addEditRoutes(
     return c.json({ id } satisfies Created);
   });
 
-  api.get("/collections/:id", async (c) => {
-    readQuery(c, noQuerySchema);
-    return c.json((await getCollection(reading, readId(c))) satisfies NamedGroup);
-  });
+  for (const kind of PACK_GROUP_KINDS) {
+    const path = `/${PACK_GROUP_TABLES[kind]}/:id` as const;
+    api.get(path, async (c) => {
+      readQuery(c, noQuerySchema);
+      return c.json((await getPackGroup(reading, kind, readId(c))) satisfies PackGroup);
+    });
 
-  api.patch("/collections/:id", async (c) => {
-    const id = readId(c);
-    const renaming = await readEdit(c, renameRequestSchema);
-    return c.json({ id: await renameCollection(writing, { id, ...renaming }) } satisfies Created);
-  });
+    api.patch(path, async (c) => {
+      const id = readId(c);
+      const renaming = await readEdit(c, renameRequestSchema);
+      const keptId = await renamePackGroup(writing, kind, { id, ...renaming });
+      return c.json({ id: keptId } satisfies Created);
+    });
+  }
 
   // By its name, because that is what the pages know of a tag.
   api.get("/tags/named", async (c) => {

@@ -19,7 +19,7 @@ import {
   tagsSchema,
 } from "../../src/api/contract.ts";
 import { inTransaction } from "../../src/db/database.ts";
-import { assignCollection } from "../../src/query/collections.ts";
+import { assignPackGroup } from "../../src/query/pack-groups.ts";
 import { setPackStatus } from "../../src/query/packs.ts";
 import { assertRefused, openTestApi } from "../support/api.ts";
 import { writeZip } from "../support/archives.ts";
@@ -42,8 +42,10 @@ test("shelves, facets and the assets of a pack are the same search", async (t) =
   const api = await openTestApi(t);
   const walls = ["Wall 1", "Wall 2", "Wall 10"].map((name) => ({ name, tags: ["stone", "old"] }));
   const sounds = [{ name: "Wall hit", kind: "audio_sfx", tags: ["old"] }] as const;
-  const castle = await addPack(api.ctx, "Castle", walls, { collection: "Buildings" });
-  await addPack(api.ctx, "Sounds", sounds, { license: "proposed" });
+  const castle = await addPack(api.ctx, "Castle", walls, {
+    ...{ collection: "Buildings", vendor: "Stone Works" },
+  });
+  const music = await addPack(api.ctx, "Sounds", sounds, { license: "proposed" });
 
   const first = await api.read("/shelves?limit=1&perShelf=2", shelvesSchema);
   assert.deepEqual(
@@ -79,6 +81,30 @@ test("shelves, facets and the assets of a pack are the same search", async (t) =
   assert.equal(await total("status=ignored"), 0);
   assert.equal(await total(`packId=${castle}`), 3);
   assert.equal(await total(`collectionId=${facets.collections[0]?.value}`), 3);
+  assert.deepEqual(
+    first.items.map((shelf) => [shelf.vendor, shelf.collection]),
+    [
+      [facets.vendors[0], facets.collections[0]].map((row) => ({
+        id: row?.value,
+        name: row?.name,
+      })),
+    ],
+  );
+  assert.equal(await total(`vendorId=${facets.vendors[0]?.value}`), 3);
+  assert.equal(await total(`licenseId=${facets.licenses[0]?.value}`), 1);
+  assert.equal(await total(`packId=${castle}&packId=${music}`), 4);
+  assert.equal(await total(`packId=${castle}&packId=${music}&kind=sprite`), 3);
+  for (const name of ["packId", "collectionId", "vendorId", "licenseId"]) {
+    const ids = (count: number) => Array(count).fill(`${name}=${UNKNOWN_ID}`).join("&");
+    assert.equal(await total(ids(20)), 0, name);
+    for (const path of ["/facets", "/shelves", `/packs/${castle}/assets`]) {
+      const found = await api.send(`${path}?${ids(1)}`);
+      assert.equal(found.status, 200, `${path} with ${name}`);
+      for (const bad of [ids(21), `${name}=x`]) {
+        await assertRefused(await api.send(`${path}?${bad}`), 400, "bad_request");
+      }
+    }
+  }
 
   const page = await api.read(`/packs/${castle}/assets?limit=2`, packAssetsSchema);
   assert.deepEqual(
@@ -100,7 +126,7 @@ test("an unknown id is 404 and a malformed one is 400", async (t) => {
   const routes = api.app.routes.filter(({ method, path }) => method !== "ALL" && /:id/.test(path));
   assert.ok(routes.length >= 12, `${routes.length} routes`);
   const body = (path: string): unknown => {
-    if (/\/(tags|collections)\/:id$/.test(path)) return { revision: "x", name: "Other" };
+    if (/\/(tags|collections|vendors)\/:id$/.test(path)) return { revision: "x", name: "Other" };
     if (path.endsWith("/licenses/:id")) return { revision: "x" };
     if (/\/(assets|packs)\/:id$/.test(path)) return { revision: "x", fields: {} };
     if (path.endsWith("/copies")) return { text: "Terms." };
@@ -171,7 +197,7 @@ test("a pack and an asset tell everything about them", async (t) => {
   const shelf = (await api.read("/shelves", shelvesSchema)).items[0];
   const pack = await api.read(`/packs/${shelf?.packId}`, packDetailsSchema);
   assert.deepEqual(
-    [pack.name, pack.vendor, pack.description, pack.collection?.name],
+    [pack.name, pack.vendor?.name, pack.description, pack.collection?.name],
     ["Forest Tiles", "Vendor", "Trees.", "Nature"],
   );
   assert.deepEqual([pack.assets, pack.files], [2, 5]);
@@ -200,6 +226,7 @@ test("a pack and an asset tell everything about them", async (t) => {
   const card = shelf?.assets.find(({ name }) => name === "Old Oak");
   const asset = await api.read(`/assets/${card?.id}`, assetDetailsSchema);
   const { packName, description, hasOwnLicense, wantsCapture, files, ...rest } = asset;
+  assert.deepEqual([asset.vendor, asset.collection], [pack.vendor, pack.collection]);
   assert.deepEqual(
     { packName, description, hasOwnLicense, wantsCapture },
     { packName: "Forest Tiles", description: "A tree.", hasOwnLicense: false, wantsCapture: false },
@@ -268,7 +295,7 @@ test("AC-U188 shelves and licenses have the number of notices that their pages s
   const mit = await licenseIdOf(ctx, "mit");
   const packId = await addLicensedPack(ctx, "Licensed", ["Oak", "Fir"]);
   await propose(ctx, packId, mit);
-  await assignCollection(ctx, packId, "Plants");
+  await assignPackGroup(ctx, "collection", packId, "Plants");
   await setPackStatus(ctx, await addLicensedPack(ctx, "Without"), "analyzed");
   const { items: shelves } = await api.read("/shelves", shelvesSchema);
   assert.deepEqual(

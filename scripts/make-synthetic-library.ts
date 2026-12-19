@@ -12,8 +12,8 @@ import { join, resolve } from "node:path";
 import { type Context, IMPORTER } from "../src/context.ts";
 import { createContext, inTransaction, openDatabase } from "../src/db/database.ts";
 import { insertPackContents, type NewAsset, type NewFile } from "../src/query/assets.ts";
-import { assignCollection } from "../src/query/collections.ts";
 import { ensureLicense, type LicenseState, setPackLicense } from "../src/query/licenses.ts";
+import { assignPackGroup } from "../src/query/pack-groups.ts";
 import { createStagedPack, refreshPackStatus, tryReserveRootPath } from "../src/query/packs.ts";
 import { listPackAssets } from "../src/query/regroup.ts";
 import { refreshPackSearch } from "../src/query/search-index.ts";
@@ -135,7 +135,7 @@ async function addPack(
       made.flatMap(({ files }) => files),
     );
     await describeAssets(tx, packId);
-    await assignCollection(tx, packId, `Collection ${index % 12}`);
+    await assignPackGroup(tx, "collection", packId, `Collection ${index % 12}`);
     await replaceTags(tx, "pack", [
       { id: packId, tags: [tag(), tag()], source: "importer", confidence: null },
     ]);

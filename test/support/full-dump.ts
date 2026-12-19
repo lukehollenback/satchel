@@ -86,6 +86,7 @@ export async function dumpEverything({ db }: Context): Promise<Record<string, st
     nameOf.set(assetId, `asset ${files.map((row) => nameOf.get(row.id)).sort()[0]}`);
   }
   for (const row of rowsOf("collections")) nameOf.set(row.id, `collection ${row.name}`);
+  for (const row of rowsOf("vendors")) nameOf.set(row.id, `vendor ${row.name}`);
   for (const row of rowsOf("tags")) nameOf.set(row.id, `tag ${row.name}`);
   for (const row of rowsOf("licenses")) nameOf.set(row.id, `license ${row.slug}`);
   for (const row of rowsOf("packs")) {
