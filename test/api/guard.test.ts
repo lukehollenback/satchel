@@ -3,6 +3,7 @@ import { type TestContext, test } from "node:test";
 import { API_HOST, assertRefused, openTestApi, type TestApi } from "../support/api.ts";
 import { licenseIdOf } from "../support/licenses.ts";
 
+const UPLOAD_LIMITS = { bytes: 20 * 1024 ** 3, files: 50_000, listBytes: 2 * 1024 * 1024 };
 const JSON_TYPE = { "content-type": "application/json" };
 
 /** Sends a request with exactly these headers, unlike `send`, which adds those of the page. */
@@ -255,7 +256,10 @@ test("AC-A5 with a password every route but the login needs a session", async (t
   await assertRefused(await logIn(api, "wrong"), 401, "wrong_password");
   const cookie = cookieOf(await logIn(api, "correct horse"));
   const session = await api.send("/session", { headers: { cookie } });
-  assert.deepEqual([session.status, await session.json()], [200, { hasPassword: true }]);
+  assert.deepEqual(
+    [session.status, await session.json()],
+    [200, { hasPassword: true, uploadLimits: UPLOAD_LIMITS }],
+  );
 
   const left = await api.send("/logout", {
     method: "POST",
@@ -269,7 +273,10 @@ test("AC-A5 with a password every route but the login needs a session", async (t
 test("without a password no session is needed", async (t) => {
   const api = await openTestApi(t);
   const session = await api.send("/session");
-  assert.deepEqual([session.status, await session.json()], [200, { hasPassword: false }]);
+  assert.deepEqual(
+    [session.status, await session.json()],
+    [200, { hasPassword: false, uploadLimits: UPLOAD_LIMITS }],
+  );
 });
 
 test("AC-A23 five wrong passwords in a minute make an address wait", async (t) => {

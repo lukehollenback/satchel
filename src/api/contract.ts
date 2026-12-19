@@ -23,7 +23,9 @@ const MAX_ASSETS = 10_000;
 /** Holds the sort key of a name, in which numbers are longer than they were. */
 const MAX_CURSOR = 8192;
 const MAX_PATH = 4096;
-const MAX_UPLOAD_FILES = 50_000;
+export const MAX_UPLOAD_FILES = 50_000;
+/** Of every request but a file of an upload. */
+export const MAX_BODY_BYTES = 2 * 1024 * 1024;
 /** Has the name of a vendor, which a sidecar gives. */
 const MAX_INBOX_KEY = 1000;
 
@@ -263,7 +265,16 @@ export const errorSchema = z.strictObject({
 export type ApiError = z.infer<typeof errorSchema>;
 export type ErrorCode = ApiError["error"]["code"];
 
-export const sessionSchema = z.strictObject({ hasPassword: z.boolean() });
+export const sessionSchema = z.strictObject({
+  hasPassword: z.boolean(),
+  /** What one upload may have at most (spec §11.3). */
+  uploadLimits: z.strictObject({
+    bytes: count,
+    files: count,
+    /** Of the request that opens it, which names every file. */
+    listBytes: count,
+  }),
+});
 export type SessionView = z.infer<typeof sessionSchema>;
 
 export const createdSchema = z.strictObject({ id: idSchema });

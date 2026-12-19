@@ -1,9 +1,12 @@
 import type {
   OpenedUploadView,
   OpenUploadRequest,
+  SessionView,
   UploadedFileView,
 } from "../../../src/api/contract.ts";
-import { normalizeRelPath } from "../../../src/paths.ts";
+import { formatCount, formatSize } from "../../../src/format.ts";
+import { isArchiveName, normalizeRelPath } from "../../../src/paths.ts";
+import { explainSize } from "../../../src/uploads/explain-size.ts";
 import { ApiError } from "../api.ts";
 import { type QueuedFile, type UnitEnd, type UnitState, UnitUpload } from "./unit-upload.ts";
 import { type ChosenFiles, splitIntoUnits, type Unit, type UploadFile } from "./units.ts";
@@ -32,11 +35,14 @@ export interface SendOptions {
   readonly onProgress: (bytes: number) => void;
 }
 
+export type UploadLimits = SessionView["uploadLimits"];
+
 /**
  * What the server is asked for. Each one fails with an `ApiError`, whose code is `offline` when
  * there was no answer, or with the reason of a signal that was aborted.
  */
 export interface UploadRequests {
+  readonly limits: (signal: AbortSignal) => Promise<UploadLimits>;
   readonly open: (files: OpenUploadRequest["files"]) => Promise<OpenedUploadView>;
   readonly send: (id: string, file: UploadFile, options: SendOptions) => Promise<void>;
   readonly check: (id: string, path: string, signal: AbortSignal) => Promise<UploadedFileView>;
@@ -100,8 +106,10 @@ export interface DropView {
   /** How many more were not added than are listed. */
   readonly moreNotAdded: number;
   readonly canSendAll: boolean;
-  /** Names that were in `downloads/` already. */
+  /** Names that were in `downloads/` already. Nobody compared what has them. */
   readonly there: readonly string[];
+  /** Whether one of those is a folder, in which something new can be missing. */
+  readonly isFolderThere: boolean;
   readonly renamed: readonly ChangedName[];
   /** Whether something was in a folder that only organized, and goes to `downloads/` without it. */
   readonly leavesFolders: boolean;
@@ -287,19 +295,30 @@ class UploadLine implements Uploads {
   }
 
   async #read(key: number, read: ReadChosen, reading: AbortController): Promise<void> {
-    const chosen = await read(reading.signal);
+    const { signal } = reading;
+    const [limits, chosen] = await Promise.all([this.#readLimits(signal), read(signal)]);
     const units = await splitIntoUnits(chosen);
-    if (reading.signal.aborted) return;
+    if (signal.aborted) return;
     const isEmpty = units.length === 0;
     const drop = new Drop(key, units, chosen.emptyFolders.length);
     for (const unit of drop.units) {
-      const error = explainRefusal(unit.unit);
+      const error = explainRefusal(unit.unit) ?? explainLimits(unit.unit, limits);
       if (error !== null) this.#end(unit, drop, "refused", error);
     }
     const entry: Entry = isEmpty ? { kind: "empty", key, reading } : { kind: "drop", key, drop };
     this.#entries = this.#entries.map((one) => (one.key === key ? entry : one));
     this.#goOn();
     this.#show();
+  }
+
+  /** Null without an answer. Then the server tells what is too large when its turn comes. */
+  async #readLimits(signal: AbortSignal): Promise<UploadLimits | null> {
+    try {
+      return await this.#requests.limits(signal);
+    } catch (error) {
+      if (error instanceof ApiError || signal.aborted) return null;
+      throw error;
+    }
   }
 
   /**
@@ -345,9 +364,8 @@ class UploadLine implements Uploads {
 
   #open(unit: UnitUpload, drop: Drop): void {
     const open = async (): Promise<void> => {
-      const files = unit.unit.files.map(({ path, data }) => ({ path, size: data.size }));
       try {
-        const opened = await this.#ask(() => this.#requests.open(files));
+        const opened = await this.#ask(() => this.#requests.open(announce(unit.unit)));
         if (unit.state !== "opening") {
           await this.#dropThere(opened.id);
           return;
@@ -602,6 +620,7 @@ class UploadLine implements Uploads {
       moreNotAdded: drop.listed.slice(MAX_LISTED).filter(isNotAdded).length,
       canSendAll: !drop.isCancelled && drop.listed.filter(canSend).length > 1,
       there: drop.there,
+      isFolderThere: drop.units.some(({ state, unit }) => state === "there" && isFolder(unit)),
       renamed: drop.renamed,
       leavesFolders: drop.leavesFolders,
       emptyFolders: drop.emptyFolders,
@@ -656,6 +675,42 @@ function explainRefusal({ path, unreadable, sameNameAs }: Unit): ApiError | null
     "unreadable",
     `The browser cannot read "${first}"${more}. Check who may read it, and drop it again.`,
   );
+}
+
+/**
+ * Why the server would refuse a unit for its size, or null. It is told at once, because the turn of
+ * a unit can come hours later (AC-U90). The limits can be raised, so it can be sent again.
+ */
+function explainLimits(unit: Unit, limits: UploadLimits | null): ApiError | null {
+  if (limits === null) return null;
+  const files = announce(unit);
+  const problem = explainSize(files, limits.bytes) ?? explainFileCount(files, limits);
+  if (problem === null) return null;
+  const hasArchives = isFolder(unit) && files.some(({ path }) => isArchiveName(path));
+  const hint = hasArchives ? " The archives in it can be dropped on their own." : "";
+  return new ApiError(0, "too_large", `${problem}${hint}`);
+}
+
+function explainFileCount(
+  files: OpenUploadRequest["files"],
+  { files: most, listBytes }: UploadLimits,
+): string | null {
+  const has = `This has ${formatCount(files.length, "file")}`;
+  const remedy = "Pack it as an archive, and upload that.";
+  if (files.length > most) {
+    return `${has}, and a folder may have at most ${formatCount(most, "file")}. ${remedy}`;
+  }
+  // As `open` sends it.
+  if (new TextEncoder().encode(JSON.stringify({ files })).length <= listBytes) return null;
+  return `${has}, and the list of their names has more than ${formatSize(listBytes)}. ${remedy}`;
+}
+
+function announce({ files }: Unit): OpenUploadRequest["files"] {
+  return files.map(({ path, data }) => ({ path, size: data.size }));
+}
+
+function isFolder({ files }: Unit): boolean {
+  return files.some(({ path }) => path.includes("/"));
 }
 
 /** Each name that got another one, once, however many files are in that folder (AC-U81). */

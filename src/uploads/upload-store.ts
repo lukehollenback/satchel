@@ -2,10 +2,11 @@ import { mkdir, open, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import type { Config } from "../config.ts";
-import { formatCount, formatSize } from "../format.ts";
+import { formatCount } from "../format.ts";
 import { removeFolderInside } from "../library-files.ts";
 import { topNameOf } from "../paths.ts";
 import { InvalidInputError } from "../query/errors.ts";
+import { AddedUploads } from "./added-uploads.ts";
 import {
   bringBack,
   bringNear,
@@ -24,13 +25,12 @@ import {
   UploadNotFoundError,
   UploadTooLargeError,
 } from "./errors.ts";
+import { explainSize } from "./explain-size.ts";
 import { type AnnouncedFile, nameExists, type PlannedFile, planNames } from "./names.ts";
 
 /** An upload that gets nothing for this long is dropped. */
 const IDLE_MS = 60 * 60 * 1000;
 const MAX_OPEN_UPLOADS = 50;
-/** So many that were added are known, for those whose answer to the commit was lost (AC-U111). */
-const MAX_ADDED_KNOWN = 1000;
 
 export interface UploadStoreOptions {
   readonly config: Config;
@@ -87,8 +87,7 @@ interface Upload {
 export class UploadStore {
   readonly #options: UploadStoreOptions;
   readonly #uploads = new Map<string, Upload>();
-  /** Ids of uploads that were added, from the oldest one. */
-  readonly #added = new Set<string>();
+  readonly #added = new AddedUploads();
   /** Folders of dropped uploads that are being removed. */
   readonly #removing = new Set<Promise<void>>();
   /** Names are checked and given by one commit at a time, so no two can take the same one. */
@@ -101,12 +100,8 @@ export class UploadStore {
   /** Checks all names and sizes before anything is sent, and opens the upload. */
   async open(announced: readonly AnnouncedFile[]): Promise<OpenedUpload> {
     const { config, newId } = this.#options;
-    const bytes = announced.reduce((sum, file) => sum + file.size, 0);
-    if (bytes > config.extractMaxBytes) {
-      throw new UploadTooLargeError(
-        `This has ${formatSize(bytes)}, and an archive or folder may have at most ${formatSize(config.extractMaxBytes)}. EXTRACT_MAX_BYTES raises the limit.`,
-      );
-    }
+    const problem = explainSize(announced, config.extractMaxBytes);
+    if (problem !== null) throw new UploadTooLargeError(problem);
     const { files, refused } = planNames(announced);
     const names = new Map<string, string>();
     for (const { path, storedAs } of files) {
@@ -240,17 +235,9 @@ export class UploadStore {
       this.#startTime(upload);
       throw explainDiskError(error);
     }
-    this.#rememberAdded(upload.id);
+    this.#added.add(upload.id);
     this.#options.onArrived();
     await this.#forget(upload);
-  }
-
-  #rememberAdded(id: string): void {
-    this.#added.add(id);
-    for (const oldest of this.#added) {
-      if (this.#added.size <= MAX_ADDED_KNOWN) return;
-      this.#added.delete(oldest);
-    }
   }
 
   async drop(id: string): Promise<void> {

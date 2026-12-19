@@ -278,7 +278,9 @@ test("AC-U81 dropping the same again brings only what is missing", TEST_TIMEOUT,
     page,
     "2 of 6 were added, and 4 were not. Of those, 3 were there already and 1 was refused.",
   ).waitFor();
-  await upload(page).getByText("3 names were in downloads already: a.zip, b.zip, c.zip.").waitFor();
+  await upload(page)
+    .getByText("3 names were in downloads already: a.zip, b.zip, c.zip. Only names were compared.")
+    .waitFor();
   const reason = '"notes.txt" is no archive, folder or sidecar, so it would not be imported.';
   await rowOf(page, "Not Added", "notes.txt").getByText(reason).waitFor();
   const sent = namesOf(changes).filter((name) => name.startsWith("PUT"));
@@ -289,6 +291,34 @@ test("AC-U81 dropping the same again brings only what is missing", TEST_TIMEOUT,
   ]);
   const there = ["a.zip", "b.zip", "c.zip", "d.zip", "e.zip", "e.zip.satchel.json"];
   assert.deepEqual(await visibleIn(site), there);
+});
+
+test("AC-U81 the page says that it compares only names", TEST_TIMEOUT, async (t) => {
+  const { site, page } = await openInbox(t, {}, [CONFLICT]);
+  const folder = await makeFiles(site, { "Forest/a.dat": "a" });
+  const [cave = ""] = await makeArchives(site, ["cave.zip"]);
+  await dropOn(page, [join(folder, "Forest")]);
+  await told(page, /^It was added\./).waitFor();
+  await makeFiles(site, { "Forest/new.dat": "n" });
+  await dropOn(page, [join(folder, "Forest")]);
+  const taken = "It was not added, because its name is in downloads already.";
+  const lost = "so what is new in the folder was not added.";
+  await told(page, `${taken} Only the name was compared, ${lost}`).waitFor();
+
+  // The name is taken while the file is under way, so it cannot say that nothing was sent.
+  const next = await holdFiles(page);
+  await dropOn(page, [cave]);
+  const { route } = await next("cave.zip");
+  await writeFile(join(downloadsOf(site), "cave.zip"), "of somebody else");
+  await route.continue();
+  await told(page, `${taken} Only the name was compared.`).waitFor();
+
+  await dropOn(page, [join(folder, "Forest"), cave]);
+  await upload(page)
+    .getByText(
+      "2 names were in downloads already: Forest, cave.zip. Only names were compared, so what is new in a folder was not added.",
+    )
+    .waitFor();
 });
 
 test(
@@ -845,12 +875,16 @@ test("AC-U90 one that is too large says why, and the others go on", TEST_TIMEOUT
     /400 \(Bad Request\)/,
   ]);
   const folder = await makeFiles(site, { "big.zip": "x".repeat(2048) });
-  await dropOn(page, [join(folder, "big.zip"), ...(await makeArchives(site, ["small.zip"]))]);
+  const next = await holdFiles(page);
+  await dropOn(page, [...(await makeArchives(site, ["small.zip"])), join(folder, "big.zip")]);
+  const small = await next("small.zip");
+  // It is told although nothing has arrived yet.
   await rowOf(page, "Not Added", "big.zip")
     .getByText(
       "This has 2 KB, and an archive or folder may have at most 1,000 bytes. EXTRACT_MAX_BYTES raises the limit.",
     )
     .waitFor();
+  await small.route.continue();
   await told(page, "1 of 2 was added, and 1 was not. Of those, 1 was refused.").waitFor();
   await button(upload(page), "Close").click();
 
@@ -869,9 +903,13 @@ test("AC-U90 one that is too large says why, and the others go on", TEST_TIMEOUT
     })()`);
   const row = rowOf(page, "Not Added", "Forest");
   await dropMany(50_001, "a");
-  await row.getByText(/50000|50,000/).waitFor();
+  await row
+    .getByText(/^This has 50,001 files, and a folder may have at most 50,000 files\./)
+    .waitFor();
   await button(upload(page), "Close").click();
   await dropMany(20_000, "a".repeat(120));
-  await row.getByText("The request has more than 2 MiB.").waitFor();
+  await row
+    .getByText(/^This has 20,000 files, and the list of their names has more than 2 MB\./)
+    .waitFor();
   assert.equal(await page.getByText("Satchel cannot be reached").count(), 0);
 });

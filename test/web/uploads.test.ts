@@ -7,6 +7,7 @@ import {
   type Clock,
   createUploads,
   type DropView,
+  type UploadLimits,
   type UploadRequests,
   type Uploads,
 } from "../../web/src/inbox/uploads.ts";
@@ -82,12 +83,14 @@ class FakeServer {
   readonly held = new Set<Kind>();
   /** Says with what a request fails. The text is as in `calls`. */
   failWith: (what: string) => Error | null = () => null;
+  limits: UploadLimits = { bytes: 20 * 1024 ** 3, files: 50_000, listBytes: 2 * 1024 * 1024 };
   most = 0;
   #sending = 0;
   readonly #open = new Map<string, readonly string[]>();
   readonly #here = new Set<string>();
 
   readonly requests: UploadRequests = {
+    limits: async () => this.limits,
     open: (files) => {
       const names = files.map(({ path }) => path);
       return this.#ask("open", names.join(" "), () => {
@@ -300,7 +303,7 @@ test("AC-U81 what is there already is counted, and only the rest is sent", async
   await drop(chosen(["f0.zip", "f0.zip.satchel.json", "f1.zip", "f2.zip", "notes.txt"]));
   const view = await look();
   assert.deepEqual(ended(view), ["ended", 4, { added: 1, there: 2, refused: 1 }]);
-  assert.deepEqual(view.there, ["f0.zip", "f2.zip"]);
+  assert.deepEqual([view.there, view.isFolderThere], [["f0.zip", "f2.zip"], false]);
   assert.deepEqual(
     view.notAdded.map(({ name }) => name),
     ["notes.txt"],
@@ -407,6 +410,64 @@ test("AC-U90 one that is too large does not count as a failure", async () => {
   server.failWith = (what) => (/^(open f[0-7]|send f8)/.test(what) ? tooLarge() : null);
   await drop(chosen(zips(10)));
   assert.deepEqual(ended(await look()), ["ended", 10, { added: 1, refused: 9 }]);
+});
+
+test("AC-U90 what is too large is told before anything of the drop is sent", async () => {
+  const { server, drop, look, uploads } = open();
+  // The content of each file is its path.
+  server.limits = { bytes: 40, files: 3, listBytes: 200 };
+  server.held.add("open");
+  const large = "x".repeat(41);
+  const long = ["1", "2", "3"].map((n) => `long/${"y".repeat(5)}${n}`);
+  const key = await drop(
+    chosen([
+      "a.zip",
+      `${large}.zip`,
+      `big/${large}`,
+      "big/in/b.zip",
+      ...["1", "2", "3", "4"].map((n) => `many/${n}`),
+      "fits/1",
+    ]),
+  );
+  const view = await look();
+  assert.deepEqual(server.calls, ["open a.zip", "open fits/1"]);
+  const problems = new Map(view.notAdded.map(({ name, error }) => [name, error?.message]));
+  const most =
+    "and an archive or folder may have at most 40 bytes. EXTRACT_MAX_BYTES raises the limit.";
+  assert.deepEqual(Object.fromEntries(problems), {
+    [`${large}.zip`]: `This has 45 bytes, ${most}`,
+    big: `This has 57 bytes, ${most} The archives in it can be dropped on their own.`,
+    many: "This has 4 files, and a folder may have at most 3 files. Pack it as an archive, and upload that.",
+  });
+  assert.ok(view.notAdded.every(({ state }) => state === "refused"));
+
+  server.limits = { bytes: 1000, files: 3, listBytes: 100 };
+  const listed = await look(await drop(chosen(long)));
+  assert.match(
+    listed.notAdded[0]?.error?.message ?? "",
+    /^This has 3 files, and the list of their names has more than 100 bytes\./,
+  );
+
+  // The limit was raised, and the server has the last word.
+  uploads.sendAgain(key, view.notAdded[0]?.index);
+  for (const what of ["open a.zip", "open fits/1", `open ${large}.zip`]) {
+    await server.take(what).answer();
+  }
+  assert.ok(server.added.includes(`${large}.zip`));
+});
+
+test("AC-U90 without an answer about the limits the server tells what is too large", async () => {
+  const { server } = open();
+  const requests = { ...server.requests, limits: () => Promise.reject(offline()) };
+  const clock = new FakeClock();
+  const line = createUploads(requests, clock);
+  server.failWith = (what) => (what === "open a.zip" ? tooLarge() : null);
+  line.add(async () => chosen(["a.zip", "b.zip"]));
+  await settle();
+  await clock.pass(100);
+  const [view] = line.get();
+  assert.ok(view?.kind === "drop");
+  assert.deepEqual([view.units.added, view.units.refused], [1, 1]);
 });
 
 test("AC-U113 without an answer it tries again after longer and longer pauses", async () => {

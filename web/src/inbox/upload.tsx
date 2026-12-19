@@ -250,7 +250,7 @@ interface DetailsProps {
 }
 
 function Details({ view, keepFocus }: DetailsProps) {
-  const { phase, leavesFolders, emptyFolders, renamed, there, units } = view;
+  const { phase, leavesFolders, emptyFolders, renamed, there, isFolderThere, units } = view;
   return (
     <>
       {phase !== "ended" && <Progress view={view} />}
@@ -262,7 +262,8 @@ function Details({ view, keepFocus }: DetailsProps) {
       {there.length > 0 && units.total > 1 && (
         <p className="quiet">
           {formatCount(there.length, "name")} {wasOrWere(there.length)} in downloads already:{" "}
-          <ListedNames names={there} />
+          <ListedNames names={there} /> Only names were compared
+          {isFolderThere && ", so what is new in a folder was not added"}.
         </p>
       )}
       <NotAdded view={view} keepFocus={keepFocus} />
@@ -301,11 +302,14 @@ function describeHold({ kind, error }: Hold): string {
 }
 
 /** How an upload ended, for one archive or folder or for many (AC-U117, AC-U118). */
-function describeOutcome({ units, isCancelled }: DropView): string {
+function describeOutcome({ units, isFolderThere, isCancelled }: DropView): string {
   const { total, added, there, refused, failed, unsure } = units;
   if (total === 1) {
     if (added === 1) return `It was added. ${IMPORT_GOES_ON}`;
-    if (there === 1) return "It was in downloads already, so nothing was sent.";
+    if (there === 1) {
+      const loss = isFolderThere ? ", so what is new in the folder was not added" : "";
+      return `It was not added, because its name is in downloads already. Only the name was compared${loss}.`;
+    }
     if (unsure === 1) return "Nobody can tell whether it was added.";
     return isCancelled ? "It was cancelled, so nothing was added." : "It was not added.";
   }

@@ -5,7 +5,7 @@ import type { Config } from "../config.ts";
 import type { Context } from "../context.ts";
 import type { PreviewStore } from "../previews/preview-store.ts";
 import type { UploadStore } from "../uploads/upload-store.ts";
-import type { ApiError } from "./contract.ts";
+import { type ApiError, MAX_BODY_BYTES } from "./contract.ts";
 import { RequestFailure, toFailure } from "./failures.ts";
 import { createGuard } from "./guard.ts";
 import { addPageRoutes, PAGE_HEADERS, type Pages } from "./pages.ts";
@@ -20,7 +20,6 @@ import { addUploadRoutes, isFileOfUpload } from "./routes/uploads.ts";
 import { Sessions } from "./sessions.ts";
 
 const API = "/api/v1";
-const MAX_BODY_BYTES = 2 * 1024 * 1024;
 /** No other site may show an answer, and no browser may take it for another type than it says. */
 const ANSWER_HEADERS = {
   "Cross-Origin-Resource-Policy": "same-origin",
@@ -81,7 +80,7 @@ export function createApp(options: ApiOptions): Hono {
   app.use((c, next) => (isFileOfUpload(c.req) ? next() : limitBody(c, next)));
 
   const api = app.basePath(API);
-  addSessionRoutes(api, sessions);
+  addSessionRoutes(api, sessions, config);
   addLibraryRoutes(api, options);
   addFileRoutes(api, options);
   addLicenseRoutes(api, options);

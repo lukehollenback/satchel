@@ -1,4 +1,4 @@
-import type { UploadedFileView } from "../../../src/api/contract.ts";
+import type { SessionView, UploadedFileView } from "../../../src/api/contract.ts";
 import { readJson, sendJson } from "../api.ts";
 import { sendFile } from "./send-file.ts";
 import { createUploads } from "./uploads.ts";
@@ -6,10 +6,14 @@ import { createUploads } from "./uploads.ts";
 /** Opening an upload only looks at names, so without an answer by then there is none. */
 const ANSWER_MS = 60_000;
 const DROP_MS = 10_000;
+/** What was dropped waits for it, and the server checks the limits again. */
+const LIMITS_MS = 10_000;
 
 /** The uploads of this page of the browser. They go on while other pages of Satchel are shown. */
 export const uploads = createUploads(
   {
+    limits: async (signal) =>
+      (await readJson<SessionView>("/session", undefined, signal, LIMITS_MS)).uploadLimits,
     open: (files) => sendJson("POST", "/uploads", { files }, { limitMs: ANSWER_MS }),
     send: (id, { path, data }, options) =>
       sendFile(`/uploads/${id}/files?${new URLSearchParams({ path })}`, data, options),
