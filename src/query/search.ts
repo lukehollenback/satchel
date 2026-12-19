@@ -5,7 +5,6 @@ import type { AssetKind } from "../rules/kinds.ts";
 import { naturalSortKey, wordRuns } from "../rules/search-words.ts";
 import { foldName } from "../rules/words.ts";
 import { type AssetCard, loadCards } from "./asset-cards.ts";
-import { selectCopyMark, toCopyMark } from "./copy-mark.ts";
 import {
   comparePlaces,
   decodeCursor,
@@ -15,6 +14,7 @@ import {
   type SortOrder,
   type SortPlace,
 } from "./cursors.ts";
+import { readNotices } from "./inbox.ts";
 import type { LicenseState } from "./licenses.ts";
 import type { PackStatus } from "./packs.ts";
 import { remember } from "./remembered.ts";
@@ -42,11 +42,12 @@ export interface Shelf {
   readonly packId: string;
   readonly name: string;
   readonly vendor: string | null;
+  readonly collection: { readonly id: string; readonly name: string } | null;
   readonly licenseId: string | null;
   readonly licenseName: string | null;
   readonly licenseState: LicenseState;
-  /** Whether the license has a saved copy of its text, or null without a license. */
-  readonly hasLicenseCopy: boolean | null;
+  /** How many notices the page of the pack has (spec §11.1). */
+  readonly notices: number;
   /** How many assets of the pack match. */
   readonly total: number;
   readonly assets: readonly AssetCard[];
@@ -113,12 +114,14 @@ export async function searchShelves(
   const packIds = shown.map((place) => place.id);
   const details = await describePacks(ctx, packIds);
   const found = await findAssets(ctx, search, packIds, page.perShelf, null);
-  const cards = Map.groupBy(await loadCards(ctx, found), (card) => card.packId);
+  const notices = await readNotices(ctx);
+  const cards = Map.groupBy(await loadCards(ctx, found, notices), (card) => card.packId);
   return {
     items: packIds.flatMap((id) => {
       const pack = details.get(id);
       const total = matches.get(id)?.total ?? 0;
-      return pack ? [{ ...pack, total, assets: cards.get(id) ?? [] }] : [];
+      if (!pack) return [];
+      return [{ ...pack, notices: notices.ofPack(id).length, total, assets: cards.get(id) ?? [] }];
     }),
     nextCursor: hasMore ? encodeCursor(key, { order: orderOf(search), place: last }) : null,
   };
@@ -147,7 +150,7 @@ export async function listPackAssets(
   const shown = found.slice(0, page.limit);
   const last = shown.at(-1);
   return {
-    items: await loadCards(ctx, shown),
+    items: await loadCards(ctx, shown, await readNotices(ctx)),
     nextCursor:
       last && found.length > shown.length
         ? encodeCursor(key, { order: orderOf(search), place: last })
@@ -515,7 +518,7 @@ function isRowOf(packIds: readonly string[]): RawBuilder<boolean> {
     AND (SELECT max(row_no) FROM asset_search WHERE pack_id IN ${given})`;
 }
 
-type PackDetails = Omit<Shelf, "total" | "assets">;
+type PackDetails = Omit<Shelf, "total" | "assets" | "notices">;
 
 async function describePacks(
   ctx: Context,
@@ -524,6 +527,7 @@ async function describePacks(
   const rows = await ctx.db
     .selectFrom("packs")
     .leftJoin("licenses", "licenses.id", "packs.license_id")
+    .leftJoin("collections", "collections.id", "packs.collection_id")
     .select([
       "packs.id as packId",
       "packs.name",
@@ -531,17 +535,18 @@ async function describePacks(
       "packs.license_id as licenseId",
       "licenses.name as licenseName",
       "packs.license_state as licenseState",
-      selectCopyMark(sql.ref("packs.license_id")).as("copyMark"),
+      "collections.id as collectionId",
+      "collections.name as collectionName",
     ])
     .where("packs.id", "in", packIds)
     .execute();
   return new Map(
-    rows.map(({ copyMark, ...row }) => [
+    rows.map(({ collectionId, collectionName, ...row }) => [
       row.packId,
       {
         ...row,
         licenseState: row.licenseState as LicenseState,
-        hasLicenseCopy: toCopyMark(copyMark),
+        collection: collectionId === null ? null : { id: collectionId, name: collectionName ?? "" },
       },
     ]),
   );

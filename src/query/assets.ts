@@ -210,10 +210,11 @@ async function setFilesMissing(
   ids: readonly string[],
   isMissing: boolean,
 ): Promise<void> {
+  const stamp = touchStamp(ctx);
   for (const chunk of inChunks(ids)) {
     await ctx.db
       .updateTable("files")
-      .set({ missing: isMissing ? 1 : 0, ...touchStamp(ctx) })
+      .set({ missing: isMissing ? 1 : 0, gone_at: isMissing ? stamp.updated_at : null, ...stamp })
       .where("id", "in", chunk)
       .execute();
   }

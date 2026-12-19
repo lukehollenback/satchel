@@ -36,8 +36,10 @@ export function Item(props: ItemProps) {
       return <FailedImport item={item} tell={tell} />;
     case "sidecar":
       return <SidecarProblem item={item} tell={tell} isHeld={isHeld} />;
+    case "file-missing":
+      return <FileMissing item={item} tell={tell} />;
     case "ready-for-review":
-      return <ReadyForReview item={item} />;
+      return <ReadyForReview item={item} tell={tell} />;
   }
 }
 
@@ -250,19 +252,46 @@ function SidecarProblem({
   );
 }
 
-function ReadyForReview({ item: { packs } }: { readonly item: ItemOf<"ready-for-review"> }) {
+function FileMissing({ item, tell }: DecisionProps<"file-missing">) {
+  const { subject, packId, files } = item;
+  const name = <Name>{subject?.name ?? ""}</Name>;
+  const actions = useItemActions(item, name, tell);
+  return (
+    <ItemFrame
+      title={<>File Missing: {name}</>}
+      problem={actions.problem}
+      actions={
+        <>
+          <Link to={{ page: "pack", id: packId, filter: {} }} className="act">
+            Open
+          </Link>
+          <ActionButton label="Dismiss" actions={actions} action={dismissal(item)} />
+        </>
+      }
+    >
+      <p>{formatCount(files, "file")}</p>
+    </ItemFrame>
+  );
+}
+
+function ReadyForReview({ item, tell }: DecisionProps<"ready-for-review">) {
+  const actions = useItemActions(item, "The review", tell);
   return (
     <ItemFrame
       title="Check names and tags"
+      problem={actions.problem}
       actions={
-        <Link to={{ page: "library", filter: { status: ["analyzed"] } }} className="act">
-          Browse Packs
-        </Link>
+        <>
+          <Link to={{ page: "library", filter: { status: ["analyzed"] } }} className="act">
+            Browse Packs
+          </Link>
+          <ActionButton label="Dismiss" actions={actions} action={dismissal(item)} />
+        </>
       }
     >
       <p>
-        {formatCount(packs, "pack")} came with names and tags. Search uses them already, so this is
-        optional.
+        {formatCount(item.packs.length, "pack")} came with names and tags. Search uses them already,
+        so this is optional.
       </p>
     </ItemFrame>
   );

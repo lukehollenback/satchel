@@ -85,8 +85,8 @@ async function openWithWork(t: TestContext): Promise<Site> {
 test("AC-U36 AC-U7 work is shown in groups, and the number counts it", TEST_TIMEOUT, async (t) => {
   const site = await openWithWork(t);
   const page = await site.open("/inbox");
-  await page.getByText("6 things need you.").waitFor();
-  await page.getByRole("link", { name: "Inbox 6", exact: true }).waitFor();
+  await page.getByText("7 things need you.").waitFor();
+  await page.getByRole("link", { name: "Inbox 7", exact: true }).waitFor();
   const groups = {
     Licenses: [
       "Confirm MIT License",
@@ -98,7 +98,7 @@ test("AC-U36 AC-U7 work is shown in groups, and the number counts it", TEST_TIME
       "broken.zip could not be imported",
       "The sidecar of forest_v1.zip cannot be used",
     ],
-    "When You Have Time": ["Check names and tags"],
+    Packs: ["Check names and tags"],
   };
   for (const [name, titles] of Object.entries(groups)) {
     const items = page.getByRole("list", { name, exact: true }).getByRole("listitem");

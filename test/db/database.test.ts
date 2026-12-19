@@ -194,7 +194,7 @@ test("reopening a database file migrates and seeds only once", async () => {
       );
       assert.deepEqual(
         migrations.rows.map((row) => row.name),
-        ["0001-initial", "0002-browse"],
+        ["0001-initial", "0002-browse", "0003-notices"],
       );
       assert.equal((await second.selectFrom("licenses").select("id").execute()).length, 5);
       assert.equal((await second.selectFrom("users").select("id").execute()).length, 1);

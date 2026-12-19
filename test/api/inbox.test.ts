@@ -58,8 +58,7 @@ test("AC-U7 the Inbox has an item of each type, and the activity their number", 
       "ready-for-review",
     ],
   );
-  assert.equal(await countOf(api), 6, "Looking packs over is optional.");
-  assert.equal(items.filter((item) => item.needsPerson).length, 6);
+  assert.equal(await countOf(api), 7);
 });
 
 test("AC-U9 an item is dismissed as it was shown, or not at all", async (t) => {
@@ -78,11 +77,11 @@ test("AC-U9 an item is dismissed as it was shown, or not at all", async (t) => {
   await assertRefused(await dismiss({ key }), 400, "bad_request", /fingerprint/);
   const long = { key: "a".repeat(1001), fingerprint };
   await assertRefused(await dismiss(long), 400, "bad_request", /key/);
-  assert.equal(await countOf(api), 6);
+  assert.equal(await countOf(api), 7);
 
   for (let times = 0; times < 2; times += 1) {
     assert.equal((await dismiss({ key, fingerprint })).status, 204);
-    assert.equal(await countOf(api), 5);
+    assert.equal(await countOf(api), 6);
   }
   assert.ok(!(await itemsOf(api)).some((item) => item.key === key));
 });

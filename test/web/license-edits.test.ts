@@ -66,6 +66,7 @@ function license(given: Partial<LicenseDetailsView> = {}): LicenseDetailsView {
     copies: [],
     lastVisit: null,
     isVisitPending: false,
+    notices: [],
     ...given,
   };
 }

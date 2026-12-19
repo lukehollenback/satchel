@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { sql } from "kysely";
-
 import { type Context, withActor } from "../../src/context.ts";
 import { mergeAssets } from "../../src/query/grouping-decisions.ts";
 import { listLicenseFiles } from "../../src/query/license-evidence.ts";
@@ -16,7 +14,7 @@ import {
   searchShelves,
 } from "../../src/query/search.ts";
 import { TEST_PERSON } from "../support/library.ts";
-import { recordStatements } from "../support/query-hook.ts";
+import { explain, recordStatements } from "../support/query-hook.ts";
 import { withThreePacks } from "../support/searchable-packs.ts";
 
 const SHELVES = { limit: 2, perShelf: 2 };
@@ -24,17 +22,6 @@ const PAGE = { limit: 2 };
 
 /** Tables with a row for each asset or more, by the names that the statements give them. */
 const LARGE = /^SCAN (s|tagged|asset_search|assets|files|asset_tags|provenance)\b/;
-
-/** How SQLite would answer each statement, one line for each step. */
-async function explain(ctx: Context, statements: readonly string[]): Promise<string[]> {
-  const steps: string[] = [];
-  for (const statement of statements.filter((text) => !text.trimStart().startsWith("PRAGMA"))) {
-    const text = sql.raw(statement.replaceAll("?", "'x'"));
-    const plan = await sql<{ detail: string }>`EXPLAIN QUERY PLAN ${text}`.execute(ctx.db);
-    steps.push(...plan.rows.map((row) => row.detail));
-  }
-  return steps;
-}
 
 test("AC-Q4 a first page, a pack page and the facets read indexes and no whole table", () =>
   withThreePacks(async (ctx, packId) => {
@@ -68,6 +55,8 @@ test("AC-Q4 a first page, a pack page and the facets read indexes and no whole t
         for (const step of steps) {
           // Reading all of this index is how everything is counted. It holds all that is needed.
           if (step.includes("COVERING INDEX asset_search_facets")) continue;
+          // This one holds only the files that are gone.
+          if (step.includes("COVERING INDEX files_missing")) continue;
           assert.doesNotMatch(step, LARGE, `${name} of ${label}`);
         }
         // Sorting a pack by name would read all of it for each page.

@@ -10,6 +10,7 @@ import {
   type TagView,
 } from "./detail-parts.ts";
 import { NotFoundError } from "./errors.ts";
+import { type InboxItem, readNotices } from "./inbox.ts";
 import type { LicenseState } from "./licenses.ts";
 import { listPackDocuments, NO_DOCUMENTS, type PackDocuments } from "./pack-documents.ts";
 import type { PackStatus } from "./packs.ts";
@@ -52,6 +53,8 @@ export interface PackDetails extends PackDocuments {
   readonly tags: readonly TagView[];
   readonly provenance: readonly ProvenanceView[];
   readonly archives: readonly PackArchiveView[];
+  /** Its own and those of its license (spec §11.1). */
+  readonly notices: readonly InboxItem[];
 }
 
 export async function getPack(ctx: Context, id: string): Promise<PackDetails> {
@@ -87,6 +90,7 @@ export async function getPack(ctx: Context, id: string): Promise<PackDetails> {
     tags: await listPackTags(ctx, id),
     provenance: await listProvenance(ctx, "pack", id),
     archives: await listPackArchives(ctx, id),
+    notices: (await readNotices(ctx)).ofPack(id),
     ...((await listPackDocuments(ctx, [id])).get(id) ?? NO_DOCUMENTS),
   };
 }
