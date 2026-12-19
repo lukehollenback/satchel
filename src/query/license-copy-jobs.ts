@@ -71,6 +71,23 @@ export async function enqueueRequestedCopy(ctx: Context, licenseId: string): Pro
   });
 }
 
+/**
+ * Forgets the last visit of a license whose address changed, because it was to another page, and
+ * queues one to the new page when a pack has the license. That holds also when there is a copy,
+ * which can be of the wrong page (spec §3.1). Whoever changed the address records the event.
+ */
+export async function enqueueVisitToNewAddress(
+  ctx: Context,
+  licenseId: string,
+  { licenseFetch }: PageReading,
+): Promise<void> {
+  await ctx.db.deleteFrom("license_copy_attempts").where("license_id", "=", licenseId).execute();
+  const license = await usedLicenses(ctx, { licenseId }).select("licenses.url").executeTakeFirst();
+  if (!licenseFetch || !license?.url) return;
+  const request = { licenseId, isRequested: true };
+  await renewJob(ctx, await enqueueVisit(ctx, request), request);
+}
+
 function enqueueVisit(ctx: Context, request: LicenseCopyRequest): Promise<string> {
   return enqueueJob(ctx, LICENSE_COPY_JOB, request, `${LICENSE_COPY_KEY}${request.licenseId}`);
 }

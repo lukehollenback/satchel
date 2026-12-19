@@ -261,10 +261,13 @@ function removeIndex(file: string): void {
     ALTER TABLE archives DROP COLUMN failed_at;
     ALTER TABLE license_evidence DROP COLUMN is_address_only;
     ALTER TABLE jobs DROP COLUMN next_payload;
-    DROP TABLE license_copies;
+    DROP TABLE license_copies; DROP TABLE former_names;
     DROP INDEX asset_tags_tag_id; DROP INDEX assets_license_id;
     DROP INDEX license_evidence_pack_id; DROP INDEX events_entity_id;
-    DELETE FROM kysely_migration WHERE name = '0002-browse';
+    DROP INDEX files_missing;
+    ALTER TABLE files DROP COLUMN gone_at;
+    ALTER TABLE packs DROP COLUMN ready_at;
+    DELETE FROM kysely_migration WHERE name <> '0001-initial';
     PRAGMA user_version = 0;
   `),
   );

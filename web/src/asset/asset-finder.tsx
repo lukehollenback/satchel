@@ -38,8 +38,8 @@ export function AssetFinder(props: AssetFinderProps) {
       <legend>Assets of This Pack</legend>
       <input
         type="search"
-        aria-label="Find assets of this pack"
-        placeholder="Search names, tags and file paths"
+        aria-label="Find Assets of This Pack"
+        placeholder="Name, Tag or Path"
         maxLength={MAX_SEARCH}
         value={text}
         onKeyDown={keepForm}

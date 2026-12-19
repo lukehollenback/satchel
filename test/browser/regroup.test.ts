@@ -56,7 +56,7 @@ const openAssetOf = (page: Page): string | null => new URL(page.url()).searchPar
 
 /** Finds an asset in the form and chooses it. */
 async function choose(form: Locator, name: string): Promise<void> {
-  await form.getByRole("searchbox", { name: "Find assets of this pack" }).fill(name);
+  await form.getByRole("searchbox", { name: "Find Assets of This Pack" }).fill(name);
   await form.getByRole("checkbox", { name: new RegExp(`^${name}\\b`) }).check();
 }
 
@@ -78,7 +78,7 @@ test("AC-I10 AC-U99 a split and a merge show at once", TEST_TIMEOUT, async (t) =
   await split.getByRole("checkbox", { name: "gate-broken.dat" }).check();
   await split.getByText("2 files go into the new asset, and 1 file stays in Gate.").waitFor();
   await split.getByText("Both keep the description, tags, status and license.").waitFor();
-  await split.getByLabel("Name of the new asset").fill("Gate Parts");
+  await split.getByLabel("Name of the New Asset").fill("Gate Parts");
   await button(split, "Split Asset").dblclick();
   await panel.getByRole("status").getByText("2 files were split off into Gate Parts.").waitFor();
   await panel.getByRole("heading", { name: "1 File" }).waitFor();
@@ -145,7 +145,7 @@ test("AC-U99 a merge tells what a person loses with it", TEST_TIMEOUT, async (t)
   await button(form, "Merge 2 Assets").click();
   const told = panel.getByRole("status");
   await told.getByText("2 assets were merged into Gate.").waitFor();
-  await told.getByText("What a person had written and Gate does not have:").waitFor();
+  await told.getByText("Not Kept").waitFor();
   await told.getByText("Name of <b>My Wall</b>").waitFor();
   await told.getByText("It has to be reviewed again.").waitFor();
   await told.getByText("Its license has to be confirmed again.").waitFor();
@@ -172,7 +172,7 @@ test("AC-U99 what was chosen stays after a refusal and Show Changes", TEST_TIMEO
   await button(panel, "Split Asset").click();
   const split = panel.getByRole("form", { name: "Split Asset" });
   await split.getByRole("checkbox", { name: "gate-open.dat" }).check();
-  await split.getByLabel("Name of the new asset").fill("Open Gate");
+  await split.getByLabel("Name of the New Asset").fill("Open Gate");
   // It closes the asset otherwise, and what was typed with it.
   await split.getByRole("checkbox", { name: "gate-open.dat" }).press("Escape");
   await split.getByRole("checkbox", { name: "gate-broken.dat" }).check();
@@ -185,7 +185,7 @@ test("AC-U99 what was chosen stays after a refusal and Show Changes", TEST_TIMEO
     .waitFor();
   await split.getByText("1 file goes into the new asset, and 1 file stays in Gate.").waitFor();
   assert.ok(await split.getByRole("checkbox", { name: "gate-open.dat" }).isChecked());
-  assert.equal(await split.getByLabel("Name of the new asset").inputValue(), "Open Gate");
+  assert.equal(await split.getByLabel("Name of the New Asset").inputValue(), "Open Gate");
   // The page shows the new state now, so the person can do it again.
   await button(split, "Split Asset").click();
   await panel.getByRole("status").getByText("1 file was split off into Open Gate.").waitFor();
@@ -197,7 +197,7 @@ test("AC-U99 what was chosen stays after a refusal and Show Changes", TEST_TIMEO
   await button(merge, "Merge 3 Assets").click();
   await merge
     .getByRole("alert")
-    .getByText(/under different licenses/)
+    .getByText(/Assets with different licenses cannot be merged/)
     .waitFor();
   await button(merge, "Leave Out Moat").click();
   await merge.getByRole("radio", { name: "Wall", exact: true }).check();
@@ -250,7 +250,7 @@ test("AC-U99 what was typed stays after a login", TEST_TIMEOUT, async (t) => {
   await button(panel, "Split Asset").click();
   const form = panel.getByRole("form", { name: "Split Asset" });
   await form.getByRole("checkbox", { name: "gate-open.dat" }).check();
-  await form.getByLabel("Name of the new asset").fill("Open Gate");
+  await form.getByLabel("Name of the New Asset").fill("Open Gate");
   await endSessionAt(page, "**/api/v1/assets/*/split");
   await button(form, "Split Asset").click();
   await logIn();
@@ -258,7 +258,7 @@ test("AC-U99 what was typed stays after a login", TEST_TIMEOUT, async (t) => {
     .getByRole("alert")
     .getByText(/session had ended/)
     .waitFor();
-  assert.equal(await form.getByLabel("Name of the new asset").inputValue(), "Open Gate");
+  assert.equal(await form.getByLabel("Name of the New Asset").inputValue(), "Open Gate");
   await button(form, "Split Asset").click();
   await panel.getByRole("status").getByText("1 file was split off into Open Gate.").waitFor();
 });
@@ -271,14 +271,16 @@ test("AC-U142 a split says what the asset that stays is called", TEST_TIMEOUT, a
   const panel = await open(page, "gate");
   await button(panel, "Split Asset").click();
   const form = panel.getByRole("form", { name: "Split Asset" });
-  const renamed = form.getByText("gate is called Wall afterwards, because its main file leaves.");
+  const fact = (place: Locator, label: string, value: string): Locator =>
+    place.locator(".kv").filter({ hasText: new RegExp(`^${label}\\s*${value}$`) });
+  const renamed = fact(form, "New Name", "Wall");
   await form.getByRole("checkbox", { name: "wall-low.dat" }).check();
   await form.getByText("1 file goes into the new asset, and 2 files stay in gate.").waitFor();
-  await form.getByText("The kind of gate is Other afterwards.").waitFor();
+  await fact(form, "New Kind", "Other").waitFor();
   assert.equal(await renamed.count(), 0);
   await form.getByRole("checkbox", { name: "gate.dat" }).check();
   await renamed.waitFor();
-  const name = form.getByLabel("Name of the new asset");
+  const name = form.getByLabel("Name of the New Asset");
   await name.fill("Old Gate");
   // Nothing is sent as long as the page has not said what it will do.
   const changes = watchChanges(page);
@@ -295,14 +297,15 @@ test("AC-U142 a split says what the asset that stays is called", TEST_TIMEOUT, a
   await name.press("Enter");
   answer();
   await form.getByText("1 file goes into the new asset, and 2 files stay in gate.").waitFor();
-  await form.getByText("gate is called Wall Low afterwards").waitFor();
+  await fact(form, "New Name", "Wall Low").waitFor();
   assert.deepEqual(changes, []);
   await form.getByRole("checkbox", { name: "wall-low.dat" }).check();
   await button(form, "Split Asset").click();
   const told = panel.getByRole("status");
   await told.getByText("2 files were split off into Old Gate.").waitFor();
-  await told.getByText("The asset that stays is called Wall now, and was gate before.").waitFor();
-  await told.getByText("Its kind is Other now.").waitFor();
+  await fact(told, "Old Name", "gate").waitFor();
+  await fact(told, "New Name", "Wall").waitFor();
+  await fact(told, "New Kind", "Other").waitFor();
   await panel.getByRole("heading", { level: 1, name: "Wall" }).waitFor();
 });
 
@@ -379,7 +382,7 @@ test("AC-U150 Enter on a choice sends no split and no merge", TEST_TIMEOUT, asyn
 
   await button(panel, "Split Asset").click();
   const split = panel.getByRole("form", { name: "Split Asset" });
-  const name = split.getByLabel("Name of the new asset");
+  const name = split.getByLabel("Name of the New Asset");
   await name.fill("Gate Parts");
   await split.getByRole("checkbox", { name: "gate-open.dat" }).check();
   await split.getByText("1 file goes into the new asset").waitFor();
@@ -401,7 +404,7 @@ test("AC-U145 Escape closes no form that a person fills in", TEST_TIMEOUT, async
   const panel = await open(page, "Gate");
   await button(panel, "Split Asset").click();
   const form = panel.getByRole("form", { name: "Split Asset" });
-  const name = form.getByLabel("Name of the new asset");
+  const name = form.getByLabel("Name of the New Asset");
   await name.fill("Open Gate");
   for (const text of [
     form.getByRole("heading", { name: "Split Asset" }),
@@ -442,7 +445,7 @@ test("AC-U99 what was done is told until another asset is opened", TEST_TIMEOUT,
   await button(panel, "Split Asset").click();
   const form = panel.getByRole("form", { name: "Split Asset" });
   await form.getByRole("checkbox", { name: "gate-open.dat" }).check();
-  await form.getByLabel("Name of the new asset").fill("Parts");
+  await form.getByLabel("Name of the New Asset").fill("Parts");
   await button(form, "Split Asset").click();
   const note = panel.getByText("1 file was split off into Parts.");
   await note.waitFor();

@@ -139,7 +139,7 @@ export function createRenderer(options: RendererOptions = {}): Renderer {
         return { type: "failed", reason, isLast: true };
       }
       if (isCrash(first, process.platform)) {
-        const reason = "Drawing it crashed the program that draws previews.";
+        const reason = "Drawing it failed with a crash.";
         return { type: "doubtful", reason, isLast: true };
       }
       const message = `The process ended early (${first.signal ?? first.code}).`;

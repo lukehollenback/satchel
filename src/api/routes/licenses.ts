@@ -1,15 +1,16 @@
 import type { Hono } from "hono";
 
+import { readNotices } from "../../query/inbox.ts";
 import {
   assignLicense,
   confirmLicense,
   createLicense,
-  editLicenseTerms,
   getLicense,
   listLicenses,
   requestLicenseCopy,
   savePersonCopy,
 } from "../../query/license-admin.ts";
+import { editLicense } from "../../query/license-edit.ts";
 import { listPackDocuments, NO_DOCUMENTS } from "../../query/pack-documents.ts";
 import type { RouteOptions } from "../app.ts";
 import {
@@ -18,7 +19,7 @@ import {
   type Created,
   confirmLicenseRequestSchema,
   createLicenseRequestSchema,
-  editTermsRequestSchema,
+  editLicenseRequestSchema,
   type LicenseDetailsView,
   type Licenses,
   noBodySchema,
@@ -26,7 +27,7 @@ import {
   type SavedCopy,
   saveCopyRequestSchema,
 } from "../contract.ts";
-import { readBody, readId, readQuery } from "../requests.ts";
+import { readBody, readEdit, readId, readQuery } from "../requests.ts";
 
 export function addLicenseRoutes(
   api: Hono,
@@ -34,7 +35,12 @@ export function addLicenseRoutes(
 ): void {
   api.get("/licenses", async (c) => {
     readQuery(c, noQuerySchema);
-    return c.json({ items: await listLicenses(reading) } satisfies Licenses);
+    const notices = await readNotices(reading);
+    const items = (await listLicenses(reading)).map((license) => ({
+      ...license,
+      notices: notices.ofLicense(license.id).length,
+    }));
+    return c.json({ items } satisfies Licenses);
   });
 
   api.get("/licenses/:id", async (c) => {
@@ -48,7 +54,8 @@ export function addLicenseRoutes(
       ...use,
       ...(documents.get(use.packId) ?? NO_DOCUMENTS),
     }));
-    return c.json({ ...license, uses } satisfies LicenseDetailsView);
+    const notices = (await readNotices(reading)).ofLicense(license.id);
+    return c.json({ ...license, uses, notices } satisfies LicenseDetailsView);
   });
 
   api.post("/licenses", async (c) => {
@@ -56,11 +63,11 @@ export function addLicenseRoutes(
     return c.json({ id } satisfies Created, 201);
   });
 
-  // A curated license is not changed itself, so the answer says which license has the terms now.
-  api.patch("/licenses/:id/terms", async (c) => {
+  // A curated license is not changed itself, so the answer says which license has the edit now.
+  api.patch("/licenses/:id", async (c) => {
     const licenseId = readId(c);
-    const { revision, terms } = await readBody(c, editTermsRequestSchema);
-    const id = await editLicenseTerms(writing, { licenseId, revision, terms }, config);
+    const edit = await readEdit(c, editLicenseRequestSchema);
+    const id = await editLicense(writing, { licenseId, ...edit }, config);
     onQueued();
     return c.json({ id } satisfies Created);
   });

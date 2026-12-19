@@ -10,6 +10,7 @@ import { RequestFailure, toFailure } from "./failures.ts";
 import { createGuard } from "./guard.ts";
 import { addPageRoutes, PAGE_HEADERS, type Pages } from "./pages.ts";
 import { addArchiveRoutes } from "./routes/archives.ts";
+import { addEditRoutes } from "./routes/edits.ts";
 import { addFileRoutes } from "./routes/files.ts";
 import { addInboxRoutes } from "./routes/inbox.ts";
 import { addLibraryRoutes } from "./routes/library.ts";
@@ -82,6 +83,7 @@ export function createApp(options: ApiOptions): Hono {
   const api = app.basePath(API);
   addSessionRoutes(api, sessions, config);
   addLibraryRoutes(api, options);
+  addEditRoutes(api, options);
   addFileRoutes(api, options);
   addLicenseRoutes(api, options);
   addInboxRoutes(api, options);
@@ -96,13 +98,13 @@ export function createApp(options: ApiOptions): Hono {
   app.onError((error, c) => {
     const failure = toFailure(error);
     if (failure) {
-      const { status, code, message, names, headers } = failure;
-      const error = { code, message, ...(names ? { names } : {}) };
+      const { status, code, message, details, headers } = failure;
+      const error = { code, message, ...details };
       return c.json({ error } satisfies ApiError, status, headers);
     }
     // Nobody waits for this answer any more, and what stopped was asked to.
     if (!c.req.raw.signal.aborted) reportError(`${c.req.method} ${c.req.path}`, error);
-    const message = "Something went wrong in Satchel. What it printed says more.";
+    const message = "Something went wrong in Satchel. Its log says more.";
     return c.json({ error: { code: "internal", message } } satisfies ApiError, 500);
   });
   return app;

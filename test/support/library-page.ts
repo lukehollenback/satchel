@@ -48,7 +48,10 @@ export async function endSessionAt(page: Page, url: string | RegExp): Promise<vo
 }
 
 /** The panel of the open asset. */
-export const panelOf = (page: Page): Locator => page.getByRole("complementary", { name: "Asset" });
+export const panelOf = (page: Page): Locator =>
+  page
+    .getByRole("complementary", { name: "Asset", exact: true })
+    .or(page.getByRole("dialog", { name: "Asset", exact: true }));
 
 /** The id of the asset whose cell has the focus. */
 export const focusedCell = (page: Page): Promise<string | null> =>

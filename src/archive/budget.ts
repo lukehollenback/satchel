@@ -1,3 +1,4 @@
+import { formatSize } from "../format.ts";
 import { ArchiveError } from "./source.ts";
 
 export interface ExtractLimits {
@@ -100,7 +101,7 @@ export class Budget {
   #tooLarge(finding = "The archive expands to more than"): ArchiveError {
     return new ArchiveError(
       "too_large",
-      `${finding} the limit of ${this.#limits.maxBytes} bytes. ${raise("EXTRACT_MAX_BYTES")}`,
+      `${finding} the limit of ${formatSize(this.#limits.maxBytes)}. ${raise("EXTRACT_MAX_BYTES")}`,
     );
   }
 }

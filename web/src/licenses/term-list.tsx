@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from "react";
-
+import { Glyph } from "../glyph.tsx";
 import { toneOf } from "../term-tone.ts";
 import { TERM_VALUE_LABELS } from "../words.ts";
 import { markDirections } from "./direction-marks.ts";
@@ -18,44 +17,97 @@ const MAX_NOTE = 10_000;
 export interface TermListProps {
   readonly terms: readonly Term[];
   readonly drafts: TermDrafts;
+  /** What something else saved meanwhile for a term that the person changed too. */
+  readonly news: ReadonlyMap<TermKey, string>;
+  /** Why the server refused what was typed for a term. */
+  readonly refusals: Readonly<Record<string, string>>;
+  readonly isEditing: boolean;
   readonly onEdit: (key: TermKey, edit: TermDraft) => void;
 }
 
-/** All terms with their answers, which are only collected here (AC-L16, AC-U31). */
-export function TermList({ terms, drafts, onEdit }: TermListProps) {
+/** All terms with their answers, as text or as fields, which only collect them (AC-L16, AC-U31). */
+export function TermList({ terms, drafts, news, refusals, isEditing, onEdit }: TermListProps) {
   return (
-    <section aria-labelledby="what-it-allows">
-      <h2 id="what-it-allows">What It Allows</h2>
+    <section className="glass card" aria-labelledby="terms">
+      <h2 id="terms">Terms</h2>
       <ul className="terms">
-        {terms.map((term) => (
-          <TermRow
-            key={term.key}
-            term={term}
-            draft={drafts[term.key]}
-            onEdit={(edit) => onEdit(term.key, edit)}
-          />
-        ))}
+        {terms.map((term) =>
+          isEditing ? (
+            <TermFields
+              key={term.key}
+              term={term}
+              draft={drafts[term.key]}
+              now={drafts[term.key] && news.get(term.key)}
+              problem={refusals[term.key]}
+              onEdit={(edit) => onEdit(term.key, edit)}
+            />
+          ) : (
+            <TermRow key={term.key} term={term} />
+          ),
+        )}
       </ul>
-      <p className="quiet">These answers are a convenience and not legal advice.</p>
     </section>
   );
 }
 
-interface TermRowProps {
+function TermRow({ term }: { readonly term: Term }) {
+  const { key, value, note, sourceText } = term;
+  return (
+    <li>
+      <TermName term={term} />
+      <strong className={`state ${toneOf(key, value)}`}>
+        <Glyph name={value} />
+        {TERM_VALUE_LABELS[value]}
+      </strong>
+      <div className="reasons">
+        {note !== null && (
+          <p className="note" dir="auto">
+            {markDirections(note)}
+          </p>
+        )}
+        {sourceText !== null && <Quote text={sourceText} />}
+      </div>
+    </li>
+  );
+}
+
+/** The question is its tooltip, and a screen reader says it with the name (AC-U78). */
+function TermName({ term: { key, label, question } }: { readonly term: Term }) {
+  return (
+    <div className="term-name" title={question}>
+      <Glyph name={key} />
+      <span id={`term-${key}`}>{label}</span>
+      <span id={`question-${key}`} className="unseen">
+        {question}
+      </span>
+    </div>
+  );
+}
+
+function Quote({ text }: { readonly text: string }) {
+  return (
+    <blockquote className="note" dir="auto">
+      {markDirections(text)}
+    </blockquote>
+  );
+}
+
+interface TermFieldsProps {
   readonly term: Term;
   readonly draft: TermDraft | undefined;
+  readonly now: string | undefined;
+  readonly problem: string | undefined;
   readonly onEdit: (edit: TermDraft) => void;
 }
 
-function TermRow({ term, draft, onEdit }: TermRowProps) {
-  const { key, label, question, sourceText } = term;
+function TermFields({ term, draft, now, problem, onEdit }: TermFieldsProps) {
+  const { key, label, note, sourceText } = term;
   const shown = draft?.value ?? term.value;
-  const isNew = hasNewValue(term, draft);
+  const saved = note ?? "";
+  const typed = draft?.note;
   return (
     <li>
-      <span id={`term-${key}`} className="term">
-        {label}
-      </span>
+      <TermName term={term} />
       <div
         className="answers"
         role="radiogroup"
@@ -66,89 +118,42 @@ function TermRow({ term, draft, onEdit }: TermRowProps) {
           <label
             key={value}
             className={value === shown ? `answer ${toneOf(key, value)}` : "answer"}
+            title={TERM_VALUE_LABELS[value]}
           >
             <input
               type="radio"
               name={`term-${key}`}
+              aria-label={TERM_VALUE_LABELS[value]}
               checked={value === shown}
               onChange={() => onEdit({ value })}
             />
-            {TERM_VALUE_LABELS[value]}
+            <Glyph name={value} />
           </label>
         ))}
       </div>
       <div className="reasons">
-        <p id={`question-${key}`}>{question}</p>
-        <TermNote
-          label={label}
-          saved={term.note ?? ""}
-          typed={draft?.note}
-          onType={(note) => onEdit({ note })}
+        <textarea
+          aria-label={`Note on ${label}`}
+          placeholder="Note"
+          rows={1}
+          maxLength={MAX_NOTE}
+          dir="auto"
+          value={typed ?? saved}
+          onChange={(event) => onEdit({ note: event.target.value })}
+          onBlur={() => {
+            // Only white space around it is different, which is never saved (AC-U73).
+            if (typed !== undefined && cleanNote(typed) === saved) onEdit({ note: saved });
+          }}
         />
-        {sourceText !== null && (
-          <blockquote>
-            <p dir="auto">{markDirections(sourceText)}</p>
-            {isNew && (
-              <p>
-                This source was quoted for the answer {TERM_VALUE_LABELS[term.value]}, so it goes
-                when you save.
-              </p>
-            )}
-          </blockquote>
+        {problem !== undefined && (
+          <p role="alert" className="no">
+            {problem}
+          </p>
         )}
+        {now !== undefined && <p>Now: {markDirections(now)}</p>}
+        {sourceText !== null && <Quote text={sourceText} />}
+        {sourceText !== null && hasNewValue(term, draft) && <p>This quote goes when you save.</p>}
       </div>
     </li>
-  );
-}
-
-interface TermNoteProps {
-  readonly label: string;
-  readonly saved: string;
-  readonly typed: string | undefined;
-  readonly onType: (note: string) => void;
-}
-
-/** The note as text, until a person wants to write in it. */
-function TermNote({ label, saved, typed, onType }: TermNoteProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const field = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    if (isOpen) field.current?.focus();
-  }, [isOpen]);
-  const isEditing = isOpen || (typed !== undefined && typed !== saved);
-  if (isEditing) {
-    return (
-      <textarea
-        ref={field}
-        aria-label={`Note on ${label}`}
-        rows={2}
-        maxLength={MAX_NOTE}
-        value={typed ?? saved}
-        onChange={(event) => onType(event.target.value)}
-        onFocus={() => setIsOpen(true)}
-        onBlur={() => {
-          setIsOpen(false);
-          // Only white space around it is different, which is never saved (AC-U73).
-          if (typed !== undefined && cleanNote(typed) === saved) onType(saved);
-        }}
-      />
-    );
-  }
-  return (
-    <>
-      {saved !== "" && (
-        <p className="note" dir="auto">
-          {markDirections(saved)}
-        </p>
-      )}
-      <button
-        type="button"
-        className="plain"
-        aria-label={`${saved === "" ? "Add Note to" : "Edit Note on"} ${label}`}
-        onClick={() => setIsOpen(true)}
-      >
-        {saved === "" ? "Add Note" : "Edit Note"}
-      </button>
-    </>
   );
 }

@@ -1,4 +1,4 @@
-import { InsertQueryNode, type RootOperationNode, TableNode, UpdateQueryNode } from "kysely";
+import { InsertQueryNode, type RootOperationNode, sql, TableNode, UpdateQueryNode } from "kysely";
 
 import type { Context } from "../../src/context.ts";
 
@@ -40,4 +40,15 @@ export async function recordStatements(ctx: Context, run: (ctx: Context) => Prom
   await run(withQueryHook(ctx, { before: (node) => nodes.push(node) }));
   const executor = ctx.db.getExecutor();
   return nodes.map((node) => executor.compileQuery(node, { queryId: "plan" }).sql);
+}
+
+/** How SQLite would answer each statement, one line for each step. */
+export async function explain(ctx: Context, statements: readonly string[]): Promise<string[]> {
+  const steps: string[] = [];
+  for (const statement of statements.filter((text) => !text.trimStart().startsWith("PRAGMA"))) {
+    const text = sql.raw(statement.replaceAll("?", "'x'"));
+    const plan = await sql<{ detail: string }>`EXPLAIN QUERY PLAN ${text}`.execute(ctx.db);
+    steps.push(...plan.rows.map((row) => row.detail));
+  }
+  return steps;
 }

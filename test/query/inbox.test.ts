@@ -9,7 +9,7 @@ import {
   importHeldArchive,
   retryFailedArchive,
 } from "../../src/query/archives.ts";
-import { countInbox, dismissInboxItem, type InboxItem, listInbox } from "../../src/query/inbox.ts";
+import { dismissInboxItem, type InboxItem, listInbox } from "../../src/query/inbox.ts";
 import { claimNextJob, enqueueJob, failJob, finishJob } from "../../src/query/jobs.ts";
 import { assignLicense, createLicense } from "../../src/query/license-admin.ts";
 import { LICENSE_COPY_KEY } from "../../src/query/license-copy-jobs.ts";
@@ -52,10 +52,7 @@ async function itemsOf<T extends InboxItem["type"]>(
   ctx: Context,
   type: T,
 ): Promise<readonly ItemOf<T>[]> {
-  const items = await listInbox(ctx);
-  // Every test that looks at the Inbox also checks that the number agrees with it (AC-U7).
-  assert.equal(await countInbox(ctx), items.filter((item) => item.needsPerson).length);
-  return items.filter((item): item is ItemOf<T> => item.type === type);
+  return (await listInbox(ctx)).filter((item): item is ItemOf<T> => item.type === type);
 }
 
 async function onlyItem<T extends InboxItem["type"]>(ctx: Context, type: T): Promise<ItemOf<T>> {
@@ -119,7 +116,6 @@ async function packWithAddress(ctx: Context): Promise<{ licenseId: string; packI
 test("an empty library has an empty Inbox", () =>
   withContext(async (ctx) => {
     assert.deepEqual(await listInbox(ctx), []);
-    assert.equal(await countInbox(ctx), 0);
   }));
 
 test("AC-U6 packs that share an unconfirmed license are one item, until all are confirmed", () =>
@@ -180,7 +176,7 @@ test("packs without a license are one item for each vendor, until each has one",
       ],
     );
     assert.equal(new Set(items.map((item) => item.key)).size, 3);
-    assert.ok(items.every((item) => item.needsPerson && !item.canDismiss));
+    assert.ok(items.every((item) => !item.canDismiss));
 
     await assignLicense(ctx, [two, alone, other], mit, PAGES_ALLOWED);
     assert.deepEqual((await onlyItem(ctx, "choose-license")).packs, [
@@ -223,7 +219,6 @@ test("AC-U11 an ignored pack asks for no confirmation and no copy, and is not co
 
     await setPackStatus(ctx, other, "ignored");
     assert.deepEqual(await listInbox(ctx), []);
-    assert.equal(await countInbox(ctx), 0);
   }));
 
 test("a license copy is asked for with its address and reason, until there is one", () =>
@@ -297,11 +292,11 @@ test("AC-U15 a dismissed license copy stays dismissed when new terms make a loca
     await propose(ctx, await addPack(ctx, "Forest"), mit);
     await failAttempt(ctx, mit, "The page answered 403.", "refused");
     await dismiss(ctx, "license-copy");
-    const count = await countInbox(ctx);
+    const count = (await listInbox(ctx)).length;
     const local = await editShown(ctx, mit, { ai_training: { value: "no" } });
     assert.notEqual(local, mit);
     assert.deepEqual(await itemsOf(ctx, "license-copy"), []);
-    assert.equal(await countInbox(ctx), count);
+    assert.equal((await listInbox(ctx)).length, count);
 
     // It is a dismissal of what was seen, so another kind of failure ends it here as well.
     await failAttempt(ctx, local, "The page took too long.", "failed");
@@ -494,9 +489,10 @@ test("paths of a sidecar that match nothing are listed, at most three of them by
   return withSidecar(sidecarJson({}, entries), async (lib) => {
     const item = await onlyItem(lib.ctx, "sidecar");
     assert.equal(item.problem, "unmatched");
+    assert.equal(item.paths, 5);
     assert.equal(
       item.detail,
-      'Paths without a file in the pack: "1.png", "2.png", "<i>3</i>.png" and 2 more.',
+      'No file in the pack has these paths: "1.png", "2.png", "<i>3</i>.png" and 2 more.',
     );
     await writeSidecar(lib, "pack.zip", sidecarJson());
     await scan(lib);
@@ -516,7 +512,7 @@ test("a path of a sidecar that could mean several files is listed too", () =>
     const { problem, detail } = await onlyItem(lib.ctx, "sidecar");
     assert.deepEqual(
       [problem, detail],
-      ["unmatched", 'Paths that could be more than one file: "oak.dat".'],
+      ["unmatched", 'These paths could mean several files: "oak.dat".'],
     );
   }));
 
@@ -538,18 +534,27 @@ test("the sidecar of an ignored archive, or of one that is still to be imported,
     }
   }));
 
-test("packs ready for review are one item at the end, which does not count", () =>
+test("packs ready for review are one item at the end, until they are reviewed", () =>
   withContext(async (ctx) => {
     const packs = [await addPack(ctx, "Forest"), await addPack(ctx, "Castle")];
     for (const packId of packs) await setPackStatus(ctx, packId, "analyzed");
     const item = await onlyItem(ctx, "ready-for-review");
-    assert.deepEqual([item.packs, item.needsPerson, item.canDismiss], [2, false, false]);
+    assert.deepEqual(
+      [item.packs.map(({ name, assets }) => [name, assets]), item.canDismiss],
+      [
+        [
+          ["Castle", 1],
+          ["Forest", 1],
+        ],
+        true,
+      ],
+    );
     assert.equal((await listInbox(ctx)).at(-1)?.type, "ready-for-review");
     for (const packId of packs) await setPackStatus(ctx, packId, "reviewed");
     assert.deepEqual(await itemsOf(ctx, "ready-for-review"), []);
   }));
 
-test("AC-U7 the count equals the items that need a person", () =>
+test("the Inbox is in the order of the spec, and what was dismissed leaves it", () =>
   withImportLibrary(async (lib) => {
     const { ctx } = lib;
     await addZip(lib, "forest_v1.zip", { "a.dat": "a" });
@@ -575,12 +580,10 @@ test("AC-U7 the count equals the items that need a person", () =>
       ],
       "They are in the order of the spec.",
     );
-    assert.equal(await countInbox(ctx), 6);
-    for (const type of ["license-copy", "failed-import", "sidecar"] as const) {
+    for (const type of ["license-copy", "failed-import", "sidecar", "ready-for-review"] as const) {
       await dismiss(ctx, type);
     }
-    assert.equal(await countInbox(ctx), 3);
-    assert.equal((await listInbox(ctx)).length, 4);
+    assert.equal((await listInbox(ctx)).length, 3);
   }));
 
 test("AC-U9 only a person can dismiss an item", () =>
@@ -637,24 +640,24 @@ test("a dismissal is recorded once, with one event, however often it is sent", (
     );
   }));
 
-test("the count reads no license texts, and nothing again while the library stays the same", async (t) => {
+test("the Inbox reads no license texts, and nothing again while the library stays the same", async (t) => {
   const folder = await openDatabaseFolder(t);
   const [ctx, other] = [await folder.open(), await folder.open()];
   const { licenseId } = await packWithAddress(ctx);
   // The same connection each time, or nothing could be remembered.
   let statements = await recordStatements(ctx, async (hooked) => {
-    await countInbox(hooked);
-    assert.equal(await countInbox(hooked), 2);
+    await listInbox(hooked);
+    assert.equal((await listInbox(hooked)).length, 2);
   });
   const reads = (table: string) => statements.filter((text) => text.includes(table)).length;
   assert.equal(reads("inbox_dismissals"), 1);
-  assert.ok(!statements.some((text) => /\btext\b|license_terms/i.test(text)));
+  assert.ok(!statements.some((text) => /\btext\b/i.test(text)));
 
   // Another connection changes the library, as a command beside the server would.
   statements = await recordStatements(ctx, async (hooked) => {
-    await countInbox(hooked);
+    await listInbox(hooked);
     await insertCopy(other, licenseId, { text: "You may.", takenAt: "2026-01-01T00:00:00.000Z" });
-    assert.equal(await countInbox(hooked), 1);
+    assert.equal((await listInbox(hooked)).length, 1);
   });
   assert.equal(reads("inbox_dismissals"), 2);
 });
@@ -663,31 +666,25 @@ test("AC-U14 a change that commits between two statements hides no work", async 
   const folder = await openDatabaseFolder(t);
   const [ctx, other] = [await folder.open(), await folder.open()];
   const licenseId = await createLicense(ctx, { name: "Example License" });
-  const reads = {
-    listInbox: async (hooked: Context) => (await listInbox(hooked)).length,
-    countInbox,
-  };
-  for (const [name, read] of Object.entries(reads)) {
-    let step = 0;
-    for (let wasChanged = true; wasChanged; ) {
-      step += 1;
-      wasChanged = false;
-      // One commit each, because every commit waits for the disk.
-      const packId = await inTransaction(ctx, (tx) => addPack(tx, `${name} ${step}`));
-      let statements = 0;
-      // The pack needs a license before the change and a confirmation after it: always one thing.
-      // The other connection would have to wait if the read held the write lock.
-      const hooked = withQueryHook(ctx, {
-        after: async () => {
-          statements += 1;
-          if (statements !== step) return;
-          wasChanged = true;
-          await inTransaction(other, (tx) => propose(tx, packId, licenseId));
-        },
-      });
-      assert.equal(await read(hooked), 1, `${name} with a change after statement ${step}.`);
-      await inTransaction(ctx, (tx) => propose(tx, packId, licenseId, "pack", "confirmed"));
-    }
-    assert.ok(step > 5, "Each statement had its turn.");
+  let step = 0;
+  for (let wasChanged = true; wasChanged; ) {
+    step += 1;
+    wasChanged = false;
+    // One commit each, because every commit waits for the disk.
+    const packId = await inTransaction(ctx, (tx) => addPack(tx, `Pack ${step}`));
+    let statements = 0;
+    // The pack needs a license before the change and a confirmation after it: always one thing.
+    // The other connection would have to wait if the read held the write lock.
+    const hooked = withQueryHook(ctx, {
+      after: async () => {
+        statements += 1;
+        if (statements !== step) return;
+        wasChanged = true;
+        await inTransaction(other, (tx) => propose(tx, packId, licenseId));
+      },
+    });
+    assert.equal((await listInbox(hooked)).length, 1, `A change after statement ${step}.`);
+    await inTransaction(ctx, (tx) => propose(tx, packId, licenseId, "pack", "confirmed"));
   }
+  assert.ok(step > 5, "Each statement had its turn.");
 });

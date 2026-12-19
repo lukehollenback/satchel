@@ -193,7 +193,7 @@ const Shelf = memo(function Shelf(props: ShelfProps) {
   const { place, index, packs, unit, columns, head, from, to, address } = props;
   const { hasFocus, active, keptId } = props;
   const { shelf, rows, hasMore, top, height } = place;
-  const { packId, name, vendor, total, licenseName, licenseState, hasLicenseCopy } = shelf;
+  const { packId, name, vendor, total, licenseName, licenseState } = shelf;
   const pack: Address = { page: "pack", id: packId, filter: address.filter };
   // Tab has to lead to a cell of a shelf that has the focus, however far it is scrolled away.
   const focused = hasFocus ? (active ?? place.cells[0]?.card.id) : null;
@@ -231,7 +231,7 @@ const Shelf = memo(function Shelf(props: ShelfProps) {
               {licenseName}
             </span>
           )}
-          <LicenseStateLabel state={licenseState} hasCopy={hasLicenseCopy} />
+          <LicenseStateLabel state={licenseState} hasCopy={null} />
         </span>
       </div>
       <ul className="cells" aria-label={`Assets of ${name}`}>

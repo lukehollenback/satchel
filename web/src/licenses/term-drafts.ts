@@ -1,4 +1,4 @@
-import type { EditTermsRequest, LicenseDetailsView } from "../../../src/api/contract.ts";
+import type { EditLicenseRequest, LicenseDetailsView } from "../../../src/api/contract.ts";
 import { cleanText } from "../../../src/rules/plain-text.ts";
 
 export type Term = LicenseDetailsView["terms"][number];
@@ -12,7 +12,7 @@ export interface TermDraft {
 }
 
 export type TermDrafts = Readonly<Partial<Record<TermKey, TermDraft>>>;
-export type TermEdits = EditTermsRequest["terms"];
+export type TermEdits = NonNullable<EditLicenseRequest["terms"]>;
 
 /** A note as the server keeps it. */
 export function cleanNote(note: string): string {

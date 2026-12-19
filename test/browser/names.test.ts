@@ -34,7 +34,7 @@ const VIEWS: Readonly<Record<Page, View>> = {
   pack: { path: ({ pack }) => `/packs/${pack}`, ready: "About This Pack" },
   inbox: { path: () => "/inbox", ready: "Example License" },
   licenses: { path: () => "/licenses", ready: "Example License" },
-  license: { path: ({ license }) => `/licenses/${license}`, ready: "The Same License File" },
+  license: { path: ({ license }) => `/licenses/${license}`, ready: "Same License File" },
   settings: { path: () => "/settings", ready: "BLENDER_PATH" },
   icons: { path: () => "/icons", ready: "Attribution Required" },
 };
@@ -67,7 +67,7 @@ const LOOSE_PICTURES = `[...document.querySelectorAll("canvas, audio, model-view
 
 async function assertNamed(page: BrowserPage, where: string): Promise<void> {
   const tree = await page.locator("body").ariaSnapshot();
-  assert.match(tree, /- (button|link|textbox) /, `${where} has controls.`);
+  assert.match(tree, /- (button|textbox|link) /, `${where} has controls.`);
   assert.deepEqual(withoutName(tree), [], `${where} has something without a name.`);
   assert.equal(await page.evaluate(LOOSE_PICTURES), 0, `${where} has a picture without a name.`);
 }
@@ -125,8 +125,9 @@ test("AC-U2 what opens on a page has names too", TEST_TIMEOUT, async (t) => {
   await page.getByRole("button", { name: "Add License" }).click();
   await assertNamed(page, "The licenses with a new one");
   await page.goto(`/licenses/${ids.license}`);
-  await page.getByRole("button", { name: "Add Note" }).first().click();
-  await assertNamed(page, "A license with a note");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).waitFor();
+  await assertNamed(page, "A license that is edited");
 });
 
 test("AC-U2 an upload has names", TEST_TIMEOUT, async (t) => {

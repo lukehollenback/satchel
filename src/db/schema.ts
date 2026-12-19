@@ -28,6 +28,8 @@ export interface PacksTable extends Audited {
   license_id: string | null;
   license_state: Generated<string>;
   entitlement_id: string | null;
+  /** When it last became `analyzed`, and with that ready for a review. Null when it never did. */
+  ready_at: string | null;
   /** The newest copy of the license's text when a person confirmed it. */
   confirmed_copy_id: string | null;
 }
@@ -116,6 +118,8 @@ export interface FilesTable extends Audited {
   /** A JSON list of the pack's files that a model names, because grouping may run again later. */
   texture_refs: string | null;
   missing: Generated<number>;
+  /** When it was last found missing. Null unless it is. */
+  gone_at: string | null;
 }
 
 export interface TagsTable extends Audited {
@@ -232,6 +236,16 @@ export interface LicenseCopyAttemptsTable extends Audited {
   tried_at: string;
 }
 
+/** A name that a person took away from something, and what it means now (spec §3.1). */
+export interface FormerNamesTable extends Audited {
+  id: string;
+  entity: string;
+  /** Without case and spacing. */
+  name_key: string;
+  /** Null for a tag that the person removed. */
+  target_id: string | null;
+}
+
 /** An item that a person dismissed from the Inbox. It holds while the fingerprint is the same. */
 export interface InboxDismissalsTable extends Audited {
   id: string;
@@ -321,6 +335,7 @@ export interface DatabaseSchema {
   license_evidence: LicenseEvidenceTable;
   license_copies: LicenseCopiesTable;
   license_copy_attempts: LicenseCopyAttemptsTable;
+  former_names: FormerNamesTable;
   inbox_dismissals: InboxDismissalsTable;
   preview_failures: PreviewFailuresTable;
   asset_search: AssetSearchTable;

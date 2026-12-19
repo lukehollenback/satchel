@@ -44,6 +44,12 @@ async function logIn(page: Page, password: string): Promise<void> {
   await page.getByRole("button", { name: "Log In" }).click();
 }
 
+/** What belongs to this browser, and the way out, are on that page. */
+async function openSettings(page: Page): Promise<void> {
+  await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
+  await heading(page, "Settings").waitFor();
+}
+
 test("AC-U16 an address opens the same view again", TEST_TIMEOUT, async (t) => {
   const site = await openLibrary(t);
   const page = await site.open("/");
@@ -309,6 +315,11 @@ test("AC-U43 logging out clears every tab of the browser", TEST_TIMEOUT, async (
   const assertCleared = async (page: Page): Promise<void> => {
     await page.waitForURL(`${site.address}/`);
     await login(page).waitFor();
+    assert.equal(
+      await page.getByText("Your session has ended.").count(),
+      0,
+      "The page knows nothing.",
+    );
     assert.doesNotMatch(await page.content(), /Castle|wall/);
   };
   await logIn(first, PASSWORD);
@@ -318,6 +329,7 @@ test("AC-U43 logging out clears every tab of the browser", TEST_TIMEOUT, async (
   await waitForPacks(second, ["Castle"]);
   // Its own poll must not be what tells it.
   await second.route(ACTIVITY, () => {});
+  await openSettings(first);
   await logOut(first);
   await assertCleared(first);
   await assertCleared(second);
@@ -340,6 +352,8 @@ test("AC-U43 logging out clears every tab of the browser", TEST_TIMEOUT, async (
     await refusal.promise;
     await route.continue();
   });
+  await openSettings(second);
+  await second.getByRole("button", { name: "Log Out" }).waitFor();
   // The time of both goes on together.
   await second.route(ACTIVITY, () => {});
   await first.context().clearCookies();
@@ -416,6 +430,10 @@ test("AC-U47 a browser that blocks the data of sites shows the page", TEST_TIMEO
   await page.goto("/settings");
   await themeChoice(page, "Light").click();
   await themeChoice(page, "Light", { pressed: true }).waitFor();
+  assert.equal(
+    await page.evaluate("getComputedStyle(document.body).backgroundColor"),
+    LIGHT_GROUND,
+  );
   await page.getByRole("navigation").getByRole("link", { name: "Library" }).click();
   await waitForPacks(page, ["Castle", "Forest"]);
   const size = page.getByRole("slider", { name: "Size" });

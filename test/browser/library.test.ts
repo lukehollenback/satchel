@@ -241,7 +241,7 @@ test("an unconfirmed license is marked on the shelf and on each cell", TEST_TIME
     };
   };
   const asked = await look("Asked");
-  assert.match(asked.line, /Not Confirmed\s+Copy Missing/);
+  assert.equal(asked.line, "Not Confirmed");
   assert.deepEqual(asked.cells, [
     "Stone 0, license not confirmed, license copy missing",
     "Stone 1, license not confirmed, license copy missing",
@@ -251,7 +251,7 @@ test("an unconfirmed license is marked on the shelf and on each cell", TEST_TIME
   assert.equal(bare.line, "No License");
   assert.deepEqual([bare.cells, bare.corners], [["Stone 0, no license"], [true]]);
   const clear = await look("Clear");
-  assert.match(clear.line, /^Confirmed\s+Copy Missing$/);
+  assert.equal(clear.line, "Confirmed");
   assert.deepEqual(clear.cells, [
     "Stone 0, license copy missing",
     "Stone 1, license not confirmed, license copy missing",

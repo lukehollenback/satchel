@@ -85,8 +85,8 @@ async function openWithWork(t: TestContext): Promise<Site> {
 test("AC-U36 AC-U7 work is shown in groups, and the number counts it", TEST_TIMEOUT, async (t) => {
   const site = await openWithWork(t);
   const page = await site.open("/inbox");
-  await page.getByText("6 things need you.").waitFor();
-  await page.getByRole("link", { name: "Inbox 6", exact: true }).waitFor();
+  await page.getByText("7 things need you.").waitFor();
+  await page.getByRole("link", { name: "Inbox 7", exact: true }).waitFor();
   const groups = {
     Licenses: [
       "Confirm MIT License",
@@ -98,7 +98,7 @@ test("AC-U36 AC-U7 work is shown in groups, and the number counts it", TEST_TIME
       "broken.zip could not be imported",
       "The sidecar of forest_v1.zip cannot be used",
     ],
-    "When You Have Time": ["Check names and tags"],
+    Packs: ["Check names and tags"],
   };
   for (const [name, titles] of Object.entries(groups)) {
     const items = page.getByRole("list", { name, exact: true }).getByRole("listitem");
@@ -204,7 +204,7 @@ test("AC-L12 a page that refused asks for the text with the address", TEST_TIMEO
   const { ctx } = site;
   const mit = await licenseIdOf(ctx, "mit");
   await propose(ctx, await addPack(ctx, "Castle"), mit);
-  const reason = "The site does not let Satchel read it (403).";
+  const reason = "The page refused with 403.";
   const { readPage } = fakeReader(() => new PageRefusedError(reason));
   const job = createLicenseCopyHandler(ctx, readPage);
   await job({ licenseId: mit, isRequested: true }, { attempts: 1 });

@@ -65,12 +65,12 @@ function checkPath(path: string): RefusedName | null {
 function checkTopName(path: string, storedAs: string): RefusedName | null {
   const name = topNameOf(storedAs);
   if (isIgnoredName(name)) {
-    const message = `"${shorten(name)}" has a name that Satchel passes over in downloads.`;
+    const message = `"${shorten(name)}" has a name that Satchel skips.`;
     return { path, problem: "hidden", message };
   }
   const isImported = storedAs.includes("/") || isArchiveName(name) || name.endsWith(SIDECAR_SUFFIX);
   if (isImported) return null;
-  const message = `"${shorten(name)}" is no archive, folder or sidecar, so it would not be imported.`;
+  const message = `"${shorten(name)}" is no archive, folder or sidecar.`;
   return { path, problem: "loose", message };
 }
 

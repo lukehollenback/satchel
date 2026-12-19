@@ -92,7 +92,7 @@ test("AC-U3 an upload that breaks off leaves nothing in downloads", async (t) =>
       duplex: "half",
     } as RequestInit,
   );
-  await assertRefused(broken, 400, "bad_request", /broke off/);
+  await assertRefused(broken, 400, "bad_request", /did not arrive as a whole/);
   await assertRefused(await api.post(`/uploads/${id}/commit`), 409, "conflict", /waits for 1 file/);
   const folder = join(api.config.libraryRoot, ".satchel-tmp", "uploads");
   assert.deepEqual(await readdir(join(folder, id)), ["a.zip"], "No part of a file is kept.");
@@ -268,8 +268,7 @@ test("AC-U90 what is too large is told in GB, with what raises the limit", async
   const api = await openTestApi(t);
   const files = [{ path: "cave-music.zip", size: 23 * 1024 ** 3 }];
   const answer = await api.post("/uploads", { files });
-  const sentence =
-    /^This has 23 GB, and an archive or folder may have at most 20 GB\. EXTRACT_MAX_BYTES raises the limit\.$/;
+  const sentence = /^This has 23 GB, more than the limit of 20 GB\. EXTRACT_MAX_BYTES raises it\.$/;
   await assertRefused(answer, 413, "too_large", sentence);
 });
 
