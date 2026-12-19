@@ -138,17 +138,14 @@ test("AC-U32 each thing that changed is named, and packs by their names", () => 
     ],
   });
   assert.deepEqual(describeChanges(knownOf(before), after), [
-    { text: "Its address is https://example.com/license now." },
-    { text: "Changes has another note." },
-    { text: "AI Training is No now." },
-    { text: "There is a newer copy of its text." },
-    { text: "This pack has the license now:", packs: ["Added"] },
-    { text: "This pack does not have the license any more:", packs: ["Gone"] },
-    {
-      text: "This pack has other evidence now, or other assets with the license, so it is not selected:",
-      packs: ["Other"],
-    },
-    { text: "This pack was confirmed:", packs: ["Agreed"] },
+    { glyph: "external", label: "Source", value: "https://example.com/license" },
+    { glyph: "modification", label: "Changes", value: "New Note" },
+    { glyph: "ai_training", label: "AI Training", value: "Yes → No, Note Removed" },
+    { glyph: "file", label: "Copy", value: "New Copy" },
+    { glyph: "pack", label: "Added Packs", packs: ["Added"] },
+    { glyph: "pack", label: "Removed Packs", packs: ["Gone"] },
+    { glyph: "pack", label: "Evidence or Assets Changed", packs: ["Other"] },
+    { glyph: "pack", label: "Confirmed", packs: ["Agreed"] },
   ]);
   assert.deepEqual(describeChanges(knownOf(before), before), []);
 });
@@ -156,15 +153,14 @@ test("AC-U32 each thing that changed is named, and packs by their names", () => 
 test("AC-U32 a curated license that lost its packs tells where they may be", () => {
   const before = knownOf(license({ isCurated: true, uses: [use("A"), use("B")] }));
   const [gone, where] = describeChanges(before, license({ isCurated: true }));
-  assert.deepEqual(gone, {
-    text: "These packs do not have the license any more:",
-    packs: ["A", "B"],
-  });
-  assert.match(where?.text ?? "", /local copy/);
+  assert.deepEqual(gone, { glyph: "pack", label: "Removed Packs", packs: ["A", "B"] });
+  assert.match(where?.value ?? "", /local copy/);
 });
 
 const textsOf = (draft: LicenseDraft, shown: LicenseDetailsView) =>
-  describeChanges(draft.known, shown).map((change) => change.text);
+  describeChanges(draft.known, shown).map(
+    ({ label, value, packs = [] }) => `${label}: ${value ?? packs.join(", ")}`,
+  );
 const chosenOf = ({ choices }: LicenseDraft, shown: LicenseDetailsView) =>
   shown.uses.filter((each) => isChosen(each, choices)).map((each) => each.name);
 
@@ -196,20 +192,20 @@ test("AC-U72 what the person did is no news, and what came with it is", () => {
   });
   const settled = settleDraft(draft, after);
   assert.deepEqual(textsOf(settled, after), [
-    "Changes is No now.",
-    "Seat Limit is Yes now.",
-    "There is another copy of its text.",
-    "This pack was confirmed:",
+    "Changes: Yes → No",
+    "Seat Limit: Not Stated → Yes",
+    "Copy: New Copy",
+    "Confirmed: Theirs",
   ]);
   assert.deepEqual(settled.terms, {}, "What was sent does not go over a newer answer.");
   // What was theirs before is theirs again.
   const later = { ...after, terms: before.terms };
-  assert.ok(textsOf(settled, later).includes("AI Training is Not Stated now."));
+  assert.ok(textsOf(settled, later).includes("AI Training: No → Not Stated, Note Removed"));
   // The same when it happened before the page read anything.
   assert.deepEqual(textsOf(learnOwn(draft, before), before).slice(0, 3), [
-    "Commercial Use is Yes now.",
-    "Changes is Not Stated now.",
-    "AI Training is Not Stated now.",
+    "Commercial Use: No → Yes",
+    "Changes: Yes → Not Stated",
+    "AI Training: No → Not Stated, Note Removed",
   ]);
 });
 
@@ -287,10 +283,7 @@ test("AC-U31 AC-U72 the local copy of a license is known like the license before
   });
   const settled = settleDraft(draft, local);
   assert.deepEqual([...settled.known.copyIds], ["old-2"]);
-  assert.deepEqual(textsOf(settled, local), [
-    "There is a newer copy of its text.",
-    "This pack has the license now:",
-  ]);
+  assert.deepEqual(textsOf(settled, local), ["Copy: New Copy", "Added Packs: B"]);
 });
 
 test("AC-U75 characters that turn the direction of text are written as codes", () => {
@@ -321,8 +314,8 @@ test("AC-U71 AC-U72 a curated license is known without the packs that its local 
   const left = leaveCurated(draft, curated);
   assert.deepEqual([left.text, left.terms, chosenOf(left, curated)], ["", {}, []]);
   const empty = { ...curated, uses: [] };
-  assert.deepEqual(textsOf(left, empty), ["There is a newer copy of its text."]);
-  assert.ok(textsOf(left, curated).includes("This pack has the license now:"));
+  assert.deepEqual(textsOf(left, empty), ["Copy: New Copy"]);
+  assert.ok(textsOf(left, curated).includes("Added Packs: A"));
 });
 
 test("AC-U71 a confirmation leaves a choice only when it was refused", () => {

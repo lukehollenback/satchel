@@ -35,6 +35,8 @@ export interface LicenseDraft {
   readonly own: OwnChanges | null;
   /** The confirmation that was sent and has no answer yet. Nobody knows whether it was done. */
   readonly confirming: Confirming | null;
+  /** Whether the terms are shown as fields. */
+  readonly isEditing: boolean;
   readonly terms: TermDrafts;
   readonly choices: PackChoices;
   /** A license text to add, and the address that it came from. */
@@ -53,6 +55,7 @@ export function firstDraft(license: LicenseDetailsView): LicenseDraft {
     refusal: null,
     own: null,
     confirming: null,
+    isEditing: false,
     terms: {},
     choices: firstChoices(license.uses),
     text: "",
@@ -79,8 +82,10 @@ export function settleDraft(draft: LicenseDraft, license: LicenseDetailsView): L
 
 /** To be called when the page has read the license again after a change of the person's own. */
 export function learnOwn(draft: LicenseDraft, license: LicenseDetailsView): LicenseDraft {
-  const { own, known, decidedOn, terms, choices } = draft;
+  const { own, known, decidedOn, choices } = draft;
   if (own === null) return draft;
+  const terms = dropSent(draft.terms, own.terms);
+  const isSaved = Object.keys(own.terms).length > 0 && Object.keys(terms).length === 0;
   const isLocalCopy = own.shown.id !== license.id;
   const learn = (state: KnownLicense): KnownLicense =>
     withOwnChanges(isLocalCopy ? inLocalCopy(state, own.shown, license) : state, own);
@@ -89,7 +94,9 @@ export function learnOwn(draft: LicenseDraft, license: LicenseDetailsView): Lice
     known: learn(known),
     decidedOn: decidedOn && learn(decidedOn),
     own: null,
-    terms: dropSent(terms, own.terms),
+    terms,
+    // What was typed while the rest was being saved is still to be saved.
+    isEditing: draft.isEditing && !isSaved,
     // Also when a pack is proposed again by now, which is how the page showed it before (AC-U71).
     choices: choose(choices, own.uses, false),
   };
@@ -150,6 +157,11 @@ export function noteOwn(
       uses: [...(before?.uses ?? []), ...uses],
     },
   };
+}
+
+/** Leaves everything as it was saved (AC-U176). */
+export function stopEditing(draft: LicenseDraft): LicenseDraft {
+  return { ...draft, isEditing: false, terms: {} };
 }
 
 /** The person has read what changed. */

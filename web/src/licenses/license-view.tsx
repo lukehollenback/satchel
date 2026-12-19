@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import type {
   Confirmed,
@@ -8,13 +9,16 @@ import type {
   LicenseDetailsView,
 } from "../../../src/api/contract.ts";
 import { sendJson } from "../api.ts";
+import { Glyph } from "../glyph.tsx";
+import { ItemNotices } from "../inbox/item-notice.tsx";
+import { keepEnterFromChoices } from "../keep-enter.ts";
 import { LicenseStateLabel } from "../license-state.tsx";
 import { go, readCurrentAddress } from "../navigation.tsx";
 import { formatCount } from "../words.ts";
 import { CopySection } from "./copy-section.tsx";
 import { changeDraft, moveDraft, useLicenseDraft } from "./draft-store.ts";
 import { LicenseBar } from "./license-bar.tsx";
-import { describeChanges, hasTermNews } from "./license-changes.ts";
+import { describeChanges, termNews } from "./license-changes.ts";
 import {
   choosePacks,
   dismissNews,
@@ -24,6 +28,7 @@ import {
   noteOwn,
   refuse,
   startConfirmation,
+  stopEditing,
 } from "./license-draft.ts";
 import { isChosen, type LicenseUse } from "./pack-choices.ts";
 import { describePacks, stateOf } from "./pack-counts.ts";
@@ -41,13 +46,17 @@ interface TermsToSave {
 
 /** One license with all that a person decides about it (spec §11). */
 export function LicenseView({ license }: { readonly license: LicenseDetailsView }) {
-  const { id, name, url, uses, copies, packs } = license;
+  const { id, name, url, uses, packs } = license;
+  const state = stateOf(packs);
   const draft = useLicenseDraft(license);
-  const { known, decidedOn, confirming, choices, refusal, madeFrom } = draft;
+  const { known, decidedOn, confirming, choices, refusal, madeFrom, isEditing } = draft;
   const [result, setResult] = useState<string | null>(null);
   const news = useRef<HTMLElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const copyField = useRef<HTMLTextAreaElement>(null);
 
   const edits = listTermEdits(license.terms, draft.terms);
+  const newTerms = useMemo(() => termNews(known, license), [known, license]);
   const changes = useMemo(() => describeChanges(known, license), [known, license]);
   const isUndecided = useMemo(
     () => decidedOn === null || describeChanges(decidedOn, license).length > 0,
@@ -84,7 +93,7 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
     },
     onRead: (_, __, isRead) => {
       learn(isRead);
-      setResult("The terms are saved.");
+      setResult("Saved");
     },
     onConflict,
   });
@@ -101,7 +110,7 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
     onFailed: (isRefused) => changeDraft(id, isRefused ? keepChoices : loseConfirmation),
     onRead: ({ confirmed }, _, isRead) => {
       learn(isRead);
-      setResult(`Confirmed for ${formatCount(confirmed, "pack")}.`);
+      setResult(`Confirmed for ${formatCount(confirmed, "Pack")}`);
     },
     onConflict,
   });
@@ -112,46 +121,94 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
     [id, license],
   );
 
+  const edit = (): void => {
+    clearResult();
+    flushSync(() => changeDraft(id, (before) => ({ ...before, isEditing: true })));
+    form.current?.querySelector<HTMLElement>("input:checked")?.focus();
+  };
+  const cancel = (): void => {
+    clearResult();
+    save.reset();
+    changeDraft(id, stopEditing);
+  };
+  const saveEdits = (): void => {
+    // Nothing is written, so there is nothing to say either.
+    if (Object.keys(edits).length === 0) {
+      cancel();
+      return;
+    }
+    clearResult();
+    confirm.reset();
+    save.make({ request: { revision: license.revision, terms: edits }, drafts: draft.terms });
+  };
+
   return (
     <>
-      <h1 dir="auto">{name}</h1>
-      <p className="facts">
-        <LicenseStateLabel state={stateOf(packs)} hasCopy={copies.length > 0} />
+      <div className="license-head">
+        <h1 dir="auto">{name}</h1>
+        {/* It keeps its room, so that a second click there does not meet the link. */}
+        <button type="button" className={isEditing ? "plain unused" : "plain"} onClick={edit}>
+          <Glyph name="edit" />
+          Edit
+        </button>
         {url !== null && (
-          <a href={url} target="_blank" rel="noreferrer">
-            Open the Original
+          <a className="plain" href={url} target="_blank" rel="noreferrer">
+            <Glyph name="external" />
+            Source
           </a>
         )}
-      </p>
-      <p className="quiet">
-        {describePacks(packs, uses.length === 1 ? " has this license" : " have this license")}.
+      </div>
+      <p className="facts">
+        {state !== null && <LicenseStateLabel state={state} hasCopy={null} />}
+        <span className="chip">
+          <Glyph name="pack" />
+          {describePacks(packs)}
+        </span>
       </p>
       {madeFrom !== null && (
-        <p className="ok">
-          The terms are saved. This is your own copy of <bdi>{madeFrom.name}</bdi>
-          {madeFrom.hadPacks && ", and the packs that had that license have this one now"}.
+        <p className="facts">
+          <strong>Local Copy</strong>
+          <span className="chip">
+            <Glyph name="license" />
+            <bdi>{madeFrom.name}</bdi>
+          </span>
+          {madeFrom.hadPacks && "The packs moved here."}
         </p>
       )}
+      <ItemNotices
+        items={license.notices}
+        on={{ type: "license", id, onAddCopy: () => copyField.current?.focus() }}
+      />
       <WhatChanged
         box={news}
         refusal={refusal}
         changes={changes}
         onDismiss={() => changeDraft(id, (before) => dismissNews(before, license))}
       />
-      <TermList
-        terms={license.terms}
-        drafts={draft.terms}
-        onEdit={(key, edit) => {
-          clearResult();
-          changeDraft(id, (before) => ({
-            ...before,
-            terms: { ...before.terms, [key]: { ...before.terms[key], ...edit } },
-          }));
-        }}
-      />
+      <form
+        ref={form}
+        aria-label="License"
+        onSubmit={(event) => event.preventDefault()}
+        onKeyDown={keepEnterFromChoices}
+      >
+        <TermList
+          terms={license.terms}
+          drafts={draft.terms}
+          news={newTerms}
+          isEditing={isEditing}
+          onEdit={(key, edit) => {
+            clearResult();
+            changeDraft(id, (before) => ({
+              ...before,
+              terms: { ...before.terms, [key]: { ...before.terms[key], ...edit } },
+            }));
+          }}
+        />
+      </form>
       <CopySection
         license={license}
         draft={draft}
+        field={copyField}
         onSaved={(copyId) =>
           changeDraft(id, (before) => noteOwn(before, license, { copyIds: [copyId] }))
         }
@@ -159,28 +216,18 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
       <PackList uses={uses} chosen={chosen} onChoose={onChoose} />
       <LicenseBar
         license={license}
-        editCount={Object.keys(edits).length}
+        isEditing={isEditing}
         chosenCount={chosen.length}
         isBusy={save.isPending || confirm.isPending || confirming !== null}
         isUnanswered={confirming !== null && !confirm.isPending}
-        isSaveHeld={refusal !== null || hasTermNews(known, license)}
+        isSaveHeld={refusal !== null || newTerms.size > 0}
         hasNews={refusal !== null || changes.length > 0}
         isUndecided={isUndecided}
         result={result}
         problem={problemOf(save.error) ?? problemOf(confirm.error)}
         onShowNews={() => news.current?.focus()}
-        onSave={() => {
-          clearResult();
-          confirm.reset();
-          save.make({
-            request: { revision: license.revision, terms: edits },
-            drafts: draft.terms,
-          });
-        }}
-        onDiscard={() => {
-          clearResult();
-          changeDraft(id, (before) => ({ ...before, terms: {} }));
-        }}
+        onSave={saveEdits}
+        onCancel={cancel}
         onConfirm={() => {
           clearResult();
           save.reset();
