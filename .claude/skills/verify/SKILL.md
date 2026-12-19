@@ -104,6 +104,8 @@ A request that changes something needs `Sec-Fetch-Site: same-origin` or the righ
 
 `node scripts/bench-pages.ts <folder>` measures AC-U1 with the real program and the browser of the tests, on a library that `node scripts/make-synthetic-library.ts <folder>` made. It scrolls the library and the largest pack to the end, moves the slider for the size, and prints how long the frames took and how many cells were in the page. Run nothing else meanwhile. The files of that library do not exist, so generated pictures stand for the previews.
 
+macOS itself can spoil that measurement. `mediaanalysisd` takes one or two processors for minutes, and the pack of 50,000 assets then has a frame of 130 to 230 ms among 11,400. Compare its processor time before and after with `ps -Ao time,comm | grep mediaanalysisd`. A trace of the browser tells whose fault a long frame is: each step has its time (`dur`) and its processor time (`tdur`). When the first is far larger, the browser waited for a processor. When both are large, it worked, and what the page does has to get faster. For comparison, on an M-series Mac the longest frames with real work are the browser's own full memory cleanups, 50 to 67 ms.
+
 `node scripts/make-readme-pictures.ts` makes the pictures of the README anew, after `npm run build`. Run it when the library, a pack or the asset panel looks different, and look at the pictures before the commit. It also imports, confirms and browses with the real program, so it fails when one of these is broken.
 
 ## What this machine cannot check

@@ -2,7 +2,7 @@
 
 A self-hosted game asset library. People browse it in a web UI, agents use it over MCP, and license and AI-training terms are part of the data model.
 
-> **Status** → early development. Milestone 2 (browse) is in progress. The web UI shows the library and settles licenses, and there is no MCP endpoint yet.
+> **Status** → early development. Milestone 2 (browse and licenses) is done, and milestone 3 (policies and backup) comes next. The web UI shows the library and settles licenses, and there is no MCP endpoint yet.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/library-dark.webp">
