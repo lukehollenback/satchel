@@ -60,15 +60,30 @@ function activityQuery(client: QueryClient) {
   return {
     queryKey: ACTIVITY_KEY,
     queryFn: async ({ signal }: { readonly signal: AbortSignal }): Promise<SeenActivity> => {
+      const isFirst = client.getQueryData(ACTIVITY_KEY) === undefined;
+      const early = isFirst ? findAsked(client) : new Set<Query>();
       const activity = await readJson<Activity>("/activity", undefined, signal, LIMIT_MS);
       const before = client.getQueryData<SeenActivity>(ACTIVITY_KEY);
-      if (before === undefined) return { activity, firstVersion: activity.libraryVersion };
+      if (before === undefined) {
+        // A change between them and this answer would never be told.
+        if (early.size > 0) void readAgain(client, (query) => early.has(query));
+        return { activity, firstVersion: activity.libraryVersion };
+      }
       if (before.activity.libraryVersion !== activity.libraryVersion) {
         void readAgain(client, ({ meta }) => meta?.isLive === true);
       }
       return { activity, firstVersion: before.firstVersion };
     },
   };
+}
+
+/** What was asked for already, as when the first question for the activity got no answer. */
+function findAsked(client: QueryClient): ReadonlySet<Query> {
+  const asked = client
+    .getQueryCache()
+    .getAll()
+    .filter(({ state }) => state.data !== undefined || state.fetchStatus === "fetching");
+  return new Set(asked.filter(canChange));
 }
 
 /**

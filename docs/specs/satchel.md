@@ -1039,7 +1039,7 @@ Proposals from agents come with milestone 5.
 - **AC-U41** The Inbox can be used by keyboard alone. When an item leaves, the focus goes on at the next one on the page, also in another group, and what happened is announced.
 - **AC-U42** A server that takes the request for the activity and never answers is told as one that cannot be reached, and the page goes on asking. The line goes away with the next answer.
 - **AC-U43** "Log Out" also clears the other tabs of the same browser, and clears the page when its session was gone already.
-- **AC-U44** A list that was asked for before a change is offered anew, also when it arrives after the page learned of the change. What a person changed is not offered, also when the page was asking for the activity at that moment.
+- **AC-U44** A list that was asked for before a change is offered anew, also when it arrives after the page learned of the change. A page asks what Satchel does before it asks for anything else, so that it knows how old the rest is. What it asked for before the question that got the first answer is read again by itself. What a person changed is not offered, also when the page was asking for the activity at that moment.
 - **AC-U45** A page that is opened right after typing in the search stays open, and a filter that is chosen then is kept together with the search.
 - **AC-U46** An answer that says that the session is over, to a question from before the last login, does not open the login again.
 - **AC-U47** A browser that blocks the data of sites shows every page.
