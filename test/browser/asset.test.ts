@@ -73,6 +73,8 @@ test(
         // On a phone nothing beside the sheet can be used.
         const isSheet = viewport === PHONE;
         assert.equal(await isInPanel(), isSheet, "A reload leaves the focus alone.");
+        // The focus goes back to it, so it has to be there.
+        await cell.waitFor();
         await panel.getByRole("button", { name: "Close" }).click();
         await panel.waitFor({ state: "detached" });
         assert.equal(await focusedCell(page), id);

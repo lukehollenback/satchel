@@ -91,7 +91,8 @@ export function settleDraft(
 ): LicenseDraft {
   const { own, confirming, readBeforeEnd } = draft;
   const isReadSince = readBeforeEnd !== null && readBeforeEnd !== readAt;
-  const isNew = own !== null && (own.shown !== license || isReadSince);
+  const isNew =
+    own !== null && (own.shown !== license || isReadSince || isReadBefore(own, license));
   const known = isNew ? learnOwn(draft, license) : draft;
   const learned = isReadSince ? unlock(known) : known;
   const isOld = confirming !== null && confirming.shown !== license;
@@ -129,6 +130,16 @@ export function leaveFields(draft: LicenseDraft, license: LicenseDetailsView): L
     const same = fields.filter((key) => !(key in edits));
     return settle(details, fieldsOf(license), same);
   });
+}
+
+/**
+ * Whether copies are all that the person changed, and the page has them already. Then another read
+ * was faster than the answer, and no other state has to come (AC-U72).
+ */
+function isReadBefore(own: OwnChanges, { copies }: LicenseDetailsView): boolean {
+  const others = [Object.keys(own.details), Object.keys(own.terms), own.uses];
+  if (own.copyIds.length === 0 || others.some((each) => each.length > 0)) return false;
+  return own.copyIds.every((id) => copies.some((copy) => copy.id === id));
 }
 
 /** The license was read again after a change of the person's own. */

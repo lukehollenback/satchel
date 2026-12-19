@@ -146,6 +146,11 @@ async function openInbox(
   return { site, page };
 }
 
+/** Waits for what the empty Inbox shows last, because it moves the upload down. */
+async function untilAtRest(page: Page): Promise<void> {
+  for (const text of ["Nothing to Do", "No Imports Yet"]) await page.getByText(text).waitFor();
+}
+
 async function logIn(page: Page): Promise<void> {
   const login = page.getByRole("dialog", { name: "Log In" });
   await page.getByLabel("Password").fill(PASSWORD);
@@ -819,6 +824,7 @@ test(
   TEST_TIMEOUT,
   async (t) => {
     const { site, page } = await openInbox(t, {}, [CONFLICT]);
+    await untilAtRest(page);
     const next = await holdFiles(page);
     const folder = await makeFiles(site, { "notes.txt": "n" });
     const [archive = ""] = await makeArchives(site, ["a.zip"]);
@@ -845,6 +851,7 @@ for (const width of [320, 1440]) {
     async (t) => {
       const { site, page } = await openInbox(t, {}, [CONFLICT]);
       await page.setViewportSize({ width, height: 900 });
+      await untilAtRest(page);
       const long = `${"notes_of_a_forest_".repeat(11)}.txt`;
       assert.ok(long.length > 200);
       const folder = await makeFiles(site, { [long]: "n", "b.txt": "n" });

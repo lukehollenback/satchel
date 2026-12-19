@@ -163,6 +163,7 @@ test(
     const page = await site.open("/inbox");
     await page.getByRole("link", { name: "Inbox 7", exact: true }).waitFor();
     const list = page.getByRole("list", { name: "Notices" });
+    await list.locator("> li").nth(6).waitFor();
     const notices = await list.locator("> li").all();
     const shown = await Promise.all(notices.map(readNotice));
     const withoutReasons = shown.map((texts) =>

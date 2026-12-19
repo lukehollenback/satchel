@@ -435,7 +435,8 @@ test("AC-D16 AC-U175 a pack is set aside and taken back on its page", TEST_TIMEO
   assert.equal((await getPack(site.ctx, packId)).status, "ignored");
   await choose("Imported");
   await page.locator("[data-asset]").nth(1).waitFor();
-  assert.equal(await head.getByText("Ignored", { exact: true }).count(), 0);
+  // The head and the list are read one by one.
+  await head.getByText("Ignored", { exact: true }).waitFor({ state: "detached" });
 });
 
 test("AC-U191 a collection is renamed and merged above its packs", TEST_TIMEOUT, async (t) => {
@@ -485,7 +486,8 @@ test("AC-U191 a tag is renamed, merged and removed above the packs", TEST_TIMEOU
   const tagsOf = async (id: string) => (await getPack(ctx, id)).tags.map((tag) => tag.name).sort();
   const page = await site.open("/?tag=old&tag=stone", {
     viewport: DESKTOP,
-    expected: [/409 \(Conflict\)/],
+    // A tag that was just removed can be asked for once more before its filter goes.
+    expected: [/409 \(Conflict\)/, /404 \(Not Found\) .*\/tags\/named\?/],
   });
   const changes = watchChanges(page);
   const form = page.getByRole("form", { name: "Edit Tag" });
@@ -845,6 +847,7 @@ test(
     const page = await site.open(`/packs/${packId}?tag=old&tag=wood`, { viewport: DESKTOP });
     await page.waitForURL(/\/packs\/[^/?]+\?tag=new&tag=wood$/);
     await page.getByRole("status").filter({ hasText: "3 Assets" }).waitFor();
+    await page.locator("[data-asset]").nth(2).waitFor();
     assert.equal(await page.locator("[data-asset]").count(), 3);
   },
 );
