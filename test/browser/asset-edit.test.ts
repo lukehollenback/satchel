@@ -752,6 +752,7 @@ test("AC-U177 another change locks no form that waits for the new state", {
   const { page, panel, id, form } = await openPanel(site, "Gate", {
     expected: [/409 \(Conflict\)/],
   });
+  const wall = await assetNamed(ctx, "Wall");
   const save = button(form, "Save");
   const name = form.getByLabel("Name", { exact: true });
   await button(panel, "Edit").click();
@@ -767,10 +768,8 @@ test("AC-U177 another change locks no form that waits for the new state", {
   await button(panel, "Edit").click();
   await name.fill("Old Wall");
   await save.click();
-  await until(
-    async () => (await getAsset(ctx, await assetNamed(ctx, "Old Wall"))).name === "Old Wall",
-    "the second save",
-  ).catch(() => assert.fail("The second change was not made."));
+  // By its id, because looking for the new name fails while the change is still on its way.
+  await until(async () => (await getAsset(ctx, wall)).name === "Old Wall", "the second save");
   release();
   await panel.getByRole("heading", { level: 1, name: "Old Wall" }).waitFor();
   await page
