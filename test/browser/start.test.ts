@@ -387,8 +387,9 @@ test("AC-U43 logging out clears every tab of the browser", TEST_TIMEOUT, async (
 
 test("AC-U44 a page asks first what Satchel does", TEST_TIMEOUT, async (t) => {
   const site = await openLibrary(t);
-  const page = await site.open("about:blank");
   for (const path of ["/", "/inbox", "/licenses", "/settings"]) {
+    // One of its own, because the last one can still ask for a picture when it is left.
+    const page = await site.open("about:blank");
     const asked: string[] = [];
     page.on("request", (request) => {
       const { pathname } = new URL(request.url());
@@ -397,7 +398,7 @@ test("AC-U44 a page asks first what Satchel does", TEST_TIMEOUT, async (t) => {
     await page.goto(path);
     await until(async () => asked.length > 1, "what the page asks");
     assert.equal(asked[0], "/api/v1/activity", path);
-    page.removeAllListeners("request");
+    await page.close();
   }
 });
 
