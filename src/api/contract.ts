@@ -599,6 +599,8 @@ const inboxItemSchema = z.discriminatedUnion("type", [
     path: text,
     problem: z.enum(["changed", "invalid", "unmatched"]),
     detail: text,
+    /** How many of its paths do not fit, or null when that is not the problem. */
+    paths: maybeCount,
   }),
   z.strictObject({
     ...inboxItemFields,

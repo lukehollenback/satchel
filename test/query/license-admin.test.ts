@@ -251,7 +251,7 @@ async function assertRefused(ctx: Context, request: LicenseConfirmation, reason:
   await assert.rejects(confirmLicense(ctx, request), (error) => {
     assert.ok(error instanceof LicenseConflictError);
     assert.match(error.message, reason);
-    assert.match(error.message, /nothing was confirmed/);
+    assert.match(error.message, /nothing was confirmed/i);
     return true;
   });
   assert.deepEqual(await contentOf(ctx), before);
@@ -841,16 +841,16 @@ test("AC-L16 every license has all ten terms with label, value and note", () =>
       terms: { engine_restricted: { value: "yes", note: "One engine.", source_quote: "Only it." } },
     });
     const labels = [
-      "Allows Commercial Use",
-      "Allows Changes",
-      "Requires Attribution",
-      "Allows Sharing Raw Files",
-      "Allows Resale as Assets",
-      "Allows AI Training",
-      "Allows Use as AI Input",
-      "Limited to Some Engines",
-      "Limited per Person",
-      "Limited Number of Projects",
+      "Commercial Use",
+      "Changes",
+      "Attribution Required",
+      "Sharing Raw Files",
+      "Resale as Assets",
+      "AI Training",
+      "AI Input",
+      "Engine Lock",
+      "Seat Limit",
+      "Project Limit",
     ];
     const licenses = await listLicenses(ctx);
     assert.equal(licenses.length, 6);
@@ -871,7 +871,7 @@ test("AC-L16 every license has all ten terms with label, value and note", () =>
       [
         {
           key: "engine_restricted",
-          label: "Limited to Some Engines",
+          label: "Engine Lock",
           question: "Is use limited to particular engines?",
           value: "yes",
           note: "One engine.",

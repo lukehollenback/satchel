@@ -137,9 +137,7 @@ async function planSplit(ctx: Context, { fileIds, ...shown }: SplitChoice) {
     throw new InvalidInputError(`One of the files is not in the asset "${asset.name}".`);
   }
   if (rest.length === 0) {
-    throw new InvalidInputError(
-      `An asset cannot be split into all of its files. Leave at least one in "${asset.name}".`,
-    );
+    throw new InvalidInputError(`Leave at least one file in "${asset.name}".`);
   }
   const packName = await getFirstPackName(ctx, asset.packId);
   const before = describe(files, packName);
@@ -170,9 +168,7 @@ export async function mergeAssets(
     }
     const ids = [shown, ...shownOthers].map((one) => one.assetId);
     if (new Set(ids).size < ids.length) {
-      throw new InvalidInputError(
-        "An asset cannot be merged with itself, or with another one twice.",
-      );
+      throw new InvalidInputError("An asset cannot be merged with itself or twice.");
     }
     const earlier = await findSameMerge(tx, ids);
     if (earlier !== null) return earlier;
@@ -287,7 +283,7 @@ async function loadAsShown(
     if (!whole) throw new NotFoundError("asset", assetId);
     if (whole.revision === revision) return whole;
     throw new GroupingConflictError(
-      `The asset "${whole.asset.name}" changed since the page was opened, so nothing was changed. Look at it again.`,
+      `The asset "${whole.asset.name}" changed since the page was opened. Look at it again.`,
     );
   };
   const [first, ...rest] = shown;
@@ -305,7 +301,7 @@ async function assertOneLicense(ctx: Context, assets: readonly WholeAsset[]): Pr
   const found = ids.map((id) => (id === null ? "no license" : `"${names.get(id)}"`));
   const more = found.length > 2 ? ` and ${found.length - 2} more` : "";
   throw new InvalidInputError(
-    `The assets are under different licenses, so they cannot be merged: ${found.slice(0, 2).join(" and ")}${more}.`,
+    `Assets with different licenses cannot be merged: ${found.slice(0, 2).join(" and ")}${more}.`,
   );
 }
 

@@ -67,7 +67,7 @@ function DocumentText({ file: { fileId, path } }: { readonly file: Document }) {
   return (
     <>
       {error !== null && (
-        <p className="bad" role="alert">
+        <p className="no" role="alert">
           {error.message}
         </p>
       )}

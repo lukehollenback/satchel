@@ -126,7 +126,7 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
         {describePacks(packs, uses.length === 1 ? " has this license" : " have this license")}.
       </p>
       {madeFrom !== null && (
-        <p className="good">
+        <p className="ok">
           The terms are saved. This is your own copy of <bdi>{madeFrom.name}</bdi>
           {madeFrom.hadPacks && ", and the packs that had that license have this one now"}.
         </p>

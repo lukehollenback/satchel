@@ -38,8 +38,8 @@ export function AssetFinder(props: AssetFinderProps) {
       <legend>Assets of This Pack</legend>
       <input
         type="search"
-        aria-label="Find assets of this pack"
-        placeholder="Search names, tags and file paths"
+        aria-label="Find Assets of This Pack"
+        placeholder="Name, Tag or Path"
         maxLength={MAX_SEARCH}
         value={text}
         onKeyDown={keepForm}
@@ -61,7 +61,7 @@ export function AssetFinder(props: AssetFinderProps) {
           </li>
         ))}
       </ul>
-      {found.error !== null && <p className="bad">{found.error.message}</p>}
+      {found.error !== null && <p className="no">{found.error.message}</p>}
       {found.data !== undefined && cards.length === 0 && (
         <p className="quiet">No other asset of this pack matches.</p>
       )}

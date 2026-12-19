@@ -227,7 +227,7 @@ export async function assignLicense(
     const others = packs.filter((pack) => pack.licenseId !== seenLicenseId);
     if (seenLicenseId !== undefined && others.length > 0) {
       throw new LicenseConflictError(
-        `These packs have another license than the page showed: ${namePacks(others)}. So nothing was changed.`,
+        `Nothing was changed, because these packs have another license by now: ${namePacks(others)}.`,
       );
     }
     for (const pack of packs) {
@@ -287,7 +287,7 @@ export async function requestLicenseCopy(
   assertHuman(ctx, "ask for the page of a license");
   if (!licenseFetch) {
     throw new InvalidInputError(
-      "Satchel reads no license pages, because it runs with LICENSE_FETCH=false. Add the text by hand, or turn the setting on.",
+      "Satchel reads no license pages with LICENSE_FETCH=false. Add the text by hand.",
     );
   }
   await inTransaction(ctx, async (tx) => {
@@ -372,7 +372,7 @@ function assertAsShown(
   );
   if (changed.size === 0) return;
   throw new LicenseConflictError(
-    `These packs no longer have the license "${licenseName}" as the page showed it: ${namePacks(chosen.filter((pack) => changed.has(pack.id)))}. So nothing was confirmed.`,
+    `Nothing was confirmed, because "${licenseName}" changed for these packs: ${namePacks(chosen.filter((pack) => changed.has(pack.id)))}.`,
   );
 }
 
@@ -385,7 +385,7 @@ function assertNoneStaged(packs: readonly PackLicense[]): void {
   const staged = packs.filter((pack) => pack.status === "staged");
   if (staged.length === 0) return;
   throw new LicenseConflictError(
-    `These packs are not imported yet: ${namePacks(staged)}. So nothing was changed.`,
+    `Nothing was changed, because these packs are not imported yet: ${namePacks(staged)}.`,
   );
 }
 

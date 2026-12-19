@@ -9,7 +9,7 @@
 
 .pack-head {
   min-width: 0;
-  padding: 18px 20px 4px;
+  padding: 4px 16px;
   overflow-wrap: anywhere;
 }
 
@@ -31,6 +31,5 @@
 }
 
 .about-pack h2 {
-  margin: 18px 0 4px;
-  font-size: 15px;
+  margin: 12px 0 4px;
 }

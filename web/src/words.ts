@@ -2,7 +2,8 @@ import type { AssetCardView, PackDetailsView } from "../../src/api/contract.ts";
 
 export { formatCount, formatNumber, formatSize } from "../../src/format.ts";
 
-// What people read. Each list has every value of the contract, or the types do not check.
+// What people read, in Title Case (spec §11.4). Each list has every value of the contract, or the
+// types do not check. The words of notices are in `notice-words.ts`, those of terms in the rules.
 
 export type AssetKind = AssetCardView["kind"];
 export type LicenseState = AssetCardView["licenseState"];
@@ -27,13 +28,13 @@ export const KIND_LABELS: Readonly<Record<AssetKind, string>> = {
   audio_sfx: "Sounds",
   audio_music: "Music",
   font: "Fonts",
-  other: "Other Files",
+  other: "Other",
 };
 
 /** For one asset. */
 export const KIND_NAMES: Readonly<Record<AssetKind, string>> = {
   sprite: "Sprite",
-  spritesheet: "Sprite sheet",
+  spritesheet: "Sprite Sheet",
   animation: "Animation",
   tileset: "Tileset",
   background: "Background",
@@ -48,17 +49,17 @@ export const KIND_NAMES: Readonly<Record<AssetKind, string>> = {
   audio_sfx: "Sound",
   audio_music: "Music",
   font: "Font",
-  other: "Other file",
+  other: "Other",
 };
 
 export const LICENSE_STATE_LABELS: Readonly<Record<LicenseState, string>> = {
   confirmed: "Confirmed",
-  proposed: "Not confirmed",
-  unknown: "No license found",
+  proposed: "Not Confirmed",
+  unknown: "No License",
 };
 
 export const STATUS_LABELS: Readonly<Record<PackStatus, string>> = {
-  staged: "Being imported",
+  staged: "Being Imported",
   imported: "Imported",
   analyzed: "Analyzed",
   reviewed: "Reviewed",
@@ -69,8 +70,14 @@ export const STATUS_LABELS: Readonly<Record<PackStatus, string>> = {
 export const TERM_VALUE_LABELS: Readonly<Record<TermValue, string>> = {
   yes: "Yes",
   no: "No",
-  unknown: "Not stated",
+  unknown: "Not Stated",
 };
+
+/** In the order in which they are offered. */
+export const THEME_LABELS = { system: "System", light: "Light", dark: "Dark" } as const;
+
+/** The license that applies has no saved copy of its text (spec §7.1). */
+export const COPY_MISSING = "Copy Missing";
 
 /** Without a language it takes that of the browser, where the order of a date differs (AC-U79). */
 const TIMES = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });

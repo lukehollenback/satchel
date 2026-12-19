@@ -6,10 +6,13 @@ import { test } from "node:test";
 
 import { readBuiltPages } from "../../src/api/pages.ts";
 import { API_HOST, assertRefused, openTestApi, type TestApi } from "../support/api.ts";
-import { TEST_INDEX, TEST_SCRIPT, writeTestPages } from "../support/pages.ts";
+import { TEST_FONT, TEST_INDEX, TEST_SCRIPT, writeTestPages } from "../support/pages.ts";
 
 const ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
-const PAGE_PATHS = ["/", "/inbox", "/licenses", "/settings", `/packs/${ID}`, `/licenses/${ID}`];
+const PAGE_PATHS = [
+  ...["/", "/inbox", "/licenses", "/settings", "/icons"],
+  ...[`/packs/${ID}`, `/licenses/${ID}`],
+];
 const POLICY =
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
@@ -66,6 +69,8 @@ test("AC-A25 only files with a hash in their name are kept", async (t) => {
   assert.equal(script.headers.get("content-type"), "text/javascript; charset=utf-8");
   assert.equal(script.headers.get("cache-control"), "public, max-age=31536000, immutable");
   assertProtected(script, TEST_SCRIPT);
+  const font = await ask(api, TEST_FONT);
+  assert.equal(font.headers.get("content-type"), "font/woff2", "AC-U167");
   const decoder = await ask(api, "/decoder.wasm");
   assert.equal(decoder.headers.get("content-type"), "application/wasm");
   assert.equal(decoder.headers.get("cache-control"), "no-store");
@@ -89,7 +94,7 @@ test("AC-A27 hidden files are left out and other unknown files ask for a new bui
     await writeFile(join(folder, path), "hidden");
   }
   const { files } = await readBuiltPages(folder);
-  assert.deepEqual([...files.keys()].sort(), [TEST_SCRIPT, "/decoder.wasm"]);
+  assert.deepEqual([...files.keys()].sort(), [TEST_SCRIPT, TEST_FONT, "/decoder.wasm"]);
 
   await writeFile(join(folder, "notes.docx"), "unknown");
   await assert.rejects(readBuiltPages(folder), (error: Error) => {

@@ -83,7 +83,7 @@ export async function regroup(
     if (affected.length === 0) continue;
     const fields = [...new Set(affected.map((value) => value.field))].join(", ");
     warnings.push(
-      `The ${fields} that an agent or a person wrote for "${main}" no longer covers all of the asset's files, because the sidecar regrouped them.`,
+      `The ${fields} of "${main}" may not fit all of its files, because the sidecar regrouped them.`,
     );
   }
   return warnings;
@@ -253,12 +253,12 @@ async function carryHeritage(
   const warnings: string[] = [];
   if (await carryStatus(importer, heir, status)) {
     warnings.push(
-      `The asset of "${first}" must be reviewed again, because the sidecar put files into it that nobody reviewed.`,
+      `The asset of "${first}" must be reviewed again, because the sidecar added files to it.`,
     );
   }
   if (await carryLicense(importer, heir, existing, pack)) {
     warnings.push(
-      `The license of "${first}" must be confirmed again, because the sidecar put files into its asset for which nobody confirmed it.`,
+      `The license of "${first}" must be confirmed again, because the sidecar added files to its asset.`,
     );
   }
   return warnings;

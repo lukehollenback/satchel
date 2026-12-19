@@ -161,7 +161,7 @@ export async function applySidecar(
 
 function checkArchive({ archive }: Sidecar, target: ImportTarget): readonly string[] {
   if (!archive.sha256 || archive.sha256.toLowerCase() === target.sha256) return [];
-  return ["The sidecar was made for a different archive, because the sha256 in it does not match."];
+  return ["The sidecar was made for another archive, because its sha256 does not match."];
 }
 
 /** Says why entries were not applied that would have moved files to another license (AC-S10). */
@@ -183,7 +183,7 @@ async function explainRefusals(
       id === null ? "no license" : `"${names.get(id)}"`,
     );
     const more = found.length > 2 ? ` and ${found.length - 2} more` : "";
-    const reason = `The files of the entry "${entryLabel(entry)}" were not grouped, because they are under different licenses: ${found.slice(0, 2).join(" and ")}${more}.`;
+    const reason = `The files of "${entryLabel(entry)}" were not grouped, because they have different licenses: ${found.slice(0, 2).join(" and ")}${more}.`;
     warnings.push(reason + (await licensing.explain(ctx, entry)));
   }
   return warnings;
@@ -197,7 +197,7 @@ async function explainKept(
 ): Promise<readonly string[]> {
   const warnings: string[] = [];
   for (const entry of kept) {
-    const reason = `The entry "${entryLabel(entry)}" was not applied, because a person split or merged the asset of one of its files.`;
+    const reason = `The entry "${entryLabel(entry)}" was not applied, because a person split or merged one of its assets.`;
     warnings.push(reason + (await licensing.explain(ctx, entry)));
   }
   return warnings;
@@ -293,9 +293,7 @@ async function describePack(
   }
   if (pack.entitlement && Object.values(pack.entitlement).some(Boolean)) {
     if (!pack.license || licenseId !== (await licenses.idOf(ctx, pack.license))) {
-      warnings.push(
-        "The entitlement was left out, because it needs a license and the pack does not have the one in the sidecar.",
-      );
+      warnings.push("The entitlement was left out, because the pack does not have its license.");
     } else if (current.entitlementId === null || current.hasImportedEntitlement) {
       await setPackEntitlement(ctx, packId, licenseId, pack.entitlement, current.entitlementId);
       await recordProvenance(ctx, "pack", [packId], ["entitlement"], origin);
@@ -441,7 +439,7 @@ const claimsOf = (entry: MatchedEntry | undefined): readonly LicenseClaim[] =>
 /** The reasons for which files do not get the license of an entry that is no group. */
 const MISSED_REASONS = {
   decided: "because a person chose or confirmed another one",
-  mixed: "because an asset keeps its license when it also has files that are not in the entry",
+  mixed: "because its asset has files that are not in the entry",
   earlier: "because an earlier entry gives them another one",
 } as const;
 
@@ -544,14 +542,10 @@ class EntryLicensing {
     const name = await this.#licenses.nameOf(ctx, id);
     const members = new Set(entry.files);
     const missed = new Map<keyof typeof MISSED_REASONS, string[]>();
-    let given = 0;
     for (const file of entry.files) {
       const result = this.#resultAt.get(file);
       if (!result) throw new Error(`The license of "${file}" was not settled.`);
-      if (result.id === id) {
-        given += 1;
-        continue;
-      }
+      if (result.id === id) continue;
       const isMixed = !result.assetPaths.every((path) => members.has(path));
       const reason = result.isHeld ? "decided" : isMixed ? "mixed" : "earlier";
       const files = missed.get(reason);
@@ -563,7 +557,7 @@ class EntryLicensing {
       const more = others.length > 0 ? ` and ${others.length} more` : "";
       return `to "${first}"${more}, ${MISSED_REASONS[reason]}`;
     });
-    return ` Its license "${name}" applies to ${given === 0 ? "none" : given} of its ${entry.files.length} files. It was not given ${parts.join(", and not ")}.`;
+    return ` Its license "${name}" was not given ${parts.join(", and not ")}.`;
   }
 }
 

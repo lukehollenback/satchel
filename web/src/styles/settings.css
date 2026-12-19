@@ -1,35 +1,17 @@
-.settings {
-  margin-block: 12px 0;
+.about-satchel {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 8px;
 }
 
-.settings > div {
-  display: grid;
-  grid-template-columns: 110px minmax(0, 1fr) auto;
-  gap: 2px 16px;
-  padding: 10px 0;
-  border-top: 1px solid var(--line);
+.about-satchel > .plain {
+  margin-left: auto;
 }
 
-.settings dt {
-  font-weight: 600;
-}
-
-.settings dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.settings p {
-  margin: 0;
-}
-
-.settings .variable {
-  color: var(--quiet);
-  font-size: 13px;
-}
-
-@media (max-width: 520px) {
-  .settings > div {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.setting-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
 }

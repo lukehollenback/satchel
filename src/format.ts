@@ -8,13 +8,13 @@ export function formatNumber(value: number): string {
   return NUMBERS.format(value);
 }
 
-/** "1 asset" or "1,382 assets". The noun is in the singular and takes an s. */
+/** "1 Asset" or "1,382 Assets". The noun is in the singular and takes an s. */
 export function formatCount(count: number, noun: string): string {
   return `${formatNumber(count)} ${noun}${count === 1 ? "" : "s"}`;
 }
 
 export function formatSize(bytes: number): string {
-  if (bytes < 1024) return formatCount(bytes, "byte");
+  if (bytes < 1024) return `${formatNumber(bytes)} B`;
   let [size, unit] = [bytes / 1024, 0];
   // What would be written as 1,024 is one of the next unit.
   while (Math.round(size * 10) >= 10_240 && unit < UNITS.length - 1) {

@@ -142,8 +142,8 @@ test(
     const page = await site.open("/inbox", { expected: [NO_PREVIEW] });
     const item = itemOf(page, "Confirm MIT License");
     await item.getByText("not confirmed for 2 packs").waitFor();
-    await item.getByText("Copy missing").waitFor();
-    for (const term of ["Allows Commercial Use", "Requires Attribution", "Allows AI Training"]) {
+    await item.getByText("Copy Missing").waitFor();
+    for (const term of ["Commercial Use", "Attribution Required", "AI Training"]) {
       await item.getByText(term).waitFor();
     }
     assert.equal(await heading(page, /^Confirm /).count(), 1);
@@ -159,7 +159,7 @@ test(
     await waitForPacks(page, ["Castle", "Cave"]);
     // The filters name this state too.
     const shelves = page.getByRole("list", { name: "Packs" });
-    assert.equal(await shelves.getByText("Not confirmed").count(), 0);
+    assert.equal(await shelves.getByText("Not Confirmed").count(), 0);
   },
 );
 
@@ -204,7 +204,7 @@ test("AC-L12 a page that refused asks for the text with the address", TEST_TIMEO
   const { ctx } = site;
   const mit = await licenseIdOf(ctx, "mit");
   await propose(ctx, await addPack(ctx, "Castle"), mit);
-  const reason = "The site does not let Satchel read it (403).";
+  const reason = "The page refused with 403.";
   const { readPage } = fakeReader(() => new PageRefusedError(reason));
   const job = createLicenseCopyHandler(ctx, readPage);
   await job({ licenseId: mit, isRequested: true }, { attempts: 1 });

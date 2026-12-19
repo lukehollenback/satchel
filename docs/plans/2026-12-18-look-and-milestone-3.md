@@ -37,10 +37,14 @@ The look goes to `main` after task 8, milestone 3 after task 10.
 | `web/src/logo.tsx` | `<Logo />`, and the same picture as the icon of the page |
 | `web/src/notice.tsx` | `<NoticeList label>` and `<Notice type subject? fact? problem? form? actions />`, with the hand-over of the focus that the Inbox has today |
 | `web/src/notice-words.ts` | `NOTICES: Record<NoticeType, { title; glyph; tone: "warn" \| "no" \| "info" }>` |
-| `web/src/term-marks.tsx` | `<TermMarks terms />` for the three terms of §11.4, and the tone of an answer |
-| `web/src/sheet.tsx` | `<Sheet label onClose>` → in place in a large window, a sheet from the bottom in a small one, with scrim, Escape and the return of the focus |
+| `web/src/term-marks.tsx` | `<TermMarks terms />` for the three terms of §11.4, from a record of the three or from the list of all terms |
+| `web/src/term-tone.ts` | `toneOf(key, value): "ok" \| "no" \| "warn"`, which is also the class of the answer |
+| `web/src/sheet.tsx` | `<Sheet label onClose>` → in place in a large window, a sheet from the bottom in a small one, with scrim, Escape and the return of the focus. It is open as long as it is rendered. In a large window Escape is for the page |
+| `web/src/edit-form.tsx` | `<EditForm label problem isSaving onSave onCancel>` with the rows `<TextRow>`, `<ChoiceRow>` and `<ChipsRow>`. Each takes `problem` for a refused field and `now` for what something else saved meanwhile, and lies where the read-only row `.kv` was |
+| `web/src/top-bar.tsx` | `<InTopBar>` puts a button of a page into the bar at the top of a small window |
+| `test/support/texts.ts`, `test/web/texts.test.ts` | The check of AC-U160. A page that gets the new look adds its components to `COMPONENTS` |
 | `web/src/small-window.ts` | `useSmallWindow(): boolean` for 900 px and below |
-| `web/src/styles/tokens.css`, `base.css` | Colors, surfaces, shapes and type, and the classes `.glass`, `.act`, `.plain`, `.chip`, `.count`, `.round`, `.segments`, `.row-link`, `.sheet` |
+| `web/src/styles/tokens.css`, `base.css` | Colors, surfaces, shapes and type, and the classes `.glass`, `.card`, `.inset`, `.act`, `.plain`, `.chip`, `.count`, `.round`, `.segments`, `.row-link`, `.rows` with `.kv`, `.marks`, `.state`, `.sheet`. A page is below the bars, so it keeps `--above` and `--below` free |
 
 ### Task 2 → pages, task 4
 

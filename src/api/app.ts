@@ -104,7 +104,7 @@ export function createApp(options: ApiOptions): Hono {
     }
     // Nobody waits for this answer any more, and what stopped was asked to.
     if (!c.req.raw.signal.aborted) reportError(`${c.req.method} ${c.req.path}`, error);
-    const message = "Something went wrong in Satchel. What it printed says more.";
+    const message = "Something went wrong in Satchel. Its log says more.";
     return c.json({ error: { code: "internal", message } } satisfies ApiError, 500);
   });
   return app;

@@ -1,24 +1,12 @@
-.told,
-.todo,
-.log {
-  overflow-wrap: anywhere;
-}
-
-/* Follows the person down the page, because the item that it is about may be far below. */
-.told:not(:empty) {
+/* Follows the person down the page, because the notice that it is about may be far below. */
+.inbox .told:not(:empty) {
   position: sticky;
-  /* It is counted from below the padding of the page, so this leaves a gap of 8 px. */
-  top: -18px;
+  top: calc(var(--above) + 8px);
   z-index: 1;
-  margin-block: 12px;
-  padding: 9px 14px;
-  background: var(--raised);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--inner);
+  background: var(--sheet);
 }
 
-.todo,
-.todo ul,
 .log,
 .log ul {
   list-style: none;
@@ -26,105 +14,8 @@
   padding: 0;
 }
 
-.todo > li {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 8px 24px;
-  padding: 15px 0;
-  border-top: 1px solid var(--line);
-}
-
-.todo .about {
-  flex: 1;
-  min-width: 0;
-}
-
-.todo .acts {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-  min-width: 150px;
-  text-align: center;
-}
-
-.todo .acts a {
-  text-decoration: none;
-}
-
-.todo .acts .plain {
-  padding: 5px;
-}
-
-.todo [role="alert"]:empty {
-  display: none;
-}
-
-.choose-license {
-  display: grid;
-  flex: 0 0 100%;
-  grid-template-columns: 90px minmax(0, 1fr);
-  align-items: center;
-  gap: 10px 16px;
-  padding: 14px 16px;
-  background: var(--raised);
-  border-radius: var(--radius);
-}
-
-.choose-license fieldset {
-  display: contents;
-}
-
-.choose-license fieldset,
-.choose-license ul,
-.choose-license p,
-.choose-license > .act {
-  grid-column: 1 / -1;
-}
-
-.choose-license legend {
-  padding: 0;
-}
-
-.choose-license ul {
-  max-height: 260px;
-  overflow: auto;
-}
-
-.choose-license li label {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-  padding: 4px 0;
-}
-
-.choose-license li bdi {
-  min-width: 0;
-}
-
-.choose-license input[type="checkbox"] {
-  flex: none;
-  accent-color: var(--act);
-}
-
-.choose-license :is(input, select) {
-  min-width: 0;
-}
-
-.choose-license select,
-.choose-license input:not([type="checkbox"]) {
-  width: 100%;
-  background: var(--ground);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 8px 12px;
-}
-
-.choose-license button {
-  justify-self: start;
+.log {
+  overflow-wrap: anywhere;
 }
 
 .log > li {
@@ -149,29 +40,4 @@
 
 .log .warnings li {
   padding: 4px 0;
-}
-
-.todo .about > p,
-.todo .paths {
-  max-width: 62ch;
-  color: var(--quiet);
-}
-
-.todo .about > .bad {
-  color: var(--no);
-}
-
-@media (max-width: 520px) {
-  .todo .about {
-    flex-basis: 100%;
-  }
-
-  .todo .acts {
-    flex-flow: row wrap;
-    gap: 6px 14px;
-  }
-
-  .choose-license {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }

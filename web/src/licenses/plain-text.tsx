@@ -11,7 +11,7 @@ export function PlainText({ label, text }: PlainTextProps) {
   return (
     <>
       {marked !== text && (
-        <p className="warn">
+        <p>
           This text has characters that change its direction. They are written as codes, such as
           [U+202E].
         </p>
