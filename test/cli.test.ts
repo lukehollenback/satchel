@@ -123,22 +123,29 @@ test("the command line", { concurrency: true }, async (t) => {
         const none = await run("export");
         assert.deepEqual(none, {
           code: 0,
-          output: "Export → 0 written, 0 unchanged, 0 left out.\n",
+          output: "Export → 0 written, 0 unchanged, 0 left out, 0 originals kept.\n",
         });
         await writeZip(at("forest.zip"), { "oak.dat": "oak" });
+        await writeFile(
+          at("forest.zip.satchel.json"),
+          JSON.stringify(sidecarJson({ name: "Forest" })),
+        );
         await writeZip(at("ocean.zip"), { "fish.dat": "fish" });
         assert.equal((await run("import")).code, 0);
         const first = await run("export");
         assert.deepEqual(first, {
           code: 0,
-          output: "Export → 2 written, 0 unchanged, 0 left out.\n",
+          output: "Export → 2 written, 0 unchanged, 0 left out, 1 original kept.\n",
         });
         assert.match(await readFile(at("forest.zip.satchel.json"), "utf8"), /"complete":true/);
 
         await rm(at("forest.zip"));
         const second = await run("export");
         assert.equal(second.code, 1);
-        assert.match(second.output, /^Export → 0 written, 1 unchanged, 1 left out\.$/m);
+        assert.match(
+          second.output,
+          /^Export → 0 written, 1 unchanged, 1 left out, 0 originals kept\.$/m,
+        );
         assert.match(second.output, /^ {2}Forest → Its archive is not in the downloads folder/m);
         assert.equal((await run("export", "forest")).code, 2);
       }),

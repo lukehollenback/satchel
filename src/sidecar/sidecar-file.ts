@@ -31,14 +31,31 @@ export async function readSidecarFile(
   archivePath: string,
 ): Promise<SidecarFile | null> {
   const path = `${archivePath}${SIDECAR_SUFFIX}`;
-  const refuse = (problem: string, look: string): SidecarFile => ({
-    path,
+  try {
+    const full = await findOnDisk(downloadsDir, path);
+    return full === null ? null : { path, ...(await readContent(full)) };
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
+}
+
+/** The fingerprint of whatever has this full path now, or null when nothing has it. */
+export async function fingerprintAt(path: string): Promise<string | null> {
+  try {
+    return (await readContent(path)).fingerprint;
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
+}
+
+async function readContent(full: string): Promise<Omit<SidecarFile, "path">> {
+  const refuse = (problem: string, look: string) => ({
     fingerprint: `unread:${look}`,
     content: { problem },
   });
   try {
-    const full = await findOnDisk(downloadsDir, path);
-    if (full === null) return null;
     const stats = await lstat(full);
     if (!stats.isFile()) return refuse("The sidecar is a link or another special file.", "special");
     if (stats.size > MAX_SIDECAR_BYTES) {
@@ -46,9 +63,8 @@ export async function readSidecarFile(
     }
     const bytes = await readAtMost(full, stats.size);
     const fingerprint = fingerprintOf(bytes);
-    return { path, fingerprint, content: { bytes } };
+    return { fingerprint, content: { bytes } };
   } catch (error) {
-    if (isNotFound(error)) return null;
     if (isAccessError(error)) return refuse("Access to the sidecar was denied.", "denied");
     throw error;
   }

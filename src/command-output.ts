@@ -1,4 +1,5 @@
 import type { Context } from "./context.ts";
+import { formatCount } from "./format.ts";
 import type { ImportReport } from "./import/import-archive.ts";
 import { type ArchiveRow, getArchiveReport } from "./query/archives.ts";
 import type { MissingCopy } from "./query/license-copy-jobs.ts";
@@ -112,8 +113,8 @@ export function printSidecarReports(
 
 /** What an export of sidecars did. Those that were left out are listed apart. */
 export function describeExport(done: SidecarExport): string {
-  const { written, unchanged, leftOut, moreLeftOut } = done;
-  return `Export → ${written} written, ${unchanged} unchanged, ${leftOut.length + moreLeftOut} left out.`;
+  const { written, unchanged, leftOut, moreLeftOut, originals } = done;
+  return `Export → ${written} written, ${unchanged} unchanged, ${leftOut.length + moreLeftOut} left out, ${formatCount(originals, "original")} kept.`;
 }
 
 /** Lists the sidecars that wait for a person. */

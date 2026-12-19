@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import { sql } from "kysely";
 
+import { createBackupHandlers } from "../../src/backup/jobs.ts";
 import { foretellRestore, requestRestore, restorePack } from "../../src/backup/restore.ts";
 import { type Context, withActor } from "../../src/context.ts";
 import { listFailedRestores } from "../../src/query/activity.ts";
@@ -372,6 +373,56 @@ test("AC-S30 a license that somebody else changed since it was shown stops the r
     assert.deepEqual([answer.queued, answer.changed.length], [0, 3]);
     const { terms } = await getLicense(ctx, house);
     assert.equal(terms.find(({ key }) => key === "modification")?.value, "no");
+  }));
+
+test("AC-S30 a pack that the request left as changed is not one that is restored with it", () =>
+  withSharedLicense(async (lib, ids, house) => {
+    const { ctx, config } = lib;
+    const [forest = "", castle = ""] = ids;
+    await ctx.db.updateTable("packs").set({ license_state: "proposed" }).execute();
+    const requests = [];
+    for (const id of [forest, castle]) requests.push(shown(await foretell(lib, id)));
+    await writeFields(ctx, "pack", castle, { description: "Later." });
+    const answer = await requestRestore(ctx, config, requests);
+    assert.deepEqual([answer.queued, answer.changed.length], [1, 1]);
+    // The restore of the first one would take this away, and nobody was shown that.
+    await confirmShown(ctx, house, [castle]);
+    await runJobs(lib);
+    assert.equal((await statesOf(ctx, castle)).state, "confirmed");
+    assert.equal((await listFailedRestores(ctx, 10)).length, 1);
+  }));
+
+test("AC-S39 a restore that was done before its process ended is done", () =>
+  withPacks(["forest"], async (lib, [id = ""]) => {
+    const { ctx, config } = lib;
+    await writeFields(ctx, "pack", id, { description: "Written first." });
+    await exportAll(lib);
+    await writeFields(ctx, "pack", id, { description: "Written later." });
+    const restoreAndDie = async () => {
+      await requestRestore(ctx, config, [shown(await foretell(lib, id))]);
+      const job = await ctx.db
+        .selectFrom("jobs")
+        .select("payload")
+        .where("type", "=", RESTORE_JOB)
+        .where("state", "=", "queued")
+        .executeTakeFirstOrThrow();
+      await createBackupHandlers(ctx, config)[RESTORE_JOB](JSON.parse(job.payload ?? ""), {
+        attempts: 1,
+      });
+      await leaveKilled(lib, RESTORE_JOB, 1);
+    };
+    await restoreAndDie();
+    await runJobs(lib);
+    assert.deepEqual(await listFailedRestores(ctx, 10), []);
+    assert.deepEqual((await foretell(lib, id)).changes, []);
+
+    // What a person changed after it is not done over, and not called done either.
+    await writeFields(ctx, "pack", id, { description: "Written later." });
+    await restoreAndDie();
+    await writeFields(ctx, "pack", id, { description: "Last." });
+    await runJobs(lib);
+    assert.equal((await packRows(ctx))[0]?.description, "Last.");
+    assert.equal((await listFailedRestores(ctx, 10)).length, 1);
   }));
 
 test("AC-S19 a restore that ends anywhere changes nothing, and goes on after the next start", () =>

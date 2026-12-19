@@ -3,7 +3,7 @@ import type { Migration } from "kysely/migration";
 
 import { quoted, table } from "./0001-initial.ts";
 
-const TRUSTS = quoted(["unknown", "none", "lost", "settled"]);
+const TRUSTS = quoted(["unknown", "none", "lost", "settled", "written"]);
 const OUTCOMES = quoted(["written", "unchanged", "left_out"]);
 
 const STATEMENTS: readonly string[] = [
@@ -16,13 +16,16 @@ const STATEMENTS: readonly string[] = [
   "ALTER TABLE archives ADD COLUMN sidecar_writing TEXT",
   // Where it is until it has its name.
   "ALTER TABLE archives ADD COLUMN sidecar_hidden TEXT",
+  // What it replaces, so that a file that a kill left is known for that or for a later save.
+  "ALTER TABLE archives ADD COLUMN sidecar_replaced TEXT",
 
   // Only the last export is kept. `part` counts how often it gave way to other work.
   table("sidecar_exports", "started_at TEXT NOT NULL, finished_at TEXT, part INTEGER NOT NULL"),
   table(
     "sidecar_export_packs",
     `pack_id TEXT NOT NULL UNIQUE REFERENCES packs(id),
-    outcome TEXT CHECK (outcome IN (${OUTCOMES})), reason TEXT`,
+    outcome TEXT CHECK (outcome IN (${OUTCOMES})), reason TEXT,
+    kept_original INTEGER NOT NULL DEFAULT 0 CHECK (kept_original IN (0, 1))`,
   ),
 ];
 

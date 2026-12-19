@@ -87,11 +87,17 @@ async function addPacks(ctx: Context, packIds: readonly string[]): Promise<void>
           pack_id: packId,
           outcome: null,
           reason: null,
+          kept_original: 0,
           ...auditStamp(ctx),
         })),
       )
       .onConflict((conflict) =>
-        conflict.column("pack_id").doUpdateSet({ outcome: null, reason: null, ...touchStamp(ctx) }),
+        conflict.column("pack_id").doUpdateSet({
+          outcome: null,
+          reason: null,
+          kept_original: 0,
+          ...touchStamp(ctx),
+        }),
       )
       .execute();
   }
@@ -159,7 +165,13 @@ export async function isFinished(
 }
 
 export type ExportOutcome =
-  { readonly is: "written" | "unchanged" } | { readonly is: "left_out"; readonly reason: string };
+  | {
+      readonly is: "written";
+      /** What a person wrote was replaced, and stays under the name of an original (AC-S38). */
+      readonly hasOriginal: boolean;
+    }
+  | { readonly is: "unchanged" }
+  | { readonly is: "left_out"; readonly reason: string };
 
 /** What was done stands, so a job that is cut off later did not fail at this pack. */
 export async function recordOutcome(
@@ -174,6 +186,7 @@ export async function recordOutcome(
       .set({
         outcome: outcome.is,
         reason: outcome.is === "left_out" ? outcome.reason : null,
+        kept_original: outcome.is === "written" && outcome.hasOriginal ? 1 : 0,
         ...touchStamp(tx),
       })
       .where("pack_id", "=", packId)
@@ -214,6 +227,8 @@ export interface SidecarExport {
   readonly total: number;
   readonly written: number;
   readonly unchanged: number;
+  /** How many sidecars that no export wrote were replaced and kept beside the new ones. */
+  readonly originals: number;
   /** The first ones, with a sentence about why. */
   readonly leftOut: readonly {
     readonly packId: string;
@@ -235,6 +250,7 @@ export async function readExport(ctx: Context): Promise<SidecarExport | null> {
       .selectFrom("sidecar_export_packs")
       .innerJoin("packs", "packs.id", "sidecar_export_packs.pack_id")
       .select(["packs.id as packId", "packs.name as packName", "outcome", "reason"])
+      .select("kept_original")
       .select("sidecar_export_packs.updated_at as at")
       .execute();
     const count = (outcome: string): number =>
@@ -254,6 +270,7 @@ export async function readExport(ctx: Context): Promise<SidecarExport | null> {
       total: packs.length,
       written: count("written"),
       unchanged: count("unchanged"),
+      originals: packs.filter((pack) => pack.kept_original === 1).length,
       leftOut: sortNaturally(leftOut, (pack) => pack.packName)
         .slice(0, MAX_LEFT_OUT)
         .map(({ packId, packName, reason }) => ({

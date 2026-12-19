@@ -1,6 +1,6 @@
 import { type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
-import type { SidecarTrust } from "../db/schema.ts";
+import type { ArchivesTable, SidecarTrust } from "../db/schema.ts";
 import { ArchiveStateError, getArchiveReport, getImportTarget } from "./archives.ts";
 import { enqueueJob, restartJobCount } from "./jobs.ts";
 
@@ -36,10 +36,21 @@ interface SeenSidecar {
   readonly fingerprint: string;
 }
 
+/** Whether an export wrote the sidecar that has this fingerprint, as far as the library knows. */
+export function isWrittenByExport(
+  target: Pick<ArchivesTable, "sidecar_sha256" | "sidecar_trust" | "sidecar_writing">,
+  fingerprint: string,
+): boolean {
+  const isApplied = fingerprint === target.sidecar_sha256;
+  return (
+    fingerprint === target.sidecar_writing || (isApplied && target.sidecar_trust === "written")
+  );
+}
+
 /**
  * Remembers the sidecar that was applied, so that it is never applied or listed again.
  * With trust that is `lost`, something that only a person can say was lowered, and the sidecar waits
- * for a person (spec §6.4). It is `settled` once a person restored it.
+ * for a person (spec §6.4). It is `settled` once a person restored it, unless an export wrote it.
  */
 export async function markSidecarApplied(
   ctx: Context,
@@ -104,11 +115,24 @@ export async function markSidecarJudged(
 export async function announceSidecar(
   ctx: Context,
   archiveId: string,
-  { fingerprint, hidden }: { readonly fingerprint: string; readonly hidden: string },
+  {
+    fingerprint,
+    hidden,
+    replaced,
+  }: {
+    readonly fingerprint: string;
+    readonly hidden: string;
+    readonly replaced: string | null;
+  },
 ): Promise<void> {
   await ctx.db
     .updateTable("archives")
-    .set({ sidecar_writing: fingerprint, sidecar_hidden: hidden, ...touchStamp(ctx) })
+    .set({
+      sidecar_writing: fingerprint,
+      sidecar_hidden: hidden,
+      sidecar_replaced: replaced,
+      ...touchStamp(ctx),
+    })
     .where("id", "=", archiveId)
     .execute();
 }
@@ -127,7 +151,7 @@ export async function markSidecarExported(
     .set({
       sidecar_path: path,
       sidecar_sha256: fingerprint,
-      sidecar_trust: "settled",
+      sidecar_trust: "written",
       sidecar_claims_at: null,
       sidecar_writing: null,
       ...touchStamp(ctx),

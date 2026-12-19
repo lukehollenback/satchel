@@ -343,8 +343,6 @@ async function generateLibrary(lib: ImportLibrary, random: () => number, packs: 
     });
   }
   await scanAndImport(lib);
-  // Some of them say something in vain, which a person has seen here and an export may replace.
-  await lib.ctx.db.updateTable("archives").set({ sidecar_trust: "settled" }).execute();
   for (const { id } of await packRows(lib.ctx)) await changeAtRandom(lib.ctx, id, random);
 }
 

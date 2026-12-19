@@ -2,14 +2,19 @@ import type { Config } from "../config.ts";
 import { type Context, withActor } from "../context.ts";
 import { inTransaction, rehearse } from "../db/database.ts";
 import { isStillRecorded } from "../import/snapshot.ts";
-import { ArchiveStateError, findArchiveOfPack } from "../query/archives.ts";
+import { ArchiveStateError, findArchiveOfPack, getImportTarget } from "../query/archives.ts";
 import { enqueueJob, renewQueuedJob } from "../query/jobs.ts";
 import { enqueueNewLicenseCopies, enqueueVisitToNewAddress } from "../query/license-copy-jobs.ts";
 import { listUses } from "../query/license-uses.ts";
 import { readLicenses, readPackRecord } from "../query/pack-record.ts";
 import { listPackNames } from "../query/packs.ts";
 import { refreshPackSearch, refreshStates } from "../query/search-index.ts";
-import { markSidecarApplied, RESTORE_JOB, reportSidecar } from "../query/sidecars.ts";
+import {
+  isWrittenByExport,
+  markSidecarApplied,
+  RESTORE_JOB,
+  reportSidecar,
+} from "../query/sidecars.ts";
 import { type Restored, restoreSidecar } from "../sidecar/restore.ts";
 import {
   type ConfirmedLicense,
@@ -195,34 +200,65 @@ export async function requestRestore(
   shown: readonly ShownRestore[],
 ): Promise<RequestedRestores> {
   const changed: RequestedRestores["changed"][number][] = [];
-  const ready: (QueuedRestore & { readonly archiveId: string })[] = [];
-  const together = shown.map((request) => request.packId);
-  // All are looked at before the first one is queued, because that one can change a license.
-  for (const request of shown) {
-    const { packId } = request;
-    const { id } = await findArchiveOfPack(ctx, packId);
-    try {
-      const found = await findShown(ctx, config, request);
-      const revision = await rehearse(ctx, async (tx) => {
-        const restored = await restoreShown(tx, found, { ...request, together: [] });
-        return revisionOfRestore(restored, together);
-      });
-      ready.push({ ...request, revision, together, archiveId: id });
-    } catch (error) {
-      if (problemOf(error) === null) throw error;
+  let ready: readonly ReadyRestore[] = [];
+  let wanted = shown;
+  let isAll = false;
+  // All are looked at before the first one is queued, because that one can change a license. After
+  // one is left, the others are looked at again, because it is not restored with them (AC-S30).
+  while (!isAll) {
+    const together = wanted.map((request) => request.packId);
+    const found: ReadyRestore[] = [];
+    for (const request of wanted) {
+      const one = await findReady(ctx, config, request, together);
+      if (one !== null) {
+        found.push(one);
+        continue;
+      }
+      const { packId } = request;
       const packName = (await listPackNames(ctx, [packId])).get(packId) ?? "";
       changed.push({ packId, packName });
     }
+    isAll = found.length === wanted.length;
+    ready = found;
+    wanted = found.map(({ request }) => request);
   }
   await inTransaction(ctx, async (tx) => {
-    for (const request of ready) {
-      const payload = { ...request, person: ctx.actor.name };
-      const id = await enqueueJob(tx, RESTORE_JOB, payload, `${RESTORE_JOB}:${request.archiveId}`);
+    for (const { queued, archiveId } of ready) {
+      const payload = { ...queued, person: ctx.actor.name };
+      const id = await enqueueJob(tx, RESTORE_JOB, payload, `${RESTORE_JOB}:${archiveId}`);
       // It can wait there since an earlier request, for what was shown then.
       await renewQueuedJob(tx, id, payload);
     }
   });
   return { queued: ready.length, changed };
+}
+
+interface ReadyRestore {
+  readonly archiveId: string;
+  /** With the revision that the person was shown. */
+  readonly request: ShownRestore;
+  readonly queued: QueuedRestore;
+}
+
+/** Null when the pack is not what was shown any more. */
+async function findReady(
+  ctx: Context,
+  config: Config,
+  request: ShownRestore,
+  together: readonly string[],
+): Promise<ReadyRestore | null> {
+  const { id: archiveId } = await findArchiveOfPack(ctx, request.packId);
+  try {
+    const found = await findShown(ctx, config, request);
+    const revision = await rehearse(ctx, async (tx) => {
+      const restored = await restoreShown(tx, found, { ...request, together: [] });
+      return revisionOfRestore(restored, together);
+    });
+    return { archiveId, request, queued: { ...request, revision, together } };
+  } catch (error) {
+    if (problemOf(error) === null) throw error;
+    return null;
+  }
 }
 
 const CHANGED = "The pack or its sidecar changed after the restore was shown. Look at it again.";
@@ -248,18 +284,32 @@ async function restoreShown(
   return restored;
 }
 
-/** Does what a person asked for, as that person, in one transaction. */
+/**
+ * Does what a person asked for, as that person, in one transaction. A job whose process ended after
+ * that starts again and finds nothing left to do (AC-S39).
+ */
 export async function restorePack(
   ctx: Context,
   config: Config,
   request: QueuedRestore,
   person: string,
 ): Promise<void> {
+  const asPerson = withActor(ctx, { source: "human", name: person });
+  try {
+    await restoreAs(asPerson, config, request);
+  } catch (error) {
+    if (error instanceof RestoreError && (await isRestored(asPerson, config, request))) return;
+    throw error;
+  }
+}
+
+async function restoreAs(ctx: Context, config: Config, request: QueuedRestore): Promise<void> {
   const found = await findShown(ctx, config, request);
   const { archiveId, file } = found;
-  await inTransaction(withActor(ctx, { source: "human", name: person }), async (tx) => {
+  await inTransaction(ctx, async (tx) => {
+    const isOwn = isWrittenByExport(await getImportTarget(tx, archiveId), file.fingerprint);
     const { packId, loweredPacks, changedLicenses } = await restoreShown(tx, found, request);
-    await markSidecarApplied(tx, archiveId, file, "settled");
+    await markSidecarApplied(tx, archiveId, file, isOwn ? "written" : "settled");
     // The person was shown what fits nothing, so the list of an earlier import is over (AC-S32).
     await reportSidecar(tx, archiveId, null);
     await enqueueNewLicenseCopies(tx, { packId }, config);
@@ -275,4 +325,18 @@ export async function restorePack(
       payload: { archiveId, sidecar: file.fingerprint, loweredPacks },
     });
   });
+}
+
+/** Whether this sidecar was restored and nothing is left of it to do. */
+async function isRestored(
+  ctx: Context,
+  config: Config,
+  { packId, sidecar }: ShownRestore,
+): Promise<boolean> {
+  const { id } = await findArchiveOfPack(ctx, packId);
+  const { sidecar_sha256, sidecar_trust } = await getImportTarget(ctx, id);
+  const isTaken = sidecar_trust === "settled" || sidecar_trust === "written";
+  if (!isTaken || sidecar_sha256 !== sidecar) return false;
+  const foretold = await foretellRestore(ctx, config, packId);
+  return foretold.sidecar === sidecar && foretold.changes.length === 0;
 }

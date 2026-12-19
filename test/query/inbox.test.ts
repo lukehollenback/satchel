@@ -17,11 +17,10 @@ import { createStagedPack, setPackStatus } from "../../src/query/packs.ts";
 import { revisionOf } from "../../src/query/revision.ts";
 import { requestSidecar } from "../../src/query/sidecars.ts";
 import { writeZip, type ZipEntries } from "../support/archives.ts";
-import { exportAll, foretell, restoreShown } from "../support/backups.ts";
+import { exportAll } from "../support/backups.ts";
 import {
   archiveRows,
   type ImportLibrary,
-  packRows,
   runJobs,
   scan,
   scanAndImport,
@@ -456,13 +455,6 @@ test("AC-U13 AC-S9 an export brings no dismissed mismatch back, and the same sid
     const { archiveId, problem } = await onlyItem(lib.ctx, "sidecar");
     assert.equal(problem, "unmatched");
     await dismiss(lib.ctx, "sidecar");
-    assert.equal(
-      (await exportAll(lib)).leftOut.length,
-      1,
-      "Only a restore takes it over (AC-S32).",
-    );
-    const [pack] = await packRows(lib.ctx);
-    await restoreShown(lib, await foretell(lib, pack?.id ?? ""));
     assert.equal((await exportAll(lib)).written, 1);
     // The Inbox is read again only after a change of the library, such as the next import.
     await addZip(lib, "other.zip", { "elm.dat": "elm" });

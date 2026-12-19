@@ -1,4 +1,4 @@
-import { link, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, link, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
 
 import type { Config } from "../config.ts";
@@ -6,19 +6,18 @@ import type { Context } from "../context.ts";
 import { inSnapshot } from "../db/database.ts";
 import { flushFiles, flushFolders } from "../import/flush.ts";
 import { isStillRecorded } from "../import/snapshot.ts";
-import { findOnDisk, pathExists } from "../library-files.ts";
-import { SIDECAR_SUFFIX } from "../paths.ts";
+import { findOnDisk, isNotFound, pathExists } from "../library-files.ts";
+import { originalOf, SIDECAR_SUFFIX } from "../paths.ts";
 import { packNameOf } from "../plan-assets.ts";
 import { getImportTarget, type ImportTarget } from "../query/archives.ts";
 import { type PackRecord, readPackRecord } from "../query/pack-record.ts";
 import { listPackFiles, type PackFile } from "../query/regroup.ts";
 import { areClaimsDismissed, type ExportOutcome } from "../query/sidecar-exports.ts";
-import { announceSidecar, markSidecarExported } from "../query/sidecars.ts";
+import { announceSidecar, isWrittenByExport, markSidecarExported } from "../query/sidecars.ts";
 import { buildSidecar } from "../sidecar/build.ts";
-import { isForOtherArchive } from "../sidecar/references.ts";
-import { planGroups } from "../sidecar/restore-groups.ts";
-import { isSameContent, readSidecarText, type Sidecar, SidecarError } from "../sidecar/schema.ts";
+import { isSameContent, readSidecarText, SidecarError } from "../sidecar/schema.ts";
 import {
+  fingerprintAt,
   fingerprintOf,
   MAX_SIDECAR_BYTES,
   openSidecar,
@@ -51,7 +50,7 @@ export async function exportSidecar(
   try {
     for (let looks = 0; looks < MAX_LOOKS; looks += 1) {
       const outcome = await tryExport(ctx, config, archiveId);
-      if (outcome !== "changed") return { is: outcome };
+      if (outcome !== "changed") return outcome;
     }
     throw new LeftOutError("The pack changed while it was exported. Export again.");
   } catch (error) {
@@ -63,13 +62,15 @@ async function tryExport(
   ctx: Context,
   config: Config,
   archiveId: string,
-): Promise<"written" | "unchanged" | "changed"> {
+): Promise<ExportOutcome | "changed"> {
   const { downloadsDir } = config;
   const first = await getImportTarget(ctx, archiveId);
-  // A killed export can have left a hidden file, where the archive was then or where it is now.
-  if (first.sidecar_hidden) await rm(join(downloadsDir, first.sidecar_hidden), { force: true });
+  // A killed export can have left hidden files, where the archive was then or where it is now.
+  const left = first.sidecar_hidden ? hiddenFiles(join(downloadsDir, first.sidecar_hidden)) : null;
+  if (left !== null) await removeUnfinished(left);
   const place = await findPlace(downloadsDir, first);
-  await rm(place.hidden, { force: true });
+  if (left !== null) await settleReplaced(left.old, place.sidecar, first.sidecar_replaced);
+  await removeUnfinished(place);
   // Everything that the sidecar says is read in one snapshot. What changes after that is as if it
   // had changed after the export.
   const { target, pack, files } = await inSnapshot(ctx, async (tx) => {
@@ -79,18 +80,23 @@ async function tryExport(
     return { target, pack, files: await listPackFiles(tx, target.packId) };
   });
   if (target.path !== first.path) return "changed";
-  const replaced = await findReplaceable(ctx, config, target, pack, files);
+  const replaced = await findReplaceable(ctx, config, target);
 
   const bytes = await serialize(target, pack, files);
   const file = { path: `${target.path}${SIDECAR_SUFFIX}`, fingerprint: fingerprintOf(bytes) };
-  if (replaced === file.fingerprint) {
-    if (target.sidecar_trust !== "settled" || target.sidecar_writing !== null) {
+  if (replaced?.fingerprint === file.fingerprint) {
+    if (target.sidecar_trust !== "written" || target.sidecar_writing !== null) {
       await markSidecarExported(ctx, archiveId, file);
     }
-    return "unchanged";
+    return { is: "unchanged" };
   }
   // Before anything is there, so that nothing of a killed export is ever unknown.
-  await announceSidecar(ctx, archiveId, { ...file, hidden: relative(downloadsDir, place.hidden) });
+  await announceSidecar(ctx, archiveId, {
+    fingerprint: file.fingerprint,
+    hidden: relative(downloadsDir, place.hidden),
+    replaced: replaced?.fingerprint ?? null,
+  });
+  let hasOriginal = false;
   try {
     await writeFile(place.hidden, bytes, { flag: "wx" });
     await flushFiles([place.hidden]);
@@ -98,16 +104,104 @@ async function tryExport(
     const now = await getImportTarget(ctx, archiveId);
     if (!isSameSidecar(now, target)) return "changed";
     if (!(await isStillRecorded(downloadsDir, now))) throw new LeftOutError(GONE);
-    const current = await readSidecarFile(downloadsDir, now.path);
-    if ((current?.fingerprint ?? null) !== replaced) return "changed";
-    if (replaced !== null) await rename(place.hidden, place.sidecar);
-    else if (!(await giveFreeName(place.hidden, place.sidecar))) return "changed";
+    if (replaced === null) {
+      const current = await readSidecarFile(downloadsDir, now.path);
+      if (current !== null || !(await giveFreeName(place.hidden, place.sidecar))) return "changed";
+    } else {
+      const outcome = await replaceSidecar(place, replaced, file.fingerprint);
+      if (outcome === "changed") return "changed";
+      hasOriginal = outcome === "kept";
+    }
   } finally {
-    await rm(place.hidden, { force: true });
+    await removeUnfinished(place);
   }
   await flushFolders([dirname(place.sidecar)]);
   await markSidecarExported(ctx, archiveId, file);
-  return "written";
+  return { is: "written", hasOriginal };
+}
+
+/** A sidecar that may be replaced. */
+interface Replaced {
+  readonly fingerprint: string;
+  /** An export wrote it, so nothing that a person wrote goes away with it. */
+  readonly isOwn: boolean;
+}
+
+/**
+ * Puts the new sidecar in the place of the old one, which gets a second name before that (AC-S38).
+ * What somebody writes into the old file meanwhile is still there under that name, and is put back
+ * (AC-S17).
+ */
+async function replaceSidecar(
+  { sidecar, hidden, old, copy }: Place,
+  { fingerprint, isOwn }: Replaced,
+  written: string,
+): Promise<"replaced" | "kept" | "changed"> {
+  const original = isOwn ? null : await findOriginal(sidecar, fingerprint);
+  let second: string | null = original ?? old;
+  try {
+    await link(sidecar, second);
+  } catch (error) {
+    if (isNotFound(error) || (error as NodeJS.ErrnoException).code === "EEXIST") return "changed";
+    // Without hard links an original is a copy, and the old file has no second name.
+    second = original;
+    if (original !== null) {
+      await copyFile(sidecar, copy);
+      await flushFiles([copy]);
+      if (!(await giveFreeName(copy, original))) return "changed";
+    }
+  }
+
+  let isReplaced = false;
+  try {
+    if (original !== null) await flushFolders([dirname(original)]);
+    const isSame = async (path: string) => (await fingerprintAt(path)) === fingerprint;
+    if ((second === null || (await isSame(second))) && (await isSame(sidecar))) {
+      await rename(hidden, sidecar);
+      isReplaced = true;
+    }
+  } finally {
+    // Whatever is there now is under the first name.
+    if (!isReplaced && second !== null) await rm(second, { force: true });
+  }
+  if (!isReplaced) return "changed";
+
+  const now = second === null ? null : await fingerprintAt(second);
+  if (second !== null && now !== null && now !== fingerprint) {
+    if ((await fingerprintAt(sidecar)) === written) await rename(second, sidecar);
+    // Another save went over the new file already, so both of them stay.
+    else if (second === old) await settleReplaced(old, sidecar, null);
+    return "changed";
+  }
+  if (second === old) await rm(old, { force: true });
+  return original === null ? "replaced" : "kept";
+}
+
+/** The next free name for an original, or null when one with this content is there (AC-S38). */
+async function findOriginal(sidecar: string, fingerprint: string): Promise<string | null> {
+  for (let number = 1; ; number += 1) {
+    const path = originalOf(sidecar, number);
+    const present = await fingerprintAt(path);
+    if (present === null) return path;
+    if (present === fingerprint) return null;
+  }
+}
+
+/**
+ * Removes the hidden name that a replaced sidecar had. When somebody wrote into that file after the
+ * export looked at it and no other file has that content, it is kept as an original.
+ */
+async function settleReplaced(
+  old: string,
+  sidecar: string,
+  replaced: string | null,
+): Promise<void> {
+  const fingerprint = await fingerprintAt(old);
+  if (fingerprint === null) return;
+  const isKnown = fingerprint === replaced || fingerprint === (await fingerprintAt(sidecar));
+  const original = isKnown ? null : await findOriginal(sidecar, fingerprint);
+  if (original === null) await rm(old, { force: true });
+  else await rename(old, original);
 }
 
 /** Gives a file a name that nothing has yet. False when something has it. */
@@ -137,8 +231,6 @@ const UNUSABLE = "Its sidecar cannot be used. Correct or remove it.";
 const UNREAD = "Its sidecar changed and was not applied. Apply or remove it.";
 const CLAIMS =
   "Its sidecar claims what only a person can say. Restore it, or dismiss the notice about it.";
-const IN_VAIN =
-  "Its sidecar says something that fits nothing in the pack. Restore it, or correct or remove it.";
 
 /** The reason for a pack whose archive is not what it was. */
 export const GONE = "Its archive is not in the downloads folder any more, or was changed there.";
@@ -152,48 +244,59 @@ const isSameSidecar = (now: ImportTarget, before: ImportTarget): boolean =>
   now.sidecar_pending === before.sidecar_pending;
 
 /**
- * The fingerprint of the sidecar that may be replaced, or null when there is none. The file itself
- * decides, because what a scan wrote down about it can be older. It refuses one that nobody took
- * over, and one that says what would be lost without a word (AC-S27, AC-S32, AC-S33).
+ * The sidecar that may be replaced, or null when there is none. The file itself decides, because
+ * what a scan wrote down about it can be older. It refuses one that nobody took over, and one whose
+ * claims nobody has decided about (AC-S27, AC-S33).
  */
 async function findReplaceable(
   ctx: Context,
   { downloadsDir }: Config,
   target: ImportTarget,
-  pack: PackRecord,
-  files: readonly PackFile[],
-): Promise<string | null> {
+): Promise<Replaced | null> {
   if (!(await isStillRecorded(downloadsDir, target))) throw new LeftOutError(GONE);
   const current = await readSidecarFile(downloadsDir, target.path);
   if (current === null) return null;
   const { fingerprint } = current;
-  if (fingerprint === target.sidecar_writing) return fingerprint;
+  if (isWrittenByExport(target, fingerprint)) return { fingerprint, isOwn: true };
   if (fingerprint !== target.sidecar_sha256) throw new LeftOutError(UNREAD);
-  if (target.sidecar_trust === "settled") return fingerprint;
-
-  const sidecar = await openApplied(current);
-  if (await inTurns(claimsAuthority(sidecar))) {
+  if (target.sidecar_trust !== "settled" && (await hasClaims(current))) {
     const { sidecar_claims_at: claimedAt } = target;
     const isDismissed = claimedAt !== null && (await areClaimsDismissed(ctx, claimedAt));
     if (!isDismissed) throw new LeftOutError(CLAIMS);
   }
-  const { unused } = await inTurns(planGroups(sidecar, pack, files, packNameOf(target)));
-  if (unused.length > 0 || isForOtherArchive(sidecar, target)) throw new LeftOutError(IN_VAIN);
-  return fingerprint;
+  return { fingerprint, isOwn: false };
 }
 
-/** An older version can have applied what this one refuses. */
-async function openApplied(file: SidecarFile): Promise<Sidecar> {
+async function hasClaims(file: SidecarFile): Promise<boolean> {
   try {
-    return await openSidecar(file);
+    return await inTurns(claimsAuthority(await openSidecar(file)));
   } catch (cause) {
+    // An older version can have applied what this one refuses.
     if (cause instanceof SidecarError) throw new LeftOutError(UNUSABLE, { cause });
     throw cause;
   }
 }
 
-/** Where the sidecar goes, and where it is until it is whole. */
-async function findPlace(downloadsDir: string, { id, path }: ImportTarget) {
+/** Names beside an archive that no scan looks at. Only the first one is written down. */
+const hiddenFiles = (hidden: string) => ({
+  /** Where the new sidecar is until it is whole. */
+  hidden,
+  /** The second name of the old one, when that is no original. */
+  old: `${hidden}-old`,
+  /** Where the copy of an original is until it is whole. */
+  copy: `${hidden}-copy`,
+});
+
+/** The names that an export uses beside an archive, as full paths. */
+interface Place extends ReturnType<typeof hiddenFiles> {
+  readonly sidecar: string;
+}
+
+async function removeUnfinished({ hidden, copy }: ReturnType<typeof hiddenFiles>): Promise<void> {
+  for (const path of [hidden, copy]) await rm(path, { force: true });
+}
+
+async function findPlace(downloadsDir: string, { id, path }: ImportTarget): Promise<Place> {
   const archive = await findOnDisk(downloadsDir, path);
   if (archive === null) throw new LeftOutError(GONE);
   const folder = dirname(archive);
@@ -201,7 +304,7 @@ async function findPlace(downloadsDir: string, { id, path }: ImportTarget) {
   const known = await findOnDisk(downloadsDir, `${path}${SIDECAR_SUFFIX}`);
   return {
     sidecar: known ?? join(folder, `${basename(archive)}${SIDECAR_SUFFIX}`),
-    hidden: join(folder, `.satchel-export-${id}`),
+    ...hiddenFiles(join(folder, `.satchel-export-${id}`)),
   };
 }
 
@@ -236,6 +339,7 @@ const DISK_REASONS: Readonly<Record<string, string>> = {
   EPERM: "Satchel may not write beside its archive, or another program uses the sidecar.",
   EBUSY: "Another program uses its sidecar. Export again.",
   EROFS: "The downloads folder cannot be written to.",
+  ENAMETOOLONG: "The name of its archive is too long for another file beside it.",
 };
 
 function explain(error: unknown): string {

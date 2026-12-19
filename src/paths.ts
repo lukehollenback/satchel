@@ -6,6 +6,9 @@ export const ARCHIVE_EXTENSIONS = [".zip", ".7z", ".rar"] as const;
 /** What the name of an archive or folder gets to name its sidecar (spec §6). */
 export const SIDECAR_SUFFIX = ".satchel.json";
 
+/** An original that an export kept (spec §6.5). Only its name says so. */
+const ORIGINAL = /\.satchel\.original(-\d+)?\.json$/i;
+
 const PARTIAL_EXTENSIONS: ReadonlySet<string> = new Set(["part", "crdownload", "tmp"]);
 const SYSTEM_NAMES: ReadonlySet<string> = new Set(["__macosx", "thumbs.db", "desktop.ini"]);
 
@@ -19,11 +22,17 @@ export function normalizeRelPath(path: string): string {
   return result;
 }
 
-/** Hidden entries, downloads still in progress, and files an operating system leaves behind. */
+/**
+ * Hidden entries, downloads still in progress, files an operating system leaves behind, and the
+ * originals of sidecars.
+ */
 export function isIgnoredName(name: string): boolean {
   const lower = name.toLowerCase();
   return (
-    name.startsWith(".") || PARTIAL_EXTENSIONS.has(splitPath(name).ext) || SYSTEM_NAMES.has(lower)
+    name.startsWith(".") ||
+    PARTIAL_EXTENSIONS.has(splitPath(name).ext) ||
+    SYSTEM_NAMES.has(lower) ||
+    ORIGINAL.test(name)
   );
 }
 
@@ -40,6 +49,12 @@ export function topNameOf(path: string): string {
 /** The archive or folder that a name belongs to, which is the name itself unless it is a sidecar. */
 export function packOf(name: string): string {
   return name.endsWith(SIDECAR_SUFFIX) ? name.slice(0, -SIDECAR_SUFFIX.length) : name;
+}
+
+/** The path that the sidecar at a path gets when an export replaces it. The first one has no number. */
+export function originalOf(sidecarPath: string, number: number): string {
+  const base = sidecarPath.slice(0, -SIDECAR_SUFFIX.length);
+  return `${base}.satchel.original${number === 1 ? "" : `-${number}`}.json`;
 }
 
 /**

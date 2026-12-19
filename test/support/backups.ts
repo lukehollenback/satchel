@@ -2,12 +2,21 @@ import assert from "node:assert/strict";
 import { cp, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { createBackupHandlers } from "../../src/backup/jobs.ts";
 import { type ForetoldRestore, foretellRestore, requestRestore } from "../../src/backup/restore.ts";
 import { listFailedRestores } from "../../src/query/activity.ts";
-import { readExport, requestExport, type SidecarExport } from "../../src/query/sidecar-exports.ts";
+import {
+  EXPORT_JOB,
+  readExport,
+  requestExport,
+  type SidecarExport,
+} from "../../src/query/sidecar-exports.ts";
 import { writeZip, type ZipEntries } from "./archives.ts";
+import { deferred } from "./deferred.ts";
+import { type FsHook, withFsHook } from "./fs-hook.ts";
 import {
   type ImportLibrary,
+  leaveKilled,
   packRows,
   runJobs,
   scanAndImport,
@@ -24,6 +33,44 @@ export async function exportAll(
   await requestExport(lib.ctx, packIds);
   await runJobs(lib);
   return (await readExport(lib.ctx)) ?? assert.fail("There was no export.");
+}
+
+/**
+ * Runs the export that was asked for, in a process that ends right before the disk change that
+ * `fails` names. False when there was none, so that it was done.
+ */
+export async function exportUntil(
+  lib: ImportLibrary,
+  fails: (call: string, path: string) => boolean,
+  { hasLinks = true }: { readonly hasLinks?: boolean } = {},
+): Promise<boolean> {
+  const died = deferred();
+  const never = new Promise<never>(() => {});
+  const hook: FsHook = {
+    before: async (call, path) => {
+      if (fails(call, path)) {
+        died.resolve();
+        await never;
+      }
+      if (call === "link" && !hasLinks) await refuseLink();
+    },
+  };
+  const isKilled = await withFsHook(hook, async () => {
+    const running = createBackupHandlers(lib.ctx, lib.config)[EXPORT_JOB];
+    const row = await lib.ctx.db
+      .selectFrom("sidecar_exports")
+      .selectAll()
+      .executeTakeFirstOrThrow();
+    const done = running({ exportId: row.id, part: row.part }, { attempts: 1 });
+    return Promise.race([died.promise.then(() => true), done.then(() => false)]);
+  });
+  await leaveKilled(lib, EXPORT_JOB, 1);
+  return isKilled;
+}
+
+/** What a disk without hard links answers. */
+export async function refuseLink(): Promise<never> {
+  throw Object.assign(new Error("No links."), { code: "ENOTSUP" });
 }
 
 /** Copies the archives and the sidecars beside them, which is what a backup of them is. */

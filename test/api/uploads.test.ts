@@ -178,6 +178,7 @@ test("AC-U51 names that no scan would take or that collide are refused with the 
     ["hidden", [".a.zip"]],
     ["hidden", [".satchel-upload-01ARZ3NDEKTSV4RRFFQ69G5FAV/a.zip"]],
     ["hidden", ["a.zip.part"]],
+    ["hidden", ["a.zip.satchel.original-2.json"]],
     ["hidden", ["__MACOSX/a.png"]],
     ["loose", ["readme.txt"]],
     ["loose", ["zip"]],

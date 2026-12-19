@@ -15,8 +15,7 @@ import { requestSidecar } from "../../src/query/sidecars.ts";
 import { parseSidecar } from "../../src/sidecar/schema.ts";
 import { MAX_SIDECAR_BYTES } from "../../src/sidecar/sidecar-file.ts";
 import { writeZip } from "../support/archives.ts";
-import { exportAll } from "../support/backups.ts";
-import { deferred } from "../support/deferred.ts";
+import { exportAll, exportUntil } from "../support/backups.ts";
 import { dumpLibrary } from "../support/dump.ts";
 import { type FsHook, withFsHook } from "../support/fs-hook.ts";
 import {
@@ -222,36 +221,17 @@ test("AC-S33 a sidecar that is gone when the export comes to it keeps nothing ba
     assert.equal((await rowOf(lib, "forest.zip")).sidecar_claims_at, null);
   }));
 
-/** Runs an export in which each disk change that `isStep` names ends the process. */
-async function exportUntil(lib: ImportLibrary, fails: (call: string, path: string) => boolean) {
-  const died = deferred();
-  const never = new Promise<never>(() => {});
-  const hook: FsHook = {
-    before: async (call, path) => {
-      if (!fails(call, path)) return;
-      died.resolve();
-      await never;
-    },
-  };
-  await withFsHook(hook, async () => {
-    const running = createBackupHandlers(lib.ctx, lib.config)[EXPORT_JOB];
-    const row = await lib.ctx.db
-      .selectFrom("sidecar_exports")
-      .selectAll()
-      .executeTakeFirstOrThrow();
-    void running({ exportId: row.id, part: row.part }, { attempts: 1 });
-    await died.promise;
-  });
-  await leaveKilled(lib, EXPORT_JOB, 1);
-}
-
 test("AC-S17 AC-S25 an export that is killed at any step leaves a whole sidecar, and goes on", async (t) => {
+  let isNamed = false;
   const steps = {
     "before anything is written": (call: string) => call === "writeFile",
     "before the flush": (call: string, path: string) => call === "sync" && path.includes("export-"),
-    "before it has its name": (call: string) => call === "rename" || call === "link",
-    "after it has its name": (call: string, path: string) =>
-      call === "sync" && path.endsWith("downloads"),
+    "before it has its name": (call: string) => call === "rename",
+    // The folder is flushed for the original too, which is before that.
+    "after it has its name": (call: string, path: string) => {
+      if (call === "rename") isNamed = true;
+      return isNamed && call === "sync" && path.endsWith("downloads");
+    },
   };
   for (const [name, fails] of Object.entries(steps)) {
     await t.test(name, { timeout: 60_000 }, () =>
@@ -275,7 +255,11 @@ test("AC-S17 AC-S25 an export that is killed at any step leaves a whole sidecar,
         await runJobs(lib);
         const done = await readExport(ctx);
         assert.deepEqual([done?.done, done?.leftOut], [1, []]);
-        assert.deepEqual(await namesIn(lib), ["forest.zip", `forest.zip${SUFFIX}`]);
+        assert.deepEqual(await namesIn(lib), [
+          "forest.zip",
+          `forest.zip${SUFFIX}`,
+          "forest.zip.satchel.original.json",
+        ]);
         assert.equal(parseSidecar(await read(lib, "forest")).complete, true);
         await scanAndImport(lib);
         assert.equal((await jobsOf(ctx, "apply-sidecar")).length, 1);

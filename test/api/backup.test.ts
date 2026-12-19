@@ -36,6 +36,7 @@ test("AC-S26 an export is asked for, and tells its progress and what was left ou
   const done = (await read()) ?? assert.fail();
   const castle = (await packRows(api.ctx)).find((pack) => pack.name === "Castle");
   assert.deepEqual([done.done, done.written, done.unchanged, done.moreLeftOut], [2, 1, 0, 0]);
+  assert.equal(done.originals, 0);
   assert.deepEqual(
     done.leftOut.map(({ packId, packName }) => ({ packId, packName })),
     [{ packId: castle?.id, packName: "Castle" }],

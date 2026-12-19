@@ -73,6 +73,8 @@ export interface ArchivesTable extends Audited {
   sidecar_writing: string | null;
   /** Where in `downloads/` an export last made a file that a kill can leave behind, as on disk. */
   sidecar_hidden: string | null;
+  /** The fingerprint of the sidecar that this file was to replace. Null when there was none. */
+  sidecar_replaced: string | null;
   pack_id: string | null;
   possible_update_of: string | null;
   /** How many files a held archive has, and how many of them the pack has too. Null otherwise. */
@@ -83,9 +85,10 @@ export interface ArchivesTable extends Audited {
 /**
  * Whether a person has seen what a sidecar claims (spec §6.4). An older version that applied it did
  * not write that down, so it is `unknown`. It claimed nothing in vain with `none`, something that
- * was lowered with `lost`, and a person restored it or an export wrote it with `settled`.
+ * was lowered with `lost`, and a person restored it with `settled`. An export wrote the content of a
+ * `written` one, so nothing is in it that a person wrote into the file.
  */
-export type SidecarTrust = "unknown" | "none" | "lost" | "settled";
+export type SidecarTrust = "unknown" | "none" | "lost" | "settled" | "written";
 
 /** Files in `downloads/` that were read once and hold what an archive at another path holds. */
 export interface ArchiveCopiesTable extends Audited {
@@ -285,6 +288,8 @@ export interface SidecarExportPacksTable extends Audited {
   outcome: string | null;
   /** Why it was left out. */
   reason: string | null;
+  /** 1 when a sidecar that no export wrote was replaced and kept (spec §6.5). */
+  kept_original: number;
 }
 
 export interface PreviewFailuresTable extends Audited {

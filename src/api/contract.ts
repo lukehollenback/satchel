@@ -35,7 +35,17 @@ const ARCHIVE_STATES = ["queued", "held", "imported", "ignored", "failed"] as co
 const COPY_SOURCES = ["pack_file", "web_page", "person", "sidecar"] as const;
 const VISIT_OUTCOMES = ["saved", "unchanged", "refused", "failed"] as const;
 const EVIDENCE = ["same", "mentioned", "different", "none"] as const;
-const LEFT_OUT_REASONS = ["no_file", "several_files", "other_entry", "mixed_licenses"] as const;
+const LEFT_OUT_REASONS = [
+  "no_file",
+  "several_files",
+  "other_entry",
+  "mixed_licenses",
+  "same_group",
+  "license_twice",
+  "confirmation",
+  "other_license",
+  "unnamed_license",
+] as const;
 const TERM_VALUES = ["yes", "no", "unknown"] as const;
 
 export const idSchema = z.string().regex(ID_PATTERN, "Expected an id of 26 letters and digits.");
@@ -999,7 +1009,10 @@ export const foretoldRestoresSchema = z.strictObject({
             }),
           )
           .readonly(),
-        /** Paths and entries that the sidecar has in vain, at most 200. */
+        /**
+         * What the sidecar says in vain, at most 200. `path` is the first one of an entry, or the
+         * name of a license for the last four reasons.
+         */
         leftOut: z
           .array(z.strictObject({ path: text, reason: z.enum(LEFT_OUT_REASONS) }))
           .readonly(),
@@ -1055,6 +1068,8 @@ export const sidecarExportSchema = z
     written: count,
     /** Those whose sidecar said the same already. */
     unchanged: count,
+    /** Sidecars that no export wrote, which were replaced and stay beside the new ones. */
+    originals: count,
     leftOut: z.array(z.strictObject({ packId: idSchema, packName: text, reason: text })).readonly(),
     moreLeftOut: count,
   })
