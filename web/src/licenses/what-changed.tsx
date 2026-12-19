@@ -1,5 +1,6 @@
 import { type RefObject, useEffect } from "react";
 
+import { Glyph } from "../glyph.tsx";
 import { useFocusHandedOn } from "../hand-on-focus.ts";
 import { formatNumber } from "../words.ts";
 import type { Change } from "./license-changes.ts";
@@ -28,23 +29,35 @@ function News({ box, refusal, changes, onDismiss }: WhatChangedProps) {
     if (refusal !== null) box.current?.focus();
   }, [box, refusal]);
   return (
-    <section ref={box} className="what-changed" aria-labelledby="what-changed" tabIndex={-1}>
-      <h2 id="what-changed">What Changed</h2>
-      {refusal !== null && (
-        <p>{refusal} What you chose and typed is still on this page, as far as it applies.</p>
-      )}
+    <section
+      ref={box}
+      className="glass card what-changed"
+      aria-labelledby="what-changed"
+      tabIndex={-1}
+    >
+      <div className="what-changed-head">
+        <span className="tile info">
+          <Glyph name="info" />
+        </span>
+        <h2 id="what-changed">What Changed</h2>
+        <button type="button" className="plain" onClick={onDismiss}>
+          Dismiss
+        </button>
+      </div>
+      {refusal !== null && <p>{refusal}</p>}
       {changes.length > 0 && (
-        <ul>
-          {changes.map(({ text, packs = [] }) => (
-            <li key={text}>
-              {text} <PackNames names={packs} />
-            </li>
+        <dl className="rows">
+          {changes.map(({ glyph, label, value, packs = [] }) => (
+            <div key={label} className="kv">
+              <dt>
+                <Glyph name={glyph} />
+                {label}
+              </dt>
+              <dd>{value === undefined ? <PackNames names={packs} /> : <bdi>{value}</bdi>}</dd>
+            </div>
           ))}
-        </ul>
+        </dl>
       )}
-      <button type="button" className="plain" onClick={onDismiss}>
-        Dismiss
-      </button>
     </section>
   );
 }
@@ -61,7 +74,7 @@ function PackNames({ names }: { readonly names: readonly string[] }) {
           <bdi>{name}</bdi>
         </span>
       ))}
-      {more > 0 && ` and ${formatNumber(more)} more`}
+      {more > 0 && `, ${formatNumber(more)} More`}
     </>
   );
 }
