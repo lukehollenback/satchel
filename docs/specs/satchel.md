@@ -1209,7 +1209,7 @@ When something fails before step 4, nothing was visible. When it fails in step 4
 - **AC-U166** A cell has a corner only when the asset itself has a notice. An unconfirmed license marks no cell.
 - **AC-U167** The font of the pages comes from Satchel, with its license.
 - **AC-U168** The choice of a kind of subject in the Inbox stays after a reload, and its number at All equals the one in the navigation.
-- **AC-U169** At 900 px and below, the pages, the search and the filters are reached in the bars at the bottom and the top, no page is wider than a window of 320 px, and everything that is pressed is at least 40 px high.
+- **AC-U169** At 900 px and below, the pages, the search and the filters are reached in the bars at the bottom and the top, no page is wider than a window of 320 px, the end of each page can be scrolled above the bar at the bottom, and everything that is pressed is at least 40 px high.
 - **AC-U170** On a small window the filters and an open asset are sheets that close with a tap beside them, with Escape and with a button, and the focus goes back to what opened them.
 - **AC-U171** "Show 1 Asset" closes the sheet of the filters and has the number of assets that match.
 - **AC-U186** Files that are gone are one notice for each pack, about the asset when all of them are of one, without those of ignored assets. A dismissal holds when one of them comes back, and ends when another one is gone or an asset with some stops being ignored.
