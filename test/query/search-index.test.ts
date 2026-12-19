@@ -267,6 +267,9 @@ function removeIndex(file: string): void {
     DROP INDEX files_missing;
     ALTER TABLE files DROP COLUMN gone_at;
     ALTER TABLE packs DROP COLUMN ready_at;
+    ALTER TABLE archives DROP COLUMN sidecar_claims_at;
+    ALTER TABLE archives DROP COLUMN sidecar_writing;
+    DROP TABLE sidecar_exports; DROP TABLE sidecar_export_packs;
     DELETE FROM kysely_migration WHERE name <> '0001-initial';
     PRAGMA user_version = 0;
   `),

@@ -4,7 +4,12 @@ import { packNameOf } from "../plan-assets.ts";
 import { getImportTarget, type ImportTarget } from "../query/archives.ts";
 import { setSidecarEvidence } from "../query/assets.ts";
 import { assignCollection } from "../query/collections.ts";
-import { listProtectedFields, recordProvenance, writeFields } from "../query/fields.ts";
+import {
+  type FieldOrigin,
+  listProtectedFields,
+  recordProvenance,
+  writeFields,
+} from "../query/fields.ts";
 import {
   type AppliedLicense,
   getPackLicense,
@@ -43,8 +48,16 @@ import {
   matchEntries,
 } from "./match.ts";
 import { isHeldByPerson, PackContents } from "./pack-contents.ts";
+import { type Described, defaultProvenance, provenanceOf, withDetails } from "./references.ts";
 import { regroup } from "./regroup.ts";
-import type { Sidecar, SidecarLicense, SidecarPack, SidecarProvenance } from "./schema.ts";
+import type {
+  Sidecar,
+  SidecarAsset,
+  SidecarField,
+  SidecarLicense,
+  SidecarPack,
+  SidecarProvenance,
+} from "./schema.ts";
 import { capUntrustedClaims } from "./trust.ts";
 
 /** What applying a sidecar did. Each entry was applied, ignored, or has no file in the pack. */
@@ -62,22 +75,51 @@ export interface SidecarReport {
   readonly warnings: readonly string[];
 }
 
-const DEFAULT_PROVENANCE: SidecarProvenance = { source: "importer", actor: "sidecar" };
-
 /** A context that acts as whoever the sidecar names, and how sure they were. */
 interface Author {
   readonly ctx: Context;
   readonly confidence: number | null;
-  readonly origin: { readonly confidence?: number };
+  readonly origin: FieldOrigin;
 }
 
-function authorOf(ctx: Context, provenance: SidecarProvenance): Author {
-  const { source, actor, confidence = null } = provenance;
-  return {
-    ctx: withActor(ctx, { source, name: actor }),
-    confidence,
-    origin: confidence === null ? {} : { confidence },
-  };
+/** Who wrote what a sidecar says. The same author is the same object. */
+class Authors {
+  /** Who wrote what names nobody. */
+  readonly usual: Author;
+  readonly #ctx: Context;
+  readonly #sidecar: Sidecar;
+  readonly #known = new Map<SidecarProvenance, Author>();
+
+  constructor(ctx: Context, sidecar: Sidecar) {
+    this.#ctx = ctx;
+    this.#sidecar = sidecar;
+    this.usual = this.#authorOf(defaultProvenance(sidecar));
+  }
+
+  /** Who wrote a field of the pack or of an entry. */
+  of(described: Described | undefined, field: SidecarField): Author {
+    if (!described) return this.usual;
+    const provenance = provenanceOf(this.#sidecar, described, field);
+    return provenance === null ? this.usual : this.#authorOf(provenance);
+  }
+
+  #authorOf(provenance: SidecarProvenance): Author {
+    const known = this.#known.get(provenance);
+    if (known) return known;
+    const { source, actor } = provenance;
+    const confidence = provenance.confidence ?? null;
+    const evidence = provenance.evidence || null;
+    const author = {
+      ctx: withActor(this.#ctx, { source, name: actor }),
+      confidence,
+      origin: {
+        ...(confidence !== null && { confidence }),
+        ...(evidence !== null && { evidence }),
+      },
+    };
+    this.#known.set(provenance, author);
+    return author;
+  }
 }
 
 /**
@@ -96,13 +138,14 @@ export async function applySidecar(
 ): Promise<SidecarReport> {
   const capped = capUntrustedClaims(sidecar);
   return inTransaction(ctx, async (tx) => {
-    const author = authorOf(tx, capped.provenance ?? DEFAULT_PROVENANCE);
+    const authors = new Authors(tx, capped);
+    const author = authors.usual;
     const target = await getImportTarget(tx, archiveId);
     const { packId } = target;
-    const licenses = new LicenseShelf();
+    const licenses = new LicenseShelf(capped);
     const warnings = [
       ...checkArchive(capped, target),
-      ...(await describePack(author, packId, capped.pack, licenses)),
+      ...(await describePack(authors, packId, capped.pack, licenses)),
     ];
     // The pack's license is settled first, because most files are under it.
     const packLicense = await getPackLicense(tx, packId);
@@ -126,9 +169,9 @@ export async function applySidecar(
     warnings.push(...(await regroup(author.ctx, pack, contents, matched)));
 
     const entries = await findEntries(author.ctx, packId, matched);
-    const licensing = new EntryLicensing(capped, matched, contents.packLicense, licenses);
+    const licensing = new EntryLicensing(capped, matched, contents.packLicense, licenses, authors);
     warnings.push(
-      ...(await describeAssets(author, capped, entries, licensing, packId)),
+      ...(await describeAssets(authors, capped, entries, licensing, packId)),
       ...(await explainRefusals(author.ctx, matched, contents, licensing)),
       ...(await explainKept(author.ctx, matched, licensing)),
       ...licenses.warnings(),
@@ -200,16 +243,26 @@ async function explainKept(
 
 /** The licenses that one sidecar names, each looked up once however many assets have it. */
 class LicenseShelf {
+  readonly #details: Sidecar["licenses"];
   readonly #ids = new Map<string, string>();
   readonly #conflicts = new Set<string>();
   readonly #warnings = new Set<string>();
   readonly #names = new Map<string, string>();
 
+  constructor({ licenses }: Sidecar) {
+    this.#details = licenses;
+  }
+
+  /** The license with everything that the sidecar says about it. */
+  describe(license: SidecarLicense): SidecarLicense {
+    return withDetails(this.#details, license);
+  }
+
   async idOf(ctx: Context, license: SidecarLicense): Promise<string> {
     const key = JSON.stringify(license);
     const known = this.#ids.get(key);
     if (known !== undefined) return known;
-    const { licenseId, conflicts, warnings } = await ensureLicense(ctx, license);
+    const { licenseId, conflicts, warnings } = await ensureLicense(ctx, this.describe(license));
     this.#ids.set(key, licenseId);
     for (const conflict of conflicts) this.#conflicts.add(conflict);
     for (const warning of warnings) this.#warnings.add(warning);
@@ -250,46 +303,99 @@ function statedFields<K extends string>(
   );
 }
 
+/** Writes what is stated about the fields, each as whoever wrote it. */
+async function writeStated<K extends SidecarField>(
+  authors: Authors,
+  entity: "pack" | "asset",
+  id: string,
+  described: Described & Readonly<Partial<Record<K, string | null | undefined>>>,
+  fields: readonly K[],
+): Promise<void> {
+  const stated = Object.entries(statedFields(described, fields));
+  for (const [{ ctx, origin }, own] of Map.groupBy(stated, ([field]) =>
+    authors.of(described, field as K),
+  )) {
+    await writeFields(ctx, entity, id, Object.fromEntries(own), origin);
+  }
+}
+
+/** The tags of a pack or an entry, with who gave each. */
+function tagsOf(
+  authors: Authors,
+  id: string,
+  described: Pick<SidecarAsset, "tags" | "tag_sources"> & Described,
+): readonly TagAssignment[] {
+  const { tags, tag_sources } = described;
+  if (!tags?.length) return [];
+  const usual = authors.of(described, "tags");
+  const others = new Map((tag_sources ?? []).map((given) => [given.tag, given]));
+  return [
+    {
+      id,
+      tags: tags.filter((tag) => !others.has(tag)),
+      source: usual.ctx.actor.source,
+      confidence: usual.confidence,
+    },
+    ...tags.flatMap((tag): TagAssignment[] => {
+      const given = others.get(tag);
+      if (!given) return [];
+      return [{ id, tags: [tag], source: given.source, confidence: given.confidence ?? null }];
+    }),
+  ];
+}
+
 async function describePack(
-  { ctx, confidence, origin }: Author,
+  authors: Authors,
   packId: string,
   pack: SidecarPack,
   licenses: LicenseShelf,
 ): Promise<readonly string[]> {
-  const fields = statedFields(pack, ["name", "description", "vendor", "source_url", "version"]);
-  await writeFields(ctx, "pack", packId, fields, origin);
+  const { ctx } = authors.usual;
+  await writeStated(authors, "pack", packId, pack, [
+    "name",
+    "description",
+    "vendor",
+    "source_url",
+    "version",
+  ]);
   const locked = await listProtectedFields(ctx, "pack", packId);
+  const record = (field: SidecarField): Promise<void> => {
+    const author = authors.of(pack, field);
+    return recordProvenance(author.ctx, "pack", [packId], [field], author.origin);
+  };
   if (pack.collection && !locked.has("collection")) {
     await assignCollection(ctx, packId, pack.collection);
-    await recordProvenance(ctx, "pack", [packId], ["collection"], origin);
+    await record("collection");
   }
-  if (pack.tags?.length) {
-    const { source } = ctx.actor;
-    await replaceTags(ctx, "pack", [{ id: packId, tags: pack.tags, source, confidence }]);
-  }
+  await replaceTags(ctx, "pack", tagsOf(authors, packId, pack));
 
   const warnings: string[] = [];
   const current = await getPackLicensing(ctx, packId);
   let { licenseId } = current;
   if (pack.license) {
     const wantedId = await licenses.idOf(ctx, pack.license);
-    if (pack.license.url) await setSidecarEvidence(ctx, packId, pack.license.url);
+    const { url } = licenses.describe(pack.license);
+    if (url) await setSidecarEvidence(ctx, packId, url);
     if (current.licenseState !== "confirmed" && !current.isLicenseDecided) {
       licenseId = wantedId;
       await setPackLicense(ctx, packId, wantedId, stateOf(pack.license));
-      await recordProvenance(ctx, "pack", [packId], ["license"], origin);
+      await record("license");
     } else if (licenseId !== wantedId) {
       warnings.push("The pack keeps its license, because a person chose or confirmed it.");
     }
   }
   if (pack.entitlement && Object.values(pack.entitlement).some(Boolean)) {
-    if (!pack.license || licenseId !== (await licenses.idOf(ctx, pack.license))) {
+    const { license } = pack.entitlement;
+    const boughtId = license
+      ? await licenses.idOf(ctx, license)
+      : pack.license && (await licenses.idOf(ctx, pack.license));
+    if (!boughtId || (!license && licenseId !== boughtId)) {
       warnings.push(
         "The entitlement was left out, because it needs a license and the pack does not have the one in the sidecar.",
       );
     } else if (current.entitlementId === null || current.hasImportedEntitlement) {
-      await setPackEntitlement(ctx, packId, licenseId, pack.entitlement, current.entitlementId);
-      await recordProvenance(ctx, "pack", [packId], ["entitlement"], origin);
+      await setPackEntitlement(ctx, packId, boughtId, pack.entitlement, current.entitlementId);
+      await record("entitlement");
     }
   }
   return warnings;
@@ -328,62 +434,51 @@ async function findEntries(
 }
 
 async function describeAssets(
-  packAuthor: Author,
+  authors: Authors,
   { pack }: Sidecar,
   { byAsset }: AssetEntries,
   licensing: EntryLicensing,
   packId: string,
 ): Promise<readonly string[]> {
-  const allFiles = await listPackFiles(packAuthor.ctx, packId);
+  const { ctx } = authors.usual;
+  const allFiles = await listPackFiles(ctx, packId);
   const files = new Map(allFiles.map((file) => [file.path, file]));
   const filesByAsset = Map.groupBy(allFiles, (file) => file.assetId);
   const warnings: string[] = [];
   const tags: TagAssignment[] = [];
   const statuses = new StatusChanges();
-  for (const asset of await listPackAssets(packAuthor.ctx, packId)) {
+  for (const asset of await listPackAssets(ctx, packId)) {
     const entry = byAsset.get(asset.id);
-    const author = entryAuthor(packAuthor, entry);
     const paths = (filesByAsset.get(asset.id) ?? []).map((file) => file.path);
-    warnings.push(...(await licensing.apply(packAuthor, asset, paths, entry)));
+    warnings.push(...(await licensing.apply(asset, paths, entry)));
     if (entry) {
-      await describeAsset(author, asset, entry, files);
-      if (entry.asset.tags?.length) {
-        const { source } = author.ctx.actor;
-        const { confidence } = author;
-        tags.push({ id: asset.id, tags: entry.asset.tags, source, confidence });
-      }
+      await describeAsset(authors, asset, entry, files);
+      tags.push(...tagsOf(authors, asset.id, entry.asset));
     }
     if (isDecided(asset, "status")) continue;
     if (entry?.asset.status) {
-      statuses.add(author, asset, entry.asset.status);
+      statuses.add(authors.of(entry.asset, "status"), asset, entry.asset.status);
     } else if (pack.status && asset.status !== "ignored") {
       // A status on the pack is one on each of its assets that is not ignored (spec §3).
-      statuses.add(packAuthor, asset, pack.status);
+      statuses.add(authors.of(pack, "status"), asset, pack.status);
     }
   }
-  await replaceTags(packAuthor.ctx, "asset", tags);
+  await replaceTags(ctx, "asset", tags);
   await statuses.write();
   return warnings;
 }
 
 async function describeAsset(
-  { ctx, origin }: Author,
+  authors: Authors,
   current: PackAsset,
   { asset, primary }: MatchedEntry,
   files: ReadonlyMap<string, PackFile>,
 ): Promise<void> {
-  const fields = statedFields(asset, ["name", "kind", "description", "style"]);
-  if (Object.keys(fields).length > 0) await writeFields(ctx, "asset", current.id, fields, origin);
+  await writeStated(authors, "asset", current.id, asset, ["name", "kind", "description", "style"]);
   const primaryFile = files.get(primary ?? "");
   // The main file is a part of what a person decided about the files (AC-S16).
   if (primaryFile && !primaryFile.isPrimary && !current.isGroupedByPerson)
-    await setPrimaryFile(ctx, current.id, primaryFile.id);
-}
-
-/** An entry can name who wrote it. Otherwise it is whoever wrote the sidecar. */
-function entryAuthor(packAuthor: Author, entry: MatchedEntry | undefined): Author {
-  const provenance = entry?.asset.provenance;
-  return provenance ? authorOf(packAuthor.ctx, provenance) : packAuthor;
+    await setPrimaryFile(authors.usual.ctx, current.id, primaryFile.id);
 }
 
 type Status = NonNullable<SidecarPack["status"]>;
@@ -432,6 +527,7 @@ const MISSED_REASONS = {
 class EntryLicensing {
   readonly #packLicense: AppliedLicense;
   readonly #licenses: LicenseShelf;
+  readonly #authors: Authors;
   /** Where each entry is in the sidecar. */
   readonly #order: ReadonlyMap<unknown, number>;
   readonly #beaten: ReadonlySet<MatchedEntry>;
@@ -445,7 +541,9 @@ class EntryLicensing {
     { kept, refused, beaten }: MatchedSidecar,
     packLicense: AppliedLicense,
     licenses: LicenseShelf,
+    authors: Authors,
   ) {
+    this.#authors = authors;
     this.#packLicense = packLicense;
     this.#licenses = licenses;
     this.#order = new Map((assets ?? []).map((asset, index) => [asset, index]));
@@ -463,7 +561,6 @@ class EntryLicensing {
 
   /** `own` is the entry that describes the asset. Returns what a person should know about it. */
   async apply(
-    packAuthor: Author,
     asset: PackAsset,
     paths: readonly string[],
     own: MatchedEntry | undefined,
@@ -472,7 +569,7 @@ class EntryLicensing {
     const applied = ownLicense(asset) ?? this.#packLicense;
     const isHeld = isHeldByPerson(applied);
     const source = this.#findSource(paths, own);
-    const { ctx, origin } = entryAuthor(packAuthor, source?.entry);
+    const { ctx, origin } = this.#authors.of(source?.entry.asset, "license");
     const wantedId = source && (await this.#licenses.idOf(ctx, source.license));
     const id = isHeld || wantedId === undefined ? applied.id : wantedId;
     if (this.#claimsAt.size > 0) {
@@ -485,7 +582,7 @@ class EntryLicensing {
     }
 
     if (!own?.asset.license) return [];
-    const ownId = await this.#licenses.idOf(entryAuthor(packAuthor, own).ctx, own.asset.license);
+    const ownId = await this.#licenses.idOf(ctx, own.asset.license);
     if (ownId === id) return [];
     if (!source || isHeld) {
       return [

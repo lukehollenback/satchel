@@ -65,6 +65,10 @@ export interface ArchivesTable extends Audited {
   /** The fingerprint of the last sidecar that could not be used, so it is not tried again. */
   sidecar_refused: string | null;
   sidecar_error: string | null;
+  /** When claims of the last sidecar were lowered, because only a person can say them. */
+  sidecar_claims_at: string | null;
+  /** The sha256 of the sidecar that an export is putting there. Null when none is on its way. */
+  sidecar_writing: string | null;
   pack_id: string | null;
   possible_update_of: string | null;
   /** How many files a held archive has, and how many of them the pack has too. Null otherwise. */
@@ -243,6 +247,25 @@ export interface InboxDismissalsTable extends Audited {
   fingerprint: string;
 }
 
+/** The running or last export of sidecars. There is at most one row. */
+export interface SidecarExportsTable extends Audited {
+  id: string;
+  started_at: string;
+  finished_at: string | null;
+  /** How often it gave way to other work. The job with another number has nothing to do. */
+  part: number;
+}
+
+/** The packs of that export. */
+export interface SidecarExportPacksTable extends Audited {
+  id: string;
+  pack_id: string;
+  /** Null while the pack waits. */
+  outcome: string | null;
+  /** Why it was left out. */
+  reason: string | null;
+}
+
 export interface PreviewFailuresTable extends Audited {
   id: string;
   content_key: string;
@@ -327,6 +350,8 @@ export interface DatabaseSchema {
   license_copy_attempts: LicenseCopyAttemptsTable;
   inbox_dismissals: InboxDismissalsTable;
   preview_failures: PreviewFailuresTable;
+  sidecar_exports: SidecarExportsTable;
+  sidecar_export_packs: SidecarExportPacksTable;
   asset_search: AssetSearchTable;
   assets_fts: AssetsFtsTable;
   events: EventsTable;

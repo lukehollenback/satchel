@@ -5,6 +5,7 @@ import { ASSET_KINDS } from "../rules/kinds.ts";
 import { LICENSE_TERMS, type LicenseTermKey } from "../rules/license-terms.ts";
 import { cleanText } from "../rules/plain-text.ts";
 import { webAddressSchema as url } from "../rules/web-address.ts";
+import { copiesOf } from "./references.ts";
 
 // Anyone can write a sidecar (spec §6.4), so every string and list has a limit. They leave room
 // for packs far larger than any seen, and keep a hostile file from filling the memory.
@@ -54,12 +55,55 @@ const path = z.string().min(1).max(MAX_PATH);
 const tags = z.array(label).max(MAX_TAGS);
 const status = z.enum(["imported", "analyzed", "reviewed", "ignored"]);
 
+const actorSource = z.enum(["human", "agent", "importer"]);
+const confidence = z.number().min(0).max(1);
+const sha256 = z.string().regex(/^[0-9a-fA-F]{64}$/, "Expected 64 hexadecimal digits.");
+const moment = z.union(
+  [z.iso.date(), z.iso.datetime({ offset: true })],
+  "Expected a date such as 2026-01-31, or one with a time and its offset.",
+);
+
 const provenanceSchema = z.strictObject({
-  source: z.enum(["human", "agent", "importer"]),
+  source: actorSource,
   actor: label,
-  confidence: z.number().min(0).max(1).nullish(),
+  confidence: confidence.nullish(),
+  evidence: prose.nullish(),
+  set_at: moment.nullish(),
   accepted: z.boolean().nullish(),
+  accepted_at: moment.nullish(),
 });
+
+/** The fields of a pack or an asset that can have a provenance of their own. */
+export const SIDECAR_FIELDS = [
+  "name",
+  "description",
+  "kind",
+  "style",
+  "vendor",
+  "collection",
+  "source_url",
+  "version",
+  "status",
+  "tags",
+  "license",
+  "entitlement",
+  "primary_file",
+] as const;
+export type SidecarField = (typeof SIDECAR_FIELDS)[number];
+
+/** A number in `origins`, or null when nothing is recorded about the field. */
+const originNumber = z.int().min(0).nullish();
+const fieldProvenanceSchema = z.strictObject(
+  Object.fromEntries(SIDECAR_FIELDS.map((field) => [field, originNumber])) as Record<
+    SidecarField,
+    typeof originNumber
+  >,
+);
+
+/** The tags whose source or confidence is not that of the field `tags`. */
+const tagSources = z
+  .array(z.strictObject({ tag: label, source: actorSource, confidence: confidence.nullish() }))
+  .max(MAX_TAGS);
 
 const termSchema = z.strictObject({
   value: z.enum(["yes", "no", "unknown"]),
@@ -75,30 +119,40 @@ const termsSchema = z.strictObject(
   >,
 );
 
-/** A saved text of a license (spec §7.1), as an export writes it. */
-const copySchema = z.strictObject({
-  text: z.string().max(MAX_COPY).overwrite(cleanText),
-  source: z.enum(["pack_file", "web_page", "person", "sidecar"]).nullish(),
-  url: url.nullish(),
-  taken_at: z
-    .union(
-      [z.iso.date(), z.iso.datetime({ offset: true })],
-      "Expected a date such as 2026-01-31, or one with a time and its offset.",
-    )
-    .nullish(),
-});
+/** A saved copy of a license (spec §7.1), as an export writes it. */
+const copySchema = z
+  .strictObject({
+    text: z.string().max(MAX_COPY).overwrite(cleanText).nullish(),
+    source: z.enum(["pack_file", "web_page", "person", "sidecar"]).nullish(),
+    url: url.nullish(),
+    taken_at: moment.nullish(),
+    taken_by: label.nullish(),
+    media_type: label.nullish(),
+    sha256: sha256.nullish(),
+    file: path.nullish(),
+  })
+  .refine((copy) => copy.text != null || copy.sha256 != null, "Expected a text or a sha256.");
 
-const licenseSchema = z.strictObject({
+const licenseDetailsSchema = z.strictObject({
   slug: z
     .string()
     .max(100)
     .regex(/^[a-z0-9]+([.-][a-z0-9]+)*$/, "Expected lowercase words joined by - or a dot.")
     .nullish(),
   name: label,
+  version: line(MAX_LABEL).nullish(),
+  publisher: line(MAX_LABEL).nullish(),
+  spdx_id: line(MAX_LABEL).nullish(),
   url: url.nullish(),
-  state: z.enum(["unknown", "proposed", "confirmed"]).nullish(),
+  credit_text: prose.nullish(),
   terms: termsSchema.nullish(),
   copies: z.array(copySchema).max(MAX_COPIES).nullish(),
+});
+
+const licenseSchema = licenseDetailsSchema.extend({
+  state: z.enum(["unknown", "proposed", "confirmed"]).nullish(),
+  /** Counts the copies of the license from 0. */
+  confirmed_copy: z.int().min(0).nullish(),
 });
 
 const entitlementSchema = z.strictObject({
@@ -109,6 +163,8 @@ const entitlementSchema = z.strictObject({
   seats: z.int().min(1).nullish(),
   receipt: line(MAX_RECEIPT).nullish(),
   notes: prose.nullish(),
+  /** Only when it is another license than that of the pack. */
+  license: licenseDetailsSchema.pick({ slug: true, name: true }).nullish(),
 });
 
 const packSchema = z.strictObject({
@@ -122,6 +178,8 @@ const packSchema = z.strictObject({
   tags: tags.nullish(),
   license: licenseSchema.nullish(),
   entitlement: entitlementSchema.nullish(),
+  field_provenance: fieldProvenanceSchema.nullish(),
+  tag_sources: tagSources.nullish(),
 });
 
 const assetSchema = z
@@ -137,23 +195,41 @@ const assetSchema = z
     tags: tags.nullish(),
     license: licenseSchema.nullish(),
     provenance: provenanceSchema.nullish(),
+    field_provenance: fieldProvenanceSchema.nullish(),
+    tag_sources: tagSources.nullish(),
+    grouped_by: z.literal("human").nullish(),
+    frames: z.array(z.int().min(0).nullable()).max(MAX_FILES_PER_ASSET).nullish(),
+    forms: z.array(line(MAX_LABEL).nullable()).max(MAX_FILES_PER_ASSET).nullish(),
   })
   .refine((asset) => asset.primary_file == null || asset.files.includes(asset.primary_file), {
     path: ["primary_file"],
     error: "Expected one of the entry's files.",
+  })
+  .refine((asset) => asset.frames == null || asset.frames.length === asset.files.length, {
+    path: ["frames"],
+    error: "Expected one for each of the entry's files.",
+  })
+  .refine((asset) => asset.forms == null || asset.forms.length === asset.files.length, {
+    path: ["forms"],
+    error: "Expected one for each of the entry's files.",
   });
 
-const schema = z.strictObject({
+const contentSchema = z.strictObject({
   format: z.literal("satchel-sidecar"),
   version: z.literal(1),
+  /** It has all that the library has about the pack, so a value that is absent is empty. */
+  complete: z.boolean().nullish(),
   archive: z.strictObject({
     name: z.string().min(1).max(MAX_PATH),
-    sha256: z
-      .string()
-      .regex(/^[0-9a-fA-F]{64}$/, "Expected 64 hexadecimal digits.")
-      .nullish(),
+    sha256: sha256.nullish(),
   }),
   provenance: provenanceSchema.nullish(),
+  origins: z.array(provenanceSchema).max(MAX_LISTED).nullish(),
+  // Those of the assets, and that of the pack.
+  licenses: z
+    .array(licenseDetailsSchema)
+    .max(MAX_LICENSES + 1)
+    .nullish(),
   pack: packSchema,
   assets: z
     .array(assetSchema)
@@ -166,11 +242,33 @@ const schema = z.strictObject({
     .nullish(),
 });
 
+const schema = contentSchema.superRefine((sidecar, check) => {
+  const refuse = (path: (string | number)[], message: string): void =>
+    check.addIssue({ code: "custom", path, message });
+  const lookAt = (
+    { field_provenance, license }: Pick<z.infer<typeof packSchema>, "field_provenance" | "license">,
+    path: (string | number)[],
+  ): void => {
+    const count = sidecar.origins?.length ?? 0;
+    if (Object.values(field_provenance ?? {}).some((number) => number != null && number >= count)) {
+      refuse([...path, "field_provenance"], "Expected numbers of the list origins.");
+    }
+    if (license?.confirmed_copy == null) return;
+    if (license.confirmed_copy >= copiesOf(sidecar.licenses, license).length) {
+      refuse([...path, "license", "confirmed_copy"], "Expected the number of one of its copies.");
+    }
+  };
+  lookAt(sidecar.pack, ["pack"]);
+  for (const [index, asset] of (sidecar.assets ?? []).entries()) lookAt(asset, ["assets", index]);
+});
+
 /** The sidecar format (spec §6). Unknown keys are refused, so a misspelled field is noticed. */
 export type Sidecar = z.infer<typeof schema>;
 export type SidecarPack = Sidecar["pack"];
 export type SidecarAsset = NonNullable<Sidecar["assets"]>[number];
 export type SidecarLicense = NonNullable<SidecarPack["license"]>;
+export type SidecarLicenseDetails = z.infer<typeof licenseDetailsSchema>;
+export type SidecarCopy = z.infer<typeof copySchema>;
 export type SidecarEntitlement = NonNullable<SidecarPack["entitlement"]>;
 export type SidecarProvenance = NonNullable<Sidecar["provenance"]>;
 
@@ -204,8 +302,13 @@ export function parseSidecar(text: string): Sidecar {
 
 /** How many items the long lists of the pack and of all assets have, before any is checked. */
 function countListed(content: unknown): Readonly<Record<string, number>> {
-  type Part = { files?: unknown; tags?: unknown; license?: { copies?: unknown } | null } | null;
-  const { assets, pack } = (content ?? {}) as { assets?: unknown; pack?: Part };
+  type License = { copies?: unknown } | null;
+  type Part = { files?: unknown; tags?: unknown; license?: License } | null;
+  const { assets, pack, licenses } = (content ?? {}) as {
+    assets?: unknown;
+    pack?: Part;
+    licenses?: unknown;
+  };
   const count = (parts: readonly (Part | undefined)[]): number => {
     let total = 0;
     for (const part of parts) {
@@ -215,7 +318,14 @@ function countListed(content: unknown): Readonly<Record<string, number>> {
     }
     return total;
   };
-  return { pack: count([pack]), assets: Array.isArray(assets) ? count(assets) : 0 };
+  const licensed = (Array.isArray(licenses) ? licenses : []).map((license: License) => ({
+    license,
+  }));
+  return {
+    pack: count([pack]),
+    assets: Array.isArray(assets) ? count(assets) : 0,
+    licenses: count(licensed),
+  };
 }
 
 function describeIssues(issues: readonly z.core.$ZodIssue[]): string {

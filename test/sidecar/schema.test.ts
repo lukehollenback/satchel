@@ -245,3 +245,78 @@ test("text is trimmed and made well formed, but file paths are left as they are"
   assert.equal(sidecar.assets?.[0]?.name, "Oak");
   assert.deepEqual(sidecar.assets?.[0]?.files, [" oak.png"]);
 });
+
+test("what only an export writes is accepted", () => {
+  const origin = { source: "human", actor: "owner", set_at: "2026-01-02T03:04:05.678Z" };
+  const details = { name: "Example License", slug: "example-license" };
+  const sidecar = sidecarJson(
+    {
+      field_provenance: { name: 0, description: 0, tags: 0, status: null },
+      tags: ["tree"],
+      tag_sources: [{ tag: "tree", source: "agent", confidence: 0.5 }],
+      license: { ...details, state: "confirmed", confirmed_copy: 1 },
+      entitlement: { store: "Example Store", license: details },
+    },
+    [
+      {
+        files: ["a.png", "b.png"],
+        grouped_by: "human",
+        frames: [0, null],
+        forms: [null, "shadow"],
+        field_provenance: { kind: 1 },
+      },
+    ],
+    {
+      complete: true,
+      origins: [
+        origin,
+        { source: "agent", actor: "x", evidence: "Page 1", accepted: true, accepted_at: SET_AT },
+      ],
+      licenses: [
+        {
+          ...details,
+          version: "2",
+          publisher: "Example Studio",
+          spdx_id: "LicenseRef-Example",
+          credit_text: "By Example Studio.",
+          copies: [
+            { text: "Terms.", source: "person", media_type: "text/html", taken_by: "human:owner" },
+            { sha256: "a".repeat(64), media_type: "application/pdf", file: "license.pdf" },
+          ],
+        },
+      ],
+    },
+  );
+  assert.deepEqual(parse(sidecar), sidecar);
+});
+
+const SET_AT = "2026-01-02T03:04:05.678Z";
+
+test("AC-S7 a number in a sidecar that stands for nothing is refused with its field", () => {
+  const origins = [{ source: "agent", actor: "x" }];
+  const files = ["a.png"];
+  refuse(sidecarJson({ field_provenance: { name: 1 } }, [], { origins }), /pack\.field_provenance/);
+  refuse(sidecarJson({ field_provenance: { name: 0 } }), /pack\.field_provenance/);
+  refuse(
+    sidecarJson({}, [{ files }, { files, field_provenance: { name: 7 } }], { origins }),
+    /assets\[1\]\.field_provenance/,
+  );
+  refuse(sidecarJson({ field_provenance: { size: 0 } }, [], { origins }), /Unknown field "size"/);
+  const license = { name: "Example License", copies: [{ text: "Terms." }] };
+  refuse(sidecarJson({ license: { ...license, confirmed_copy: 1 } }), /pack\.license/);
+  const named = { name: "Example License", confirmed_copy: 1 };
+  refuse(
+    sidecarJson({}, [{ files, license: named }], { licenses: [license] }),
+    /assets\[0\]\.license/,
+  );
+  refuse(sidecarJson({}, [{ files, frames: [0, 1] }]), /assets\[0\]\.frames/);
+  refuse(sidecarJson({}, [{ files, forms: [] }]), /assets\[0\]\.forms/);
+  refuse(sidecarJson({ license: { name: "X", copies: [{ source: "person" }] } }), /copies\[0\]/);
+});
+
+test("the list of licenses has the same limit as the licenses of the assets and the pack", () => {
+  const licenses = (count: number) =>
+    sidecarJson({}, [], { licenses: Array.from({ length: count }, (_, n) => ({ name: `L${n}` })) });
+  assert.equal(parse(licenses(101)).licenses?.length, 101);
+  refuse(licenses(102), /licenses → /);
+});

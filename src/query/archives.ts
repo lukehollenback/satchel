@@ -59,6 +59,8 @@ const ARCHIVE_COLUMNS = [
   "sidecar_noted_at",
   "sidecar_refused",
   "sidecar_error",
+  "sidecar_claims_at",
+  "sidecar_writing",
   "pack_id",
   "possible_update_of",
   "held_files",
