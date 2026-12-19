@@ -60,6 +60,11 @@ This checks the types of `web/`, builds it and runs `test/browser/` in a real br
 - All pages of one `site.open` share one clock. So moving it also makes a second tab ask for the activity.
 - The tests do not know `document`. Use locators, or give `page.evaluate` a text. `page.waitForFunction` does not work with a text, because the policy of the pages forbids it.
 - What needs no browser is in `test/web/`, and belongs to `npm run check`.
+- `page.evaluate` with a text gives what the text is, so a function in it is never called. Write `document.querySelector("input").focus()` and not `(input) => input.focus()`.
+- `page.waitForLoadState("networkidle")` does not tell that a list has read all parts it wants. `openPack` in `test/browser/pack.test.ts` counts the requests and waits until the page asks for no more.
+- A scroll by a script is told to the page with the next frame. What changes the list before that frame finds the old place, so let the page draw (`drawn` in the same file) before the next step.
+- Models are drawn without a graphics card there, which takes seconds. Wait for the color in the middle of the picture (`waitForColor` in `test/browser/model.test.ts`). Never `await` the module of the Draco encoder: it is a thenable that gives itself, so the test never ends.
+- `web/build/model-parts.ts` changes two files of the packages for models during the build, and stops the build when their text is another one. After an upgrade of `@google/model-viewer` or `three`, run `test/web/transcoder.test.ts` and `test/browser/model.test.ts` first.
 - A new page needs a line in `VIEWS` of `test/browser/names.test.ts`, which finds controls and images without a name, and the types say so. A new style sheet needs a line in `PAGES` of `test/web/styles.test.ts`. The build makes one style sheet of all, so that test refuses a class that two pages style, and a rule that counts on every page. What two pages need belongs to `web/src/styles/base.css`.
 
 ## Run it by hand

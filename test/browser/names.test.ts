@@ -54,10 +54,11 @@ function withoutName(tree: string): readonly string[] {
 
 /**
  * Canvases, players and models are in no tree, so each has a name or is inside of something that has
- * one.
+ * one. The name of a whole area, such as the panel of an asset, does not say what the picture is.
  */
 const LOOSE_PICTURES = `[...document.querySelectorAll("canvas, audio, model-viewer")].filter(
-  (each) => !each.alt && each.closest("[aria-label], [aria-hidden=true]") === null).length`;
+  (each) => !each.alt && each.closest(
+    "[aria-label]:not(aside, nav, section, main, form, ul), [aria-hidden=true]") === null).length`;
 
 async function assertNamed(page: BrowserPage, where: string): Promise<void> {
   const tree = await page.locator("body").ariaSnapshot();

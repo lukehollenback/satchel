@@ -28,8 +28,18 @@ const MARGIN = 400;
 
 const status = (page: Page, text: string) =>
   page.getByRole("main").getByRole("status").filter({ hasText: text });
-const scrollTo = (page: Page, top: number) =>
-  page.evaluate(`document.querySelector("main").scrollTop = ${top}`);
+/** Waits until the browser has drawn what was done last, and has told the page of a scroll. */
+const drawn = (page: Page) =>
+  page.evaluate("new Promise((done) => requestAnimationFrame(() => setTimeout(done)))");
+
+/**
+ * Scrolls by a script, which no person can do. The page is told only with the next frame, and until
+ * then it would keep the place where it was before.
+ */
+async function scrollTo(page: Page, top: number): Promise<void> {
+  await page.evaluate(`document.querySelector("main").scrollTop = ${top}`);
+  await drawn(page);
+}
 const assets = (page: Page) => cellsIn(page.getByRole("list", { name: /^Assets of / }));
 
 /** The assets that a person can see a part of, or all of, in the order of the page. */
@@ -76,10 +86,6 @@ const untilGoneFrom = (page: Page, id: string) =>
     const shown = await seen(page);
     return shown.length > 20 && !shown.includes(id);
   }, "the cells there");
-
-/** Waits until the browser has drawn what a key did. */
-const drawn = (page: Page) =>
-  page.evaluate("new Promise((done) => requestAnimationFrame(() => setTimeout(done)))");
 
 async function describePack(site: Site, packId: string, values: Record<string, string>) {
   await site.ctx.db.updateTable("packs").set(values).where("id", "=", packId).execute();
