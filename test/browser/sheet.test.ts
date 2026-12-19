@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 
 import { openSite, type Site } from "../support/browser.ts";
 import {
@@ -44,6 +44,14 @@ const isModal = (page: Page) =>
   page.evaluate<boolean>(`document.querySelector("dialog.asset").matches(":modal")`);
 const scrolled = (page: Page) =>
   page.evaluate<number>(`document.querySelector("dialog.asset").scrollTop`);
+
+/** What the keyboard of a phone does to the page. */
+const openKeyboard = (page: Page) =>
+  page.evaluate(`{
+    const view = window.visualViewport;
+    Object.defineProperty(view, "height", { value: innerHeight - ${KEYBOARD} });
+    view.dispatchEvent(new Event("resize"));
+  }`);
 
 test(
   "AC-U170 a sheet that the browser closes stays with what was typed",
@@ -103,14 +111,59 @@ test("AC-U170 a sheet stands on the keyboard of the device", TEST_TIMEOUT, async
   const panel = await openAsset(page, "Gate");
   const before = await boxOf(panel);
   assert.equal(Math.round(before.y + before.height), PHONE.height);
-  await page.evaluate(`{
-    const view = window.visualViewport;
-    Object.defineProperty(view, "height", { value: innerHeight - ${KEYBOARD} });
-    view.dispatchEvent(new Event("resize"));
-  }`);
+  await openKeyboard(page);
   const { y, height } = await boxOf(panel);
   assert.equal(Math.round(y + height), PHONE.height - KEYBOARD);
   assert.ok(y > 0, "What is below it can still be touched to close it.");
+});
+
+test("AC-U170 the keyboard covers no field that has the focus", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addGates(site);
+  const open = () => site.open("/", { viewport: PHONE, expected: [NO_PREVIEW] });
+  const assertSeen = async (field: Locator, top: number, end: number): Promise<void> => {
+    const { y, height } = await boxOf(field);
+    assert.ok(
+      y >= top && y + height <= end,
+      `It is at ${y} to ${y + height}, not ${top} to ${end}.`,
+    );
+  };
+
+  const page = await open();
+  const panel = await openAsset(page, "Gate");
+  await panel.getByRole("button", { name: "Edit", exact: true }).click();
+  const description = panel.getByLabel("Description", { exact: true });
+  await description.focus();
+  await openKeyboard(page);
+  await assertSeen(description, (await boxOf(panel)).y, PHONE.height - KEYBOARD);
+
+  // One that can be seen anyway stays where it is.
+  const second = await open();
+  await openAsset(second, "Gate");
+  await panelOf(second).getByRole("button", { name: "Edit", exact: true }).click();
+  await nameField(second).focus();
+  const before = await scrolled(second);
+  await openKeyboard(second);
+  await drawn(second);
+  assert.equal(await scrolled(second), before);
+});
+
+test("AC-U170 the keyboard covers no field of the filters", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addGates(site);
+  const page = await site.open("/", { viewport: PHONE, expected: [NO_PREVIEW] });
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const filters = page.getByRole("dialog", { name: "Filters" });
+  const tag = filters.locator("input:not([type=checkbox])");
+  await tag.focus();
+  await openKeyboard(page);
+  // That button lies over the end of the sheet.
+  const show = await boxOf(filters.getByRole("button", { name: /^Show/ }));
+  const { y, height } = await boxOf(tag);
+  assert.ok(
+    y >= (await boxOf(filters)).y && y + height <= show.y,
+    `It is at ${y}, above ${show.y}.`,
+  );
 });
 
 test("AC-U170 a panel is at the same place when the window changes", TEST_TIMEOUT, async (t) => {

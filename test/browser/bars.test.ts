@@ -22,6 +22,7 @@ const FINGER = 40;
 const tabs = (page: Page) => page.getByRole("navigation", { name: "Main" });
 const search = (page: Page) => page.getByRole("searchbox");
 const closeSearch = (page: Page) => page.getByRole("button", { name: "Close Search" });
+const clearSearch = (page: Page) => page.getByRole("button", { name: "Clear Search", exact: true });
 const plain = (name: string) => [{ name, paths: [`${name}.dat`] }];
 
 async function assertInside(page: Page, place: Locator, what: string): Promise<void> {
@@ -138,16 +139,33 @@ test("AC-U174 Escape and Enter in the search do only what is meant", TEST_TIMEOU
   assert.equal(await search(page).inputValue(), "wall");
 });
 
-test("AC-U174 the search has no cross of the browser", TEST_TIMEOUT, async (t) => {
+test("AC-U174 the search has one cross of our own in every window", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
+  await addPack(site.ctx, "Castle", plain("Wall"));
+  await addPack(site.ctx, "Forest", plain("Pine"));
   for (const viewport of [DESKTOP, PHONE]) {
-    const page = await site.open("/settings", { viewport });
+    const where = `At ${viewport.width} px.`;
+    const page = await site.open("/", { viewport, expected: [NO_PREVIEW] });
+    await waitForPacks(page, ["Castle", "Forest"]);
+    const crosses = page.locator("search").getByRole("button");
+    assert.equal(await crosses.count(), 0, where);
     await search(page).click();
-    await page.getByPlaceholder("Search").pressSequentially("wall");
+    await page.getByPlaceholder("Search").fill("wall");
+    await waitForPacks(page, ["Castle"]);
+    const cross = viewport === PHONE ? closeSearch(page) : clearSearch(page);
+    await cross.waitFor();
+    assert.equal(await crosses.count(), 1, where);
+    // The end of the field, where a browser has its own, only takes the focus.
     const { x, y, width, height } = await boxOf(search(page));
     await page.mouse.move(x + width / 2, y + height / 2);
     await page.mouse.click(x + width - 6, y + height / 2);
-    assert.equal(await search(page).inputValue(), "wall", `At ${viewport.width} px.`);
+    assert.equal(await search(page).inputValue(), "wall", where);
+
+    await cross.click();
+    await waitForPacks(page, ["Castle", "Forest"]);
+    assert.equal(await search(page).inputValue(), "", where);
+    await cross.waitFor({ state: "detached" });
+    if (viewport === DESKTOP) await untilFocused(search(page), "the search, for other words");
     await page.close();
   }
 });

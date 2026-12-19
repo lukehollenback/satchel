@@ -710,6 +710,7 @@ button:is(:disabled, [aria-disabled="true"]) {
     border-width: 1px 0 0;
     border-radius: var(--panel) var(--panel) 0 0;
     overscroll-behavior: contain;
+    scroll-padding-block: 12px;
   }
 
   /* A phone enlarges the page for smaller text. */
