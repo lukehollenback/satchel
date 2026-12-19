@@ -247,6 +247,36 @@ test("AC-U162 AC-U188 a pack has its notices and those of its license, and a lic
     assert.deepEqual(typesOf((await getPack(ctx, bare)).notices), ["choose-license"]);
   }));
 
+test("AC-U189 a notice about many packs lists only its own in the details of a pack or an asset", () =>
+  withContext(async (ctx) => {
+    const ids: string[] = [];
+    for (let n = 0; n < 1400; n += 1) {
+      const packId = await addPack(ctx, `A pack with a name of usual length ${n}`);
+      await setPackStatus(ctx, packId, "analyzed");
+      ids.push(packId);
+    }
+    const packId = ids[700] ?? "";
+    const [assetId] = (await assetIds(ctx, packId)).values();
+    const asset = await getAsset(ctx, assetId ?? "");
+    assert.ok(JSON.stringify(asset).length < 10_000, `${JSON.stringify(asset).length}`);
+
+    const whole = await listInbox(ctx);
+    const { notices } = await getPack(ctx, packId);
+    assert.deepEqual(asset.notices, notices);
+    assert.deepEqual(typesOf(notices), ["choose-license", "ready-for-review"]);
+    for (const [index, item] of whole.entries()) {
+      assert.ok(item.type === "choose-license" || item.type === "ready-for-review");
+      assert.deepEqual([item.packs.length, item.packCount], [1400, 1400]);
+      const packs = item.packs.filter((pack) => pack.id === packId);
+      assert.equal(packs.length, 1);
+      assert.deepEqual(notices[index], { ...item, packs });
+    }
+
+    const review = notices.find((item) => item.type === "ready-for-review") ?? assert.fail();
+    await dismissInboxItem(ctx, review.key, review.fingerprint);
+    assert.deepEqual(typesOf(await listInbox(ctx)), ["choose-license"]);
+  }));
+
 test("AC-U162 an asset has its own notices first, then those of its pack and of its license", () =>
   withContext(async (ctx) => {
     const [mit, cc0] = [await licenseIdOf(ctx, "mit"), await licenseIdOf(ctx, "cc0-1.0")];

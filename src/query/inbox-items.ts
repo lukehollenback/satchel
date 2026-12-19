@@ -54,7 +54,10 @@ export type InboxItem = InboxItemBase &
         readonly type: "choose-license";
         /** Null for all packs that name no vendor. */
         readonly vendor: string | null;
+        /** Only the one of the page in the details of a pack and of an asset. */
         readonly packs: readonly { readonly id: string; readonly name: string }[];
+        /** How many packs it is about, also where `packs` has one of them. */
+        readonly packCount: number;
       }
     | {
         readonly type: "license-copy";
@@ -99,12 +102,15 @@ export type InboxItem = InboxItemBase &
       }
     | {
         readonly type: "ready-for-review";
+        /** Only the one of the page in the details of a pack and of an asset. */
         readonly packs: readonly {
           readonly id: string;
           readonly name: string;
           /** Without ignored ones. */
           readonly assets: number;
         }[];
+        /** How many packs it is about, also where `packs` has one of them. */
+        readonly packCount: number;
       }
   );
 
@@ -235,6 +241,7 @@ async function findPacksWithoutLicense({ db }: Context): Promise<readonly Notice
           canDismiss: false,
           vendor,
           packs: own.map(nameOf),
+          packCount: own.length,
         },
         packIds,
         licenseId: null,
@@ -548,6 +555,7 @@ async function findPacksToReview({ db }: Context): Promise<readonly Notice[]> {
         ...aboutPacks(packs),
         canDismiss: true,
         packs: packs.map(({ id, name, assets }) => ({ id, name, assets })),
+        packCount: packs.length,
       },
       packIds: packs.map((pack) => pack.id),
       licenseId: null,

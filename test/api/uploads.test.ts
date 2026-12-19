@@ -258,7 +258,7 @@ test("AC-U55 all files together have a limit", async (t) => {
   const api = await openTestApi(t, { env: { EXTRACT_MAX_BYTES: "10" } });
   const open = (...sizes: number[]) =>
     api.post("/uploads", { files: sizes.map((size, n) => ({ path: `${n}.zip`, size })) });
-  await assertRefused(await open(6, 5), 413, "too_large", /11 bytes.*10 bytes.*EXTRACT_MAX_BYTES/);
+  await assertRefused(await open(6, 5), 413, "too_large", /11 B.*10 B.*EXTRACT_MAX_BYTES/);
   await assertRefused(await open(Number.MAX_SAFE_INTEGER), 413, "too_large");
   assert.equal((await open(5, 5)).status, 201);
   for (const size of [-1, 1.5, 2 ** 60]) await assertRefused(await open(size), 400, "bad_request");

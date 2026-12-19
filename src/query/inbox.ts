@@ -57,10 +57,12 @@ export async function listInbox(ctx: Context): Promise<readonly InboxItem[]> {
 function relate(notices: readonly Notice[]): Notices {
   const byPack = new Map<string, Notice[]>();
   for (const notice of notices) {
+    const itemFor = itemForPacks(notice.item);
     for (const packId of notice.packIds) {
+      const shown = { ...notice, item: itemFor(packId) };
       const others = byPack.get(packId);
-      if (others) others.push(notice);
-      else byPack.set(packId, [notice]);
+      if (others) others.push(shown);
+      else byPack.set(packId, [shown]);
     }
   }
   const byLicense = Map.groupBy(notices, (notice) => notice.licenseId);
@@ -82,6 +84,25 @@ function relate(notices: readonly Notice[]): Notices {
     hasMissingFiles: (packId) =>
       byPack.get(packId)?.some(({ item }) => item.type === "file-missing") ?? false,
   };
+}
+
+/**
+ * The item as the page of each of its packs shows it. One that can be about every pack of the
+ * library names just that pack there, because a person opens hundreds of them (AC-U189).
+ */
+function itemForPacks(item: InboxItem): (packId: string) => InboxItem {
+  switch (item.type) {
+    case "choose-license": {
+      const packs = Map.groupBy(item.packs, (pack) => pack.id);
+      return (packId) => ({ ...item, packs: packs.get(packId) ?? [] });
+    }
+    case "ready-for-review": {
+      const packs = Map.groupBy(item.packs, (pack) => pack.id);
+      return (packId) => ({ ...item, packs: packs.get(packId) ?? [] });
+    }
+    default:
+      return () => item;
+  }
 }
 
 /** An item as a person saw it. */
