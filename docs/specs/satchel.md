@@ -963,6 +963,10 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U123** When the answer about a file is lost, a file that arrived is not sent again, and a refusal is told with its reason. A file that breaks off 5 times while Satchel answers fails.
 - **AC-U124** A folder that only organizes is split as the import would, at any depth, also with "Choose Folder": each archive, each folder pack with a sidecar and each sidecar alone is added on its own at the top of `downloads/`, and the page says so once. Junk beside them is left out. A folder with a loose file or a sidecar of its own stays one. Dropping the same folder again sends only what is missing.
 - **AC-U125** Of two archives or folders of one drop that would get the same name in `downloads/`, the first is sent. The other one is refused with the paths of both before anything of it is sent, does not count as there already, and has no "Send Again".
+- **AC-U126** A person who uses only the keyboard can upload archives, find an asset, open and close it, and confirm a license for its packs. On the way the focus is always on something that can be seen, and never nowhere.
+- **AC-U127** A collection of archives with sidecars that is dropped as one folder is in the library afterwards, with the names, collections and licenses of the sidecars. Each license is one item in the Inbox, and one confirmation of it covers all packs with its license file and no pack of another license.
+- **AC-U128** Less than 2,000 cells are in the page at any time, however many assets a pack has and however small its cells are. At the end of 5,000 assets too, a change of the size keeps the same asset in view.
+- **AC-U129** When Satchel is started anew while a person scrolls through a pack, the page says once that it cannot be reached and keeps its place and its cells. Then it reads on by itself.
 - **AC-U130** When a button goes away because it was used, the focus goes on in the nearest part of the page around it, and what is in view does not move. A button that waits for an answer or was refused keeps the focus. Who is somewhere else on the page by then stays there.
 
 ### 11.3 Uploads
