@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import type { FacetsView } from "../../../src/api/contract.ts";
-import { type LibraryFilter, MAX_TAGS } from "../address.ts";
+import { type LibraryFilter, MAX_TAGS, withTags } from "../address.ts";
 import { Glyph } from "../glyph.tsx";
 import type { GlyphName } from "../glyphs.ts";
 import { LeavingButton } from "../leaving-button.tsx";
@@ -32,6 +32,8 @@ export function Filters(props: FiltersProps) {
   const { filter, found, onChange } = props;
   const isSmall = useSmallWindow();
   const [isOpen, setIsOpen] = useState(false);
+  // Or it would open by itself when the window gets small again.
+  if (!isSmall && isOpen) setIsOpen(false);
   const close = (): void => setIsOpen(false);
   const set = countSet(filter);
   return (
@@ -92,6 +94,9 @@ function Facets({ filter, all, found, onChange }: FiltersProps) {
   const kinds = keysOf(KIND_LABELS).filter(
     (value) => kind.includes(value) || all.kinds.some((facet) => facet.value === value),
   );
+  const isGone =
+    collectionId !== undefined && !all.collections.some(({ value }) => value === collectionId);
+  const others = { ...rest, kind, licenseState };
   return (
     <>
       <Choices
@@ -120,11 +125,20 @@ function Facets({ filter, all, found, onChange }: FiltersProps) {
             .sort((a, b) => a.label.localeCompare(b.label, "en", { numeric: true }))}
           chosen={collectionId === undefined ? [] : [collectionId]}
           counts={found?.collections ?? null}
-          onToggle={(value) => {
-            const others = { ...rest, kind, licenseState };
-            onChange(value === collectionId ? others : { ...others, collectionId: value });
-          }}
+          onToggle={(value) =>
+            onChange(value === collectionId ? others : { ...others, collectionId: value })
+          }
         />
+      )}
+      {isGone && (
+        <fieldset>
+          <legend className={all.collections.length > 0 ? "unseen" : undefined}>Collection</legend>
+          <Given
+            glyph="collection"
+            names={[{ value: collectionId, label: "No Assets" }]}
+            onRemove={() => onChange(others)}
+          />
+        </fieldset>
       )}
       <Statuses filter={filter} onChange={onChange} />
       <Tags filter={filter} onChange={onChange} />
@@ -161,15 +175,19 @@ function Choices<T extends string>(props: ChoicesProps<T>) {
       {choices.map(({ value, label, glyph }) => {
         const isChosen = chosen.includes(value);
         const count = counts?.find((facet) => facet.value === value)?.count ?? 0;
+        // It stays where it is, but leads nowhere (AC-U27). What is chosen can be given up.
+        const isIdle = counts !== null && count === 0 && !isChosen;
         return (
           <button
             key={value}
             type="button"
             className="choice"
             aria-pressed={isChosen}
-            // It stays where it is, but leads nowhere (AC-U27). What is chosen can be given up.
-            disabled={counts !== null && count === 0 && !isChosen}
-            onClick={() => onToggle(value)}
+            // Not `disabled`, or giving it up would take the focus from it (AC-U130).
+            aria-disabled={isIdle}
+            onClick={() => {
+              if (!isIdle) onToggle(value);
+            }}
           >
             <Glyph name={glyph} />
             <span dir="auto">{label}</span>{" "}
@@ -237,12 +255,13 @@ function Tags({ filter, onChange }: Pick<FiltersProps, "filter" | "onChange">) {
   const add = (name: string): void => {
     if (!tag.includes(name)) onChange({ ...filter, tag: [...tag, name] });
   };
-  const remove = (name: string): void => {
-    const left = tag.filter((each) => each !== name);
-    // With one tag, all and any are the same.
-    const mode = tagMode !== undefined && left.length > 1 ? { tagMode } : {};
-    onChange({ ...others, ...mode, tag: left });
-  };
+  const remove = (name: string): void =>
+    onChange(
+      withTags(
+        filter,
+        tag.filter((each) => each !== name),
+      ),
+    );
   return (
     // It gets the focus when the field for a tag goes away, because there are enough.
     <fieldset tabIndex={-1}>
