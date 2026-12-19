@@ -10,11 +10,15 @@ import {
   choosePacks,
   dismissNews,
   firstDraft,
+  keepChoices,
   type LicenseDraft,
   learnOwn,
+  leaveCurated,
+  loseConfirmation,
   noteOwn,
   refuse,
   settleDraft,
+  startConfirmation,
 } from "../../web/src/licenses/license-draft.ts";
 import { isChosen } from "../../web/src/licenses/pack-choices.ts";
 import { dropSent, listTermEdits, type TermDrafts } from "../../web/src/licenses/term-drafts.ts";
@@ -300,4 +304,33 @@ test("AC-U75 characters that turn the direction of text are written as codes", (
     all.map((code) => `[U+${code.toString(16).toUpperCase().padStart(4, "0")}]`).join(""),
   );
   assert.equal(markDirections("ליער\n Wald"), "ליער\n Wald");
+});
+
+test("AC-U71 AC-U72 a curated license is known without the packs that its local copy took", () => {
+  const curated = license({
+    isCurated: true,
+    copies: [copy("new"), copy("old")],
+    uses: [use("A")],
+  });
+  const draft = noteOwn(
+    { ...firstDraft(curated), known: { ...knownOf(curated), copyIds: new Set() }, text: "Typed." },
+    curated,
+    { terms: { ai_training: { value: "no" } }, copyIds: ["old"] },
+  );
+  const left = leaveCurated(draft, curated);
+  assert.deepEqual([left.text, left.terms, chosenOf(left, curated)], ["", {}, []]);
+  const empty = { ...curated, uses: [] };
+  assert.deepEqual(textsOf(left, empty), ["There is a newer copy of its text."]);
+  assert.ok(textsOf(left, curated).includes("This pack has the license now:"));
+});
+
+test("AC-U71 a confirmation leaves a choice only when it was refused", () => {
+  const shown = license({ uses: [use("A"), use("B")] });
+  const sent = startConfirmation(firstDraft(shown), shown, [use("A")]);
+  assert.equal(settleDraft(sent, shown), sent);
+  assert.deepEqual(chosenOf(keepChoices(sent), shown), ["A", "B"]);
+  assert.deepEqual(chosenOf(loseConfirmation(sent), shown), ["B"]);
+  // Another state was read before the answer came.
+  const settled = settleDraft(sent, { ...shown });
+  assert.deepEqual([settled.confirming, chosenOf(settled, shown)], [null, ["B"]]);
 });

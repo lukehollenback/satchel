@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 
 import type { LicenseDetailsView } from "../../../src/api/contract.ts";
-import { firstDraft, type LicenseDraft, settleDraft } from "./license-draft.ts";
+import { firstDraft, type LicenseDraft, leaveCurated, settleDraft } from "./license-draft.ts";
 
 /**
  * They are kept outside of the page, because new terms of a curated license open the page of
@@ -45,9 +45,10 @@ export function changeDraft(
 }
 
 /** Takes a draft to the local copy that a curated license just got. */
-export function moveDraft(fromId: string, toId: string, hadPacks: boolean): void {
-  const draft = drafts.get(fromId);
+export function moveDraft(curated: LicenseDetailsView, toId: string): void {
+  const draft = drafts.get(curated.id);
   if (draft === undefined) return;
-  drafts.delete(fromId);
-  put(toId, { ...draft, madeFrom: { name: draft.known.name, hadPacks } });
+  put(curated.id, leaveCurated(draft, curated));
+  const madeFrom = { name: draft.known.name, hadPacks: curated.uses.length > 0 };
+  put(toId, { ...draft, madeFrom });
 }

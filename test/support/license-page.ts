@@ -104,3 +104,8 @@ export async function placeOf(locator: Locator): Promise<readonly [number, numbe
 export async function settle(page: Page): Promise<void> {
   await page.evaluate("fetch('/api/v1/activity').then((answer) => answer.text())");
 }
+
+/** Waits until a person can press it, without pressing it. */
+export async function waitUntilActive(locator: Locator): Promise<void> {
+  await locator.click({ trial: true });
+}

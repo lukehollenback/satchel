@@ -22,6 +22,7 @@ import {
   settle,
   statesOf,
   TERMS,
+  waitUntilActive,
 } from "../support/license-page.ts";
 import {
   addPack,
@@ -131,7 +132,7 @@ test("AC-L16 AC-U31 terms are shown in words and saved together", TEST_TIMEOUT, 
 
   await button(page, "Save Terms").click();
   await page.getByText("The terms are saved.").waitFor();
-  assert.ok(await confirm.isEnabled());
+  await waitUntilActive(confirm);
   assert.deepEqual(changes, [`PATCH /licenses/${id}/terms`]);
   assert.equal(await news(page).count(), 0, "What a person did is no news.");
   const { terms } = await getLicense(site.ctx, id);
@@ -145,7 +146,7 @@ test("AC-L16 AC-U31 terms are shown in words and saved together", TEST_TIMEOUT, 
   await answer(page, "Allows Changes", "Yes").click();
   await button(page, "Discard Changes").click();
   await assertChecked(answer(page, "Allows Changes", "Not stated"), true, "Discarded");
-  assert.ok(await confirm.isEnabled());
+  await waitUntilActive(confirm);
 });
 
 test("AC-L6 AC-U31 saving a curated license opens its local copy", TEST_TIMEOUT, async (t) => {
