@@ -1,8 +1,9 @@
-import { type KeyboardEvent, useEffect, useState } from "react";
+import { type KeyboardEvent, useState } from "react";
 
 import type { AssetCardView, PackAssets } from "../../../src/api/contract.ts";
 import { LeavingButton } from "../leaving-button.tsx";
 import { useReadParts } from "../queries.ts";
+import { useSettled } from "../use-settled.ts";
 
 const FOUND_AT_ONCE = 50;
 /** After the last letter, so that not each of them is searched for. */
@@ -22,7 +23,7 @@ export interface AssetFinderProps {
 export function AssetFinder(props: AssetFinderProps) {
   const { packId, leftOutId, chosenIds, onAdd, onLeaveOut } = props;
   const [text, setText] = useState("");
-  const query = useDelayed(text.trim());
+  const query = useSettled(text.trim(), SEARCH_DELAY_MS);
   const params = new URLSearchParams({ limit: String(FOUND_AT_ONCE) });
   if (query !== "") params.set("query", query);
   const found = useReadParts<PackAssets>(`/packs/${packId}/assets`, params);
@@ -72,13 +73,4 @@ export function AssetFinder(props: AssetFinderProps) {
       )}
     </fieldset>
   );
-}
-
-function useDelayed(value: string): string {
-  const [delayed, setDelayed] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setDelayed(value), SEARCH_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [value]);
-  return delayed;
 }

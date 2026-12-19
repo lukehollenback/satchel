@@ -228,6 +228,7 @@
 }
 
 .asset section > h2 {
+  flex: 1 1 100%;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -252,8 +253,25 @@
   min-width: 0;
 }
 
+.unsaved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
 .copy-path > p {
   font-size: 12px;
+}
+
+/* The form ends where the panel ends, and a refusal has a line of its own. */
+.asset .form-acts {
+  padding-inline: 0;
+}
+
+.asset .form-acts > p:not(:empty) {
+  flex-basis: 100%;
 }
 
 .asset-acts {
