@@ -507,7 +507,7 @@ main::-webkit-scrollbar-track {
   margin: 0;
 }
 
-.form-acts > p:empty {
+.form-acts > :empty {
   flex-basis: 0;
 }
 

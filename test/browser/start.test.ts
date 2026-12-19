@@ -6,7 +6,7 @@ import type { Page } from "playwright-core";
 import { openSite, type Site, type SiteOptions } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { launchBrowser } from "../support/launch-browser.ts";
-import { endSessionAt, waitForPacks } from "../support/library-page.ts";
+import { endSessionAt, logOut, waitForPacks } from "../support/library-page.ts";
 import { makePng } from "../support/media.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -35,6 +35,9 @@ async function openLibrary(t: TestContext, options: SiteOptions = {}): Promise<S
 const search = (page: Page) => page.getByRole("searchbox");
 const heading = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
 const pathOf = (page: Page): string => page.url().replace(/^http:\/\/[^/]+/, "");
+
+const themeChoice = (page: Page, name: string, state: { pressed?: boolean } = {}) =>
+  page.getByRole("group", { name: "Theme" }).getByRole("button", { name, ...state });
 
 async function logIn(page: Page, password: string): Promise<void> {
   await page.getByLabel("Password").fill(password);
@@ -173,8 +176,7 @@ test("AC-U23 logging out leaves nothing of the library on the page", TEST_TIMEOU
   assert.equal(await page.getByText("Log Out").count(), 0, "Nobody is logged in.");
   await logIn(page, PASSWORD);
   await waitForPacks(page, ["Castle"]);
-  await openSettings(page);
-  await page.getByRole("button", { name: "Log Out" }).click();
+  await logOut(page);
   await login.waitFor();
   assert.equal(pathOf(page), "/");
   assert.doesNotMatch(await page.content(), /Castle|wall/);
@@ -183,7 +185,7 @@ test("AC-U23 logging out leaves nothing of the library on the page", TEST_TIMEOU
 
   const open = await openSite(t);
   const free = await open.open("/settings");
-  await free.getByText("UI_PASSWORD").waitFor();
+  await free.getByRole("heading", { name: "No Password Set" }).waitFor();
   assert.equal(await free.getByRole("button", { name: "Log Out" }).count(), 0);
 });
 
@@ -226,23 +228,22 @@ test("AC-U19 a library that changed is offered and not forced", TEST_TIMEOUT, as
 test("AC-U20 the theme is remembered", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const groundOf = (page: Page) => page.evaluate("getComputedStyle(document.body).backgroundColor");
-  const light = await site.open("/inbox", { colorScheme: "light" });
+  const light = await site.open("/settings", { colorScheme: "light" });
   assert.equal(await groundOf(light), LIGHT_GROUND);
 
-  const page = await site.open("/inbox", { colorScheme: "dark" });
+  const page = await site.open("/settings", { colorScheme: "dark" });
   assert.equal(await groundOf(page), DARK_GROUND);
-  await openSettings(page);
-  const theme = (name: string) =>
-    page.getByRole("group", { name: "Theme" }).getByRole("button", { name, exact: true });
-  await theme("Light").click();
+  await themeChoice(page, "System", { pressed: true }).waitFor();
+  await themeChoice(page, "Light").click();
   assert.equal(await groundOf(page), LIGHT_GROUND);
   await page.reload();
-  await theme("Light").waitFor();
-  assert.equal(await theme("Light").getAttribute("aria-pressed"), "true");
+  await themeChoice(page, "Light", { pressed: true }).waitFor();
   assert.equal(await groundOf(page), LIGHT_GROUND);
-  // Back to what the system says.
-  await theme("System").click();
+  // It follows the system again, also while the page is open.
+  await themeChoice(page, "System").click();
   assert.equal(await groundOf(page), DARK_GROUND);
+  await page.emulateMedia({ colorScheme: "light" });
+  assert.equal(await groundOf(page), LIGHT_GROUND);
 });
 
 test("AC-U21 a server that is gone is told in one line", TEST_TIMEOUT, async (t) => {
@@ -311,7 +312,6 @@ test("AC-U43 logging out clears every tab of the browser", TEST_TIMEOUT, async (
   const site = await openLibrary(t, { env: { UI_PASSWORD: PASSWORD } });
   const first = await site.open("/?query=wall", { expected: [REFUSED] });
   const login = (page: Page) => page.getByRole("dialog", { name: "Log In" });
-  const logOut = (page: Page) => page.getByRole("button", { name: "Log Out" }).click();
   const assertCleared = async (page: Page): Promise<void> => {
     await page.waitForURL(`${site.address}/`);
     await login(page).waitFor();
@@ -343,6 +343,10 @@ test("AC-U43 logging out clears every tab of the browser", TEST_TIMEOUT, async (
     await page.goto("/?query=wall");
     await waitForPacks(page, ["Castle"]);
   }
+  // The button is there already when the session ends.
+  await second.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
+  const button = second.getByRole("button", { name: "Log Out" });
+  await button.waitFor();
   const refusal = deferred();
   await second.route("**/api/v1/logout", async (route) => {
     await refusal.promise;
@@ -355,9 +359,9 @@ test("AC-U43 logging out clears every tab of the browser", TEST_TIMEOUT, async (
   await first.context().clearCookies();
   await first.clock.fastForward(POLL_MS);
   await login(first).getByText("Your session has ended.").waitFor();
-  await logOut(second);
+  await button.click();
   assert.match(await first.content(), /Castle/);
-  assert.ok(await heading(second, "Settings").isVisible());
+  assert.match(await second.content(), /LIBRARY_ROOT/);
   refusal.resolve();
   await assertCleared(second);
   await assertCleared(first);
@@ -424,7 +428,8 @@ test("AC-U47 a browser that blocks the data of sites shows the page", TEST_TIMEO
     get() { throw new DOMException("Access is denied for this document.", "SecurityError"); },
   })`);
   await page.goto("/settings");
-  await page.getByRole("button", { name: "Light", exact: true }).click();
+  await themeChoice(page, "Light").click();
+  await themeChoice(page, "Light", { pressed: true }).waitFor();
   assert.equal(
     await page.evaluate("getComputedStyle(document.body).backgroundColor"),
     LIGHT_GROUND,
