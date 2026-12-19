@@ -49,22 +49,52 @@ export async function replaceTags(
       ...stamp,
     })),
   );
+  // One that is given again as it was stays, so it is no change of the pack (AC-R8).
+  const keyOf = (row: TagUse) =>
+    JSON.stringify([row.entityId, row.tag_id, row.source, row.confidence]);
+  const given = new Set(rows.map(keyOf));
+  const removed: string[] = [];
   for (const chunk of inChunks(assignments.map((assignment) => assignment.id))) {
-    const remove =
+    const present =
       entity === "pack"
-        ? ctx.db.deleteFrom("pack_tags").where("pack_id", "in", chunk)
-        : ctx.db.deleteFrom("asset_tags").where("asset_id", "in", chunk);
-    await remove.where("source", "!=", "human").execute();
+        ? ctx.db
+            .selectFrom("pack_tags")
+            .select(["id", "pack_id as entityId", "tag_id", "source", "confidence"])
+            .where("pack_id", "in", chunk)
+            .where("source", "!=", "human")
+        : ctx.db
+            .selectFrom("asset_tags")
+            .select(["id", "asset_id as entityId", "tag_id", "source", "confidence"])
+            .where("asset_id", "in", chunk)
+            .where("source", "!=", "human");
+    for (const row of await present.execute()) if (!given.has(keyOf(row))) removed.push(row.id);
   }
+  await removeTagRows(ctx, entity, removed);
   await insertTagRows(ctx, entity, rows);
 }
 
-interface NewTagRow extends AuditStamp {
+async function removeTagRows(
+  ctx: Context,
+  entity: "pack" | "asset",
+  ids: readonly string[],
+): Promise<void> {
+  const table = entity === "pack" ? "pack_tags" : "asset_tags";
+  for (const chunk of inChunks(ids)) {
+    await ctx.db.deleteFrom(table).where("id", "in", chunk).execute();
+  }
+}
+
+/** A tag of a pack or an asset, and who gave it. */
+interface TagUse {
   readonly id: string;
   readonly entityId: string;
   readonly tag_id: string;
-  readonly source: ActorSource;
+  readonly source: string;
   readonly confidence: number | null;
+}
+
+interface NewTagRow extends TagUse, AuditStamp {
+  readonly source: ActorSource;
 }
 
 /** A tag that is there already stays as it is, with the record of who gave it. */
@@ -116,10 +146,7 @@ export async function editTags(
           .where("asset_tags.asset_id", "=", id)
           .execute();
   const removed = rows.filter((row) => !wanted.has(foldName(row.name))).map((row) => row.id);
-  for (const chunk of inChunks(removed)) {
-    const table = entity === "pack" ? "pack_tags" : "asset_tags";
-    await ctx.db.deleteFrom(table).where("id", "in", chunk).execute();
-  }
+  await removeTagRows(ctx, entity, removed);
   const present = new Set(rows.map((row) => foldName(row.name)));
   const added = names.filter((name) => !present.has(foldName(name)));
   const tagIds = await ensureTags(ctx, added);

@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { getAsset } from "../../src/query/asset-details.ts";
+import { getCollection, renameCollection } from "../../src/query/collections.ts";
 import { writeFields } from "../../src/query/fields.ts";
 import { mergeAssets } from "../../src/query/grouping-decisions.ts";
 import { listInbox } from "../../src/query/inbox.ts";
@@ -17,6 +18,7 @@ import { setAssetStatus } from "../../src/query/regroup.ts";
 import { reviewPacks, sendPacksBack } from "../../src/query/reviews.ts";
 import { countFacets } from "../../src/query/search.ts";
 import { refreshStatus } from "../../src/query/search-index.ts";
+import { getTagNamed, renameTag } from "../../src/query/tag-edits.ts";
 import { replaceTags } from "../../src/query/tags.ts";
 import { writeZip } from "../support/archives.ts";
 import { deferred } from "../support/deferred.ts";
@@ -259,6 +261,135 @@ test("AC-R10 a later sidecar replaces neither values nor tags that a review acce
     assert.deepEqual(await contentOf(ctx), content);
   }));
 
+/** The name of the main file of the asset that has oak.dat. */
+async function mainFileOf({ db }: Context): Promise<string> {
+  const { path } = await db
+    .selectFrom("files")
+    .innerJoin("assets", "assets.id", "files.asset_id")
+    .innerJoin("files as main", "main.id", "assets.primary_file_id")
+    .select("main.rel_path as path")
+    .where("files.rel_path", "=", "oak.dat")
+    .executeTakeFirstOrThrow();
+  return path;
+}
+
+const BOTH = ["oak.dat", "elm.dat"];
+
+for (const [who, choice] of [
+  ["a sidecar", { primary_file: "oak.dat" }],
+  ["only the rules", {}],
+] as const) {
+  test(`AC-R10 a later sidecar does not replace a reviewed main file that ${who} chose`, () =>
+    withImportedPack(async (ctx, packId, say) => {
+      await say({}, { files: BOTH, name: "Tree", ...choice });
+      assert.equal(await mainFileOf(ctx), "oak.dat");
+      await reviewShown(ctx, [packId]);
+      const content = await contentOf(ctx);
+      assert.deepEqual(await reviewShown(ctx, [packId]), { changed: 0, outdated: [] });
+      assert.deepEqual(await contentOf(ctx), content);
+
+      const tree = await assetNamed(ctx, "Tree");
+      const giver = who === "a sidecar" ? "agent" : "importer";
+      assert.equal((await originsOf(ctx, tree)).primary_file, giver, "It still says who gave it.");
+      await say({}, { files: BOTH, primary_file: "elm.dat" });
+      assert.equal(await mainFileOf(ctx), "oak.dat");
+      await say({}, { files: ["elm.dat", "oak.dat"] });
+      assert.equal(await mainFileOf(ctx), "oak.dat", "Another order is no other main file.");
+    }));
+}
+
+test("AC-R10 a reviewed main file that leaves its asset is not accepted any more", () =>
+  withImportedPack(async (ctx, packId, say) => {
+    await say({}, { files: BOTH, primary_file: "elm.dat", name: "Tree" });
+    await reviewShown(ctx, [packId]);
+    await say({}, { standalone: true, name: "Oak" });
+    assert.equal(await mainFileOf(ctx), "oak.dat");
+    const accepted = await ctx.db
+      .selectFrom("provenance")
+      .innerJoin("assets", "assets.id", "provenance.entity_id")
+      .innerJoin("files", "files.id", "assets.primary_file_id")
+      .select("files.rel_path as path")
+      .where("field", "=", "primary_file")
+      .where("accepted_at", "is not", null)
+      .execute();
+    assert.deepEqual(
+      accepted.filter(({ path }) => path === "oak.dat"),
+      [],
+    );
+  }));
+
+test("AC-R8 only a sidecar that says something else gives a pack another revision", () =>
+  withImportedPack(async (ctx, packId, say) => {
+    const license = { name: "MIT", slug: "mit" };
+    const pack = {
+      name: "Woods",
+      description: "Good.",
+      vendor: "Some Vendor",
+      collection: "Nature",
+      source_url: "https://example.com/woods",
+      version: "1",
+      tags: ["forest", "green"],
+      license,
+      entitlement: { store: "Some Store", seats: 1 },
+    };
+    const oak = {
+      files: BOTH,
+      primary_file: "oak.dat",
+      name: "Tree",
+      kind: "sprite",
+      description: "Good.",
+      style: "pixel art",
+      tags: ["tree", "leaf"],
+      license,
+    };
+    const revision = async () => (await getPack(ctx, packId)).reviewRevision;
+    const assertChanges = async (what: string, otherPack: Said, otherOak: Said) => {
+      const before = await revision();
+      await say({ ...pack, ...otherPack }, { ...oak, ...otherOak });
+      const after = await revision();
+      assert.notEqual(after, before, what);
+      await say({ ...pack, ...otherPack }, { ...oak, ...otherOak });
+      assert.equal(await revision(), after, `${what}, applied again`);
+    };
+    await assertChanges("everything", {}, {});
+    for (const [field, value] of Object.entries({
+      name: "Grove",
+      description: "Better.",
+      vendor: "Other Vendor",
+      collection: "Outdoors",
+      source_url: "https://example.com/grove",
+      version: "2",
+      tags: ["forest"],
+      entitlement: { store: "Other Store", seats: 1 },
+    })) {
+      await assertChanges(`the ${field} of the pack`, { [field]: value }, {});
+      await assertChanges(`the old ${field} of the pack`, {}, {});
+    }
+    for (const [field, value] of Object.entries({
+      primary_file: "elm.dat",
+      name: "Trunk",
+      kind: "model",
+      description: "Better.",
+      style: "flat",
+      tags: ["tree", "bark"],
+    })) {
+      await assertChanges(`the ${field} of the asset`, {}, { [field]: value });
+      await assertChanges(`the old ${field} of the asset`, {}, {});
+    }
+    await assertChanges("the status of the asset", {}, { status: "analyzed" });
+  }));
+
+test("AC-R8 a main file that the rules choose anew gives a pack another revision", () =>
+  withImportedPack(async (ctx, packId, say) => {
+    // The sidecar writes nothing else the second time, because the name is a person's.
+    await editPackShown(ctx, packId, { name: "Mine" });
+    await say({}, { files: BOTH });
+    const shown = await shownPacks(ctx, [packId]);
+    await say({}, { files: BOTH.toReversed() });
+    assert.equal(await mainFileOf(ctx), "elm.dat");
+    assert.deepEqual(await reviewPacks(ctx, shown), { changed: 0, outdated: [packId] });
+  }));
+
 test("AC-R8 a review leaves out a pack that changed since it was shown, and names it", () =>
   withLibrary(async (ctx) => {
     const agent = withActor(ctx, AGENT);
@@ -282,6 +413,7 @@ test("AC-R8 a review leaves out a pack that changed since it was shown, and name
     const changes: readonly (readonly [string, () => Promise<unknown>])[] = [
       ["a value of the pack", () => writeFields(agent, "pack", trees, { description: "New." })],
       ["a value of an asset", () => writeFields(agent, "asset", ash, { style: "pixel art" })],
+      ["an accepted value", () => editAssetShown(ctx, ash, { style: "pixel art" })],
       ["a tag of the pack", () => tag("pack", trees, ["forest"])],
       ["a tag of an asset", () => tag("asset", ash, ["tree"])],
       ["no tag any more", () => tag("asset", ash, [])],
@@ -309,10 +441,21 @@ test("AC-R8 what a review does not accept keeps no pack out of it", () =>
   withLibrary(async (ctx) => {
     const trees = await addPack(ctx, "Trees", ["Ash", "Oak"]);
     const doors = await addPack(ctx, "Doors");
+    const agent = withActor(ctx, AGENT);
+    await replaceTags(agent, "pack", [
+      { id: trees, tags: ["forest"], source: "agent", confidence: null },
+    ]);
+    await editPackShown(ctx, trees, { collection: "Nature" });
+    await editPackShown(ctx, doors, { collection: "Houses" });
     const shown = await shownPacks(ctx, [trees]);
+    await renameTag(ctx, { ...(await getTagNamed(ctx, "forest")), name: "woods" });
+    const collection = async () =>
+      getCollection(ctx, (await getPack(ctx, trees)).collection?.id ?? "");
+    await renameCollection(ctx, { ...(await collection()), name: "Outdoors" });
+    await renameCollection(ctx, { ...(await collection()), name: "Houses", merge: true });
     await propose(ctx, trees, await licenseIdOf(ctx, "mit"));
     await propose(ctx, trees, await licenseIdOf(ctx, "mit"), ["Oak"]);
-    await writeFields(withActor(ctx, AGENT), "pack", doors, { description: "Of another pack." });
+    await writeFields(agent, "pack", doors, { description: "Of another pack." });
     assert.deepEqual(await reviewPacks(ctx, shown), { changed: 1, outdated: [] });
   }));
 
@@ -404,7 +547,7 @@ test("AC-R9 other work is done between two packs, and not after all of them", ()
       return result;
     });
     await began.promise;
-    await ctx.db.updateTable("packs").set({ version: "Meanwhile." }).execute();
+    await ctx.db.updateTable("packs").set({ updated_by: "Meanwhile." }).execute();
     assert.equal(finished, false, "A change of something else did not wait for all packs.");
     assert.deepEqual(await review, { changed: 6, outdated: [] });
   }));

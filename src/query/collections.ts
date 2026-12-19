@@ -65,7 +65,12 @@ export async function assignCollection(
   if (id === pack.collectionId) return;
   await ctx.db
     .updateTable("packs")
-    .set({ collection_id: id, ...touchStamp(ctx) })
+    // Raised here and by no trigger, because merging collections is no change of it (spec §10).
+    .set((eb) => ({
+      collection_id: id,
+      revision: eb("revision", "+", 1),
+      ...touchStamp(ctx),
+    }))
     .where("id", "=", packId)
     .execute();
   if (pack.collectionId !== null) await removeIfEmpty(ctx, pack.collectionId);

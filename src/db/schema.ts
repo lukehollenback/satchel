@@ -31,8 +31,9 @@ export interface PacksTable extends Audited {
   /** When it last became `analyzed`, and with that ready for a review. Null when it never did. */
   ready_at: string | null;
   /**
-   * Another number after each change of a value, a tag, a status or the assets, which is what a
-   * review accepts (spec §10). Triggers of the database raise it, so nothing has to write it.
+   * Another number after each change of a value, a tag, a status, a main file or the assets, which
+   * is what a review accepts (spec §10). Triggers of the database raise it, so nothing has to write
+   * it, except when a pack gets another collection.
    */
   revision: Generated<number>;
   /** The newest copy of the license's text when a person confirmed it. */

@@ -1,8 +1,8 @@
-import { assertHuman, type Context } from "../context.ts";
+import { assertHuman, type Context, IMPORTER, withActor } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import { inChunks } from "./chunks.ts";
 import { EditConflictError, NotFoundError } from "./errors.ts";
-import { acceptValues } from "./fields.ts";
+import { acceptValues, recordProvenance } from "./fields.ts";
 import { namePacks, type PackStatus, refreshPackStatus } from "./packs.ts";
 import { setAssetStatus } from "./regroup.ts";
 import { refreshStatus } from "./search-index.ts";
@@ -52,6 +52,7 @@ export function reviewPacks(ctx: Context, packs: readonly ShownPack[]): Promise<
     await setAssetStatus(tx, waiting, "reviewed");
     await refreshStatus(tx, waiting, "reviewed");
     await refreshPackStatus(tx, packId);
+    await recordChosenByRules(tx, ids);
     const accepted =
       (await acceptValues(tx, "pack", [packId])) +
       (await acceptValues(tx, "asset", ids)) +
@@ -94,6 +95,34 @@ export async function sendPacksBack(
     return true;
   });
   return { changed };
+}
+
+/**
+ * Gives each main file that only the rules chose the record that others have, so that the review
+ * accepts it like them.
+ */
+async function recordChosenByRules(ctx: Context, assetIds: readonly string[]): Promise<void> {
+  for (const chunk of inChunks(assetIds)) {
+    const rows = await ctx.db
+      .selectFrom("assets")
+      .select("id")
+      .where("id", "in", chunk)
+      .where("primary_file_id", "is not", null)
+      .where(({ not, exists, selectFrom }) =>
+        not(
+          exists(
+            selectFrom("provenance")
+              .select("provenance.id")
+              .where("entity", "=", "asset")
+              .whereRef("entity_id", "=", "assets.id")
+              .where("field", "=", "primary_file"),
+          ),
+        ),
+      )
+      .execute();
+    const ids = rows.map(({ id }) => id);
+    await recordProvenance(withActor(ctx, IMPORTER), "asset", ids, ["primary_file"]);
+  }
 }
 
 async function readRevision({ db }: Context, packId: string): Promise<string> {
