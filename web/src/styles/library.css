@@ -251,7 +251,7 @@
   position: absolute;
 }
 
-/* Between light and dark, so that art of any color can be seen (AC-U189). */
+/* Between light and dark, so that art of any color can be seen (AC-U190). */
 .cell > a {
   position: absolute;
   inset: 0;

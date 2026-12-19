@@ -12,6 +12,7 @@ import {
 } from "../../web/src/address.ts";
 import { pick, seededRandom } from "../support/generated-packs.ts";
 
+const SUBJECTS = ["license", "pack", "asset", "archive"] as const;
 const ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const OTHER_ID = "01BX5ZZKBKACTAV9WEVGEMMVRZ";
 const TEXTS = [
@@ -60,6 +61,7 @@ test("AC-U16 every address is read back as it was written", () => {
       { page: "pack", id: ID, ...asset, filter },
       { page: pick(random, ["inbox", "licenses", "settings"] as const), filter: {} },
       { page: "license", id: ID, filter: {} },
+      { page: "inbox", about: pick(random, SUBJECTS), filter: {} },
     ];
     for (const address of addresses) {
       const path = writeAddress(address);
@@ -97,6 +99,8 @@ test("what an address holds that Satchel does not know is left out", () => {
     assert.deepEqual(read(path), library, path);
   }
   assert.deepEqual(read("/inbox?query=a&asset=1"), { page: "inbox", filter: {} });
+  assert.deepEqual(read("/inbox?about=vendor"), { page: "inbox", filter: {} });
+  assert.deepEqual(read("/licenses?about=pack"), { page: "licenses", filter: {} });
   // The server refuses more than this, and a page that only shows an error helps nobody.
   const long = read(`/?query=${"a".repeat(1000)}&tag=${"b".repeat(1000)}&kind=ui&kind=ui`);
   assert.deepEqual(long.filter, { query: "a".repeat(300), kind: ["ui"] });

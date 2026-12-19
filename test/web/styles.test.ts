@@ -260,7 +260,7 @@ test("AC-U120, AC-U172 text has enough contrast in both themes, whatever shines 
   }
 });
 
-test("AC-U189 light and dark art can be told from its ground in both themes", async () => {
+test("AC-U190 light and dark art can be told from its ground in both themes", async () => {
   for (const theme of THEMES) {
     const { color, alpha } = (await readTheme(theme, false))(ART.surface);
     assert.equal(alpha, 1, "Nothing that shines through changes it.");

@@ -121,7 +121,7 @@ test(
     const panel = await openModel(page, "Square");
     await waitForColor(panel.locator("model-viewer"), [255, 0, 0]);
     const reached: unknown[] = [];
-    for (let n = 0; n < 6; n += 1) {
+    for (let n = 0; n < 7; n += 1) {
       await page.keyboard.press("Tab");
       reached.push(
         await page.evaluate(`(() => {
@@ -133,6 +133,7 @@ test(
     }
     assert.deepEqual(reached, [
       "PackShapes",
+      "Edit",
       "Close",
       // The notice about the missing license of the pack.
       "Shapes",

@@ -27,7 +27,7 @@ function hasNewNote(term: Term, draft: TermDraft | undefined): boolean {
   return draft?.note !== undefined && cleanNote(draft.note) !== (term.note ?? "");
 }
 
-export function isEdited(term: Term, draft: TermDraft | undefined): boolean {
+function isEdited(term: Term, draft: TermDraft | undefined): boolean {
   return hasNewValue(term, draft) || hasNewNote(term, draft);
 }
 

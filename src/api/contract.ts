@@ -562,7 +562,10 @@ const inboxItemSchema = z.discriminatedUnion("type", [
     type: z.literal("choose-license"),
     /** Null for all packs that name no vendor. */
     vendor: maybeText,
+    /** Only the one of the page in the details of a pack and of an asset. */
     packs: z.array(z.strictObject({ id: idSchema, name: text })).readonly(),
+    /** How many packs it is about, also where `packs` has one of them. */
+    packCount: count,
   }),
   z.strictObject({
     ...inboxItemFields,
@@ -613,7 +616,10 @@ const inboxItemSchema = z.discriminatedUnion("type", [
   z.strictObject({
     ...inboxItemFields,
     type: z.literal("ready-for-review"),
-    packs: z.array(z.strictObject({ id: idSchema, name: text, assets: count })).readonly(),
+    /** Only the one of the page in the details of a pack and of an asset. */
+    packs: z.array(z.strictObject({ id: idSchema, name: text })).readonly(),
+    /** How many packs it is about, also where `packs` has one of them. */
+    packCount: count,
   }),
 ]);
 export type InboxItemView = z.infer<typeof inboxItemSchema>;

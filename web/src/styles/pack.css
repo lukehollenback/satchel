@@ -46,7 +46,7 @@
 }
 
 /* The text of a file opens below all of them. */
-.about-pack .opened {
+.about-pack .facts > :last-child {
   flex-basis: 100%;
   min-width: 0;
 }

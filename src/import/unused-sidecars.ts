@@ -19,5 +19,5 @@ export function describeUnusedSidecars(paths: readonly string[]): string | null 
   const listed = LIST.format(more > 0 ? [...names, `${more} more`] : names);
   const count =
     unused.length === 1 ? "1 sidecar in it was" : `${unused.length} sidecars in it were`;
-  return `This folder is one pack, so ${count} not applied: ${listed}. Put their archives and folders into downloads on their own to use them.`;
+  return `This folder is one pack, so ${count} not applied: ${listed}. Put each archive or folder into downloads on its own, with its sidecar.`;
 }

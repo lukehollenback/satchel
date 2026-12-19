@@ -148,7 +148,7 @@ test("AC-U2 an upload has names", TEST_TIMEOUT, async (t) => {
   await upload.getByRole("button", { name: "Send Again" }).waitFor();
   await assertNamed(page, "An upload that runs");
   go.resolve();
-  await upload.getByText(/^1 of 2 was added, and 1 was not\./).waitFor();
+  await upload.getByText(/^1 of 2 Added, 1 /).waitFor();
   await assertNamed(page, "An upload with a refusal");
 });
 

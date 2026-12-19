@@ -163,7 +163,7 @@ test(
         join(folder, `${name}.satchel.json`),
       ]),
     );
-    await upload(page).getByRole("status").getByText("All 2 were added.").waitFor();
+    await upload(page).getByRole("status").getByText("All 2 Added").waitFor();
     await untilFocused(choose, "the button that was pressed");
     await tabTo(page, upload(page).getByRole("button", { name: "Close", exact: true }));
     await keyboard.press("Space");
@@ -252,7 +252,7 @@ test(
     ]);
     const page = await site.open("/inbox", { viewport: DESKTOP });
     await dropOn(page, [join(folder, "Assets")]);
-    await upload(page).getByRole("status").getByText("All 5 were added.").waitFor();
+    await upload(page).getByRole("status").getByText("All 5 Added").waitFor();
     await site.output.waitForCount(/^Imported → /, 5);
     const confirmField = todo(page, "License Not Confirmed", "Field License");
     const confirmRiver = todo(page, "License Not Confirmed", "River License");
