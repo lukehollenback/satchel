@@ -53,7 +53,10 @@ export function PackHead({ pack, back }: PackHeadProps) {
         )}
       </div>
       {isEditing ? <PackEdit key={id} pack={pack} /> : <Facts pack={pack} />}
-      <ItemNotices items={pack.notices} on={{ type: "pack", id }} />
+      <ItemNotices
+        items={pack.notices}
+        on={{ type: "pack", id, reviewRevision: pack.reviewRevision }}
+      />
       {!isEditing && <About pack={pack} />}
     </div>
   );

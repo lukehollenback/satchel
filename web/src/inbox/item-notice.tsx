@@ -33,7 +33,12 @@ export type NoticePage =
       /** Leads to the part of this page where a copy is added. */
       readonly onAddCopy: () => void;
     }
-  | { readonly type: "pack"; readonly id: string }
+  | {
+      readonly type: "pack";
+      readonly id: string;
+      /** What the page shows of the pack, which is what a review there accepts. */
+      readonly reviewRevision: string;
+    }
   | { readonly type: "asset"; readonly id: string; readonly packId: string };
 
 export interface ItemNoticesProps {
@@ -406,7 +411,10 @@ function FileMissing({ item, on, tell }: NoticeOf<"file-missing">) {
   );
 }
 
-/** On the page of a pack and of an asset, it is about that pack alone (AC-U203). */
+/**
+ * On the page of a pack and of an asset, it is about that pack alone. The panel of an asset does not
+ * show the pack, so it only leads to it (AC-U203).
+ */
 function ReviewPack({ item, on, tell }: NoticeOf<"ready-for-review">) {
   const [pack] = item.packs;
   const actions = useItemActions(item, <Name>{pack?.name ?? ""}</Name>, tell);
@@ -418,12 +426,21 @@ function ReviewPack({ item, on, tell }: NoticeOf<"ready-for-review">) {
       problem={actions.problem}
       actions={
         <>
-          <ActionButton
-            isMain
-            label="Mark as Reviewed"
-            actions={actions}
-            action={{ send: () => reviewPack(pack), done: "was marked as reviewed." }}
-          />
+          {on?.type === "pack" ? (
+            <ActionButton
+              isMain
+              label="Mark as Reviewed"
+              actions={actions}
+              action={{
+                send: () => reviewPack({ id: pack.id, revision: on.reviewRevision }),
+                done: "was marked as reviewed.",
+              }}
+            />
+          ) : (
+            <Link to={{ page: "pack", id: pack.id, filter: {} }} className="act">
+              Open
+            </Link>
+          )}
           {/* Nobody expects to dismiss it for the others too. */}
           {item.packCount === 1 && (
             <ActionButton label="Dismiss" actions={actions} action={dismissal(item)} />
