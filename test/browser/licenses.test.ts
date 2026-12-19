@@ -455,6 +455,8 @@ test(
 
     // The same when it is the request itself that finds out.
     const changes = noteChanges(page);
+    // What the page reads after the login must not be what finds out.
+    await settle(page);
     await page.context().clearCookies();
     await button(page, "Save Copy").click();
     await login.waitFor();

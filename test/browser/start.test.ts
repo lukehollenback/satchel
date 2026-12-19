@@ -185,7 +185,7 @@ test("AC-U7 the header shows how much needs a person", TEST_TIMEOUT, async (t) =
   const site = await openSite(t);
   const page = await site.open("/");
   const inbox = page.getByRole("navigation").getByRole("link", { name: "Inbox" });
-  await waitForPacks(page, []);
+  await page.getByRole("heading", { name: "Add Your First Pack" }).waitFor();
   assert.equal(await inbox.textContent(), "Inbox");
   // It has no license, and only a person can choose one.
   await site.add("castle.zip", { "Wall.png": await makePng(8, 8) });
@@ -344,7 +344,9 @@ test("AC-U43 logging out clears every tab of the browser", TEST_TIMEOUT, async (
 
 test("AC-U44 a list that arrives late is offered anew", TEST_TIMEOUT, async (t) => {
   const site = await openLibrary(t);
-  const page = await site.open("/licenses");
+  const page = await site.open("about:blank");
+  // Before that the page does not know which library it shows.
+  await Promise.all([page.waitForResponse(ACTIVITY), page.goto("/licenses")]);
   await heading(page, "Licenses").waitFor();
   const late = deferred();
   const read = deferred();

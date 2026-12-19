@@ -304,6 +304,8 @@ test("AC-U37 a pack that got a license meanwhile keeps it", TEST_TIMEOUT, async 
     .waitFor();
   const packs = () => ctx.db.selectFrom("packs").select("license_id").orderBy("name").execute();
   assert.deepEqual(await packs(), [{ license_id: other }, { license_id: null }]);
+  // The refusal is told at once, and the list is read again after it.
+  await item.locator("li", { hasText: "Castle" }).waitFor({ state: "detached" });
   assert.deepEqual(await item.locator("li").allTextContents(), ["Cave"]);
 
   // All of it is settled elsewhere, and the form stays until it is closed.
