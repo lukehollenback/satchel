@@ -698,6 +698,47 @@ test("AC-U40 the activity shows work and how the last imports ended", TEST_TIMEO
   await page.waitForURL("**/packs/*");
 });
 
+test("AC-U207 the activity names restores and exports", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await site.add("castle.zip", { "Wall.dat": "a" });
+  const { id: packId } = await site.ctx.db
+    .selectFrom("packs")
+    .select("id")
+    .executeTakeFirstOrThrow();
+  const page = await site.open("/inbox", { expected: [NO_PREVIEW] });
+  const activity = page.getByRole("region", { name: "Recent Activity" });
+  const entries = activity.getByRole("listitem");
+  await entries.filter({ hasText: "Imported" }).waitFor();
+  const error = "The pack changed since it was shown.";
+  const startedAt = new Date().toISOString();
+  await freezeActivity(page, (now) => ({
+    ...now,
+    running: [
+      {
+        id: packId,
+        type: "restore-sidecar",
+        archive: { id: packId, path: "cave.zip" },
+        startedAt,
+      },
+      { id: packId.replace(/^./, "1"), type: "export-sidecars", archive: null, startedAt },
+    ],
+    failedRestores: [
+      { packId, packName: "Castle", failedAt: new Date(Date.now() + 60_000).toISOString(), error },
+    ],
+  }));
+  await poll(page);
+  await entries.filter({ hasText: "cave.zip" }).getByText("Restoring", { exact: true }).waitFor();
+  await activity.getByText("Exporting Sidecars").waitFor();
+  const failed = entries.filter({ hasText: "Restore Failed" });
+  await failed.getByText(error).waitFor();
+  // It is newer than the import, so it is above it.
+  const texts = await entries.allTextContents();
+  const placeOf = (text: string) => texts.findIndex((entry) => entry.includes(text));
+  assert.ok(placeOf("Restore Failed") < placeOf("Imported"));
+  await failed.getByRole("link", { name: "Castle" }).click();
+  await page.waitForURL(`**/packs/${packId}`);
+});
+
 test("AC-U41 the keyboard goes on at the next item", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   for (const name of ["a.zip", "b.zip", "c.zip"]) await dropBroken(site, name, `no zip ${name}`);
