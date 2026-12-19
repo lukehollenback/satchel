@@ -10,7 +10,7 @@ import { requestExport } from "../../src/query/sidecar-exports.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { button, countChanges, drop, itemOf, poll } from "../support/inbox-page.ts";
-import { boxOf, drawn, NO_PREVIEW, until } from "../support/library-page.ts";
+import { boxOf, drawn, isAlone, NO_PREVIEW, packPanelOf, until } from "../support/library-page.ts";
 import { sidecarJson } from "../support/sidecars.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -69,7 +69,8 @@ test("AC-U185 an export is started and its result shown", TEST_TIMEOUT, async (t
   await poll(page);
   await backup(page).getByText("2 Unchanged", { exact: true }).waitFor();
   await left.getByRole("link", { name: "Cave" }).click();
-  await page.waitForURL("**/packs/*");
+  await page.waitForURL(isAlone());
+  await packPanelOf(page).waitFor();
   await page.goBack();
   await backup(page).getByRole("link", { name: "Sidecar Not Trusted" }).click();
   await itemOf(page, "Sidecar Not Trusted").waitFor();

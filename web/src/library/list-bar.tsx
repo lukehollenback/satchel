@@ -15,6 +15,8 @@ export interface ListBarProps {
   readonly found: UseQueryResult<FacetsView>;
   /** Whether the results of the policy are still to come. It is said once here, for all cells. */
   readonly isJudging: boolean;
+  /** What the list is narrowed to. */
+  readonly chips: ReactNode;
   /** Says what matches for a person. */
   readonly children: (found: FacetsView) => ReactNode;
   /** Null when there is nothing to clear, or when that is offered in place of the list. */
@@ -29,14 +31,15 @@ export const countsOf = ({ data, isError }: UseQueryResult<FacetsView>): FacetsV
 
 /** The line above the cells, which stays in view. */
 export function ListBar(props: ListBarProps) {
-  const { found, isJudging, children, onClear, size, onSize } = props;
+  const { found, isJudging, chips, children, onClear, size, onSize } = props;
   const isUncounted = found.isError && !isToldAbove(found.error);
   const bar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const line = bar.current;
     if (line === null) return;
     const style = mainOf(line).style;
-    // It has a second line in a small window or with large text. What is scrolled to is below it.
+    // It has a second row in a small window, and is higher with large text. What is scrolled to is
+    // below it.
     const sizes = new ResizeObserver(() => {
       style.setProperty("--line-height", `${line.offsetHeight}px`);
     });
@@ -54,8 +57,15 @@ export function ListBar(props: ListBarProps) {
       {isUncounted && (
         <LeavingButton onClick={() => void found.refetch()}>Count Again</LeavingButton>
       )}
+      {chips}
       {onClear !== null && (
-        <button type="button" className="plain" aria-label={CLEAR} title={CLEAR} onClick={onClear}>
+        <button
+          type="button"
+          className="plain clear"
+          aria-label={CLEAR}
+          title={CLEAR}
+          onClick={onClear}
+        >
           Clear
         </button>
       )}

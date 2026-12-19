@@ -16,7 +16,7 @@ type FormItem = Pick<InboxItemView, "key">;
 
 /** What a person chose in a notice that opens in place. The form is open as long as there is one. */
 export interface NoticeForm<I extends FormItem = FormItem> {
-  /** The page on which the form is open. The page of a pack decides for that pack alone. */
+  /** The page on which the form is open. The panel of a pack decides for that pack alone. */
   readonly place: string;
   /** As it was when the form was opened, for when it is settled elsewhere. */
   readonly item: I;

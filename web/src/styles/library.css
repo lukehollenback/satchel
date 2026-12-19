@@ -28,7 +28,7 @@
  * padding of the page, or the browser would scroll to reach the line itself (AC-U25).
  */
 .found :is(a, button, summary, [tabindex]) {
-  scroll-margin-block: calc(var(--line-height) + var(--line-gap) + 30px) 12px;
+  scroll-margin-block: calc(var(--line-height) + var(--line-gap) + var(--head-height, 30px)) 12px;
 }
 
 /* ---- Filters ---- */
@@ -128,20 +128,20 @@
 }
 
 /* The glyph lies in the field. */
-.add-tag {
+.add-field {
   display: flex;
   align-items: center;
   gap: 2px;
   margin: 2px 6px 0;
 }
 
-.add-tag > .glyph {
+.add-field > .glyph {
   position: absolute;
   margin-left: 10px;
   color: var(--quiet);
 }
 
-.add-tag > input:not([type="checkbox"]) {
+.add-field > input:not([type="checkbox"]) {
   flex: 1;
   min-width: 0;
   padding-left: 30px;
@@ -186,17 +186,6 @@
   line-height: 15px;
 }
 
-/* ---- Between the filters and the list ---- */
-
-/* The head of a pack. */
-.library:has(> .pack-head) {
-  grid-template-rows: auto max-content minmax(min-content, 1fr);
-}
-
-.library:has(> .pack-head) > .filters {
-  grid-row: 1 / 4;
-}
-
 /* ---- The line above the cells ---- */
 
 .bar {
@@ -223,6 +212,73 @@
   margin: 0;
 }
 
+/* Only the chips give way to the others. */
+.bar:has(> .set-chips) > [role="status"] {
+  flex: none;
+}
+
+/* What the library is narrowed to, in one row that scrolls sideways (AC-U218). */
+.set-chips {
+  --fade: 10px;
+  display: flex;
+  flex: 0 1 auto;
+  gap: 4px;
+  min-width: 90px;
+  margin: 0 calc(-1 * var(--fade));
+  padding: 0 var(--fade);
+  overflow: auto hidden;
+  list-style: none;
+  scrollbar-width: none;
+  scroll-padding-inline: var(--fade);
+  overscroll-behavior-x: contain;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    currentcolor var(--fade) calc(100% - var(--fade)),
+    transparent
+  );
+}
+
+.set-chips > li {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  padding-left: 8px;
+  background: var(--slot);
+  border-radius: var(--pill);
+  color: var(--quiet);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.set-name {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--ink);
+}
+
+button.set-name:hover {
+  text-decoration: underline;
+}
+
+.set-chips .round {
+  width: 24px;
+  height: 24px;
+}
+
+/* What scrolls would cut off a ring around it. */
+.set-chips :focus-visible {
+  outline-offset: -2px;
+}
+
+.bar > .clear {
+  flex: none;
+}
+
 /* The sentence and its button need more than one line of a small window. */
 .bar.uncounted {
   flex-wrap: wrap;
@@ -235,7 +291,10 @@
 }
 
 .bar input[type="range"] {
+  /* It gets smaller before the chips do. */
+  flex: 0 99 84px;
   width: 84px;
+  min-width: 50px;
   margin-left: auto;
 }
 
@@ -401,40 +460,46 @@
   inset-inline: 0;
 }
 
-.shelf .head {
+.shelf-line {
   display: flex;
   align-items: center;
   gap: 12px;
+  height: 30px;
   white-space: nowrap;
 }
 
 /* Names of any length or direction end where their place ends (AC-U29). The numbers stay whole. */
-.shelf h2 {
+.shelf-line h2 {
   flex: 0 1 auto;
   min-width: 0;
   font-size: 13.5px;
 }
 
 /* It leaves room for who the pack is from. */
-.shelf h2:not(:has(+ .from:empty)) {
-  max-width: 60%;
+.shelf-line:has(> .from > *) h2 {
+  max-width: 50%;
 }
 
-.shelf .name {
+.shelf-line .name {
   color: var(--ink);
   text-decoration: none;
 }
 
-.shelf .name:hover {
+.shelf-line .name:hover {
   text-decoration: underline;
 }
 
 /* The outline of a link in a box that cuts off has to be inside of it. */
-.shelf .name:focus-visible {
+.shelf-line :is(.name, .from > a):focus-visible {
   outline-offset: -2px;
 }
 
-.shelf .from {
+/* Right behind the name. */
+.shelf-line > .round {
+  margin-left: -8px;
+}
+
+.shelf-line .from {
   display: flex;
   flex: 0 1 auto;
   gap: 12px;
@@ -443,16 +508,16 @@
 }
 
 /* A collection often has a longer name, and the more of it can go. */
-.shelf .from > .chip:first-child:not(:only-child) {
+.shelf-line .from > .chip:first-child:not(:only-child) {
   flex: none;
   max-width: 60%;
 }
 
-.shelf :is(.total, .allowed) {
+.shelf-line :is(.total, .allowed) {
   flex: none;
 }
 
-.shelf .open-notices {
+.shelf-line .open-notices {
   flex: none;
   margin-left: auto;
   font: 700 11.5px / 1.4 var(--display);
@@ -479,31 +544,34 @@
 
 /* As in `shelf-places.ts`, which leaves room for a second line at this width. */
 @container (width < 640px) {
-  .shelf h2:not(:has(+ .from:empty)) {
+  .shelf-line:has(> .from > *) h2 {
     max-width: none;
   }
 
-  .shelf .head {
+  .shelf-line {
     display: grid;
-    grid-template: 22px 18px / minmax(0, 1fr) auto auto;
+    /* The name, and whatever there is of the numbers and the notices, with "Info" at the end. */
+    grid-template: 28px 18px / minmax(0, 1fr) repeat(4, auto);
     align-content: center;
-    gap: 0 12px;
-    position: relative;
+    gap: 0;
+    height: 50px;
   }
 
-  .shelf .head:has(> .allowed) {
-    grid-template-columns: minmax(0, 1fr) auto auto auto;
+  .shelf-line > * {
+    grid-row: 1;
   }
 
-  .shelf .from {
+  .shelf-line > :is(.total, .allowed, .open-notices) {
+    margin-left: 12px;
+  }
+
+  .shelf-line > .round {
+    grid-column: 5;
+    margin: 0;
+  }
+
+  .shelf-line .from {
     grid-area: 2 / 1 / auto / -1;
-  }
-
-  /* The whole head opens the pack, so that a finger hits it (AC-U169). */
-  .shelf .name::after {
-    content: "";
-    position: absolute;
-    inset: 0;
   }
 }
 
@@ -518,6 +586,67 @@
   .library > .loading,
   .library > [role="alert"] {
     padding-inline: 0;
+  }
+
+  .library {
+    --head-height: 80px;
+  }
+
+  /* The chips have a row of their own below the number and the size. */
+  .bar:has(> .set-chips) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 8px;
+    padding-bottom: 0;
+    border-radius: var(--panel);
+  }
+
+  .bar > .set-chips {
+    grid-row: 2;
+  }
+
+  .bar:has(> .set-chips) > input[type="range"] {
+    grid-area: 1 / 2;
+  }
+
+  .set-chips > li {
+    position: relative;
+    background: none;
+    isolation: isolate;
+  }
+
+  /* What is seen of it is lower than what a finger hits. */
+  .set-chips > li::before {
+    content: "";
+    position: absolute;
+    inset: 5px 0;
+    z-index: -1;
+    background: var(--slot);
+    border-radius: var(--pill);
+  }
+
+  .set-chips button.set-name {
+    min-height: 40px;
+  }
+
+  .set-chips .round {
+    width: 40px;
+    height: 40px;
+  }
+
+  /* All of it fits a finger (AC-U169). The heights are also in `shelf-places.ts`. */
+  .shelf-line {
+    height: 40px;
+  }
+
+  .shelf-line .name {
+    display: block;
+    line-height: 40px;
+  }
+
+  .shelf-line > .round {
+    width: 40px;
+    height: 40px;
   }
 
   .filter-button {
@@ -586,5 +715,28 @@
     width: 100%;
     height: 44px;
     font-size: 14px;
+  }
+}
+
+@media (max-width: 900px) {
+  @container (width < 640px) {
+    .shelf-line {
+      grid-template-rows: 40px 40px;
+      height: 80px;
+    }
+
+    /* What is seen of the two rows stands closer together than what a finger hits. */
+    .shelf-line > :not(.from, h2) {
+      padding-top: 12px;
+    }
+
+    .shelf-line .name {
+      padding-top: 12px;
+      line-height: 28px;
+    }
+
+    .shelf-line .from > a {
+      padding-bottom: 8px;
+    }
   }
 }

@@ -52,7 +52,7 @@ interface ActiveCell {
   readonly hasFocus: boolean;
 }
 
-/** All assets of a pack. Only those near the view are in the page. */
+/** All assets of one pack that match. Only those near the view are in the page. */
 export function PackGrid(props: PackGridProps) {
   const { name, parts, address, beside, size, start } = props;
   const { onMove, lastFocus, hasMore, readMore } = props;

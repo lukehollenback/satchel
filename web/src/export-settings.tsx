@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import type { Settings, SidecarExportView } from "../../src/api/contract.ts";
+import { packWithInfo } from "./address.ts";
 import { API, ApiError, isToldAbove, sendJson } from "./api.ts";
 import { describeCause, type LeftOutPack } from "./export-causes.ts";
 import { Glyph } from "./glyph.tsx";
@@ -156,7 +157,7 @@ function Cause({ label, packs }: CauseProps) {
       <ul>
         {packs.map(({ packId, packName }) => (
           <li key={packId}>
-            <Subject glyph="pack" name={packName} to={{ page: "pack", id: packId, filter: {} }} />
+            <Subject glyph="pack" name={packName} to={packWithInfo(packId)} />
           </li>
         ))}
       </ul>

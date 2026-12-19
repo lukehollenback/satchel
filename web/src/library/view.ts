@@ -44,23 +44,6 @@ export const scrolledInto = (element: Element): number => spanInView(element).to
 export const placeInPage = (element: Element): number =>
   mainOf(element).scrollTop - scrolledInto(element);
 
-/** The first thing above the list that can be seen, without the bars, which stay in view. */
-export function firstAbove(list: HTMLElement): Element | null {
-  const main = mainOf(list);
-  const top = list.getBoundingClientRect().top + scrolledInto(list);
-  for (const part of main.children) {
-    if (part.contains(list)) break;
-    if (part.getBoundingClientRect().bottom <= top) continue;
-    if (getComputedStyle(part).position !== "static") continue;
-    for (const thing of part.querySelectorAll("*")) {
-      if (thing.childElementCount > 0) continue;
-      const { height, bottom } = thing.getBoundingClientRect();
-      if (height > 0 && bottom > top) return thing;
-    }
-  }
-  return null;
-}
-
 /** Whether any of it can be seen. */
 export function isSeen(element: Element): boolean {
   const { top, bottom } = spanInView(element);

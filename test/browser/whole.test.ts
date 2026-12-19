@@ -13,12 +13,14 @@ import {
   drawn,
   focusedCell,
   hasFocus,
+  packPanelOf,
   panelOf,
   passUntil,
   plainAssets,
   seen,
   shelfOf,
   until,
+  untilAlone,
   untilFocused,
   waitForPacks,
 } from "../support/library-page.ts";
@@ -205,8 +207,8 @@ test(
     await until(async () => (await focusedCell(page)) === oakId, "the focus back on the asset");
     await tabTo(page, page.getByRole("link", { name: "Meadow", exact: true }), "Shift+Tab");
     await keyboard.press("Enter");
-    await heading(page, "Meadow").waitFor();
-    await untilFocused(main, "the page of the pack");
+    await untilAlone(page, "Meadow");
+    await untilFocused(main, "the library with this pack alone");
 
     // Confirm.
     const inbox = page.getByRole("navigation").getByRole("link", { name: /^Inbox/ });
@@ -267,10 +269,11 @@ test(
       ["Meadow", "Field License"],
       ["Lake", "River License"],
     ] as const) {
-      await shelfOf(page, name).getByRole("link", { name, exact: true }).click();
-      const facts = page.getByRole("main").locator(".facts").first();
-      await facts.getByRole("link", { name: license }).waitFor();
-      await facts.getByText("Not Confirmed", { exact: true }).waitFor();
+      await button(page, `Info About ${name}`).click();
+      const info = packPanelOf(page);
+      await info.getByRole("link", { name: license }).first().waitFor();
+      await info.getByText("Not Confirmed", { exact: true }).waitFor();
+      await info.getByRole("heading", { name, exact: true }).waitFor();
       await page.goBack();
       await waitForPacks(page, all);
     }
@@ -320,7 +323,7 @@ test(
   async (t) => {
     const site = await openSite(t);
     const packId = await addPack(site.ctx, "Quarry", plainAssets(5000));
-    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
     await page.getByRole("status").getByText("5,000 assets").waitFor();
     await page.evaluate(COUNT_CELLS);
     const size = page.getByRole("slider", { name: "Size" });
@@ -343,7 +346,7 @@ test(
   async (t) => {
     const site = await openSite(t);
     const packId = await addPack(site.ctx, "Quarry", plainAssets(1000));
-    const page = await site.open(`/packs/${packId}`, {
+    const page = await site.open(`/?packId=${packId}`, {
       viewport: DESKTOP,
       expected: [/ERR_|Failed to load resource/],
     });

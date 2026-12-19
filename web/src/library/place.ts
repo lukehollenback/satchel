@@ -7,56 +7,31 @@ import {
   useRef,
 } from "react";
 
-import { firstAbove, isSeen, mainOf, observePage, placeInPage, scrolledInto } from "./view.ts";
+import { mainOf, observePage, placeInPage, scrolledInto } from "./view.ts";
 
 // How a list that is longer than the view keeps its place, whatever changes in it (AC-U26, AC-U95).
 
 /** What a person can scroll with. */
 const SCROLLING_INPUTS = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
 
-/** What is above a list and can be edited there. */
-const EDITED = ":is(.pack-head, .group-head)";
-
-/** What stays where it is when something above it opens or closes. */
+/** Where a list is when something above it opens or closes. */
 interface Held {
-  readonly thing: Element;
   readonly place: number;
   readonly scrollTop: number;
-  /** How many forms were open above the list. */
-  readonly forms: number;
 }
 
-const formsAbove = (main: HTMLElement): NodeListOf<Element> =>
-  main.querySelectorAll(`${EDITED} form`);
-
-/**
- * What a person looks at: the first thing in view that is above the list, or else the list. It is the
- * list too when they went on from an open form, because other things change with the form when it
- * closes. Nothing at the very top, where what is new is to be seen.
- */
+/** Nothing at the very top, where what is new is to be seen. */
 function heldNow(list: HTMLElement): Held | null {
-  const main = mainOf(list);
-  const { scrollTop } = main;
-  if (scrollTop <= 0) return null;
-  const forms = formsAbove(main);
-  const hasLeftForm = forms.length > 0 && ![...forms].some(isSeen);
-  const thing = hasLeftForm ? list : (firstAbove(list) ?? list);
-  return { thing, place: placeInPage(thing), scrollTop, forms: forms.length };
+  const { scrollTop } = mainOf(list);
+  return scrollTop <= 0 ? null : { place: placeInPage(list), scrollTop };
 }
 
-/** Whether a person has just opened a form above the list, and so looks at that and not at the list. */
-function hasOpenedForm(held: Held): boolean {
-  const forms = formsAbove(mainOf(held.thing));
-  if (forms.length <= held.forms) return false;
-  return [...forms].some((form) => form.contains(document.activeElement));
-}
-
-/** Whether the page was scrolled so that what is held stays in its place. */
-function keepHeld(held: Held | null): boolean {
-  if (held === null || !held.thing.isConnected || hasOpenedForm(held)) return false;
-  const moved = placeInPage(held.thing) - held.place;
+/** Whether the page was scrolled so that the list stays in its place. */
+function keepHeld(list: HTMLElement, held: Held | null): boolean {
+  if (held === null) return false;
+  const moved = placeInPage(list) - held.place;
   if (Math.abs(moved) < 1) return false;
-  const main = mainOf(held.thing);
+  const main = mainOf(list);
   // At the end of a page that got shorter, the browser has scrolled already.
   const isAtEnd = main.scrollTop >= main.scrollHeight - main.clientHeight - 1;
   main.scrollTop = (isAtEnd ? held.scrollTop : main.scrollTop) + moved;
@@ -151,7 +126,7 @@ export function useKeptPlace<A>(
       // The browser itself moves when a shorter list takes the place of the last one.
       if (isSeeking.current && !hasActed) return;
       // A scroll is told before another size is, so what is above the list can have changed already.
-      if (keepHeld(held.current)) look();
+      if (keepHeld(element, held.current)) look();
       held.current = heldNow(element);
       const top = scrolledInto(element);
       // It rounds where it was told to go, also some time later.

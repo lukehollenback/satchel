@@ -154,7 +154,7 @@ test("AC-U170 the keyboard covers no field of the filters", TEST_TIMEOUT, async 
   const page = await site.open("/", { viewport: PHONE, expected: [NO_PREVIEW] });
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   const filters = page.getByRole("dialog", { name: "Filters" });
-  const tag = filters.locator("input:not([type=checkbox])");
+  const tag = filters.locator("input:not([type=checkbox])").last();
   await tag.focus();
   await openKeyboard(page);
   // That button lies over the end of the sheet.

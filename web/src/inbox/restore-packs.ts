@@ -12,7 +12,7 @@ import { createNoticeForms, idOfForm, type NoticeForm } from "./notice-forms.ts"
 import type { ForetoldPack } from "./restore-words.ts";
 
 export type ClaimsItem = Extract<InboxItemView, { readonly type: "sidecar-claims" }>;
-/** A pack that is restored from its own page, without any notice. */
+/** A pack that is restored from its own panel, without any notice. */
 export type OwnSidecar = Pick<ClaimsItem, "key" | "packs">;
 type Pack = ClaimsItem["packs"][number];
 

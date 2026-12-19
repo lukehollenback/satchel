@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { packWithInfo } from "../address.ts";
 import { Link } from "../navigation.tsx";
 import { Name } from "./item-frame.tsx";
 
@@ -67,7 +68,7 @@ export function PackChoices<P extends Pack>({
                 {!hasLinks && <Name>{name}</Name>}
               </label>
               {hasLinks && (
-                <Link to={{ page: "pack", id, filter: {} }} dir="auto">
+                <Link to={packWithInfo(id)} dir="auto">
                   {name}
                 </Link>
               )}

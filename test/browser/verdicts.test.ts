@@ -3,13 +3,7 @@ import { test } from "node:test";
 
 import type { Locator, Page } from "playwright-core";
 
-import type {
-  AssetDetailsView,
-  FacetsView,
-  PackAssets,
-  PackDetailsView,
-  Shelves,
-} from "../../src/api/contract.ts";
+import type { AssetDetailsView, FacetsView, PackAssets, Shelves } from "../../src/api/contract.ts";
 import type { Context } from "../../src/context.ts";
 import { ensureLicense } from "../../src/query/licenses.ts";
 import { refreshPackStatus } from "../../src/query/packs.ts";
@@ -21,6 +15,7 @@ import {
   cellOf,
   cellsIn,
   drawn,
+  packPanelOf,
   panelOf,
   plainAssets,
   shelfOf,
@@ -56,8 +51,8 @@ const verdictsOn = (page: Page) =>
     const about = /\\b(Allowed|Blocked)\\b/;
     const said = [];
     for (const one of document.querySelectorAll("main, main *")) {
-      // Without a number, this is only what can be chosen.
-      const choice = one.closest(".choice");
+      // Without a number, this is only what can be chosen, or what is.
+      const choice = one.closest(".choice, .set-chips");
       if (choice !== null && !/\\d/.test(choice.textContent)) continue;
       const texts = [...one.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE);
       const own = [
@@ -89,6 +84,8 @@ interface Place {
   readonly path: (ids: { readonly packId: string; readonly id: string }) => string;
   /** Where the results of the policies are told. */
   readonly parts: (page: Page) => readonly Locator[];
+  /** Whether the part says itself that it is read or could not be. Otherwise the list does. */
+  readonly tellsItself: boolean;
   /** What is there with the first policy and with the other one. */
   readonly results: readonly [string, string];
   /** What the API is asked for. */
@@ -100,22 +97,33 @@ const PLACES: readonly Place[] = [
     name: "the library",
     path: () => "/",
     parts: (page) => [shelfOf(page, "Castle")],
+    tellsItself: false,
     results: ["2 Allowed", "0 Allowed"],
     asks: [/\/shelves$/, /\/facets$/],
   },
   {
     name: "a pack",
-    path: ({ packId }) => `/packs/${packId}`,
-    parts: (page) => [page.locator(".pack-head")],
+    path: ({ packId }) => `/?packId=${packId}`,
+    parts: (page) => [page.locator(".shelf-line")],
+    tellsItself: false,
+    results: ["2 Allowed", "0 Allowed"],
+    asks: [/\/facets$/, /\/assets$/],
+  },
+  {
+    name: "the info of a pack",
+    path: ({ packId }) => `/?packId=${packId}&info=pack:${packId}`,
+    parts: (page) => [packPanelOf(page)],
+    tellsItself: true,
     results: ["Allowed", "Blocked"],
     asks: [/\/packs\/[^/]+$/, /\/facets$/, /\/assets$/],
   },
   {
     name: "an asset",
-    path: ({ packId, id }) => `/packs/${packId}?asset=${id}`,
-    parts: (page) => [page.locator(".pack-head"), panelOf(page)],
+    path: ({ packId, id }) => `/?packId=${packId}&asset=${id}`,
+    parts: (page) => [panelOf(page)],
+    tellsItself: true,
     results: ["Allowed", "Blocked"],
-    asks: [/\/packs\/[^/]+$/, /\/facets$/, /\/assets$/, /\/assets\/[^/]+$/],
+    asks: [/\/facets$/, /\/assets$/, /\/assets\/[^/]+$/],
   },
 ];
 
@@ -139,7 +147,7 @@ const failAbout = (page: Page, policyId: string) =>
     route.fulfill({ status: 500, json: { error: { code: "internal", message: FAILURE } } }),
   );
 
-for (const { name, path, parts, results, asks } of PLACES) {
+for (const { name, path, parts, tellsItself, results, asks } of PLACES) {
   test(`AC-U211 only the chosen policy is heard for ${name}`, TEST_TIMEOUT, async (t) => {
     const site = await openSite(t);
     const ids = await addCastle(site.ctx);
@@ -151,7 +159,7 @@ for (const { name, path, parts, results, asks } of PLACES) {
     const all = parts(page);
     const told = (result: string): Promise<void> => untilTold(all, result);
     // Once for all shelves or cells, in the line above them.
-    const reading = [page.locator(".bar"), ...(name === "the library" ? [] : all)];
+    const reading = [page.locator(".bar"), ...(tellsItself ? all : [])];
     await switcherOf(page).selectOption(FIRST);
     await told(results[0]);
     await cellOf(page, "Gate").waitFor();
@@ -187,12 +195,12 @@ for (const { name, path, parts, results, asks } of PLACES) {
     const failures = page.getByRole("alert").filter({ hasText: FAILURE });
     // The counts have words of their own, and the list and each part say why.
     await until(
-      async () => (await failures.count()) === all.length + (name === "the library" ? 0 : 1),
+      async () => (await failures.count()) === 1 + (tellsItself ? all.length : 0),
       "the failures to be told",
     );
     await page.getByText("The number of matches could not be read.").waitFor();
     for (const part of all) {
-      if (name !== "the library") await part.getByRole("alert").getByText(FAILURE).waitFor();
+      if (tellsItself) await part.getByRole("alert").getByText(FAILURE).waitFor();
     }
     await assertSilent(page, "after a failure");
     assert.equal(await page.locator("main").getByText("Loading…").count(), 0);
@@ -295,11 +303,10 @@ async function askApi(site: Site, where: "library" | "pack", ids: Ids): Promise<
   };
   const isLibrary = where === "library";
   const ofPack = isLibrary ? "" : `?packId=${packId}`;
-  const [shelves, list, facets, pack, asset] = await Promise.all([
+  const [shelves, list, facets, asset] = await Promise.all([
     read<Shelves>("/shelves"),
     read<PackAssets>(`/packs/${packId}/assets`),
     read<FacetsView>(`/facets${ofPack}`),
-    read<PackDetailsView>(`/packs/${packId}`),
     read<AssetDetailsView>(`/assets/${id}`),
   ]);
   const shelf = shelves.items[0] ?? assert.fail("There is no shelf.");
@@ -314,7 +321,7 @@ async function askApi(site: Site, where: "library" | "pack", ids: Ids): Promise<
       `${NUMBERS.allowed} ${facets.policy?.allowed}`,
       `${NUMBERS.blocked} ${facets.policy?.blocked}`,
     ],
-    whole: isLibrary ? `${shelf.allowed} Allowed` : resultOf(pack.policy?.blockedBy ?? []),
+    whole: `${isLibrary ? shelf.allowed : facets.policy?.allowed} Allowed`,
     asset: resultOf(blockedBy),
     terms: (asset.license?.terms ?? [])
       .filter(({ key }) => blockedBy.includes(key))
@@ -336,8 +343,7 @@ const readPage = (page: Page) =>
         .map((label) => label.split(",")[0])
         .sort(),
       counts: all(".choice").map(text).filter((label) => /^(Allowed|Blocked) \\d/.test(label)),
-      whole: text(document.querySelector(".shelf .allowed"))
-        || all(".pack-head .facts .state").map(text).find((one) => /^(Allowed|Blocked)$/.test(one)) || "",
+      whole: text(document.querySelector(".shelf-line .allowed")),
       asset: text(panel?.querySelector(".license-card .facts .state")),
       terms: [...(panel?.querySelectorAll(".all-terms dt:has(.no)") ?? [])]
         // Without the name of the mark.
@@ -368,7 +374,7 @@ async function agree(
 }
 
 const pathOf = (where: "library" | "pack", { packId, id, policyId }: Ids): string =>
-  `${where === "library" ? "/" : `/packs/${packId}`}?policy=${policyId}&asset=${id}`;
+  `/?${where === "library" ? "" : `packId=${packId}&`}policy=${policyId}&asset=${id}`;
 
 test("AC-U211 the pages agree with the API after edits on them", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
@@ -381,12 +387,15 @@ test("AC-U211 the pages agree with the API after edits on them", TEST_TIMEOUT, a
 
     // An answer of the license, on its own page and back.
     const value = where === "library" ? "No" : "Yes";
-    await panelOf(page).locator(".license-card").getByRole("link", { name: "MIT License" }).click();
+    await panelOf(page).locator('.license-card [data-info^="license:"]').click();
+    await page.getByRole("link", { name: "Open License" }).click();
     await heading(page, "MIT License").waitFor();
     await startEditing(page);
     await answer(page, "Commercial Use", value).check();
     await button(page, "Save").click();
     await waitForAnswer(page, "Commercial Use", value);
+    await page.goBack();
+    await page.getByRole("link", { name: "Open License" }).waitFor();
     await page.goBack();
     const changed = await agree(site, page, where, ids);
     assert.notDeepEqual(changed, before);

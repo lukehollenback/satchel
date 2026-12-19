@@ -1,5 +1,6 @@
 import { type ComponentProps, type MouseEvent, useMemo, useSyncExternalStore } from "react";
 
+import { readPagePath } from "../../src/rules/page-paths.ts";
 import { type Address, readAddress, writeAddress } from "./address.ts";
 
 const listeners = new Set<() => void>();
@@ -10,7 +11,15 @@ let ahead: string | null = null;
 addEventListener("popstate", () => {
   isFromHistory = true;
   ahead = null;
+  renewOldAddress();
 });
+renewOldAddress();
+
+/** An old link to a pack gets the address that it has now, in its own place in the history (AC-U219). */
+function renewOldAddress(): void {
+  if (readPagePath(location.pathname)?.packId === undefined) return;
+  history.replaceState(history.state, "", writeAddress(readAddress(new URL(location.href))));
+}
 
 const currentHref = (): string => ahead ?? location.href;
 

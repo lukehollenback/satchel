@@ -20,6 +20,7 @@ import {
   seen,
   shelfOf,
   until,
+  untilAlone,
   untilFocused,
   waitForPacks,
 } from "../support/library-page.ts";
@@ -132,23 +133,24 @@ test(
 
     // It goes along to a pack and back.
     await page.getByRole("link", { name: "Castle", exact: true }).first().click();
-    await page.getByRole("heading", { level: 1, name: "Castle" }).waitFor();
-    const head = page.locator(".pack-head");
-    await resultIn(head, "Allowed").waitFor();
-    await head.getByRole("link", { name: DEFAULT }).waitFor();
+    const line = await untilAlone(page, "Castle");
+    await line.getByText("2 Allowed").waitFor();
     assert.equal(await chosenIn(page), DEFAULT);
     const assets = page.getByRole("list", { name: "Assets of Castle" });
     await cellOf(assets, "Gate").waitFor();
     assert.equal(await cellsIn(assets).count(), 1);
-    await button(page, "Clear Search and Filters").click();
+    await button(page, "Blocked 1").click();
     await cellOf(assets, "Stone 0").waitFor();
-    assert.equal(new URL(page.url()).search, `?policy=${policyId}`);
     assert.equal(await blockedIn(assets).count(), 1);
-    await page.getByRole("link", { name: "← Library" }).click();
-    await agree();
     await page.goBack();
-    await page.getByRole("heading", { level: 1, name: "Castle" }).waitFor();
-    assert.equal(new URL(page.url()).pathname, `/packs/${castle}`);
+    await cellOf(assets, "Stone 0").waitFor({ state: "detached" });
+    // "Clear" leaves the policy.
+    await button(page, "Clear Search and Filters").click();
+    await agree();
+    assert.deepEqual([...new URL(page.url()).searchParams.keys()], ["policy", "asset"]);
+    await page.goBack();
+    await untilAlone(page, "Castle");
+    assert.equal(new URL(page.url()).searchParams.get("packId"), castle);
     assert.equal(await chosenIn(page), DEFAULT);
   },
 );
@@ -157,10 +159,9 @@ test("AC-U180 the terms that block are marked in the list of terms", TEST_TIMEOU
   const site = await openSite(t);
   const { castle } = await addPacks(site.ctx);
   const policy = await policyNamed(site.ctx, "Commercial, No Attribution");
-  const page = await site.open(`/packs/${castle}?policy=${policy}`, { viewport: DESKTOP });
-  const head = page.locator(".pack-head");
-  await resultIn(head, "Blocked").waitFor();
+  const page = await site.open(`/?packId=${castle}&policy=${policy}`, { viewport: DESKTOP });
   const info = await openInfo(page);
+  await resultIn(info, "Blocked").waitFor();
   const marked = (place: Locator): Locator =>
     place.locator("dl > div").filter({ has: page.getByRole("img", { name: "Blocked" }) });
   assert.match((await marked(info).textContent()) ?? "", /^Attribution Required/);
@@ -175,9 +176,9 @@ test("AC-U180 the terms that block are marked in the list of terms", TEST_TIMEOU
   assert.match((await marked(panelOf(page)).textContent()) ?? "", /^Attribution Required/);
   // Without one, nobody judges.
   await switcherOf(page).selectOption("No Policy");
-  await resultIn(head, "Blocked").waitFor({ state: "detached" });
   await marked(panelOf(page)).waitFor({ state: "detached" });
   await openInfo(page);
+  assert.equal(await resultIn(info, "Blocked").count(), 0);
   await info.locator("dl > div").first().waitFor();
   assert.equal(await marked(info).count(), 0);
   // It follows the switcher while it is open too.
@@ -192,13 +193,15 @@ test("AC-U192 a policy that was deleted is left out of the address", TEST_TIMEOU
   const { castle } = await addPacks(site.ctx);
   const gone = await createPolicy(site.ctx, { name: "Gone", rules: {}, allowUnconfirmed: true });
   await deletePolicy(site.ctx, gone, (await getPolicy(site.ctx, gone)).revision);
-  for (const path of ["/", `/packs/${castle}`]) {
-    const page = await site.open(`${path}?kind=sprite&policy=${gone}&policyResult=blocked`, {
+  for (const path of ["/?", `/?packId=${castle}&`]) {
+    const page = await site.open(`${path}kind=sprite&policy=${gone}&policyResult=blocked`, {
       viewport: DESKTOP,
       expected: [/404 \(Not Found\)/],
     });
     await cellOf(page, "Stone 0").waitFor();
-    await until(async () => new URL(page.url()).search === "?kind=sprite", "the address");
+    await until(async () => !new URL(page.url()).searchParams.has("policy"), "the address");
+    assert.equal(new URL(page.url()).searchParams.get("kind"), "sprite");
+    assert.equal(new URL(page.url()).searchParams.has("policyResult"), false);
     assert.equal(await chosenIn(page), "No Policy");
     assert.equal(await page.getByRole("alert").getByText("policy").count(), 0);
   }
@@ -219,7 +222,7 @@ test("AC-U192 only the picture of a blocked cell is dimmed", TEST_TIMEOUT, async
 test("AC-U192 another policy keeps the place in a long list", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const packId = await addPack(site.ctx, "Castle", plainAssets(900), { license: "confirmed" });
-  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
   await cellOf(page, "Stone 0").waitFor();
   await scrollTo(page, 3000);
   const [first] = await seen(page, "whole");
@@ -280,15 +283,15 @@ test("AC-U192 the focus stays on its cell when the policy is deleted", TEST_TIME
     license: "confirmed",
   });
   for (const [path, name, result] of [
-    ["/", "Stone 1", ""],
-    [`/packs/${castle}`, "Stone 1", ""],
+    ["/?", "Stone 1", ""],
+    [`/?packId=${castle}&`, "Stone 1", ""],
     // Far down, where its cell is not drawn at first.
-    [`/packs/${castle}`, "Stone 450", ""],
-    ["/", "Stone 1", "&policyResult=allowed"],
-    [`/packs/${castle}`, "Stone 450", "&policyResult=allowed"],
+    [`/?packId=${castle}&`, "Stone 450", ""],
+    ["/?", "Stone 1", "&policyResult=allowed"],
+    [`/?packId=${castle}&`, "Stone 450", "&policyResult=allowed"],
   ] as const) {
     const gone = await createPolicy(ctx, { name: "Gone", rules: {}, allowUnconfirmed: false });
-    const page = await site.open(`${path}?policy=${gone}${result}`, {
+    const page = await site.open(`${path}policy=${gone}${result}`, {
       viewport: DESKTOP,
       expected: [/404 \(Not Found\)/],
     });
@@ -336,7 +339,7 @@ test("AC-U192 a cell out of view does not get the focus back", TEST_TIMEOUT, asy
   const { ctx } = site;
   const castle = await addPack(ctx, "Castle", plainAssets(600), { license: "confirmed" });
   const gone = await createPolicy(ctx, { name: "Gone", rules: {}, allowUnconfirmed: false });
-  const page = await site.open(`/packs/${castle}?policy=${gone}`, {
+  const page = await site.open(`/?packId=${castle}&policy=${gone}`, {
     viewport: DESKTOP,
     expected: [/404 \(Not Found\)/],
   });

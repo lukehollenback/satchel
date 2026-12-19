@@ -172,7 +172,7 @@ try {
     const page = await context.newPage();
     const places = [
       ["the library", "/"],
-      [`a pack of ${pack.assets} assets`, `/packs/${pack.id}`],
+      [`a pack of ${pack.assets} assets`, `/?packId=${pack.id}`],
     ] as const;
     for (const [name, path] of places) {
       await page.goto(path);

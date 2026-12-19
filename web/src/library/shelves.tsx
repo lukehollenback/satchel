@@ -10,15 +10,15 @@ import {
 import { flushSync } from "react-dom";
 
 import type { Address } from "../address.ts";
-import { Glyph } from "../glyph.tsx";
-import { Link } from "../navigation.tsx";
-import { formatCount, formatNumber, POLICY_RESULT_LABELS } from "../words.ts";
+import { formatNumber } from "../words.ts";
 import { type Beside, useSide } from "./beside.ts";
 import { AssetCell } from "./cells.tsx";
 import { useFocusBack } from "./focus-back.ts";
 import { readArrow } from "./keys.ts";
 import { type Cell, type Direction, nextCell, SHOW_ALL_CELLS } from "./layout.ts";
+import { NarrowTo } from "./narrow-to.tsx";
 import { isLeft, useKeptPlace } from "./place.ts";
+import { ShelfLine } from "./shelf-line.tsx";
 import {
   type Anchor,
   anchorAt,
@@ -65,7 +65,7 @@ export function Shelves(props: ShelvesProps) {
   const list = useRef<HTMLUListElement>(null);
   const { view, look } = useView(list);
   const [active, setActive] = useState<ActiveCell | null>(null);
-  /** The pack whose shelf has the focus, on a cell, its name or "Show All" (AC-U101). */
+  /** The pack whose shelf has the focus, on a cell, in its line or on "Show All" (AC-U101). */
   const [focusedPack, setFocusedPack] = useState<string | null>(null);
   const width = view?.width ?? 0;
   const { panel, openedId, openId } = beside;
@@ -233,8 +233,7 @@ const Shelf = memo(function Shelf(props: ShelfProps) {
   const { place, index, packs, unit, columns, head, from, to, address } = props;
   const { hasFocus, active, keptId } = props;
   const { shelf, rows, hasMore, top, height } = place;
-  const { packId, name, vendor, collection, total, allowed, notices } = shelf;
-  const pack: Address = { page: "pack", id: packId, filter: address.filter };
+  const { packId, name, total } = shelf;
   // Tab has to lead to a cell of a shelf that has the focus, however far it is scrolled away.
   const focused = hasFocus ? (active ?? place.cells[0]?.card.id) : null;
   const cells = place.cells.filter(
@@ -253,35 +252,7 @@ const Shelf = memo(function Shelf(props: ShelfProps) {
       aria-setsize={packs ?? -1}
       aria-posinset={index + 1}
     >
-      <div className="head" style={{ height: head }}>
-        <h2 className="cut">
-          <Link to={pack} className="name" dir="auto" title={name}>
-            {name}
-          </Link>
-        </h2>
-        <span className="from">
-          {vendor !== null && <Subject glyph="vendor" name={vendor.name} />}
-          {collection !== null && <Subject glyph="collection" name={collection.name} />}
-        </span>
-        <span className="chip total" title={formatCount(total, "Asset")}>
-          <Glyph name="asset" />
-          {formatNumber(total)}
-          <span className="unseen"> {total === 1 ? "Asset" : "Assets"}</span>
-        </span>
-        {allowed !== null && (
-          <span className="chip allowed">
-            <Glyph name="allowed" />
-            {formatNumber(allowed)} {POLICY_RESULT_LABELS.allowed}
-          </span>
-        )}
-        {notices > 0 && (
-          <span className="state warn open-notices" title={formatCount(notices, "Notice")}>
-            <Glyph name="action" />
-            {formatNumber(notices)}
-            <span className="unseen"> {notices === 1 ? "Notice" : "Notices"}</span>
-          </span>
-        )}
-      </div>
+      <ShelfLine {...shelf} />
       <ul className="cells" aria-label={`Assets of ${name}`}>
         {cells.map((cell) => (
           <AssetCell
@@ -294,8 +265,8 @@ const Shelf = memo(function Shelf(props: ShelfProps) {
         ))}
       </ul>
       {hasMore && (
-        <Link
-          to={pack}
+        <NarrowTo
+          to={{ kind: "pack", value: packId }}
           className="show-all"
           aria-label={`Show All ${formatNumber(total)} of ${name}`}
           style={{
@@ -306,23 +277,8 @@ const Shelf = memo(function Shelf(props: ShelfProps) {
           }}
         >
           Show All {formatNumber(total)}
-        </Link>
+        </NarrowTo>
       )}
     </li>
   );
 });
-
-interface SubjectProps {
-  readonly glyph: "vendor" | "collection";
-  readonly name: string;
-}
-
-/** Who a pack is from, or what it belongs to. */
-function Subject({ glyph, name }: SubjectProps) {
-  return (
-    <span className="chip" title={name}>
-      <Glyph name={glyph} />
-      <bdi className="cut">{name}</bdi>
-    </span>
-  );
-}

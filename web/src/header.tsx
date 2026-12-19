@@ -13,6 +13,7 @@ import { formatNumber } from "./words.ts";
 
 const SEARCH_DELAY_MS = 120;
 const MAX_SEARCH = 300;
+const LIBRARY: Address = { page: "library", filter: {} };
 
 interface Entry {
   readonly page: "library" | "inbox" | "licenses" | "settings";
@@ -23,7 +24,7 @@ interface Entry {
 }
 
 const ENTRIES: readonly Entry[] = [
-  { page: "library", label: "Library", glyph: "library", pages: ["library", "pack"] },
+  { page: "library", label: "Library", glyph: "library", pages: ["library"] },
   { page: "inbox", label: "Inbox", glyph: "inbox", pages: ["inbox"] },
   {
     page: "licenses",
@@ -123,7 +124,7 @@ export function Header({ address }: { readonly address: Address }) {
             ref={field}
             type="search"
             placeholder="Search"
-            aria-label={address.page === "pack" ? "Search Pack" : "Search Library"}
+            aria-label="Search Library"
             maxLength={MAX_SEARCH}
             value={search.text}
             onChange={({ target }) => search.type(target.value)}
@@ -163,7 +164,7 @@ function InboxCount() {
   );
 }
 
-/** Searches the pack that is open, or the library from everywhere else. */
+/** Searches the library, as far as it is narrowed, or all of it from everywhere else. */
 function useSearch(address: Address) {
   const page = nameOfPage(address);
   const query = address.filter.query ?? "";
@@ -184,8 +185,7 @@ function useSearch(address: Address) {
     const current = readCurrentAddress();
     const { query: before, ...others } = current.filter;
     const filter = value === "" ? others : { ...others, query: value };
-    const place: Address =
-      current.page === "pack" ? { ...current, filter } : { page: "library", filter };
+    const place: Address = { ...(current.page === "library" ? current : LIBRARY), filter };
     written.current = { page: nameOfPage(place), query: value };
     // Back leads to what was there before the search, and not through each letter of it.
     go(place, { isReplacing: before !== undefined });

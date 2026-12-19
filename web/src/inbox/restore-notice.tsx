@@ -14,7 +14,7 @@ export interface RestoreNoticeProps {
   readonly item: ClaimsItem;
   readonly place: string;
   readonly subject: NoticeSubject | undefined;
-  /** Whether it is on the page of a pack or an asset, where it is about that pack alone. */
+  /** Whether it is in the panel of a pack or an asset, where it is about that pack alone. */
   readonly isHere: boolean;
   readonly tell: Tell;
 }

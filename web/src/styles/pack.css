@@ -1,43 +1,4 @@
-/* What is known about a pack, between the filters and its assets. */
-.pack-head {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-  padding-bottom: 8px;
-  overflow-wrap: anywhere;
-}
-
-.pack-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: start;
-  gap: 4px 10px;
-}
-
-.pack-title > h1 {
-  min-width: 0;
-}
-
-.pack-acts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.pack-title > p {
-  flex: 0 0 100%;
-  margin: 0;
-}
-
-.pack-head > .facts {
-  gap: 4px 14px;
-}
-
-.pack-head > .facts > * {
-  min-width: 0;
-  margin: 0;
-}
-
+/* Parts of the panel of a pack that no other panel has. */
 .purchase-head {
   display: flex;
   flex-wrap: wrap;

@@ -60,7 +60,7 @@ test("AC-U169 no page is wider than a small window", TEST_TIMEOUT, async (t) => 
   const pack = await site.ctx.db.selectFrom("packs").select("id").executeTakeFirstOrThrow();
   const page = await site.open("/", { viewport: NARROW, expected: [NO_PREVIEW] });
   const [policy] = await listPolicies(site.ctx);
-  const paths = ["/", `/packs/${pack.id}`, "/inbox", "/licenses", `/licenses/${license}`];
+  const paths = ["/", `/?packId=${pack.id}`, "/inbox", "/licenses", `/licenses/${license}`];
   const policies = [`/?policy=${policy?.id}`, `/policies/${policy?.id}`, "/policies/new"];
   for (const path of [...paths, ...policies, "/settings", "/icons"]) {
     await page.goto(path, { waitUntil: "networkidle" });
@@ -208,9 +208,9 @@ test("AC-U120 no text stands on a raised part right on the ground", TEST_TIMEOUT
     .selectFrom("assets")
     .select(["id", "pack_id"])
     .executeTakeFirstOrThrow();
-  const pack = `/packs/${asset.pack_id}`;
+  const pack = `/?packId=${asset.pack_id}`;
   const [policy] = await listPolicies(site.ctx);
-  const paths = ["/", pack, `${pack}?asset=${asset.id}`, "/inbox", "/licenses", "/policies/new"];
+  const paths = ["/", pack, `${pack}&asset=${asset.id}`, "/inbox", "/licenses", "/policies/new"];
   for (const viewport of [DESKTOP, PHONE]) {
     const page = await site.open("/", { viewport, expected: [NO_PREVIEW] });
     let count = 0;

@@ -80,6 +80,25 @@ export const infoOf = (page: Page, name?: string): Locator =>
 /** The library with one pack alone, and its info beside it. */
 export const pathOfInfo = (packId: string): string => `/?packId=${packId}&info=pack:${packId}`;
 
+/** Waits until the library shows one pack alone, and gives the line of it. */
+export async function untilAlone(page: Page, name: string): Promise<Locator> {
+  await page.getByRole("list", { name: "Packs" }).waitFor({ state: "detached" });
+  const line = page.locator(".shelf-line");
+  await line.getByRole("heading", { level: 2, name, exact: true }).waitFor();
+  return line;
+}
+
+/** Whether an address is that of the library with one pack alone, and with this in its panel. */
+export const isAlone =
+  (packId?: string, panel?: string) =>
+  ({ pathname, searchParams: params }: URL): boolean => {
+    const packs = params.getAll("packId");
+    const isPack = packs.length === 1 && (packId === undefined || packs[0] === packId);
+    const asked = params.has("asset") ? `asset:${params.get("asset")}` : params.get("info");
+    const info = panel ?? (asked === null ? null : `pack:${packs[0]}`);
+    return pathname === "/" && isPack && asked === info;
+  };
+
 /** Opens the info of a pack that is in the library, with what is known about it. */
 export async function openInfo(page: Page, name?: string): Promise<Locator> {
   await infoOf(page, name).click();

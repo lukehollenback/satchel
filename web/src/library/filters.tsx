@@ -1,11 +1,13 @@
-import { type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 
 import type { FacetsView } from "../../../src/api/contract.ts";
 import {
   clearFilter,
   isNarrowed,
   type LibraryFilter,
+  MAX_IDS,
   MAX_TAGS,
+  toggle,
   withPolicy,
   withTags,
 } from "../address.ts";
@@ -26,14 +28,16 @@ import {
   POLICY_RESULT_LABELS,
   STATUS_LABELS,
 } from "../words.ts";
-import { TagField } from "./tag-field.tsx";
+import { NamedField, PackField, TagField } from "./filter-fields.tsx";
+import type { NameOf } from "./use-names.ts";
 
 export interface FiltersProps {
   readonly filter: LibraryFilter;
-  /** What the whole library or pack has, which decides what can be chosen. */
+  /** What the whole library has, which decides what can be chosen. */
   readonly all: FacetsView;
   /** What is there under the filter, or null until that is known. */
   readonly found: FacetsView | null;
+  readonly nameOf: NameOf;
   readonly onChange: (filter: LibraryFilter) => void;
 }
 
@@ -122,12 +126,13 @@ function countSet({ query: _, tagMode: __, ...choices }: LibraryFilter): number 
   return Object.values(choices).flat().length;
 }
 
-function Facets({ filter, all, found, onChange }: FiltersProps) {
-  const { kind = [], licenseState = [], collectionId = [] } = filter;
+/** Always the same groups and choices, so that only the numbers change (AC-U217). */
+function Facets({ filter, all, found, nameOf, onChange }: FiltersProps) {
+  const { kind = [], licenseState = [] } = filter;
   const kinds = keysOf(KIND_LABELS).filter(
     (value) => kind.includes(value) || all.kinds.some((facet) => facet.value === value),
   );
-  const gone = collectionId.filter((id) => !all.collections.some(({ value }) => value === id));
+  const named = { filter, nameOf, onChange };
   return (
     <>
       <Switcher filter={filter} onChange={onChange} />
@@ -139,10 +144,10 @@ function Facets({ filter, all, found, onChange }: FiltersProps) {
         choices={kinds.map((value) => ({ value, label: KIND_LABELS[value], glyph: value }))}
         chosen={kind}
         counts={found?.kinds ?? null}
-        onToggle={(value) => onChange({ ...filter, kind: toggle(kind, value) })}
+        onToggle={(value) => onChange(toggle(filter, "kind", value))}
       />
       <Choices
-        title="License"
+        title="License State"
         choices={keysOf(LICENSE_STATE_LABELS).map((value) => ({
           value,
           label: LICENSE_STATE_LABELS[value],
@@ -150,32 +155,108 @@ function Facets({ filter, all, found, onChange }: FiltersProps) {
         }))}
         chosen={licenseState}
         counts={found?.licenseStates ?? null}
-        onToggle={(value) => onChange({ ...filter, licenseState: toggle(licenseState, value) })}
+        onToggle={(value) => onChange(toggle(filter, "licenseState", value))}
       />
-      {all.collections.length > 0 && (
-        <Choices
-          title="Collection"
-          choices={all.collections
-            .map(({ value, name }) => ({ value, label: name, glyph: "collection" as const }))
-            .sort((a, b) => a.label.localeCompare(b.label, "en", { numeric: true }))}
-          chosen={collectionId}
-          counts={found?.collections ?? null}
-          onToggle={(value) => onChange({ ...filter, collectionId: toggle(collectionId, value) })}
-        />
-      )}
-      {gone.length > 0 && (
-        <fieldset>
-          <legend className={all.collections.length > 0 ? "unseen" : undefined}>Collection</legend>
-          <Given
-            glyph="collection"
-            names={gone.map((value) => ({ value, label: "No Assets" }))}
-            onRemove={(value) => onChange({ ...filter, collectionId: toggle(collectionId, value) })}
-          />
-        </fieldset>
-      )}
+      <Named
+        {...named}
+        kind="collection"
+        title="Collection"
+        all={all.collections}
+        counts={found?.collections ?? null}
+      />
+      <Named
+        {...named}
+        kind="vendor"
+        title="Vendor"
+        all={all.vendors}
+        counts={found?.vendors ?? null}
+      />
+      <Named
+        {...named}
+        kind="license"
+        title="License"
+        all={all.licenses}
+        counts={found?.licenses ?? null}
+      />
+      <Packs {...named} />
       <Statuses filter={filter} onChange={onChange} />
       <Tags filter={filter} onChange={onChange} />
     </>
+  );
+}
+
+/** As many as a person looks through at a glance. A field finds the others. */
+const MAX_LISTED = 8;
+
+const listed = new WeakMap<FacetsView["collections"], FacetsView["collections"]>();
+
+/** Those with the most assets, by name. The same for the same library, whatever is chosen. */
+function listOf(all: FacetsView["collections"]): FacetsView["collections"] {
+  const known = listed.get(all);
+  if (known !== undefined) return known;
+  const list = [...all]
+    .sort((a, b) => b.count - a.count || compareNames(a, b))
+    .slice(0, MAX_LISTED)
+    .sort(compareNames);
+  listed.set(all, list);
+  return list;
+}
+
+type Name = { readonly name: string };
+const compareNames = (a: Name, b: Name): number =>
+  a.name.localeCompare(b.name, "en", { numeric: true });
+
+interface NamedProps extends Pick<FiltersProps, "filter" | "nameOf" | "onChange"> {
+  readonly kind: "collection" | "vendor" | "license";
+  readonly title: string;
+  /** What the whole library has. */
+  readonly all: FacetsView["collections"];
+  readonly counts: FacetsView["collections"] | null;
+}
+
+/** A group with the choices that have the most assets, and a field for the others. */
+function Named({ filter, nameOf, onChange, kind, title, all, counts }: NamedProps) {
+  const field = `${kind}Id` as const;
+  const chosen = filter[field] ?? [];
+  const list = listOf(all);
+  const others = chosen.filter((id) => !list.some(({ value }) => value === id));
+  if (list.length === 0 && others.length === 0) return null;
+  const change = (value: string): void => onChange(toggle(filter, field, value));
+  return (
+    <Choices
+      title={title}
+      choices={list.map(({ value, name }) => ({ value, label: name, glyph: kind }))}
+      chosen={chosen}
+      counts={counts}
+      isFull={chosen.length >= MAX_IDS}
+      onToggle={change}
+    >
+      <Given
+        glyph={kind}
+        names={others.map((value) => ({ value, label: nameOf({ kind, value }) }))}
+        onRemove={change}
+      />
+      {all.length > MAX_LISTED && chosen.length < MAX_IDS && (
+        <NamedField glyph={kind} label={title} all={all} given={chosen} onAdd={change} />
+      )}
+    </Choices>
+  );
+}
+
+/** A library has hundreds, so there is only a field for them. */
+function Packs({ filter, nameOf, onChange }: Pick<FiltersProps, "filter" | "nameOf" | "onChange">) {
+  const { packId = [] } = filter;
+  const change = (value: string): void => onChange(toggle(filter, "packId", value));
+  return (
+    <fieldset tabIndex={-1}>
+      <legend>Pack</legend>
+      <Given
+        glyph="pack"
+        names={packId.map((value) => ({ value, label: nameOf({ kind: "pack", value }) }))}
+        onRemove={change}
+      />
+      {packId.length < MAX_IDS && <PackField given={packId} onAdd={change} />}
+    </fieldset>
   );
 }
 
@@ -242,10 +323,6 @@ function keysOf<T extends string>(labels: Readonly<Record<T, string>>): readonly
   return Object.keys(labels) as T[];
 }
 
-function toggle<T>(chosen: readonly T[], value: T): readonly T[] {
-  return chosen.includes(value) ? chosen.filter((each) => each !== value) : [...chosen, value];
-}
-
 interface ChoicesProps<T extends string> {
   readonly title: string;
   readonly choices: readonly {
@@ -256,19 +333,23 @@ interface ChoicesProps<T extends string> {
   readonly chosen: readonly T[];
   /** Null while they are not known. */
   readonly counts: readonly { readonly value: T; readonly count: number }[] | null;
+  /** Whether no more can be chosen. */
+  readonly isFull?: boolean;
   readonly onToggle: (value: T) => void;
+  /** What stands below the choices. */
+  readonly children?: ReactNode;
 }
 
 function Choices<T extends string>(props: ChoicesProps<T>) {
-  const { title, choices, chosen, counts, onToggle } = props;
+  const { title, choices, chosen, counts, isFull = false, onToggle, children } = props;
   return (
-    <fieldset>
+    <fieldset tabIndex={-1}>
       <legend>{title}</legend>
       {choices.map(({ value, label, glyph }) => {
         const isChosen = chosen.includes(value);
         const count = counts?.find((facet) => facet.value === value)?.count ?? 0;
         // It stays where it is, but leads nowhere (AC-U27). What is chosen can be given up.
-        const isIdle = counts !== null && count === 0 && !isChosen;
+        const isIdle = !isChosen && (isFull || (counts !== null && count === 0));
         return (
           <button
             key={value}
@@ -287,19 +368,20 @@ function Choices<T extends string>(props: ChoicesProps<T>) {
           </button>
         );
       })}
+      {children}
     </fieldset>
   );
 }
 
 /** What was chosen elsewhere or typed. It has no list of choices, so a click takes it away. */
-function Given({
+function Given<T extends string>({
   glyph,
   names,
   onRemove,
 }: {
   readonly glyph: GlyphName;
-  readonly names: readonly { readonly value: string; readonly label: string }[];
-  readonly onRemove: (value: string) => void;
+  readonly names: readonly { readonly value: T; readonly label: string }[];
+  readonly onRemove: (value: T) => void;
 }) {
   return names.map(({ value, label }) => (
     <button
@@ -318,12 +400,18 @@ function Given({
   ));
 }
 
-/** What gets the focus of a button that goes away: the next of its kind, or the field for a tag. */
+/**
+ * What gets the focus of a button that goes away: the next of its kind, or the field of its group. One
+ * that is alone in its group goes with it, and then it is the field of the group after it.
+ */
 function findNear(button: HTMLElement): HTMLElement | null | undefined {
-  const given = [...(button.closest("fieldset")?.querySelectorAll<HTMLElement>(".given") ?? [])];
+  const group = button.closest("fieldset");
+  const given = [...(group?.querySelectorAll<HTMLElement>(".given") ?? [])];
   const at = given.indexOf(button);
-  const field = button.closest(".filters")?.querySelector<HTMLElement>(".add-tag input");
-  return given[at + 1] ?? given[at - 1] ?? field;
+  const isLater = (field: Element): boolean =>
+    (button.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  const fields = button.closest(".filters")?.querySelectorAll<HTMLElement>(".add-field input");
+  return given[at + 1] ?? given[at - 1] ?? [...(fields ?? [])].find(isLater) ?? group;
 }
 
 /** Only there when a link chose it, as that of the Inbox does (AC-U107). */
@@ -336,7 +424,7 @@ function Statuses({ filter, onChange }: Pick<FiltersProps, "filter" | "onChange"
       <Given
         glyph="status"
         names={status.map((value) => ({ value, label: STATUS_LABELS[value] }))}
-        onRemove={(name) => onChange({ ...filter, status: status.filter((one) => one !== name) })}
+        onRemove={(value) => onChange(toggle(filter, "status", value))}
       />
     </fieldset>
   );

@@ -14,6 +14,7 @@ import { beginSending } from "../edit-draft.ts";
 import { Glyph } from "../glyph.tsx";
 import { ItemNotices } from "../inbox/item-notice.tsx";
 import { keepEnterFromChoices } from "../keep-enter.ts";
+import { NarrowTo } from "../library/narrow-to.tsx";
 import { LicenseStateLabel } from "../license-state.tsx";
 import { go, readCurrentAddress } from "../navigation.tsx";
 import { keyOfRead } from "../queries.ts";
@@ -211,6 +212,12 @@ export function LicenseView({ license, readAt }: LicenseViewProps) {
               <Glyph name="external" />
               Source
             </a>
+          )}
+          {uses.length > 0 && (
+            <NarrowTo to={{ kind: "license", value: id }} className="plain">
+              <Glyph name="asset" />
+              Show Assets
+            </NarrowTo>
           )}
         </div>
       </div>

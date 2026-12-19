@@ -21,7 +21,14 @@ import {
   poll,
   told,
 } from "../support/inbox-page.ts";
-import { boxOf, NO_PREVIEW, panelOf, waitForPacks } from "../support/library-page.ts";
+import {
+  boxOf,
+  isAlone,
+  NO_PREVIEW,
+  packPanelOf,
+  panelOf,
+  waitForPacks,
+} from "../support/library-page.ts";
 import { fakeReader } from "../support/license-copies.ts";
 import { addPack, confirmShown, licenseIdOf, propose } from "../support/licenses.ts";
 import { arrive } from "../support/serving.ts";
@@ -630,7 +637,7 @@ test(
     };
     const inbox = await site.open("/inbox");
     assert.deepEqual(await actionsIn(inbox, "2 Packs"), ["Review", "Dismiss"]);
-    const page = await site.open(`/packs/${castle}?asset=${asset}`, { expected: [NO_PREVIEW] });
+    const page = await site.open(`/?packId=${castle}&asset=${asset}`, { expected: [NO_PREVIEW] });
     assert.deepEqual(await actionsIn(panelOf(page), "Castle"), ["Open"]);
 
     // About this pack alone, it can be dismissed here too.
@@ -697,7 +704,8 @@ test("AC-U40 the activity shows work and how the last imports ended", TEST_TIMEO
   await activity.getByText(/^20 more are shown by satchel status \w{26}\.$/).waitFor();
   assert.equal(await warnings.getAttribute("aria-expanded"), "true");
   await activity.getByRole("link", { name: "Castle" }).click();
-  await page.waitForURL("**/packs/*");
+  await page.waitForURL(isAlone());
+  await packPanelOf(page).waitFor();
 });
 
 test("AC-U207 the activity names restores and exports", TEST_TIMEOUT, async (t) => {
@@ -738,7 +746,7 @@ test("AC-U207 the activity names restores and exports", TEST_TIMEOUT, async (t) 
   const placeOf = (text: string) => texts.findIndex((entry) => entry.includes(text));
   assert.ok(placeOf("Restore Failed") < placeOf("Imported"));
   await failed.getByRole("link", { name: "Castle" }).click();
-  await page.waitForURL(`**/packs/${packId}`);
+  await page.waitForURL(isAlone(packId, `pack:${packId}`));
 });
 
 test("AC-U41 the keyboard goes on at the next item", TEST_TIMEOUT, async (t) => {

@@ -17,7 +17,7 @@ export type { Page };
 
 /** What has an id of its own and can be chosen several times. */
 type IdFields = "packId" | "collectionId" | "vendorId" | "licenseId";
-type FilterFields = Omit<z.output<typeof facetsQuerySchema>, IdFields | "tagMode">;
+type FilterFields = Omit<z.output<typeof facetsQuerySchema>, "tagMode">;
 
 /**
  * What the library is narrowed to, under the names that the API has. Several values of one name are
@@ -25,8 +25,6 @@ type FilterFields = Omit<z.output<typeof facetsQuerySchema>, IdFields | "tagMode
  */
 export type LibraryFilter = {
   readonly [Name in keyof FilterFields]?: Readonly<NonNullable<FilterFields[Name]>>;
-} & {
-  readonly [Name in IdFields]?: readonly string[];
 } & {
   /** Without it, an asset needs all of the tags. */
   readonly tagMode?: "any";
@@ -46,17 +44,15 @@ export type Narrowing = Info | { readonly kind: "kind"; readonly value: AssetKin
 
 export interface Address {
   readonly page: Page;
-  /** Of the pack, the license or the policy. */
+  /** Of the license or the policy. */
   readonly id?: string;
   /** The asset that is open beside the library. */
   readonly asset?: string;
   /** Whose info is open beside the library. An open asset takes its place (AC-U212). */
   readonly info?: Info;
-  /** Whether that panel has the form of it (AC-U213). */
-  readonly edit?: true;
   /** The kind of subject whose notices the Inbox shows. Without it, all of them. */
   readonly about?: SubjectKind;
-  /** Empty on every page but the library and a pack. */
+  /** Empty on every page but the library. */
   readonly filter: LibraryFilter;
 }
 
@@ -66,14 +62,11 @@ export function nameOfPage({ page, id = "" }: Address): string {
 }
 
 /** What the side panel shows. Only one is open at a time. */
-export function inPanel({ page, id, asset, info, edit }: Address): InPanel | undefined {
-  if (asset !== undefined) return { kind: "asset", value: asset };
-  if (info !== undefined) return info;
-  // "Edit" in the head of a pack opens the form without the info below it.
-  return edit && page === "pack" && id !== undefined ? { kind: "pack", value: id } : undefined;
+export function inPanel({ asset, info }: Address): InPanel | undefined {
+  return asset === undefined ? info : { kind: "asset", value: asset };
 }
 
-/** The same as long as the side panel shows the same thing, with its form or without. */
+/** The same as long as the side panel shows the same thing. */
 export function keyOfPanel(address: Address): string | undefined {
   const shown = inPanel(address);
   return shown && `${shown.kind}:${shown.value}`;
@@ -81,7 +74,7 @@ export function keyOfPanel(address: Address): string | undefined {
 
 /** The address with this in the side panel, or with none open. */
 export function withPanel(address: Address, shown: InPanel | undefined): Address {
-  const { asset: _, info: __, edit: ___, ...closed } = address;
+  const { asset: _, info: __, ...closed } = address;
   if (shown === undefined) return closed;
   return shown.kind === "asset"
     ? { ...closed, asset: shown.value }
@@ -92,9 +85,20 @@ export function withPanel(address: Address, shown: InPanel | undefined): Address
  * The library narrowed to this as well. It takes the place of other values of its kind, and all else
  * stays: the filter, the search, the policy and what is in the side panel (spec §11).
  */
-export function narrowTo({ asset, info, edit, filter }: Address, to: Narrowing): Address {
-  const beside = { ...(asset && { asset }), ...(info && { info }), ...(edit && { edit }) };
+export function narrowTo({ asset, info, filter }: Address, to: Narrowing): Address {
+  const beside = { ...(asset && { asset }), ...(info && { info }) };
   return { page: "library", ...beside, filter: narrowed(filter, to) };
+}
+
+/** The library with this pack alone, and its info, which has its notices and its review (AC-U220). */
+export function packWithInfo(id: string): Address {
+  const info = { kind: "pack", value: id } as const;
+  return narrowTo({ page: "library", info, filter: {} }, info);
+}
+
+/** The pack that the library shows alone, with all of its assets (AC-U95). */
+export function onlyPackOf({ packId = [] }: LibraryFilter): string | null {
+  return packId.length === 1 ? (packId[0] ?? null) : null;
 }
 
 function narrowed(filter: LibraryFilter, { kind, value }: Narrowing): LibraryFilter {
@@ -119,40 +123,31 @@ export const MAX_IDS = 20;
 export function readAddress(url: URL): Address {
   const path = readPagePath(url.pathname);
   if (path === null) return { page: "library", filter: {} };
-  if (path.page === "inbox") {
-    const [about] = readChoices(url.searchParams, "about", SUBJECT_LABELS);
-    return { ...path, ...(about === undefined ? {} : { about }), filter: {} };
-  }
-  if (path.page !== "library" && path.page !== "pack") return { ...path, filter: {} };
+  const { packId, ...place } = path;
   const params = url.searchParams;
+  if (place.page === "inbox") {
+    const [about] = readChoices(params, "about", SUBJECT_LABELS);
+    return { ...place, ...(about === undefined ? {} : { about }), filter: {} };
+  }
+  if (place.page !== "library") return { ...place, filter: {} };
   const filter = readFilter(params);
-  if (path.page === "library") return { ...path, ...readPanel(params), filter };
-  // It is the one that is shown.
-  const { packId: _, ...others } = filter;
-  return { ...path, ...readPanelOfPack(params, path.id), filter: others };
+  if (packId === undefined) return { ...place, ...readPanel(params), filter };
+  // An old link names its pack only once, in its path.
+  const info: Info | undefined =
+    params.get("info") === "true" ? { kind: "pack", value: packId } : undefined;
+  return {
+    ...place,
+    ...(info === undefined ? {} : { info }),
+    ...readPanel(params),
+    filter: { ...filter, packId: [packId] },
+  };
 }
 
-type Panel = Pick<Address, "asset" | "info" | "edit">;
-
-function readPanel(params: URLSearchParams): Panel {
+function readPanel(params: URLSearchParams): Pick<Address, "asset" | "info"> {
   const [asset] = readIds(params, "asset");
   if (asset !== undefined) return { asset };
   const info = readInfo(params.get("info") ?? "");
-  if (info === undefined) return {};
-  // A license is edited on its own page.
-  const isForm = params.get("edit") === "true" && info.kind !== "license";
-  return { info, ...(isForm ? { edit: true } : {}) };
-}
-
-/** An address of a pack says `info=true`, because it names the pack already. */
-function readPanelOfPack(params: URLSearchParams, id = ""): Panel {
-  const { asset, info, edit } = readPanel(params);
-  if (asset !== undefined) return { asset };
-  const isOpen = params.get("info") === "true" || info?.value === id;
-  return {
-    ...(isOpen ? { info: { kind: "pack", value: id } } : {}),
-    ...(edit || params.get("edit") === "true" ? { edit: true } : {}),
-  };
+  return info === undefined ? {} : { info };
 }
 
 /** Reads `<kind>:<value>`. A tag can have a colon in its name. */
@@ -167,14 +162,11 @@ function readInfo(text: string): Info | undefined {
 
 /** The shortest form, which `readAddress` reads back to the same. */
 export function writeAddress(address: Address): string {
-  const { page, id, asset, info, edit, about, filter } = address;
+  const { page, id, asset, info, about, filter } = address;
   const path = writePagePath(id === undefined ? { page } : { page, id });
   const params = filterParams(filter);
   if (asset !== undefined) params.append("asset", asset);
-  else {
-    if (info !== undefined) params.append("info", `${info.kind}:${info.value}`);
-    if (edit) params.append("edit", "true");
-  }
+  else if (info !== undefined) params.append("info", `${info.kind}:${info.value}`);
   if (about !== undefined) params.append("about", about);
   return params.size === 0 ? path : `${path}?${params}`;
 }
@@ -226,6 +218,20 @@ export function withPolicy(filter: LibraryFilter, policy: string | undefined): L
   const { policy: _, policyResult, ...others } = filter;
   if (policy === undefined) return others;
   return { ...others, policy, ...(policyResult === undefined ? {} : { policyResult }) };
+}
+
+/** What can be chosen several times. */
+type ListName = IdFields | "kind" | "licenseState" | "status";
+
+/** The filter with this choice, or without it when it has it already. */
+export function toggle<N extends ListName>(
+  filter: LibraryFilter,
+  name: N,
+  value: NonNullable<LibraryFilter[N]>[number],
+): LibraryFilter {
+  const chosen: readonly string[] = filter[name] ?? [];
+  const next = chosen.includes(value) ? chosen.filter((one) => one !== value) : [...chosen, value];
+  return { ...filter, [name]: next };
 }
 
 /** The filter with these tags. With one tag, all and any are the same. */
