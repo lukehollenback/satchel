@@ -81,6 +81,7 @@ import {
 } from "./pack-findings.ts";
 import { type ProbedFile, probeFile } from "./probe.ts";
 import { isStillRecorded } from "./snapshot.ts";
+import { describeUnusedSidecars } from "./unused-sidecars.ts";
 
 /** What one import did. It is stored on the archive and shown to the person. */
 export interface ImportReport extends AssetCounts, LimitedWarnings {
@@ -277,6 +278,7 @@ async function runImport(run: ImportRun): Promise<string> {
   const names = await (isArchive ? listArchive : listFolderPack)(source, extractOptions);
   // A folder is compared by content in the last step.
   const listed = isArchive ? names : null;
+  const unusedSidecars = isArchive ? null : describeUnusedSidecars(names.map(({ path }) => path));
   // A flag that is already set means a person chose to import this archive.
   let possibleUpdateOf =
     target.possible_update_of ??
@@ -320,6 +322,7 @@ async function runImport(run: ImportRun): Promise<string> {
       ...limitWarnings([
         ...keptFolders.map(keptFolderWarning),
         ...(found?.sidecar === null ? [found.problem] : []),
+        ...(unusedSidecars === null ? [] : [unusedSidecars]),
         ...extraction.warnings,
         ...warnings,
       ]),
