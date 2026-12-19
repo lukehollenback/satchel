@@ -968,6 +968,7 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U128** Less than 2,000 cells are in the page at any time, however many assets a pack has and however small its cells are. At the end of 5,000 assets too, a change of the size keeps the same asset in view.
 - **AC-U129** When Satchel is started anew while a person scrolls through a pack, the page says once that it cannot be reached and keeps its place and its cells. Then it reads on by itself.
 - **AC-U130** When a button goes away because it was used, the focus goes on in the nearest part of the page around it, and what is in view does not move. A button that waits for an answer or was refused keeps the focus. Who is somewhere else on the page by then stays there.
+- **AC-U131** Near its end, a list of packs or assets is read on until the view is filled or nothing is left, also when an answer is there before the page was drawn anew.
 
 ### 11.3 Uploads
 
