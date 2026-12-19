@@ -26,6 +26,11 @@ export function AssetEdit({ asset }: { readonly asset: AssetDetailsView }) {
     revision: asset.editRevision,
     send: (changed, revision) =>
       sendJson<Created>("PATCH", `/assets/${id}`, { revision, fields: fieldsToSend(changed) }),
+    // It can go to another asset while the form is open, and then nothing here could change it.
+    goneFrom: ({ primaryFileId }) =>
+      primaryFileId === undefined || files.some((file) => file.id === primaryFileId)
+        ? []
+        : ["primaryFileId"],
   });
   const { field } = edit;
   const style = field("style");
@@ -45,7 +50,7 @@ export function AssetEdit({ asset }: { readonly asset: AssetDetailsView }) {
     >
       <TextRow label="Name" maxLength={MAX_LABEL} isRequired {...field("name")} />
       <ChoiceRow label="Kind" choices={KINDS} {...field("kind", (kind) => KIND_NAMES[kind])} />
-      <TagsRow read={(say) => field("tags", say)} />
+      <TagsRow names={edit.names("tags")} />
       <TextRow label="Style" maxLength={MAX_LABEL} offers={styles} {...style} />
       <LicenseRow license={license} none="Same as Pack" read={(say) => field("licenseId", say)} />
       <TextRow label="Description" maxLength={MAX_PROSE} isLong {...field("description")} />

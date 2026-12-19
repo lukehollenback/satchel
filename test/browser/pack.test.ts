@@ -137,7 +137,7 @@ test("AC-U95 the page of a pack shows what is known about it", TEST_TIMEOUT, asy
 });
 
 test(
-  "AC-L16 every term is shown as Yes, No or Not Stated with its note",
+  "AC-L16 every term is shown as Yes, No or Not Stated, with its note on the page of the pack",
   TEST_TIMEOUT,
   async (t) => {
     const site = await openSite(t);
@@ -152,7 +152,7 @@ test(
     await propose(site.ctx, packId, licenseId);
     await refreshPackStatus(site.ctx, packId);
     const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
-    const check = async (place: ReturnType<typeof panelOf>) => {
+    const check = async (place: ReturnType<typeof panelOf>, hasNotes: boolean) => {
       const terms = place.locator(".all-terms > div");
       await terms.first().waitFor();
       const shown = new Map(
@@ -162,26 +162,36 @@ test(
         }),
       );
       assert.deepEqual([...shown.keys()].sort(), LICENSE_TERMS.map(({ label }) => label).sort());
-      assert.equal(shown.get("Commercial Use"), "Yes See <b>section 1</b>.");
-      assert.equal(shown.get("AI Training"), "No Not for AI.");
+      assert.equal(shown.get("Commercial Use"), hasNotes ? "Yes See <b>section 1</b>." : "Yes");
+      assert.equal(shown.get("AI Training"), hasNotes ? "No Not for AI." : "No");
       assert.equal(shown.get("Resale as Assets"), "Not Stated");
       for (const value of shown.values()) assert.match(value, /^(Yes|No|Not Stated)/);
       // Never confirmed here, only on the page of the license.
-      await place.getByText("Not Confirmed", { exact: true }).first().waitFor();
-      await place.getByText("Copy Missing", { exact: true }).first().waitFor();
       assert.equal(await place.getByRole("button", { name: /Confirm/ }).count(), 0);
       const link = place.getByRole("link", { name: /^MIT License/ }).first();
       assert.equal(await link.getAttribute("href"), `/licenses/${licenseId}`);
     };
     await page.getByText("About This Pack").click();
-    await check(page.locator(".pack-head"));
+    const head = page.locator(".pack-head");
+    await check(head, true);
+    await head.getByText("Not Confirmed", { exact: true }).waitFor();
+    await head.getByRole("heading", { name: "License Copy Missing" }).waitFor();
     await assets(page).first().click();
-    await check(panelOf(page));
+    const panel = panelOf(page);
+    await check(panel, false);
+    // The notices above the license say it already.
+    await panel.getByRole("heading", { name: "License Not Confirmed" }).waitFor();
+    await panel.getByRole("heading", { name: "License Copy Missing" }).waitFor();
+    for (const state of ["Not Confirmed", "Copy Missing"]) {
+      assert.equal(await panel.getByText(state, { exact: true }).count(), 0, state);
+    }
 
     await insertCopy(site.ctx, licenseId, { text: "MIT", takenAt: "2026-12-18T00:00:00.000Z" });
     await confirmShown(site.ctx, licenseId, [packId]);
     await page.reload();
-    await panelOf(page).getByText("Confirmed", { exact: true }).waitFor();
+    await head.getByText("Confirmed", { exact: true }).waitFor();
+    await panel.getByRole("link", { name: "MIT License" }).waitFor();
+    assert.equal(await panel.getByText("Confirmed", { exact: true }).count(), 0);
     assert.equal(await page.getByText("Copy Missing").count(), 0);
   },
 );
@@ -254,7 +264,9 @@ test(
         const main = document.querySelector("main");
         const { top, bottom } = main.getBoundingClientRect();
         const boxes = [...document.querySelectorAll("[data-asset]")].map((cell) => cell.getBoundingClientRect());
-        const isAtEnd = main.scrollTop + main.clientHeight >= main.scrollHeight - 1;
+        // Below the last cells are a gap and some room, so a place just above the end has none there.
+        const end = document.querySelector("ul.cells").getBoundingClientRect().bottom;
+        const isAtEnd = end - 10 <= bottom;
         return [
           isAtEnd || boxes.some((box) => box.bottom >= bottom),
           boxes.every((box) => box.top < bottom + ${MARGIN} && box.bottom > top - ${MARGIN}),

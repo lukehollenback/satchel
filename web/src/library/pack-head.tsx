@@ -1,7 +1,7 @@
 import { type ReactNode, useRef } from "react";
 
 import type { PackDetailsView } from "../../../src/api/contract.ts";
-import { LicenseCard } from "../asset/applied-license.tsx";
+import { LicenseTerms } from "../asset/applied-license.tsx";
 import { TagList } from "../asset/tag-list.tsx";
 import { EditButton } from "../edit-button.tsx";
 import { Glyph } from "../glyph.tsx";
@@ -131,7 +131,12 @@ function About({ pack }: { readonly pack: PackDetailsView }) {
           </p>
         </section>
       )}
-      <LicenseCard license={license} isOwn={false} />
+      {license !== null && (
+        <section>
+          <h2>License Terms</h2>
+          <LicenseTerms terms={license.terms} hasNotes />
+        </section>
+      )}
       {documents.length > 0 && (
         <section>
           <h2>License Files and Readmes</h2>

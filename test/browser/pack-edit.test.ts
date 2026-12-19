@@ -7,6 +7,7 @@ import { ensureLicense } from "../../src/query/licenses.ts";
 import { getPack } from "../../src/query/pack-details.ts";
 import { refreshPackStatus } from "../../src/query/packs.ts";
 import { openSite, type Site } from "../support/browser.ts";
+import { deferred } from "../support/deferred.ts";
 import { editPackShown } from "../support/edits.ts";
 import { plainAssets, untilFocused, waitForPacks } from "../support/library-page.ts";
 import { addPack } from "../support/searchable-packs.ts";
@@ -286,6 +287,58 @@ test("AC-U191 a tag is renamed, merged and removed above the packs", TEST_TIMEOU
   await waitForPacks(page, ["Castle", "Forest"]);
   await untilFocused(page.getByRole("main"), "the page");
 });
+
+test(
+  "AC-U177 AC-U191 what is typed during a merge goes along to what is left",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const { ctx } = site;
+    const castle = await addPack(ctx, "Castle", plainAssets(2), {
+      collection: "Buildings",
+      tags: ["stone"],
+    });
+    await addPack(ctx, "Forest", plainAssets(2), { collection: "Nature", tags: ["wood"] });
+    const { collection } = await getPack(ctx, castle);
+    for (const [path, label, other, typed] of [
+      [`/?collectionId=${collection?.id}`, "Edit Collection", "Nature", "Wild Nature"],
+      ["/?tag=stone", "Edit Tag", "wood", "timber"],
+    ] as const) {
+      const page = await site.open(path, {
+        viewport: DESKTOP,
+        expected: [/409 \(Conflict\)/],
+      });
+      const form = page.getByRole("form", { name: label });
+      const name = field(form, "Name");
+      await button(page.locator(".group-head"), "Edit").click();
+      await name.fill(other);
+      await button(form, "Save").click();
+      const merge = button(form, `Merge With ${other}`);
+      await merge.waitFor();
+      const { promise: isTyped, resolve: goOn } = deferred();
+      await page.route(/\/api\/v1\/(collections|tags)\/[^/]+$/, async (route) => {
+        if (route.request().method() === "PATCH") await isTyped;
+        await route.continue();
+      });
+      await merge.click();
+      await name.fill(typed);
+      goOn();
+      await groupOf(page, other).waitFor();
+      await waitForPacks(page, ["Castle", "Forest"]);
+      assert.equal(await name.inputValue(), typed);
+      await button(form, "Save").click();
+      await groupOf(page, typed).waitFor();
+      await form.waitFor({ state: "detached" });
+      await page.close();
+    }
+    const pack = await getPack(ctx, castle);
+    assert.equal(pack.collection?.name, "Wild Nature");
+    assert.deepEqual(
+      pack.tags.map((tag) => tag.name),
+      ["timber"],
+    );
+  },
+);
 
 test("AC-U191 a tag that nothing has gets no heading", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);

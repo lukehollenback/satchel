@@ -1,11 +1,9 @@
-import { useState } from "react";
-
 import type { Licenses, PackDetailsView } from "../../src/api/contract.ts";
 import { MAX_LABEL } from "../../src/rules/value-fields.ts";
 import type { CommonForm } from "./common-form.ts";
 import { ChipsRow, ChoiceRow } from "./edit-form.tsx";
 import { useRead } from "./queries.ts";
-import type { EditField } from "./use-edit.ts";
+import type { EditField, EditNames } from "./use-edit.ts";
 import { useOffers } from "./use-offers.ts";
 import { STATUS_LABELS } from "./words.ts";
 
@@ -22,20 +20,10 @@ export const labelOf = (choices: readonly Choice[], value: string): string =>
 /** Gives the field, which needs the words for a value that is no text. */
 type Read<T> = (say: (value: T) => string) => EditField<T>;
 
-export function TagsRow({ read }: { readonly read: Read<readonly string[]> }) {
-  const { value, ...tags } = read((names) => names.join(", "));
-  const [typed, setTyped] = useState("");
-  const offers = useOffers("tag", typed);
+export function TagsRow({ names }: { readonly names: EditNames }) {
+  const offers = useOffers("tag", names.text);
   return (
-    <ChipsRow
-      label="Tags"
-      addLabel="Add Tag"
-      maxLength={MAX_LABEL}
-      values={value}
-      offers={offers}
-      onType={setTyped}
-      {...tags}
-    />
+    <ChipsRow label="Tags" addLabel="Add Tag" maxLength={MAX_LABEL} offers={offers} {...names} />
   );
 }
 

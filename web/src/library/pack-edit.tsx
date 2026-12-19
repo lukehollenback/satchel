@@ -64,7 +64,7 @@ export function PackEdit({ pack }: { readonly pack: PackDetailsView }) {
         <TextRow label="Source" type="url" maxLength={MAX_ADDRESS} {...field("sourceUrl")} />
         <TextRow label="Version" maxLength={MAX_LABEL} {...field("version")} />
         <LicenseRow license={license} none="No License" read={(say) => field("licenseId", say)} />
-        <TagsRow read={(say) => field("tags", say)} />
+        <TagsRow names={edit.names("tags")} />
         <TextRow label="Description" maxLength={MAX_PROSE} isLong {...field("description")} />
         {/* Ignored assets do not count. A pack without any has nothing to set aside. */}
         {(assets > 0 || status === "ignored") && (

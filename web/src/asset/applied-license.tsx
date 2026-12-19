@@ -17,30 +17,39 @@ function LicenseLink({ license: { id, name } }: { readonly license: NonNullable<
 }
 
 export interface LicenseCardProps {
+  /** Null when the asset has none. */
   readonly license: License;
   /** Whether it is the asset's own and not that of its pack. */
   readonly isOwn: boolean;
 }
 
-/** The license that applies with all that it says, as one thing (spec §11, "License"). */
+/** The license that applies with its terms, as one thing (spec §11, "License"). */
 export function LicenseCard({ license, isOwn }: LicenseCardProps) {
   return (
     <section className="inset license-card">
       <h2>
-        <Glyph name="license" />
-        {license === null ? "License" : <LicenseLink license={license} />}
+        {license === null ? (
+          <LicenseStateLabel state="unknown" hasCopy={null} />
+        ) : (
+          <>
+            <Glyph name="license" />
+            <LicenseLink license={license} />
+          </>
+        )}
       </h2>
-      <p className="facts">
-        <LicenseStateLabel state={license?.state ?? "unknown"} hasCopy={license?.hasCopy ?? null} />
-        {isOwn && <span className="quiet">Only This Asset</span>}
-      </p>
-      {license !== null && <LicenseTerms terms={license.terms} />}
+      {isOwn && <p className="quiet">Only This Asset</p>}
+      {license !== null && <LicenseTerms terms={license.terms} hasNotes={false} />}
     </section>
   );
 }
 
+export interface LicenseTermsProps {
+  readonly terms: readonly Term[];
+  readonly hasNotes: boolean;
+}
+
 /** Every term, also those that the license does not state (AC-L16). */
-function LicenseTerms({ terms }: { readonly terms: readonly Term[] }) {
+export function LicenseTerms({ terms, hasNotes }: LicenseTermsProps) {
   return (
     <dl className="all-terms">
       {terms.map(({ key, label, value, note }) => (
@@ -53,7 +62,7 @@ function LicenseTerms({ terms }: { readonly terms: readonly Term[] }) {
             {TERM_VALUE_LABELS[value]}
             <Glyph name={value} />
           </dd>
-          {note !== null && (
+          {hasNotes && note !== null && (
             <dd className="term-note quiet" dir="auto">
               {note}
             </dd>

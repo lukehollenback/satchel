@@ -111,6 +111,8 @@ function GroupEdit({ group, saved }: GroupEditProps) {
   const { kind } = group;
   /** What the person agreed to merge it with, under the name that was typed. */
   const merge = useRef<{ readonly typed: string; readonly into: string } | null>(null);
+  /** What became of it. The answer of the server has only the id. */
+  const left = useRef(saved);
   const edit = useEdit<{ readonly name: string }>({
     id,
     saved: { name },
@@ -120,12 +122,16 @@ function GroupEdit({ group, saved }: GroupEditProps) {
       merge.current = null;
       const body = { revision: shown, name: typed, ...(into === null ? {} : { merge: true }) };
       const path = kind === "tag" ? "/tags" : "/collections";
-      const { id: leftId } = await sendJson<Created>("PATCH", `${path}/${id}`, body);
-      const left = { ...saved, id: leftId, name: into ?? typed.trim() };
+      const result = await sendJson<Created>("PATCH", `${path}/${id}`, body);
+      left.current = { ...saved, id: result.id, name: into ?? typed.trim() };
+      return result;
+    },
+    onSent: () => {
+      const { current } = left;
       // Known at once, so that the heading does not go away until it was read.
-      const next: Group = kind === "tag" ? { kind, name: left.name } : { kind, id: left.id };
-      client.setQueryData(keyOfRead(...readingOf(next)), left);
-      follow(group, left);
+      const next: Group = kind === "tag" ? { kind, name: current.name } : { kind, id: current.id };
+      client.setQueryData(keyOfRead(...readingOf(next)), current);
+      follow(group, current);
     },
   });
   const field = edit.field("name");
@@ -157,18 +163,23 @@ function GroupEdit({ group, saved }: GroupEditProps) {
             </button>
           </div>
         )}
-        {kind === "tag" && <RemoveTag group={group} saved={saved} onRemoved={edit.cancel} />}
+        {kind === "tag" && (
+          <RemoveTag group={group} saved={saved} isSaving={edit.isSaving} onRemoved={edit.cancel} />
+        )}
       </EditForm>
     </div>
   );
 }
 
 interface RemoveTagProps extends GroupEditProps {
+  /** The tag is about to be another one, so its removal waits. */
+  readonly isSaving: boolean;
   readonly onRemoved: () => void;
 }
 
 /** The first press only asks, with the number of assets that lose the tag. */
-function RemoveTag({ group, saved: { id, revision, assets }, onRemoved }: RemoveTagProps) {
+function RemoveTag({ group, saved, isSaving, onRemoved }: RemoveTagProps) {
+  const { id, revision, assets } = saved;
   const [isAsking, setIsAsking] = useState(false);
   const { make, isPending, error } = useChange<void, void>({
     send: () => sendJson("DELETE", `/tags/${id}?${new URLSearchParams({ revision })}`, {}),
@@ -186,8 +197,10 @@ function RemoveTag({ group, saved: { id, revision, assets }, onRemoved }: Remove
           ref={(button) => button?.focus()}
           type="button"
           className="plain"
-          aria-disabled={isPending}
-          onClick={() => make()}
+          aria-disabled={isPending || isSaving}
+          onClick={() => {
+            if (!isSaving) make();
+          }}
         >
           <Glyph name="close" />
           Remove From {formatCount(assets, "Asset")}
