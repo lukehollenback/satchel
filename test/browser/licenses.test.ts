@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { PageRefusedError } from "../../src/licenses/read-page.ts";
 import { assignLicense, getLicense, savePersonCopy } from "../../src/query/license-admin.ts";
+import { editLicense } from "../../src/query/license-edit.ts";
 import { openSite } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { fakeReader } from "../support/license-copies.ts";
@@ -13,15 +14,24 @@ import {
   answer,
   assertChecked,
   button,
+  dismissNews,
+  goToList,
   heading,
+  licenseRow,
   news,
+  newsOf,
   noteChanges,
   pack,
   packIdOf,
+  said,
   section,
   settle,
+  startEditing,
   statesOf,
   TERMS,
+  term,
+  textField,
+  waitForAnswer,
   waitUntilActive,
 } from "../support/license-page.ts";
 import {
@@ -57,45 +67,34 @@ test(
     await confirmShown(ctx, cc0, [await packIdOf(site, "Castle")]);
 
     const page = await site.open("/licenses", { expected: [CONFLICT] });
-    const row = (name: string) =>
-      page
-        .getByRole("main")
-        .getByRole("listitem")
-        .filter({ has: page.getByRole("heading", { name, exact: true }) });
-    const open = row("MIT License");
-    await open.getByText("2 packs, 1 of them confirmed").waitFor();
-    await open.getByText("Not Confirmed").waitFor();
-    await open.getByText("Copy Missing").waitFor();
-    assert.deepEqual(await open.getByRole("term").allTextContents(), [
-      "Commercial Use",
-      "Attribution Required",
-      "AI Training",
-    ]);
-    assert.deepEqual(await open.getByRole("definition").allTextContents(), [
-      "Yes",
-      "Yes",
-      "Not Stated",
-    ]);
-    await row("CC0 1.0").getByText("1 pack", { exact: true }).waitFor();
-    await row("CC0 1.0").getByText("Confirmed", { exact: true }).waitFor();
-    assert.equal(await row("CC0 1.0").getByText("Copy Missing").count(), 0);
-    const unused = row("CC BY 4.0");
-    await unused.getByText("No pack has it").waitFor();
-    assert.equal(await unused.getByText("Not Confirmed").count(), 0);
+    const open = licenseRow(page, "MIT License");
+    await open.getByText("2 Packs", { exact: true }).waitFor();
+    for (const mark of [
+      "Commercial Use: Yes",
+      "Attribution Required: Yes",
+      "AI Training: Not Stated",
+    ]) {
+      await open.getByRole("img", { name: mark }).waitFor();
+    }
+    // It is not confirmed for one pack, and has no copy of its text.
+    await open.getByText("2 Notices").waitFor();
+    await licenseRow(page, "CC0 1.0").getByText("1 Pack", { exact: true }).waitFor();
+    assert.equal(await licenseRow(page, "CC0 1.0").getByText("Notice").count(), 0);
+    await licenseRow(page, "CC BY 4.0").getByText("No Packs").waitFor();
 
     await button(page, "Add License").click();
-    await page.locator("input[name=name]:focus").waitFor();
+    await page.waitForFunction("document.activeElement?.labels?.[0]?.textContent === 'Name'");
     await page.keyboard.type("MIT License");
-    await page.getByLabel("Address").fill(ADDRESS);
+    await page.getByLabel("Source").fill(ADDRESS);
     await page.keyboard.press("Enter");
     await page.getByRole("alert").getByText("Choose another name.").waitFor();
-    assert.equal(await page.getByLabel("Address").inputValue(), ADDRESS);
+    assert.equal(await page.getByLabel("Source").inputValue(), ADDRESS);
     await page.getByLabel("Name").fill("Harbor License");
     await button(page, "Add License").click();
     await heading(page, "Harbor License").waitFor();
-    await page.getByRole("link", { name: "Open the Original" }).waitFor();
-    await page.getByRole("link", { name: "Back to Licenses" }).click();
-    await row("Harbor License").getByRole("link", { name: "Open License" }).click();
+    await page.getByRole("link", { name: "Source", exact: true }).waitFor();
+    await goToList(page);
+    await licenseRow(page, "Harbor License").click();
     await heading(page, "Harbor License").waitFor();
   },
 );
@@ -106,47 +105,176 @@ test("AC-L16 AC-U31 terms are shown in words and saved together", TEST_TIMEOUT, 
   const id = await licenseIdOf(site.ctx, "example-license");
   const page = await site.open(`/licenses/${id}`);
   const changes = noteChanges(page);
-  const allows = section(page, "What It Allows");
-  await allows.getByRole("radiogroup").first().waitFor();
-  assert.equal(await allows.getByRole("radiogroup").count(), 10);
-  const commercial = allows.getByRole("listitem").filter({ hasText: "Commercial Use" });
-  await assertChecked(answer(page, "Commercial Use", "Yes"), true, "Yes");
-  await commercial.getByText("Section 1.").waitFor();
-  await commercial.getByText("You may use it in any game.").waitFor();
-  await assertChecked(answer(page, "Resale as Assets", "No"), true, "No");
-  await assertChecked(answer(page, "AI Training", "Not Stated"), true, "Not Stated");
-  await allows.getByText("not legal advice").waitFor();
+  const terms = section(page, "Terms");
+  await waitForAnswer(page, "Commercial Use", "Yes");
+  assert.equal(await terms.getByRole("listitem").count(), 10);
+  await term(page, "Commercial Use").getByText("Section 1.").waitFor();
+  await term(page, "Commercial Use").getByText("You may use it in any game.").waitFor();
+  await waitForAnswer(page, "Resale as Assets", "No");
+  await waitForAnswer(page, "AI Training", "Not Stated");
+  assert.equal(await terms.getByRole("radio").or(terms.getByRole("textbox")).count(), 0);
 
   const confirm = button(page, "Confirm for 1 Pack");
-  await confirm.waitFor();
+  await waitUntilActive(confirm);
+  await startEditing(page);
+  assert.equal(await terms.getByRole("radiogroup").count(), 10);
+  assert.ok(await confirm.isDisabled(), "It waits while the license is edited.");
+  await assertChecked(answer(page, "Commercial Use", "Yes"), true, "Yes");
   // The keyboard changes an answer as it does in any group.
   await answer(page, "AI Training", "Not Stated").focus();
   await page.keyboard.press("ArrowLeft");
   await assertChecked(answer(page, "AI Training", "No"), true, "Changed");
-  await button(page, "Add Note to AI Training").click();
+  await page.keyboard.press("Tab");
   await page.keyboard.type("Section 3.");
   await answer(page, "Commercial Use", "Not Stated").click();
-  await page.getByText("2 answers are not saved.").waitFor();
-  assert.ok(await confirm.isDisabled(), "A confirmation is for the saved answers.");
+  await term(page, "Commercial Use").getByText("This quote goes when you save.").waitFor();
   assert.deepEqual(changes, []);
 
-  await button(page, "Save Terms").click();
-  await page.getByText("The terms are saved.").waitFor();
+  await button(page, "Save").click();
+  await said(page, "Saved").waitFor();
   await waitUntilActive(confirm);
   assert.deepEqual(changes, [`PATCH /licenses/${id}`]);
   assert.equal(await news(page).count(), 0, "What a person did is no news.");
-  const { terms } = await getLicense(site.ctx, id);
+  const stored = await getLicense(site.ctx, id);
   const saved = (key: string) => {
-    const term = terms.find((each) => each.key === key);
-    return [term?.value, term?.note, term?.sourceText];
+    const one = stored.terms.find((each) => each.key === key);
+    return [one?.value, one?.note, one?.sourceText];
   };
   assert.deepEqual(saved("ai_training"), ["no", "Section 3.", null]);
   assert.deepEqual(saved("commercial_use"), ["unknown", "Section 1.", null]);
 
+  await startEditing(page);
   await answer(page, "Changes", "Yes").click();
-  await button(page, "Discard Changes").click();
-  await assertChecked(answer(page, "Changes", "Not Stated"), true, "Discarded");
+  await button(page, "Cancel").click();
+  await waitForAnswer(page, "Changes", "Not Stated");
   await waitUntilActive(confirm);
+  assert.equal(changes.length, 1);
+});
+
+test(
+  "AC-U175 AC-U176 the details of a license are edited with the keyboard alone",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    await addLicensed(site, "Castle", { "LICENSE.txt": TERMS });
+    const id = await licenseIdOf(site.ctx, "example-license");
+    const page = await site.open(`/licenses/${id}`, { viewport: { width: 390, height: 800 } });
+    const changes = noteChanges(page);
+    const { keyboard } = page;
+    await heading(page, "Example License").waitFor();
+    const main = page.getByRole("main");
+    assert.equal(await main.getByRole("textbox").count(), 0, "It is only read.");
+
+    // Nothing is sent before "Save", and "Cancel" forgets it all.
+    await startEditing(page);
+    await keyboard.type("My ");
+    await answer(page, "Changes", "Yes").click();
+    await button(page, "Cancel").click();
+    await waitForAnswer(page, "Changes", "Not Stated");
+    await startEditing(page);
+    assert.equal(await page.getByLabel("Name", { exact: true }).inputValue(), "Example License");
+
+    const values = ["Harbor License", "2.0", "Harbor Works", "LicenseRef-Harbor", `${ADDRESS}/2`];
+    for (const value of values) {
+      await keyboard.press("ControlOrMeta+a");
+      await keyboard.type(value);
+      await keyboard.press("Tab");
+    }
+    await keyboard.type("Art by Harbor Works.");
+    await answer(page, "Changes", "Yes").click();
+    assert.deepEqual(changes, []);
+    await page.getByLabel("Version").press("Enter");
+    await said(page, "Saved").waitFor();
+    assert.deepEqual(changes, [`PATCH /licenses/${id}`]);
+    await heading(page, "Harbor License").waitFor();
+    await waitForAnswer(page, "Changes", "Yes");
+    assert.deepEqual(await section(page, "Details").getByRole("definition").allInnerTexts(), [
+      "2.0",
+      "Harbor Works",
+      "LicenseRef-Harbor",
+      "Art by Harbor Works.",
+    ]);
+    const source = main.getByRole("link", { name: "Source", exact: true });
+    assert.equal(await source.getAttribute("href"), `${ADDRESS}/2`);
+    assert.equal(await news(page).count(), 0, "What a person did is no news.");
+
+    // An empty field clears it.
+    await startEditing(page);
+    await page.getByLabel("Version").fill("");
+    await button(page, "Save").click();
+    await said(page, "Saved").waitFor();
+    assert.equal((await getLicense(site.ctx, id)).version, null);
+    await goToList(page);
+    await licenseRow(page, "Harbor License").waitFor();
+  },
+);
+
+test("AC-D17 AC-U177 what is refused is told at its field and stays", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addLicensed(site, "Castle", { "LICENSE.txt": TERMS });
+  const id = await licenseIdOf(ctx, "example-license");
+  const page = await site.open(`/licenses/${id}`, { expected: [CONFLICT, BAD_REQUEST] });
+  const changes = noteChanges(page);
+  const name = page.getByLabel("Name", { exact: true });
+  const source = page.getByRole("form").getByLabel("Source");
+  await startEditing(page);
+  await name.fill("MIT License");
+  await answer(page, "Changes", "Yes").click();
+  await button(page, "Save").click();
+  await page.getByText("Nothing was saved. Change what is marked.").waitFor();
+  assert.equal(await name.getAttribute("aria-invalid"), "true");
+  assert.equal(await news(page).count(), 0, "This license did not change.");
+  await goToList(page);
+  await page.goBack();
+  assert.equal(await name.inputValue(), "MIT License");
+  await assertChecked(answer(page, "Changes", "Yes"), true, "After a look at another page");
+
+  await name.fill("Harbor License");
+  assert.equal(await name.getAttribute("aria-invalid"), "false");
+  // The browser says this one itself.
+  changes.length = 0;
+  await source.fill("nowhere");
+  await button(page, "Save").click();
+  await settle(page);
+  assert.deepEqual(changes, []);
+  // And this one is an address, but not one of a page.
+  await source.fill("ftp://license.example/terms");
+  await button(page, "Save").click();
+  await page.getByRole("alert").getByText(/http/).waitFor();
+  assert.equal(await source.getAttribute("aria-invalid"), "true");
+  await source.fill("");
+  await button(page, "Save").click();
+  await said(page, "Saved").waitFor();
+  const { name: savedName, url } = await getLicense(ctx, id);
+  assert.deepEqual([savedName, url], ["Harbor License", null]);
+});
+
+test("AC-U70 AC-U177 no detail is saved over unread news", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addLicensed(site, "Castle", { "LICENSE.txt": TERMS });
+  const id = await licenseIdOf(ctx, "example-license");
+  const page = await site.open(`/licenses/${id}`);
+  const version = page.getByLabel("Version");
+  await startEditing(page);
+  await version.fill("2.0");
+  const { editRevision: revision } = await getLicense(ctx, id);
+  await editLicense(ctx, { licenseId: id, revision, details: { version: "3.0" } }, PAGES_ALLOWED);
+  await page.clock.fastForward(POLL_MS);
+  await button(page, "Show Changes").click();
+  await newsOf(page, "Version").getByText("3.0").waitFor();
+  await page.getByText("Now: 3.0").waitFor();
+  assert.equal(await version.inputValue(), "2.0");
+  const changes = noteChanges(page);
+  await version.press("Enter");
+  await settle(page);
+  assert.deepEqual(changes, []);
+  assert.ok(await button(page, "Save").isDisabled());
+  await dismissNews(page).click();
+  await button(page, "Save").click();
+  await said(page, "Saved").waitFor();
+  assert.equal((await getLicense(ctx, id)).version, "2.0");
 });
 
 test("AC-L6 AC-U31 saving a curated license opens its local copy", TEST_TIMEOUT, async (t) => {
@@ -156,28 +284,33 @@ test("AC-L6 AC-U31 saving a curated license opens its local copy", TEST_TIMEOUT,
   for (const name of ["Castle", "Forest"]) await propose(ctx, await addPack(ctx, name), mit);
   const page = await site.open(`/licenses/${mit}`);
   await pack(page, "Forest").check();
-  await page.getByLabel("License text").fill("Half of a text");
+  await textField(page).fill("Half of a text");
   assert.equal(await page.getByText("local copy").count(), 0);
+  await startEditing(page);
+  await page.getByText("Saving makes a local copy, and the packs move to it.").waitFor();
   await answer(page, "AI Training", "No").click();
-  await page.getByText("local copy").waitFor();
-  await button(page, "Save Terms").click();
+  await button(page, "Save").click();
   await heading(page, "MIT License (local copy)").waitFor();
-  await page.getByText("your own copy of MIT License").waitFor();
+  await page.getByText("The packs moved here.").waitFor();
   assert.ok(!page.url().endsWith(mit));
-  await assertChecked(answer(page, "AI Training", "No"), true, "Saved");
+  await waitForAnswer(page, "AI Training", "No");
   await assertChecked(pack(page, "Forest"), true, "Chosen before");
   await assertChecked(pack(page, "Castle"), false, "Not chosen before");
-  assert.equal(await page.getByLabel("License text").inputValue(), "Half of a text");
+  assert.equal(await textField(page).inputValue(), "Half of a text");
   const before = (await getLicense(ctx, mit)).terms.find((term) => term.key === "ai_training");
   assert.equal(before?.value, "unknown");
 
   // No pack has this one, so none moved.
   const unused = await site.open(`/licenses/${await licenseIdOf(ctx, "cc0-1.0")}`);
+  await startEditing(unused);
+  await unused.getByLabel("Name", { exact: true }).fill("Harbor License");
   await answer(unused, "AI Training", "No").click();
-  await unused.getByText("Saving makes a local copy").waitFor();
-  assert.equal(await unused.getByText("its packs").count(), 0);
-  await button(unused, "Save Terms").click();
-  await unused.getByText("This is your own copy of CC0 1.0.").waitFor();
+  await unused.getByText("Saving makes a local copy.").waitFor();
+  await button(unused, "Save").click();
+  await heading(unused, "Harbor License").waitFor();
+  await unused.getByText("Local Copy", { exact: true }).waitFor();
+  assert.equal(await news(unused).count(), 0);
+  assert.equal(await unused.getByText("The packs moved here.").count(), 0);
 });
 
 test(
@@ -191,20 +324,25 @@ test(
     const page = await site.open(`/licenses/${mit}`, { expected: [BAD_REQUEST] });
     const copy = section(page, "Copy");
     await copy.getByText("Copy Missing").waitFor();
-    assert.equal(await page.getByText("Copy Missing").count(), 2, "Also beside the state.");
+    const missing = page
+      .getByRole("list", { name: "Notices" })
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("heading", { name: "License Copy Missing" }) });
+    await missing.getByRole("button", { name: "Add Copy" }).click();
+    await page.locator("textarea:focus").waitFor();
     const source = copy.getByRole("link", { name: "https://opensource.org/license/mit" });
     assert.equal(await source.getAttribute("rel"), "noreferrer");
     // No page may be read, and the reason says why.
     await button(page, "Check for Changes").click();
     await copy.getByRole("alert").getByText("LICENSE_FETCH=false").waitFor();
 
-    const field = page.getByLabel("License text");
+    const field = textField(page);
     const changes = noteChanges(page);
     await button(page, "Save Copy").click();
     await copy.getByRole("alert").getByText("Paste the text or choose a file").waitFor();
     const choose = (name: string, content: Buffer) =>
       page
-        .getByLabel("Choose a File")
+        .getByLabel("Choose File")
         .setInputFiles({ name, mimeType: "text/plain", buffer: content });
     await choose("license.pdf", Buffer.from([0x25, 0x50, 0x44, 0x46, 0, 1, 2, 0xff]));
     await copy.getByRole("alert").getByText("holds no plain text").waitFor();
@@ -217,29 +355,27 @@ test(
     assert.deepEqual(changes, []);
 
     await field.fill(TERMS);
-    await page.getByLabel("Address of This Text").fill(ADDRESS);
+    await page.getByLabel("Address").fill(ADDRESS);
     await button(page, "Save Copy").click();
-    await copy.getByText("The copy is saved.").waitFor();
+    await said(page, "Copy Saved").waitFor();
     const text = copy.getByRole("document", { name: "Copy" });
     assert.equal(await text.textContent(), TERMS);
-    await copy.getByText(/^Added by hand on /).waitFor();
+    await copy.getByText("Added by Hand").waitFor();
     await copy.getByRole("link", { name: ADDRESS }).waitFor();
     assert.equal(await source.count(), 0, "The text is from another address.");
     assert.equal(await page.getByText("Copy Missing").count(), 0);
     assert.equal(await field.count(), 0);
     assert.equal(await news(page).count(), 0);
 
-    await button(page, "Add Another Text").click();
+    await button(page, "Add Copy").click();
     await field.fill(TERMS);
     await button(page, "Save Copy").click();
-    await copy.getByText("The newest copy has this text already, so nothing was added.").waitFor();
+    await copy.getByText("The newest copy has this text already.").waitFor();
     assert.equal((await getLicense(ctx, mit)).copies.length, 1);
 
     await addLicensed(site, "Harbor", { "docs/LICENSE.txt": TERMS });
     const own = await site.open(`/licenses/${await licenseIdOf(ctx, "example-license")}`);
-    await section(own, "Copy")
-      .getByText(/^Saved from a file of a pack on /)
-      .waitFor();
+    await section(own, "Copy").getByText("Pack File").waitFor();
     const file = section(own, "Copy").getByRole("link", { name: "docs/LICENSE.txt" });
     const [download] = await Promise.all([own.waitForEvent("download"), file.click()]);
     assert.equal(download.suggestedFilename(), "LICENSE.txt");
@@ -257,7 +393,7 @@ test("AC-L15 markup in a copy is shown as text", TEST_TIMEOUT, async (t) => {
   const text = page.getByRole("document", { name: "Copy" });
   await text.waitFor();
   assert.equal(await text.textContent(), markup);
-  await button(page, "Compare With the Copy Before").click();
+  await button(page, "Compare with Previous").click();
   await page.getByRole("insertion").getByText("<b>You may.</b>").waitFor();
   assert.equal(await page.locator("main img, main b, main script").count(), 0);
   assert.equal(await page.evaluate("window.broken"), undefined);
@@ -276,9 +412,9 @@ test(
       return Promise.all(boxes.map((box) => box.getAttribute("aria-label")));
     };
     await pack(page, "Castle").waitFor();
-    assert.deepEqual(await names("The Same License File"), ["Castle", "Forest"]);
-    assert.deepEqual(await names("Only Mentioned"), ["Harbor"]);
-    assert.deepEqual(await names("Another License File"), ["Island"]);
+    assert.deepEqual(await names("Same License File"), ["Castle", "Forest"]);
+    assert.deepEqual(await names("Only Linked"), ["Harbor"]);
+    assert.deepEqual(await names("Other License File"), ["Island"]);
     assert.deepEqual(await names("No Evidence"), ["Jungle"]);
     const selected = async () =>
       (
@@ -290,9 +426,7 @@ test(
       ).flat();
     assert.deepEqual(await selected(), ["Castle", "Forest"]);
 
-    const files = group("The Same License File")
-      .getByRole("listitem")
-      .filter({ hasText: "Forest" });
+    const files = group("Same License File").getByRole("listitem").filter({ hasText: "Forest" });
     await button(page, "readme.txt").first().waitFor();
     await files.getByRole("button", { name: "docs/LICENSE.txt" }).click();
     const [download] = await Promise.all([
@@ -302,14 +436,14 @@ test(
     assert.equal(download.suggestedFilename(), "LICENSE.txt");
 
     await button(page, "Confirm for 2 Packs").waitFor();
-    await button(page, "Select None: The Same License File").click();
+    await button(page, "Select None: Same License File").click();
     assert.deepEqual(await selected(), []);
     assert.ok(await button(page, "Confirm for 0 Packs").isDisabled());
     await pack(page, "Forest").focus();
     await page.keyboard.press("Space");
     await pack(page, "Harbor").check();
     await button(page, "Confirm for 2 Packs").click();
-    await page.getByText("Confirmed for 2 packs.").waitFor();
+    await said(page, "Confirmed for 2 Packs").waitFor();
     assert.deepEqual(await statesOf(site, id), {
       Castle: "proposed",
       Forest: "confirmed",
@@ -318,9 +452,9 @@ test(
       Jungle: "proposed",
     });
     await pack(page, "Forest").waitFor({ state: "detached" });
-    await page.getByText("5 packs have this license, 2 of them confirmed.").waitFor();
+    await page.getByText("5 Packs, 2 Confirmed").waitFor();
     assert.equal(await news(page).count(), 0);
-    assert.deepEqual(await names("The Same License File"), ["Castle"]);
+    assert.deepEqual(await names("Same License File"), ["Castle"]);
   },
 );
 
@@ -336,20 +470,20 @@ test(
     const path = `POST /licenses/${id}/confirmations`;
     await pack(page, "Castle").uncheck();
     await pack(page, "Jungle").check();
-    await button(page, "Add Another Text").click();
-    await page.getByLabel("License text").fill("Half of a text");
+    await button(page, "Add Copy").click();
+    await textField(page).fill("Half of a text");
 
     await editShown(ctx, id, { modification: { value: "no" } });
     await button(page, "Confirm for 2 Packs").click();
     await news(page).getByText("Nothing was confirmed").waitFor();
-    await news(page).getByText("Changes is No now.").waitFor();
+    await newsOf(page, "Changes").getByText("→ No").waitFor();
     await page.locator(".what-changed:focus").waitFor();
-    await assertChecked(answer(page, "Changes", "No"), true, "The new state");
+    await waitForAnswer(page, "Changes", "No");
     await assertChecked(pack(page, "Castle"), false, "Castle");
     await assertChecked(pack(page, "Jungle"), true, "Jungle");
-    assert.equal(await page.getByLabel("License text").inputValue(), "Half of a text");
+    assert.equal(await textField(page).inputValue(), "Half of a text");
     assert.ok(!Object.values(await statesOf(site, id)).includes("confirmed"));
-    await button(page, "Dismiss").click();
+    await dismissNews(page).click();
     await news(page).waitFor({ state: "detached" });
 
     // Forest gets the license on one of its assets too, and Jungle gets another one.
@@ -367,21 +501,17 @@ test(
       PAGES_ALLOWED,
     );
     await button(page, "Confirm for 2 Packs").click();
-    await news(page).getByText("does not have the license any more").waitFor();
-    await news(page)
-      .getByRole("listitem")
-      .filter({ hasText: "not selected" })
-      .getByText("Forest")
-      .waitFor();
+    await newsOf(page, "Removed Packs").getByText("Jungle").waitFor();
+    await newsOf(page, "Evidence or Assets Changed").getByText("Forest").waitFor();
     await assertChecked(pack(page, "Forest"), false, "It changed.");
     assert.equal(await pack(page, "Jungle").count(), 0);
-    await button(page, "Dismiss").click();
+    await dismissNews(page).click();
     await assertChecked(pack(page, "Forest"), false, "Still, after the news was read.");
     assert.deepEqual(changes, [path, path], "Nothing is sent again by itself.");
 
     await pack(page, "Forest").check();
     await button(page, "Confirm for 1 Pack").click();
-    await page.getByText("Confirmed for 1 pack.").waitFor();
+    await said(page, "Confirmed for 1 Pack").waitFor();
     assert.equal((await statesOf(site, id)).Forest, "confirmed");
   },
 );
@@ -393,27 +523,27 @@ test("AC-L21 AC-U32 typed terms are still there after a refusal", TEST_TIMEOUT, 
   const id = await licenseIdOf(ctx, "example-license");
   const page = await site.open(`/licenses/${id}`, { expected: [CONFLICT] });
   const changes = noteChanges(page);
+  await startEditing(page);
   await answer(page, "AI Training", "No").click();
-  await button(page, "Add Note to AI Training").click();
-  await page.keyboard.type("Section 3.");
+  await page.getByLabel("Note on AI Training").fill("Section 3.");
   await answer(page, "Changes", "Yes").click();
   await editShown(ctx, id, {
     modification: { value: "no" },
     seat_limited: { value: "yes", note: "Two people." },
   });
-  await button(page, "Save Terms").click();
-  await news(page).getByText("nothing was saved").waitFor();
-  await news(page).getByText("Changes is No now.").waitFor();
-  await news(page).getByText("Seat Limit is Yes now.").waitFor();
+  await button(page, "Save").click();
+  await news(page).getByText("Nothing was saved").waitFor();
+  await newsOf(page, "Changes").getByText("→ No").waitFor();
+  await newsOf(page, "Seat Limit").getByText("→ Yes").waitFor();
   await assertChecked(answer(page, "AI Training", "No"), true, "Typed");
   await assertChecked(answer(page, "Changes", "Yes"), true, "Typed over a newer answer");
   await assertChecked(answer(page, "Seat Limit", "Yes"), true, "New");
   assert.equal(await page.getByLabel("Note on AI Training").inputValue(), "Section 3.");
   assert.deepEqual(changes, [`PATCH /licenses/${id}`]);
 
-  await button(page, "Dismiss").click();
-  await button(page, "Save Terms").click();
-  await page.getByText("The terms are saved.").waitFor();
+  await dismissNews(page).click();
+  await button(page, "Save").click();
+  await said(page, "Saved").waitFor();
   const { terms } = await getLicense(ctx, id);
   const savedValue = (key: string) => terms.find((term) => term.key === key)?.value;
   assert.deepEqual(["ai_training", "modification", "seat_limited"].map(savedValue), [
@@ -437,8 +567,9 @@ test(
       await login.waitFor({ state: "hidden" });
     };
     await logIn();
-    const field = page.locator("textarea");
+    const field = textField(page);
     await field.fill("Half of");
+    await startEditing(page);
     await answer(page, "AI Training", "No").click();
     await field.focus();
     await page.keyboard.press("End");
@@ -448,7 +579,7 @@ test(
     assert.equal(await field.inputValue(), "Half of");
     await logIn();
     // A person goes on typing where they were.
-    await page.locator("textarea:focus").waitFor();
+    await page.locator(".add-copy textarea:focus").waitFor();
     await page.keyboard.type(" a text");
     assert.equal(await field.inputValue(), "Half of a text");
     await assertChecked(answer(page, "AI Training", "No"), true, "The answer");
@@ -466,7 +597,7 @@ test(
     assert.deepEqual(changes, [`POST /licenses/${mit}/copies`, "POST /login"]);
     assert.equal((await getLicense(site.ctx, mit)).copies.length, 0);
     await button(page, "Save Copy").click();
-    await page.getByText("The copy is saved.").waitFor();
+    await said(page, "Copy Saved").waitFor();
     assert.equal((await getLicense(site.ctx, mit)).copies[0]?.text, "Half of a text");
   },
 );
@@ -494,17 +625,17 @@ test(
     const text = copy.getByRole("document", { name: "Copy" });
     // The first visit came with the import. It may still run.
     await page.clock.fastForward(POLL_MS);
-    await copy.getByText(/^Last checked on .* A new copy was saved\./).waitFor();
+    await copy.getByRole("status").getByText("New Copy", { exact: true }).waitFor();
 
-    const visit = async (answer: string | Error, result: RegExp) => {
-      answerNow = () => answer;
+    const visit = async (found: string | Error, result: string, reason?: string) => {
+      answerNow = () => found;
       gate = deferred();
       await check.click();
       await copy.getByText("Checking…").waitFor();
       assert.ok(await check.isDisabled());
       gate.resolve();
       // It ends a moment later, so the page may have to ask more than once.
-      const line = copy.getByText(result);
+      const line = copy.getByRole("status").getByText(result, { exact: true });
       for (let tries = 0; tries < 20 && (await line.count()) === 0; tries += 1) {
         await Promise.all([
           page.waitForResponse("**/api/v1/activity"),
@@ -512,17 +643,18 @@ test(
         ]);
       }
       await line.waitFor();
+      if (reason !== undefined) await copy.getByText(reason).waitFor();
       assert.ok(await check.isEnabled());
     };
-    await visit("First terms.", /The text is the same as that of the newest copy\./);
+    await visit("First terms.", "Same Text");
     assert.equal(await copy.getByRole("insertion").count(), 0);
-    await visit(new PageRefusedError("It says no."), /The site refused\. It says no\./);
-    await visit("Second terms.", /A new copy was saved\./);
+    await visit(new PageRefusedError("It says no."), "Refused", "It says no.");
+    await visit("Second terms.", "New Copy");
     assert.match((await text.textContent()) ?? "", /Second terms\./);
     assert.deepEqual(await copy.getByRole("deletion").allTextContents(), ["First terms."]);
     assert.deepEqual(await copy.getByRole("insertion").allTextContents(), ["Second terms."]);
 
-    const older = copy.getByLabel("Show the Copy of");
+    const older = copy.getByRole("combobox", { name: "Copy" });
     await older.selectOption({ index: 1 });
     assert.match((await text.textContent()) ?? "", /First terms\./);
     assert.equal(await copy.getByRole("insertion").count(), 0, "Nothing is older than this one.");
@@ -533,17 +665,16 @@ test("AC-U33 a typed text stays when a copy comes from elsewhere", TEST_TIMEOUT,
   const site = await openSite(t);
   const mit = await licenseIdOf(site.ctx, "mit");
   const page = await site.open(`/licenses/${mit}`);
-  const field = page.getByLabel("License text");
+  const field = textField(page);
   await field.fill("Half of a text");
   await savePersonCopy(site.ctx, { licenseId: mit, text: TERMS });
   await page.clock.fastForward(POLL_MS);
   await button(page, "Show Changes").click();
-  await news(page).getByText("There is a copy of its text now.").waitFor();
+  await newsOf(page, "Copy").getByText("New Copy").waitFor();
   assert.equal(await page.getByRole("document", { name: "Copy" }).textContent(), TERMS);
   assert.equal(await field.inputValue(), "Half of a text");
   // Looking at another page in between loses nothing either.
-  await page.getByRole("link", { name: "Back to Licenses" }).click();
-  await heading(page, "Licenses").waitFor();
+  await goToList(page);
   await page.goBack();
   assert.equal(await field.inputValue(), "Half of a text");
 });
@@ -552,9 +683,9 @@ test("AC-U151 what is typed while a copy is saved stays", TEST_TIMEOUT, async (t
   const site = await openSite(t);
   const mit = await licenseIdOf(site.ctx, "mit");
   const page = await site.open(`/licenses/${mit}`);
-  const text = page.getByLabel("License text");
-  const address = page.getByLabel("Address of This Text");
-  const saved = section(page, "Copy").getByText("The copy is saved.");
+  const text = textField(page);
+  const address = page.getByLabel("Address");
+  const saved = said(page, "Copy Saved");
   const copy = page.getByRole("document", { name: "Copy" });
   await text.fill("First half.");
   await address.fill(ADDRESS);
@@ -578,7 +709,7 @@ test("AC-U151 what is typed while a copy is saved stays", TEST_TIMEOUT, async (t
   // Nothing is typed meanwhile, so the fields are empty afterwards.
   await button(page, "Save Copy").click();
   await copy.getByText("First half. Second half.", { exact: true }).waitFor();
-  await button(page, "Add Another Text").click();
+  await button(page, "Add Copy").click();
   assert.deepEqual([await text.inputValue(), await address.inputValue()], ["", ""]);
 });
 
@@ -596,7 +727,7 @@ test("names of any kind stay text and inside the page", TEST_TIMEOUT, async (t) 
   };
   await button(page, "Add License").click();
   await page.getByLabel("Name").fill(long);
-  await page.getByLabel("Address").fill(`https://license.example/${"a".repeat(1000)}`);
+  await page.getByLabel("Source").fill(`https://license.example/${"a".repeat(1000)}`);
   await button(page, "Add License").click();
   await heading(page, long).waitFor();
   const id = page.url().replace(/.*\//, "");
@@ -606,7 +737,7 @@ test("names of any kind stay text and inside the page", TEST_TIMEOUT, async (t) 
   for (const name of names) await pack(page, name).waitFor();
   assert.equal(await page.locator("main b").count(), 0);
   await assertFits("The page of a license");
-  await page.getByRole("link", { name: "Back to Licenses" }).click();
+  await goToList(page);
   await page.getByRole("heading", { name: long }).waitFor();
   await assertFits("The list");
 });
@@ -622,11 +753,11 @@ test(
     await propose(ctx, await addPack(ctx, "Castle"), mit);
     const page = await site.open(`/licenses/${mit}`);
     const copy = section(page, "Copy");
-    await page.getByLabel("License text").fill("Typed terms.");
+    await textField(page).fill("Typed terms.");
     await button(page, "Save Copy").click();
     await copy.getByRole("document", { name: "Copy" }).waitFor();
-    await copy.getByText("The copy is saved.").waitFor();
-    await copy.getByText("Added by hand", { exact: true }).waitFor();
+    await said(page, "Copy Saved").waitFor();
+    await copy.getByText("Added by Hand", { exact: true }).first().waitFor();
     assert.equal(await copy.getByRole("link").count(), 0, "AC-U76 It has no address.");
 
     await button(page, "Check for Changes").click();
@@ -639,10 +770,10 @@ test(
     }
     assert.match((await added.allTextContents()).join(), /Terms of the page\./);
     assert.deepEqual(await copy.getByRole("deletion").allTextContents(), ["Typed terms."]);
-    assert.equal(await copy.getByText("The copy is saved.").count(), 0);
+    assert.equal(await said(page, "Copy Saved").count(), 0);
     await copy.getByRole("link", { name: "https://opensource.org/license/mit" }).waitFor();
     // Reading the news does not take the comparison away.
-    await button(page, "Dismiss").click();
+    await dismissNews(page).click();
     assert.equal(await added.count(), 1);
   },
 );
@@ -695,8 +826,8 @@ test("AC-U75 hidden changes of direction are visible in every text", TEST_TIMEOU
   const copy = page.getByRole("document", { name: "Copy" });
   await copy.waitFor();
   assert.equal(await copy.textContent(), marked);
-  await page.getByText("characters that change its direction").waitFor();
-  await button(page, "Compare With the Copy Before").click();
+  await page.getByText("Characters that turn the direction of text").waitFor();
+  await button(page, "Compare with Previous").click();
   assert.deepEqual(await page.getByRole("insertion").allTextContents(), [marked]);
 });
 
@@ -730,21 +861,14 @@ test("AC-U77 an answer does not take a person back", TEST_TIMEOUT, async (t) => 
   await leaveWhile("POST", /\/api\/v1\/licenses$/, () => button(page, "Add License").click());
 
   await page.goBack();
-  await page
-    .getByRole("listitem")
-    .filter({ has: page.getByRole("heading", { name: "MIT License", exact: true }) })
-    .getByRole("link")
-    .click();
+  await licenseRow(page, "MIT License").click();
+  await startEditing(page);
   await answer(page, "AI Training", "No").click();
-  await leaveWhile("PATCH", /\/licenses\/[^/]+$/, () => button(page, "Save Terms").click());
+  await leaveWhile("PATCH", /\/licenses\/[^/]+$/, () => button(page, "Save").click());
   // What was saved is there, and what was chosen came along.
   await page.getByRole("navigation").getByRole("link", { name: "Licenses" }).click();
-  await page
-    .getByRole("listitem")
-    .filter({ has: page.getByRole("heading", { name: "MIT License (local copy)" }) })
-    .getByRole("link")
-    .click();
-  await assertChecked(answer(page, "AI Training", "No"), true, "Saved");
+  await licenseRow(page, "MIT License (local copy)").click();
+  await waitForAnswer(page, "AI Training", "No");
   assert.equal(await news(page).count(), 0);
 });
 
@@ -752,7 +876,8 @@ test("AC-U78 the question of a term can be read without a pointer", TEST_TIMEOUT
   const site = await openSite(t);
   const page = await site.open(`/licenses/${await licenseIdOf(site.ctx, "mit")}`);
   const question = "Can it be used to train AI models?";
-  await page.getByText(question).waitFor();
+  await term(page, "AI Training").getByText(question).waitFor();
+  await startEditing(page);
   const group = page.getByRole("radiogroup", { name: "AI Training", exact: true });
   const described = (await group.getAttribute("aria-describedby")) ?? "";
   assert.equal(await page.locator(`[id="${described}"]`).textContent(), question);
@@ -766,7 +891,7 @@ test("AC-U79 times are in the language of the browser on both pages", TEST_TIMEO
   await site.add("Castle.zip", { "oak.dat": "oak" });
   const options = { locale: "de-DE", timezoneId: "UTC" };
   const page = await site.open(`/licenses/${mit}`, options);
-  await page.getByText("Added by hand on 02.01.2026, 13:05.").waitFor();
+  await section(page, "Copy").getByText("02.01.2026, 13:05", { exact: true }).waitFor();
   await page.getByRole("navigation").getByRole("link", { name: "Inbox" }).click();
   const time = section(page, "Recent Activity").getByRole("time").first();
   await time.waitFor();

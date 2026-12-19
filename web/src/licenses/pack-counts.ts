@@ -9,11 +9,16 @@ export function stateOf({ confirmed, proposed }: PackCounts): LicenseState | nul
   return proposed === 0 ? "confirmed" : "proposed";
 }
 
-/** "12 packs, 3 of them confirmed". */
-export function describePacks({ confirmed, proposed }: PackCounts, verb = ""): string {
+/** "4 Packs". */
+export function countPacks({ confirmed, proposed }: PackCounts): string {
   const total = confirmed + proposed;
-  if (total === 0) return "No pack has it";
-  const isPartly = confirmed > 0 && proposed > 0;
-  const part = isPartly ? `, ${formatNumber(confirmed)} of them confirmed` : "";
-  return `${formatCount(total, "pack")}${verb}${part}`;
+  return total === 0 ? "No Packs" : formatCount(total, "Pack");
+}
+
+/** "4 Packs, 1 Confirmed", when it is confirmed for some of them only. */
+export function describePacks(packs: PackCounts): string {
+  const isPartly = packs.confirmed > 0 && packs.proposed > 0;
+  return isPartly
+    ? `${countPacks(packs)}, ${formatNumber(packs.confirmed)} Confirmed`
+    : countPacks(packs);
 }

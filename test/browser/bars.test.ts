@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { Locator, Page } from "playwright-core";
+
+import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
+import { GLYPHS } from "../../web/src/glyphs.ts";
+import { openSite } from "../support/browser.ts";
+import { boxOf, NO_PREVIEW, untilFocused, waitForPacks } from "../support/library-page.ts";
+import { addEvidence } from "../support/license-page.ts";
+import { addPack } from "../support/searchable-packs.ts";
+
+const TEST_TIMEOUT = { timeout: 60_000 };
+const PHONE = { width: 390, height: 844 };
+const NARROW = { width: 320, height: 640 };
+const SIDEWAYS = { width: 800, height: 360 };
+const DESKTOP = { width: 1440, height: 900 };
+const PAGES = ["Library", "Inbox", "Licenses", "Settings"];
+/** What a finger can hit (AC-U169). */
+const FINGER = 40;
+
+const tabs = (page: Page) => page.getByRole("navigation", { name: "Main" });
+const search = (page: Page) => page.getByRole("searchbox");
+const closeSearch = (page: Page) => page.getByRole("button", { name: "Close Search" });
+const plain = (name: string) => [{ name, paths: [`${name}.dat`] }];
+
+async function assertInside(page: Page, place: Locator, what: string): Promise<void> {
+  const size = page.viewportSize() ?? assert.fail("The window has a size.");
+  const { x, y, width, height } = await boxOf(place);
+  assert.ok(x >= 0 && x + width <= size.width, `${what} is in the window from left to right.`);
+  assert.ok(y >= 0 && y + height <= size.height, `${what} is in the window from top to bottom.`);
+}
+
+test("AC-U169 the pages and the search are at the bottom for a hand", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", plain("Wall"));
+  for (const viewport of [PHONE, NARROW, SIDEWAYS]) {
+    const where = `in ${viewport.width} × ${viewport.height}`;
+    const page = await site.open("/", { viewport, expected: [NO_PREVIEW] });
+    for (const name of PAGES) {
+      const link = tabs(page).getByRole("link", { name });
+      await assertInside(page, link, `${name} ${where}`);
+      const { y, height } = await boxOf(link);
+      assert.ok(y > viewport.height - 90, `${name} is at the bottom ${where}.`);
+      if (viewport !== SIDEWAYS) assert.ok(height >= FINGER, `${name} is ${height} high ${where}.`);
+    }
+    await assertInside(page, search(page), `The search ${where}`);
+    const filters = page.getByRole("button", { name: "Filters", exact: true });
+    await assertInside(page, filters, `The filters ${where}`);
+    assert.ok((await boxOf(filters)).y < 60, `The filters are at the top ${where}.`);
+    await page.close();
+  }
+});
+
+test("AC-U169 no page is wider than a small window", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const license = await addEvidence(site);
+  const pack = await site.ctx.db.selectFrom("packs").select("id").executeTakeFirstOrThrow();
+  const page = await site.open("/", { viewport: NARROW, expected: [NO_PREVIEW] });
+  const paths = ["/", `/packs/${pack.id}`, "/inbox", "/licenses", `/licenses/${license}`];
+  for (const path of [...paths, "/settings", "/icons"]) {
+    await page.goto(path, { waitUntil: "networkidle" });
+    await page.getByRole("heading", { level: 1 }).waitFor({ state: "attached" });
+    const widths = await page.evaluate<readonly number[]>(
+      `[document.documentElement, document.querySelector("main")].map((one) => one.scrollWidth)`,
+    );
+    assert.ok(Math.max(...widths) <= NARROW.width, `${path} is ${widths.join()} wide.`);
+  }
+});
+
+test("AC-U169 the end of a page can be scrolled above the bar", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  for (let n = 1; n <= 8; n += 1) await addPack(site.ctx, `Pack ${n}`, plain(`Wall ${n}`));
+  const page = await site.open("/", { viewport: PHONE, expected: [NO_PREVIEW] });
+  for (const [path, end] of [
+    ["/", "[data-asset]"],
+    ["/icons", "main li"],
+  ] as const) {
+    await page.goto(path);
+    await page.locator(end).first().waitFor();
+    await page.evaluate(`document.querySelector("main").scrollTop = 1e6`);
+    const { y, height } = await boxOf(page.locator(end).last());
+    assert.ok(y + height <= (await boxOf(tabs(page))).y, `Nothing lies over the end of ${path}.`);
+  }
+});
+
+test("AC-U169 AC-U174 the search opens in place of the pages", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", plain("Wall"));
+  await addPack(site.ctx, "Forest", plain("Pine"));
+  const page = await site.open("/", { viewport: PHONE });
+  await waitForPacks(page, ["Castle", "Forest"]);
+  const small = await boxOf(search(page));
+  await search(page).click();
+  await closeSearch(page).waitFor();
+  await tabs(page).waitFor({ state: "hidden" });
+  await page.getByPlaceholder("Search").fill("wall");
+  assert.ok((await boxOf(search(page))).width > small.width * 2, "There is room for the words.");
+  await waitForPacks(page, ["Castle"]);
+  await page.waitForURL("**/?query=wall");
+
+  // What it narrows is told as long as it does.
+  await page.getByRole("link", { name: "Satchel" }).focus();
+  assert.ok(await closeSearch(page).isVisible());
+  await closeSearch(page).click();
+  await waitForPacks(page, ["Castle", "Forest"]);
+  await tabs(page).waitFor();
+  await page.waitForURL((url) => url.search === "");
+});
+
+test("AC-U174 the bars work with the keyboard alone", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", plain("Wall"));
+  for (const viewport of [DESKTOP, PHONE]) {
+    const page = await site.open("/licenses", { viewport });
+    await page.getByRole("heading", { level: 1, name: "Licenses" }).waitFor();
+    await page.getByRole("link", { name: "Satchel" }).focus();
+    for (const name of PAGES) {
+      await page.keyboard.press("Tab");
+      await untilFocused(tabs(page).getByRole("link", { name }), name);
+    }
+    await page.keyboard.press("Tab");
+    await untilFocused(search(page), "the search");
+    if (viewport === PHONE) {
+      // It opened with the focus, and the button that closes it is right before the field.
+      await page.keyboard.press("Shift+Tab");
+      await untilFocused(closeSearch(page), "the button that closes the search");
+      await page.keyboard.press("Enter");
+      await untilFocused(tabs(page).getByRole("link", { name: "Licenses" }), "the open page");
+      await search(page).focus();
+      await page.keyboard.press("Escape");
+      await untilFocused(tabs(page).getByRole("link", { name: "Licenses" }), "the open page");
+    }
+    await page.close();
+  }
+});
+
+test("AC-U173 Icon Key has every glyph once with its meaning", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const page = await site.open("/settings");
+  await page.getByRole("link", { name: "Icon Key" }).click();
+  await page.waitForURL("**/icons");
+  const lines = page.getByRole("main").getByRole("listitem");
+  await lines.first().waitFor();
+  const shown = await lines.allInnerTexts();
+  const meanings = shown.map((text) => text.split("\n")[0]?.trim());
+  assert.deepEqual(
+    [...meanings].sort(),
+    Object.values(GLYPHS)
+      .map(({ meaning }) => meaning)
+      .sort(),
+  );
+  assert.equal(await lines.locator("svg.glyph").count(), shown.length);
+  for (const { label, question } of LICENSE_TERMS) {
+    const line = shown.find((text) => text.startsWith(label) && text.includes(question));
+    assert.ok(line !== undefined, `${label} has its question.`);
+  }
+  await page.getByRole("link", { name: "Settings" }).last().click();
+  await page.waitForURL("**/settings");
+});
+
+test("AC-U164 a glyph is as large as its drawing or a multiple of it", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  for (const viewport of [DESKTOP, PHONE]) {
+    const page = await site.open("/settings", { viewport });
+    await page.getByRole("heading", { name: "Tools" }).waitFor();
+    const sides = await page.evaluate<readonly number[]>(
+      `[...document.querySelectorAll("svg.glyph")].flatMap((one) => {
+        const { width, height } = one.getBoundingClientRect();
+        return [width, height];
+      })`,
+    );
+    assert.ok(sides.length > 0);
+    for (const side of sides) assert.ok([12, 24, 48].includes(side), `One is ${side} px large.`);
+    await page.close();
+  }
+});
+
+test("AC-U167 the font comes from Satchel", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const page = await site.open("/settings");
+  await page.getByRole("heading", { level: 1, name: "Settings" }).waitFor();
+  const loaded = await page.evaluate<readonly string[]>(
+    `document.fonts.ready.then((fonts) =>
+      [...fonts].filter(({ status }) => status === "loaded").map(({ family }) => family))`,
+  );
+  // Only the letters that the page has are asked for.
+  assert.deepEqual(
+    loaded.map((family) => family.replaceAll('"', "")),
+    ["Recursive"],
+  );
+  const license = await page.request.get(`${site.address}/font-license.txt`);
+  assert.match(await license.text(), /SIL Open Font License/i);
+});
+
+test("AC-U172 nothing moves by itself for somebody who asks for that", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const page = await site.open("/", { viewport: PHONE });
+  const moves = (): Promise<string> =>
+    page.evaluate(`getComputedStyle(document.querySelector(".search")).transitionDuration`);
+  assert.notEqual(await moves(), "0s");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(await moves(), "0s");
+});

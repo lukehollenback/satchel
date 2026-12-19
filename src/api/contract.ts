@@ -119,7 +119,7 @@ export const loginRequestSchema = z.strictObject({ password: z.string().max(MAX_
 const termChangesSchema = z.partialRecord(
   z.enum(LICENSE_TERMS.map(({ key }) => key)),
   z.strictObject({
-    value: z.enum(TERM_VALUES),
+    value: z.enum(TERM_VALUES, "Choose one of the values."),
     /** Left out, the note stays. Null or an empty one removes it. */
     note: z
       .string()
