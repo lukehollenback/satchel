@@ -1,4 +1,5 @@
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
+import { Glyph } from "../glyph.tsx";
 import { LicenseStateLabel } from "../license-state.tsx";
 import { Link } from "../navigation.tsx";
 import { toneOf } from "../term-tone.ts";
@@ -11,13 +12,40 @@ type Term = NonNullable<License>["terms"][number];
 export function AppliedLicense({ license }: { readonly license: License }) {
   return (
     <p className="applied-license">
-      {license !== null && (
-        <Link to={{ page: "license", id: license.id, filter: {} }} dir="auto">
-          {license.name}
-        </Link>
-      )}
+      {license !== null && <LicenseLink license={license} />}
       <LicenseStateLabel state={license?.state ?? "unknown"} hasCopy={license?.hasCopy ?? null} />
     </p>
+  );
+}
+
+function LicenseLink({ license: { id, name } }: { readonly license: NonNullable<License> }) {
+  return (
+    <Link to={{ page: "license", id, filter: {} }} dir="auto">
+      {name}
+    </Link>
+  );
+}
+
+export interface LicenseCardProps {
+  readonly license: License;
+  /** Whether it is the asset's own and not that of its pack. */
+  readonly isOwn: boolean;
+}
+
+/** The license that applies with all that it says, as one thing (spec §11, "License"). */
+export function LicenseCard({ license, isOwn }: LicenseCardProps) {
+  return (
+    <section className="inset license-card">
+      <h2>
+        <Glyph name="license" />
+        {license === null ? "License" : <LicenseLink license={license} />}
+      </h2>
+      <p className="facts">
+        <LicenseStateLabel state={license?.state ?? "unknown"} hasCopy={license?.hasCopy ?? null} />
+        {isOwn && <span className="quiet">Only This Asset</span>}
+      </p>
+      {license !== null && <LicenseTerms terms={license.terms} />}
+    </section>
   );
 }
 
@@ -27,8 +55,14 @@ export function LicenseTerms({ terms }: { readonly terms: readonly Term[] }) {
     <dl className="all-terms">
       {terms.map(({ key, label, value, note }) => (
         <div key={key}>
-          <dt>{label}</dt>
-          <dd className={toneOf(key, value)}>{TERM_VALUE_LABELS[value]}</dd>
+          <dt>
+            <Glyph name={key} />
+            {label}
+          </dt>
+          <dd className={toneOf(key, value)}>
+            {TERM_VALUE_LABELS[value]}
+            <Glyph name={value} />
+          </dd>
           {note !== null && (
             <dd className="term-note quiet" dir="auto">
               {note}

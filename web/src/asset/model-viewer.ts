@@ -101,23 +101,19 @@ export function createViewer(source: ModelSource, events: ModelEvents): ModelVie
   viewer.addEventListener("load", () => {
     // It comes all the same, and the model would be an empty box (AC-U140).
     if (hasLostGraphics()) {
-      fail("The browser has stopped drawing models. Reload the page to see it.");
+      fail("Reload the page to see the model.");
       return;
     }
     const { x, y, z } = viewer.getDimensions();
     if (Math.max(x, y, z) > 0) {
       if (!hasFailed) events.onShown(viewer);
     } else {
-      fail("The file could not be read as a model, or it has nothing in it.");
+      fail("The file could not be read as a model.");
     }
   });
   viewer.addEventListener("error", (event) => {
     const { detail } = event as unknown as CustomEvent<{ readonly type: string }>;
-    fail(
-      detail.type === "webglcontextlost"
-        ? "The browser stopped drawing the model. Open it again."
-        : UNREADABLE,
-    );
+    fail(detail.type === "webglcontextlost" ? "Open the model again to see it." : UNREADABLE);
   });
   viewer.src = address;
   return viewer;

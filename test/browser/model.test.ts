@@ -121,7 +121,7 @@ test(
     const panel = await openModel(page, "Square");
     await waitForColor(panel.locator("model-viewer"), [255, 0, 0]);
     const reached: unknown[] = [];
-    for (let n = 0; n < 3; n += 1) {
+    for (let n = 0; n < 6; n += 1) {
       await page.keyboard.press("Tab");
       reached.push(
         await page.evaluate(`(() => {
@@ -131,7 +131,15 @@ test(
         })()`),
       );
     }
-    assert.deepEqual(reached, ["Close", "Square. Use mouse, touch or arrow keys to move.", "Grey"]);
+    assert.deepEqual(reached, [
+      "PackShapes",
+      "Close",
+      // The notice about the missing license of the pack.
+      "Shapes",
+      "Choose License",
+      "Square. Use mouse, touch or arrow keys to move.",
+      "Grey",
+    ]);
   },
 );
 
@@ -357,7 +365,7 @@ test(
     answer();
     assert.equal((await late).status(), 409);
     // Nothing is said about it, and the model is shown all the same.
-    await panel.getByText("Loading the model…").waitFor({ state: "detached" });
+    await panel.getByText("Loading Model…").waitFor({ state: "detached" });
     await waitForColor(stage.locator("model-viewer"), [255, 0, 0]);
     assert.equal(await stage.innerText(), "");
 
@@ -402,10 +410,10 @@ test(
     assert.equal((await kept).status(), 204);
 
     await page.evaluate("window.graphics.loss.loseContext()");
-    await panel.getByText("The browser stopped drawing the model. Open it again.").waitFor();
+    await panel.getByText("Open the model again to see it.").waitFor();
     for (const name of ["Sky", "Red"]) {
       const stage = (await openModel(page, name)).locator(".stage");
-      await stage.getByText(/has stopped drawing models\. Reload the page/).waitFor();
+      await stage.getByText(/^Reload the page to see the model/).waitFor();
       await stage.getByText("Model", { exact: true }).waitFor();
     }
     assert.equal(sent.length, 1, "No picture is sent of a model that was not drawn.");
@@ -441,7 +449,7 @@ test("AC-U141 a model that claims far too much is told at once", TEST_TIMEOUT, a
   });
   await page.goto("/");
   for (const [name, reason] of [
-    ["Huge", /more than 10 million points, so it was not opened/],
+    ["Huge", "The model has more than 10 million points."],
     ["Noise", /could not be read as a model/],
   ] as const) {
     const panel = await openModel(page, name);
