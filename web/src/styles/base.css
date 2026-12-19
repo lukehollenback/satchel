@@ -549,24 +549,9 @@ main::-webkit-scrollbar-track {
   white-space: nowrap;
 }
 
-/* The beginning gives way, and the end stays. */
+/* A word that is longer than the line goes on anywhere. */
 .file-name {
-  position: relative;
-  display: flex;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.file-name > [data-text] {
-  white-space: pre;
-}
-
-.file-name > [data-text]:not(.cut) {
-  flex: none;
-}
-
-.file-name > [data-text]::before {
-  content: attr(data-text);
+  overflow-wrap: anywhere;
 }
 
 .quiet {

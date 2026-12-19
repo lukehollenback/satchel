@@ -50,14 +50,52 @@ const isCut = (text: Locator) =>
     return scrollWidth > clientWidth;
   });
 
-/** The last part of a file name can be read in full inside of its notice. */
-async function assertEndIn(name: Locator, notice: Locator, end: string): Promise<void> {
-  const last = name.locator("[data-text]").last();
-  assert.ok((await last.getAttribute("data-text"))?.endsWith(end));
-  assert.equal(await isCut(last), false);
-  const [box, within] = [await boxOf(last), await boxOf(notice)];
-  assert.ok(box.width > 0 && box.x + box.width <= within.x + within.width, "It is in view.");
+/** Each letter of a name can be read inside of what it belongs to. */
+async function assertWhole(name: Locator, within: Locator): Promise<void> {
+  for (const part of [name, ...(await name.locator("*").all())]) {
+    assert.equal(await isCut(part), false, "Nothing of it is cut.");
+  }
+  const [box, room] = [await boxOf(name), await boxOf(within)];
+  assert.ok(box.width > 0 && box.x >= room.x && box.x + box.width <= room.x + room.width);
+  assert.ok(box.y >= room.y && box.y + box.height <= room.y + room.height);
 }
+
+/** The lines of a name as a person sees them. */
+const linesOf = (name: Locator): Promise<string[]> =>
+  name.evaluate((element: unknown) => {
+    interface Text {
+      readonly data: string;
+    }
+    interface Parent {
+      readonly childNodes: Iterable<Text | Parent>;
+      readonly ownerDocument: {
+        createRange(): {
+          setStart(text: Text, at: number): void;
+          setEnd(text: Text, at: number): void;
+          getBoundingClientRect(): { readonly top: number };
+        };
+      };
+    }
+    const { ownerDocument } = element as Parent;
+    const lines = new Map<number, string>();
+    const read = (parent: Parent): void => {
+      for (const node of parent.childNodes) {
+        if (!("data" in node)) {
+          read(node);
+          continue;
+        }
+        for (let at = 0; at < node.data.length; at += 1) {
+          const range = ownerDocument.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + 1);
+          const { top } = range.getBoundingClientRect();
+          lines.set(top, `${lines.get(top) ?? ""}${node.data[at]}`);
+        }
+      }
+    };
+    read(element as Parent);
+    return [...lines.values()];
+  });
 
 /** Puts a file into `downloads/` as a whole, so that no scan finds half of it. */
 async function drop(site: Site, name: string, content: string): Promise<void> {
@@ -411,11 +449,8 @@ test("AC-U38 two archives for one pack are told apart", TEST_TIMEOUT, async (t) 
     [second, third].map((item) => item.getByRole("link").allTextContents()),
   );
   assert.deepEqual(packs[0], packs[1], "Both are for one pack.");
-  // The name is cut where it has no room, and not its end and not the number.
-  const name = third.locator(".held-archive .file-name");
-  assert.equal(await isCut(name.locator(".cut")), true);
+  await assertWhole(third.locator(".held-archive bdi"), third);
   assert.equal(await isCut(number), false);
-  await assertEndIn(name, third, "_v3.zip");
   const [box, within] = [await number.boundingBox(), await third.boundingBox()];
   assert.ok(box && within && box.x + box.width <= within.x + within.width);
 
@@ -560,21 +595,32 @@ test(
   },
 );
 
-test("AC-U161 long names of archives are told apart by their end", TEST_TIMEOUT, async (t) => {
+test("AC-U161 long names of archives are shown as a whole", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
-  const stem = "forest_of_very_tall_and_very_old_trees_with_a_river";
-  for (const n of [1, 2]) await dropBroken(site, `${stem}_${n}.zip`, `no zip ${n}`);
-  const page = await site.open("/inbox", { viewport: { width: 320, height: 700 } });
-  for (const n of [1, 2]) {
-    const file = `${stem}_${n}.zip`;
+  const stems = ["-of-very-tall_and_very_old_trees-with-a-river", "x".repeat(60)];
+  const files = stems.flatMap((stem) => [123456, 654321].map((n) => `forest-${n}${stem}.zip`));
+  for (const file of files) await dropBroken(site, file, `no zip ${file}`);
+  const page = await site.open("/inbox", { viewport: { width: 320, height: 900 } });
+  const entries = page.locator(".log > li");
+  for (const [index, file] of files.entries()) {
     const item = itemOf(page, "Import Failed", file);
     await item.waitFor();
-    const chip = item.locator(".chip");
-    await assertEndIn(chip.locator(".file-name"), item, `_${n}.zip`);
-    // Once and as a whole for a screen reader, and for a pointer.
-    assert.equal(await chip.textContent(), file);
-    assert.equal(await chip.getAttribute("title"), file);
+    for (const within of [item, entries.filter({ hasText: file })]) {
+      const name = within.locator(".chip bdi");
+      assert.equal(await name.textContent(), file);
+      await assertWhole(name, within);
+      const lines = await linesOf(name);
+      assert.equal(lines.join(""), file);
+      assert.ok(lines.length > 1, "It goes on in the next line.");
+      // One word that is longer than a line can only go on anywhere.
+      if (index < 2)
+        assert.ok(
+          lines.slice(0, -1).every((line) => /[-_]$/.test(line)),
+          `${lines}`,
+        );
+    }
   }
+  assert.ok(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"));
 });
 
 test(
