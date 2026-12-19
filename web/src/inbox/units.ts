@@ -128,7 +128,7 @@ class ChosenTree implements FileTree {
     for (const { path: spelled, isFolder } of unreadable) {
       const path = normalizeRelPath(spelled);
       this.#add(path, isFolder ? "folder" : "file");
-      if (isFolder) this.#unreadable.add(path);
+      this.#unreadable.add(path);
     }
   }
 

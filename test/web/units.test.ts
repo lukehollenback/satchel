@@ -171,12 +171,16 @@ test("AC-U125 the first of two with the same name is sent, and the other names b
 });
 
 test("AC-U125 one that cannot be read is in nobody's way", async () => {
-  const units = await splitAll(["south/a.zip"], [lockedFile("north/a.zip")]);
+  const folders = ["north/tiles/a.png", "north/tiles.satchel.json", "south/tiles/b.png"];
+  const units = await splitAll(
+    [...folders, "south/tiles.satchel.json"],
+    [lockedFolder("north/tiles/in")],
+  );
   assert.deepEqual(
     units.map(({ path, sameNameAs }) => [path, sameNameAs]),
     [
-      ["south/a.zip", null],
-      ["north/a.zip", null],
+      ["north/tiles", null],
+      ["south/tiles", null],
     ],
   );
 });

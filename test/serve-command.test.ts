@@ -369,6 +369,41 @@ test(
   },
 );
 
+test(
+  "AC-U119 the rest of a file that is refused in the middle is read too",
+  TEST_TIMEOUT,
+  async (t) => {
+    const { output } = await startServing(t);
+    const address = await addressOf(output);
+    const opened = await fetch(`${address}/api/v1/uploads`, {
+      method: "POST",
+      headers: JSON_TYPE,
+      body: JSON.stringify({ files: [{ path: "a.zip", size: 4 }] }),
+    });
+    const { id } = (await opened.json()) as { id: string };
+    const { hostname, port } = new URL(address);
+    const socket = connect(Number(port), hostname);
+    t.after(() => void socket.destroy());
+    let heard = "";
+    socket.setEncoding("latin1").on("data", (data) => {
+      heard += data;
+    });
+    // Nothing says how long it is, so only its bytes tell that it is larger than announced.
+    const type = "Content-Type: application/octet-stream\r\nSec-Fetch-Site: same-origin\r\n";
+    socket.write(
+      `PUT /api/v1/uploads/${id}/files?path=a.zip HTTP/1.1\r\n${NAMED}${type}${CHUNKED}`,
+    );
+    const size = 1024 * 1024;
+    const part = `${size.toString(16)}\r\n${"x".repeat(size)}\r\n`;
+    for (let sent = 0; sent < 50; sent += 1) {
+      if (!socket.write(part)) await once(socket, "drain");
+    }
+    socket.write(`0\r\n\r\nGET /api/v1/session HTTP/1.1\r\n${NAMED}\r\n`);
+    while (!heard.includes("uploadLimits")) await once(socket, "data");
+    assert.match(heard, /^HTTP\/1\.1 413 .*HTTP\/1\.1 200 /s);
+  },
+);
+
 test("AC-U119 a refused file that never ends is not read for ever", TEST_TIMEOUT, async (t) => {
   const { output } = await startServing(t, {}, { restMs: 300 });
   const [[request]] = [EARLY[1]];
