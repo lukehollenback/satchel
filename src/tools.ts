@@ -19,7 +19,7 @@ export async function findTools(
 ): Promise<readonly ToolStatus[]> {
   const tools = [
     { name: "7-Zip", variable: "SEVENZIP_PATH", path: config.sevenZipPath },
-    { name: "ffmpeg", variable: "FFMPEG_PATH", path: config.ffmpegPath },
+    { name: "FFmpeg", variable: "FFMPEG_PATH", path: config.ffmpegPath },
     { name: "Blender", variable: "BLENDER_PATH", path: config.blenderPath },
   ];
   return Promise.all(

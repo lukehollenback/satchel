@@ -159,7 +159,7 @@ function MergedAssets(props: MergedAssetsProps) {
                 </LeavingButton>
               )}
               {one !== undefined && <FileNames files={one.files} />}
-              {problem !== null && <p className="bad">{problem}</p>}
+              {problem !== null && <p className="no">{problem}</p>}
             </li>
           );
         })}

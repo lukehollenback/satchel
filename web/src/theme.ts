@@ -2,43 +2,40 @@ import { useSyncExternalStore } from "react";
 
 import { withStorage } from "./storage.ts";
 
-export type Theme = "light" | "dark";
+/** System follows the system, also when that changes in the evening. */
+export type ThemeChoice = "system" | "light" | "dark";
 
 const KEY = "satchel.theme";
-const systemIsDark = matchMedia("(prefers-color-scheme: dark)");
 const listeners = new Set<() => void>();
 
-/** Null until a person chose one. Then the page follows the system. */
 let chosen = readChoice();
 showChoice();
 
-function readChoice(): Theme | null {
+function readChoice(): ThemeChoice {
   const stored = withStorage((storage) => storage.getItem(KEY));
-  return stored === "light" || stored === "dark" ? stored : null;
+  return stored === "light" || stored === "dark" ? stored : "system";
 }
 
-/** The styles do the rest, also for a system that changes its theme in the evening. */
+/** The styles do the rest. */
 function showChoice(): void {
-  if (chosen !== null) document.documentElement.dataset.theme = chosen;
+  const { dataset } = document.documentElement;
+  if (chosen === "system") delete dataset.theme;
+  else dataset.theme = chosen;
 }
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  systemIsDark.addEventListener("change", listener);
-  return () => {
-    listeners.delete(listener);
-    systemIsDark.removeEventListener("change", listener);
-  };
+  return () => void listeners.delete(listener);
 }
 
-export function chooseTheme(theme: Theme): void {
+export function chooseTheme(theme: ThemeChoice): void {
   chosen = theme;
   withStorage((storage) => storage.setItem(KEY, theme));
   showChoice();
   for (const listener of listeners) listener();
 }
 
-/** The theme that the page has now (AC-U20). */
-export function useTheme(): Theme {
-  return useSyncExternalStore(subscribe, () => chosen ?? (systemIsDark.matches ? "dark" : "light"));
+/** What a person chose (AC-U20). */
+export function useThemeChoice(): ThemeChoice {
+  return useSyncExternalStore(subscribe, () => chosen);
 }

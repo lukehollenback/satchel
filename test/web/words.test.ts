@@ -19,9 +19,9 @@ test("numbers and counts are written for a person", () => {
 test("sizes have one unit and never read 1024 of it", () => {
   const sizes = [0, 1, 1023, 1024, 1536, 1024 ** 2 - 1, 1024 ** 2, 1.25 * 1024 ** 3, 5 * 1024 ** 4];
   assert.deepEqual(sizes.map(formatSize), [
-    "0 bytes",
-    "1 byte",
-    "1,023 bytes",
+    "0 B",
+    "1 B",
+    "1,023 B",
     "1 KB",
     "1.5 KB",
     "1 MB",

@@ -98,7 +98,7 @@ export function SplitForm({ asset, onDone, onCancel }: RegroupFormProps) {
           </p>
         )}
         {remaining && <Renamed asset={asset} remaining={remaining} />}
-        {error !== null && !isToldAbove(error) && <p className="bad">{error.message}</p>}
+        {error !== null && !isToldAbove(error) && <p className="no">{error.message}</p>}
         <p>Both keep the description, tags, status and license.</p>
       </div>
     </FormFrame>

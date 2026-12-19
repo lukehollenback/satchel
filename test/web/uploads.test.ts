@@ -443,10 +443,10 @@ test("AC-U90 what is too large is told before anything of the drop is sent", asy
   assert.deepEqual(server.calls, ["open a.zip", "open fits/1"]);
   const problems = new Map(view.notAdded.map(({ name, error }) => [name, error?.message]));
   const most =
-    "and an archive or folder may have at most 40 bytes. EXTRACT_MAX_BYTES raises the limit.";
+    "and an archive or folder may have at most 40 B. EXTRACT_MAX_BYTES raises the limit.";
   assert.deepEqual(Object.fromEntries(problems), {
-    [`${large}.zip`]: `This has 45 bytes, ${most}`,
-    big: `This has 57 bytes, ${most} The archives in it can be dropped on their own.`,
+    [`${large}.zip`]: `This has 45 B, ${most}`,
+    big: `This has 57 B, ${most} The archives in it can be dropped on their own.`,
     many: "This has 4 files, and a folder may have at most 3 files. Pack it as an archive, and upload that.",
   });
   assert.ok(view.notAdded.every(({ state }) => state === "refused"));
@@ -455,7 +455,7 @@ test("AC-U90 what is too large is told before anything of the drop is sent", asy
   const listed = await look(await drop(chosen(long)));
   assert.match(
     listed.notAdded[0]?.error?.message ?? "",
-    /^This has 3 files, and the list of their names has more than 100 bytes\./,
+    /^This has 3 files, and the list of their names has more than 100 B\./,
   );
 
   // The limit was raised, and the server has the last word.

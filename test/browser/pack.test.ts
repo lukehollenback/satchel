@@ -118,7 +118,7 @@ test("AC-U95 the page of a pack shows what is known about it", TEST_TIMEOUT, asy
   const page = await site.open(`/packs/${id}`, { viewport: DESKTOP });
   const main = page.getByRole("main");
   await page.getByRole("heading", { level: 1, name: "Castle Walls" }).waitFor();
-  for (const text of ["Stone Works", "Version 2.1", "No license found"]) {
+  for (const text of ["Stone Works", "Version 2.1", "No License"]) {
     await main.getByText(text, { exact: true }).first().waitFor();
   }
   const store = main.getByRole("link", { name: "Open the Store Page" });
@@ -136,7 +136,7 @@ test("AC-U95 the page of a pack shows what is known about it", TEST_TIMEOUT, asy
 });
 
 test(
-  "AC-L16 every term is shown as Yes, No or Not stated with its note",
+  "AC-L16 every term is shown as Yes, No or Not Stated with its note",
   TEST_TIMEOUT,
   async (t) => {
     const site = await openSite(t);
@@ -161,13 +161,13 @@ test(
         }),
       );
       assert.deepEqual([...shown.keys()].sort(), LICENSE_TERMS.map(({ label }) => label).sort());
-      assert.equal(shown.get("Allows Commercial Use"), "Yes See <b>section 1</b>.");
-      assert.equal(shown.get("Allows AI Training"), "No Not for AI.");
-      assert.equal(shown.get("Allows Resale as Assets"), "Not stated");
-      for (const value of shown.values()) assert.match(value, /^(Yes|No|Not stated)/);
+      assert.equal(shown.get("Commercial Use"), "Yes See <b>section 1</b>.");
+      assert.equal(shown.get("AI Training"), "No Not for AI.");
+      assert.equal(shown.get("Resale as Assets"), "Not Stated");
+      for (const value of shown.values()) assert.match(value, /^(Yes|No|Not Stated)/);
       // Never confirmed here, only on the page of the license.
-      await place.getByText("Not confirmed", { exact: true }).first().waitFor();
-      await place.getByText("Copy missing", { exact: true }).first().waitFor();
+      await place.getByText("Not Confirmed", { exact: true }).first().waitFor();
+      await place.getByText("Copy Missing", { exact: true }).first().waitFor();
       assert.equal(await place.getByRole("button", { name: /Confirm/ }).count(), 0);
       const link = place.getByRole("link", { name: /^MIT License/ }).first();
       assert.equal(await link.getAttribute("href"), `/licenses/${licenseId}`);
@@ -181,7 +181,7 @@ test(
     await confirmShown(site.ctx, licenseId, [packId]);
     await page.reload();
     await panelOf(page).getByText("Confirmed", { exact: true }).waitFor();
-    assert.equal(await page.getByText("Copy missing").count(), 0);
+    assert.equal(await page.getByText("Copy Missing").count(), 0);
   },
 );
 

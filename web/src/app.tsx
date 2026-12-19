@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 import { type Address, nameOfPage } from "./address.ts";
 import { Header } from "./header.tsx";
+import { IconsPage } from "./icons-page.tsx";
 import { InboxPage } from "./inbox/inbox-page.tsx";
 import { LibraryPage } from "./library/library-page.tsx";
 import { PackPage } from "./library/pack-page.tsx";
@@ -10,8 +11,8 @@ import { LicensesPage } from "./licenses/licenses-page.tsx";
 import { useRecovery } from "./live.ts";
 import { Login } from "./login.tsx";
 import { useAddress } from "./navigation.tsx";
-import { Notices } from "./notices.tsx";
 import { SettingsPage } from "./settings-page.tsx";
+import { StatusLine } from "./status-line.tsx";
 
 export function App() {
   const address = useAddress();
@@ -20,7 +21,7 @@ export function App() {
   return (
     <>
       <Header address={address} />
-      <Notices />
+      <StatusLine />
       <PageAt address={address} />
       <Login />
     </>
@@ -42,6 +43,8 @@ function PageAt({ address }: { readonly address: Address }) {
       return <LicensePage key={id} id={id} />;
     case "settings":
       return <SettingsPage />;
+    case "icons":
+      return <IconsPage />;
   }
 }
 

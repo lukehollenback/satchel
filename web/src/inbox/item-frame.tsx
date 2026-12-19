@@ -27,7 +27,7 @@ export function ItemFrame({ title, children, actions, problem, form }: ItemFrame
         <h3>{title}</h3>
         {children}
         {/* Always there, so that a screen reader says what appears in it. */}
-        <p className="bad" role="alert">
+        <p className="no" role="alert">
           {problem}
         </p>
       </div>

@@ -33,7 +33,7 @@ export function AssetFiles({ files }: { readonly files: Files }) {
             <bdi>{path}</bdi>
             <span className="quiet">{formatSize(size)}</span>
             {isMissing ? (
-              <span className="bad">Gone from the disk</span>
+              <span className="no">Gone from the disk</span>
             ) : (
               <Download fileId={id} name={nameOfFile(path)} />
             )}

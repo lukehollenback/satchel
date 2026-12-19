@@ -810,7 +810,7 @@ How the pages look and speak is in §11.4.
 | Page | What it does |
 | --- | --- |
 | Library | One shelf per pack: name, vendor, license and the first assets that match, with "Show All". Filters at the side. Policy switcher |
-| Pack | All assets of one pack; license and its terms, entitlement, evidence, archive, store link |
+| Pack | All assets of one pack; license and its terms, entitlement, evidence, archive, the link "Source" |
 | Asset | Opens beside the shelf or pack: large preview, files, effective terms, provenance markers, projects, split and merge |
 | Inbox | Everything that needs a person (§11.1); upload of archives, folders and sidecars; job progress and recent imports; trusted restore |
 | Licenses | License catalog, term editor, saved copies, source quotes, link to the original, entitlements, confirmation for all packs; policy editor with a live count of passing assets |
@@ -1169,6 +1169,8 @@ When something fails before step 4, nothing was visible. When it fails in step 4
 **Surfaces.** Panels are tinted glass over a ground with soft fields of color, and what lies below them shines through. Text on them has the contrast of AC-U120 whatever is below. A system that asks for less transparency gets solid surfaces, and one that asks for less motion gets no movement. A picture stands on a ground on which light and dark art can be told from it in both themes.
 
 **Shapes.** A bar and everything that is pressed in it, such as tabs, search fields, buttons, marks and numbers, has round ends. Panels, cards and sheets are rectangles with the corners of a window of macOS, 20 px, and what lies in them follows those corners.
+
+**Links out.** The link from a pack or a license to where it came from is called "Source" and has the glyph of a link that leaves Satchel.
 
 **Type.** Headings, numbers, buttons and labels are in Recursive, which comes with Satchel, and everything else is in the font of the system. A scroll bar is thin, and can be seen while the pointer is over what it scrolls.
 

@@ -42,7 +42,7 @@ function Block({ block: { kind, lines } }: { readonly block: LineBlock }) {
   const text = lines.join("\n");
   return (
     <div className={`line-block ${kind}`}>
-      <span className={kind === "removed" ? "bad" : "good"}>
+      <span className={kind === "removed" ? "no" : "ok"}>
         {kind === "removed" ? "Removed" : "Added"}
       </span>
       {kind === "removed" ? <del dir="auto">{text}</del> : <ins dir="auto">{text}</ins>}

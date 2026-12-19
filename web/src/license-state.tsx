@@ -1,4 +1,12 @@
-import { LICENSE_STATE_LABELS, type LicenseState } from "./words.ts";
+import { Glyph } from "./glyph.tsx";
+import type { GlyphName } from "./glyphs.ts";
+import { COPY_MISSING, LICENSE_STATE_LABELS, type LicenseState } from "./words.ts";
+
+const GLYPHS_OF_STATES: Readonly<Record<LicenseState, GlyphName>> = {
+  confirmed: "confirmed",
+  proposed: "unconfirmed",
+  unknown: "no-license",
+};
 
 export interface LicenseStateLabelProps {
   /** Null for a license that no pack has, so there is nothing to confirm. */
@@ -12,11 +20,22 @@ export function LicenseStateLabel({ state, hasCopy }: LicenseStateLabelProps) {
   return (
     <span className="license-state">
       {state !== null && (
-        <span className={state === "confirmed" ? "good" : "warn"}>
+        <span className={state === "confirmed" ? "state ok" : "state warn"}>
+          <Glyph name={GLYPHS_OF_STATES[state]} />
           {LICENSE_STATE_LABELS[state]}
         </span>
       )}
-      {hasCopy === false && <span className="warn">Copy missing</span>}
+      {hasCopy === false && <CopyMissing />}
+    </span>
+  );
+}
+
+/** Beside a license whose text was never saved. */
+export function CopyMissing() {
+  return (
+    <span className="state warn">
+      <Glyph name="copy" />
+      {COPY_MISSING}
     </span>
   );
 }

@@ -269,7 +269,7 @@ test(
     ] as const) {
       const shown = await licenseOn(name);
       assert.ok(shown.includes(license), `${name} has ${shown.join()}`);
-      assert.ok(shown.includes("Not confirmed"), `${name} has ${shown.join()}`);
+      assert.ok(shown.includes("Not Confirmed"), `${name} has ${shown.join()}`);
     }
     const filters = page.getByRole("complementary", { name: "Filters" });
     await filters.getByRole("button", { name: /^Water/ }).click();

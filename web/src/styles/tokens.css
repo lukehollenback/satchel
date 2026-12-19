@@ -1,23 +1,72 @@
-/* Colors and type of the approved look. The theme of the system decides, until a person does. */
+/*
+ * Colors, surfaces, shapes and type (spec §11.4). Pages take all of these from here. The theme of the
+ * system decides, until a person does. A test computes the contrast of every text on every surface,
+ * with whatever shines through (AC-U120).
+ */
 :root {
   color-scheme: light dark;
 
-  --ground: light-dark(#e6e9ef, #232938);
-  --raised: light-dark(#f5f6f9, #2c3345);
-  --slot: light-dark(#cfd5df, #374057);
-  --line: light-dark(#b9c1ce, #465069);
-  --ink: light-dark(#1b2233, #eef1f7);
-  --quiet: light-dark(#55607a, #a9b3c9);
-  --act: light-dark(#2c4fc4, #93aaff);
-  --act-ink: light-dark(#ffffff, #182040);
-  --warn: light-dark(#8f5e00, #f0bf55);
-  --warn-fill: #e0a526;
-  --warn-ink: #241a00;
-  --ok: light-dark(#24734f, #7fd0a8);
-  --no: light-dark(#b02e2e, #ff9d93);
+  /* Behind everything: a ground with three soft fields of light. */
+  --base: light-dark(#dbe7ea, #0f222b);
+  --field-1: light-dark(#a5d7db, #1c5962);
+  --field-2: light-dark(#f5cdb6, #4f3531);
+  --field-3: light-dark(#bcd5ee, #22475e);
+  --fields:
+    radial-gradient(50vw 60vh at 6% 8%, var(--field-1), transparent 70%),
+    radial-gradient(46vw 60vh at 96% 92%, var(--field-2), transparent 70%),
+    radial-gradient(50vw 50vh at 78% 0, var(--field-3), transparent 70%);
 
-  --radius: 6px;
-  --sans: "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  /* Text. Amber is for glyphs, marks and grounds, and no text is written in it. */
+  --ink: light-dark(#10242d, #f1f7f8);
+  --quiet: light-dark(#3d545e, #b9cad0);
+  --act: light-dark(#075480, #9ad9ff);
+  --act-ink: light-dark(#ffffff, #06202e);
+  --ok: light-dark(#0f5c36, #7be3a6);
+  --no: light-dark(#9b2017, #ffb3aa);
+  --amber: #ffc34d;
+  --amber-ink: #2a1b00;
+
+  /* A panel on the ground. */
+  --glass: light-dark(rgb(255 255 255 / 52%), rgb(32 54 64 / 60%));
+  /* Something that stands out of a panel, such as what the pointer is over. It is too thin for text
+     right on the ground. */
+  --raised: light-dark(rgb(255 255 255 / 42%), rgb(200 232 240 / 5.5%));
+  /* Something that is let in: a field, a cell, a tag. */
+  --slot: light-dark(rgb(20 60 75 / 7%), rgb(4 16 22 / 36%));
+  /* Bars and sheets, with pages and pictures of any color below them. A bar has the fields of light
+     of its own, so that it looks like glass and lets only little shine through. */
+  --float: light-dark(rgb(236 245 247 / 90%), rgb(20 43 53 / 90%));
+  --bar: linear-gradient(var(--glass), var(--glass)), var(--fields), var(--float);
+  --sheet: light-dark(rgb(236 245 247 / 94%), rgb(20 43 53 / 94%));
+  --shade: rgb(0 8 14 / 50%);
+  /* The tile of a notice. Amber cannot be seen on a light panel, so there it is the ground. */
+  --tile-warn: light-dark(var(--amber), rgb(255 195 77 / 17%));
+  --tile-warn-ink: light-dark(var(--amber-ink), var(--amber));
+  --frost: blur(26px) saturate(170%);
+
+  /* Edges and shadows. */
+  --edge: light-dark(rgb(255 255 255 / 75%), rgb(255 255 255 / 17%));
+  --shine: light-dark(rgb(255 255 255), rgb(255 255 255 / 32%));
+  --line: light-dark(rgb(16 36 45 / 11%), rgb(241 247 248 / 10%));
+  --shadow: 0 16px 44px light-dark(rgb(30 70 85 / 17%), rgb(0 8 14 / 42%));
+  --near: 0 4px 14px light-dark(rgb(30 70 85 / 17%), rgb(0 8 14 / 26%));
+
+  /* A bar and what is pressed in it have round ends. Panels are rectangles with round corners, the
+     same as those of a window in macOS, and what lies in them follows those corners. */
+  --pill: 999px;
+  --panel: 20px;
+  --inner: 10px;
+  --cell: 6px;
+
+  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --display: "Recursive", ui-monospace, monospace;
+
+  /* The room that the bars take at the top and at the bottom of every page. */
+  --edge-gap: 8px;
+  --bar-height: 44px;
+  --line-room: 0px;
+  --above: calc(var(--edge-gap) * 2 + var(--bar-height) + var(--line-room));
+  --below: 8px;
 }
 
 :root[data-theme="light"] {
@@ -26,4 +75,38 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+}
+
+@media (max-width: 900px) {
+  :root {
+    --high: max(8px, env(safe-area-inset-top));
+    --low: max(10px, env(safe-area-inset-bottom));
+    --start: max(10px, env(safe-area-inset-left));
+    --end: max(10px, env(safe-area-inset-right));
+    --bar-height: 52px;
+    --tabs-height: 56px;
+    --above: calc(var(--high) + var(--bar-height) + 8px + var(--line-room));
+    /* `--keys` is how much the keyboard of the device covers. The header sets it. */
+    --below: calc(var(--low) + var(--tabs-height) + 10px + var(--keys, 0px));
+  }
+}
+
+/* A phone on its side has little height. */
+@media (max-width: 900px) and (max-height: 480px) {
+  :root {
+    --bar-height: 44px;
+    --tabs-height: 44px;
+  }
+}
+
+/* Nothing shines through (AC-U172). */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass: light-dark(#f1f7f8, #1b323d);
+    --raised: light-dark(#ffffff, #27414d);
+    --slot: light-dark(#dce7ea, #0b1b23);
+    --float: light-dark(#f1f7f8, #1b323d);
+    --sheet: light-dark(#f1f7f8, #1b323d);
+    --frost: none;
+  }
 }
