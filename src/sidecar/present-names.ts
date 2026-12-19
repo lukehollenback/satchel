@@ -2,7 +2,7 @@ import type { Context } from "../context.ts";
 import { readFormerNames } from "../query/former-names.ts";
 import { foldName } from "../rules/words.ts";
 import { mapInSteps, type Steps } from "../turns.ts";
-import type { Described } from "./references.ts";
+import { type Described, provenanceOf } from "./references.ts";
 import type { Sidecar, SidecarAsset } from "./schema.ts";
 
 /** The present name of something, null for a tag that is gone, or undefined for any other name. */
@@ -22,9 +22,9 @@ export async function findPresentNames(
     const present = pack.collection ? collection(pack.collection) : undefined;
     return {
       ...sidecar,
-      pack: { ...withPresentTags(pack, tag), ...(present && { collection: present }) },
+      pack: { ...withPresentTags(sidecar, pack, tag), ...(present && { collection: present }) },
       ...(sidecar.assets && {
-        assets: yield* mapInSteps(sidecar.assets, (asset) => withPresentTags(asset, tag)),
+        assets: yield* mapInSteps(sidecar.assets, (asset) => withPresentTags(sidecar, asset, tag)),
       }),
     };
   };
@@ -42,19 +42,28 @@ async function readMeanings(ctx: Context, entity: "tag" | "collection"): Promise
   };
 }
 
-/** When none of the tags is left, the sidecar says nothing about tags. */
+/**
+ * When none of the tags is left, the sidecar says nothing about tags. Of several that are one tag
+ * now, the one with the present name says who gave it, or else the one of a person.
+ */
 function withPresentTags<T extends Described & Pick<SidecarAsset, "tags" | "tag_sources">>(
+  sidecar: Sidecar,
   described: T,
   meaningOf: Meaning,
 ): T {
   const { tags, tag_sources, field_provenance, ...rest } = described;
   if (!tags?.some((tag) => meaningOf(tag) !== undefined)) return described;
   const sources = new Map(tag_sources?.map((given) => [foldName(given.tag), given]));
-  const present = new Map<string, { name: string; from: string }>();
+  const writer = provenanceOf(sidecar, described, "tags")?.source;
+  const present = new Map<string, { name: string; from: string; rank: number }>();
   for (const from of tags) {
     const meaning = meaningOf(from);
     const name = meaning === undefined ? from : meaning;
-    if (name !== null && !present.has(foldName(name))) present.set(foldName(name), { name, from });
+    if (name === null) continue;
+    const isOfPerson = (sources.get(foldName(from))?.source ?? writer) === "human";
+    const rank = meaning === undefined ? 0 : isOfPerson ? 1 : 2;
+    const other = present.get(foldName(name));
+    if (!other || rank < other.rank) present.set(foldName(name), { name, from, rank });
   }
   const { tags: _, ...others } = field_provenance ?? {};
   const kept = [...present.values()];

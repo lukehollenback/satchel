@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { type AssetDraft, planAssets } from "../plan-assets.ts";
 import type { AssetRecord, FileRecord, PackRecord } from "../query/pack-record.ts";
 import { inAssetOrder, type PackFile } from "../query/regroup.ts";
@@ -21,14 +23,29 @@ export interface RestoredGroup {
   readonly primaryPath: string | null;
 }
 
-/**
- * Why a restore cannot use a path or an entry: no file of the pack fits the path, or several do,
- * another entry has the files, or they are under different licenses.
- */
-export type UnusedReason = "no_file" | "several_files" | "other_entry" | "mixed_licenses";
+/** Why a restore drops something. */
+export type UnusedReason =
+  /** No file of the pack fits a path, or several do. */
+  | "no_file"
+  | "several_files"
+  /** Another entry has the files. */
+  | "other_entry"
+  /** The files are under different licenses. */
+  | "mixed_licenses"
+  /** The group is there already, with other frames or forms than the entry names. */
+  | "same_group"
+  /** The sidecar names the license before, with other terms or details. */
+  | "license_twice"
+  /** The license has other terms than it is confirmed with. */
+  | "confirmation"
+  /** The slug beside the name is that of another license. */
+  | "other_license"
+  /** Nothing in the sidecar names the license. */
+  | "unnamed_license";
 
-/** Something that a sidecar says in vain (spec §6.4). An entry has its first path. */
+/** Something that a sidecar says in vain (spec §6.4). */
 export interface UnusedPath {
+  /** An entry has its first path, and a license its name. */
   readonly path: string;
   readonly reason: UnusedReason;
 }
@@ -133,10 +150,13 @@ export function* planGroups(
     const described = entry ?? paths.map((path) => descriptions.get(path)).find(Boolean) ?? null;
     const primaryPath = described?.primary ?? (keepsMain ? kept : first);
     const draft = entry === null ? null : (draftAt.get(first ?? "") ?? null);
+    const named = namedPlaces(described, matched);
     const placed =
-      entry === null || (isSame && !sidecar.complete)
-        ? current
-        : withPlaces(current, draft, namedPlaces(entry, matched));
+      entry === null || (isSame && !sidecar.complete) ? current : withPlaces(current, draft, named);
+    const isDropped =
+      named.size > 0 &&
+      placed.some((file) => !isDeepStrictEqual({ ...file, ...named.get(file.path) }, file));
+    if (described !== null && isDropped) leaveOut(described, "same_group");
     return {
       heir,
       origins,
@@ -161,9 +181,11 @@ type Place = Pick<FileRecord, "frameIndex" | "form">;
 
 /** The frames and forms that an entry names, by the file of the pack. */
 function namedPlaces(
-  { asset: { files, frames, forms } }: MatchedEntry,
+  entry: MatchedEntry | null,
   matched: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, Partial<Place>> {
+  if (!entry?.asset.frames && !entry?.asset.forms) return new Map();
+  const { files, frames, forms } = entry.asset;
   return new Map(
     files.flatMap((name, index) => {
       const path = matched.get(name);

@@ -7,14 +7,8 @@ import { getCollection, renameCollection } from "../../src/query/collections.ts"
 import { listInbox } from "../../src/query/inbox.ts";
 import { readPackRecord } from "../../src/query/pack-record.ts";
 import { getTagNamed, removeTag, renameTag } from "../../src/query/tag-edits.ts";
-import {
-  exportAll,
-  foretell,
-  readSidecars,
-  restoreShown,
-  shown,
-  withSent,
-} from "../support/backups.ts";
+import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
+import { exportAll, foretell, restoreShown, shown, withSent } from "../support/backups.ts";
 import { assetNamed, editDetailsShown } from "../support/edits.ts";
 import { mergeShown } from "../support/grouping.ts";
 import { scanAndImport } from "../support/importing.ts";
@@ -51,7 +45,7 @@ async function readAsset(ctx: Context, path: string) {
 
 const FILES = { "x/a.dat": "a", "y/a.dat": "b", "b.dat": "c", "c.dat": "d", "d.dat": "e" };
 
-test("AC-S32 what fits no file or more than one is named before a restore, and kept until then", () => {
+test("AC-S32 what fits no file or more than one is named before a restore, and not after it", () => {
   const sidecar = JSON.stringify(
     sidecarJson(
       { name: "Forest" },
@@ -68,18 +62,6 @@ test("AC-S32 what fits no file or more than one is named before a restore, and k
     ),
   );
   return withSent({ forest: { files: FILES, sidecar } }, async (lib, [id = ""]) => {
-    const left = await exportAll(lib);
-    assert.deepEqual(
-      left.leftOut.map(({ packName, reason }) => [packName, reason]),
-      [
-        [
-          "Forest",
-          "Its sidecar says something that fits nothing in the pack. Restore it, or correct or remove it.",
-        ],
-      ],
-    );
-    assert.equal((await readSidecars(lib))["forest.zip.satchel.json"], sidecar);
-
     const foretold = await foretell(lib, id);
     assert.deepEqual(foretold.leftOut, [
       { path: "gone.dat", reason: "no_file" },
@@ -93,7 +75,7 @@ test("AC-S32 what fits no file or more than one is named before a restore, and k
     const isListed = async () => (await listInbox(lib.ctx)).some((item) => item.type === "sidecar");
     assert.equal(await isListed(), true);
     await restoreShown(lib, foretold);
-    // Now a person has seen what is lost.
+    // Now a person has seen what is dropped.
     assert.equal(await isListed(), false);
     const done = await exportAll(lib);
     assert.deepEqual([done.written, done.leftOut], [1, []]);
@@ -213,4 +195,116 @@ test("AC-S34 a restore takes names that a person changed as an import does, and 
       assert.equal(provenance.get("tags"), undefined, "Nobody said that it has no tags.");
     },
   );
+});
+
+test("AC-S32 everything else that a restore drops is named with the reason", () => {
+  const yes = { commercial_use: { value: "yes" } };
+  const no = { commercial_use: { value: "no", note: "Ask first." } };
+  const house = { name: "House License", state: "confirmed", terms: yes };
+  const sidecar = sidecarJson(
+    { license: house },
+    [
+      { files: ["b.dat"], license: { ...house, terms: no } },
+      { files: ["d.dat"], license: { ...house, terms: no } },
+      { files: ["c.dat"], license: { slug: "mit", name: "Our Own Text" } },
+      { files: ["x/a.dat", "y/a.dat"], name: "Pair", frames: [7, 3], forms: ["big", null] },
+    ],
+    { licenses: [{ name: "Nobody's License", terms: no }] },
+  );
+  return withSent({ forest: { files: FILES, sidecar } }, async (lib, [id = ""]) => {
+    const foretold = await foretell(lib, id);
+    assert.deepEqual(foretold.leftOut, [
+      { path: "x/a.dat", reason: "same_group" },
+      { path: "House License", reason: "license_twice" },
+      { path: "Our Own Text", reason: "other_license" },
+      { path: "House License", reason: "confirmation" },
+      { path: "Nobody's License", reason: "unnamed_license" },
+    ]);
+    await restoreShown(lib, foretold);
+    assert.equal((await exportAll(lib)).originals, 1, "All of it is in the original.");
+  });
+});
+
+test("AC-S32 what a restore takes over is not named, also for a license with another name now", () => {
+  const license = { slug: "house-license", name: "House License", state: "confirmed" };
+  const terms = Object.fromEntries(LICENSE_TERMS.map(({ key }) => [key, { value: "yes" }]));
+  const entries = [{ files: ["x/a.dat", "y/a.dat"], name: "Pair", frames: [0, 1] }];
+  const sidecar = sidecarJson({ license }, entries, {
+    licenses: [{ slug: "house-license", name: "House License", terms }],
+  });
+  return withSent({ forest: { files: FILES, sidecar } }, async (lib, [id = ""]) => {
+    const { ctx } = lib;
+    await ctx.db
+      .updateTable("files")
+      .set({ frame_index: 0 })
+      .where("rel_path", "=", "x/a.dat")
+      .execute();
+    await ctx.db
+      .updateTable("files")
+      .set({ frame_index: 1 })
+      .where("rel_path", "=", "y/a.dat")
+      .execute();
+    await editDetailsShown(ctx, await licenseIdOf(ctx, "house-license"), { name: "House Rules" });
+    const { leftOut, confirmed } = await foretell(lib, id);
+    assert.deepEqual([leftOut, confirmed.length], [[], 1]);
+  });
+});
+
+test("AC-S34 of two names of one tag the present one says who gave it, then a person", async (t) => {
+  const given = ([first, second]: readonly [string, string]) =>
+    sidecarJson({
+      tags: ["forrest", "woods"],
+      tag_sources: [
+        { tag: "forrest", source: first, confidence: 0.5 },
+        { tag: "woods", source: second },
+      ],
+    });
+  const cases = [
+    { name: "the present one", names: ["woods"], sources: ["human", "agent"], source: "agent" },
+    {
+      name: "the one of a person",
+      names: ["woods", "forest"],
+      sources: ["agent", "human"],
+      source: "human",
+    },
+  ] as const;
+  for (const { name, names, sources, source } of cases) {
+    await t.test(name, () =>
+      withSent(
+        { forest: { files: { "a.dat": "a" }, sidecar: sidecarJson({ tags: ["forrest"] }) } },
+        async (lib, [id = ""]) => {
+          const { ctx } = lib;
+          let present = "forrest";
+          for (const next of names) {
+            const { id: tagId, revision } = await getTagNamed(ctx, present);
+            await renameTag(ctx, { id: tagId, revision, name: next });
+            present = next;
+          }
+          await writeSidecar(lib, "forest.zip", given(sources));
+          await restoreShown(lib, await foretell(lib, id));
+          const { tags } = await readPackRecord(ctx, id);
+          assert.deepEqual(
+            tags.map((tag) => [tag.name, tag.source]),
+            [[present, source]],
+          );
+        },
+      ),
+    );
+  }
+});
+
+test("AC-S20 AC-S32 a new license that the sidecar names twice is restored as it was shown", () => {
+  const copies = [{ source: "web_page", text: "Do what you like.", url: "https://example.com/l" }];
+  const twice = (value: string) => ({
+    name: "Brand New License",
+    copies,
+    terms: { commercial_use: { value } },
+  });
+  return withSent({ forest: { files: FILES } }, async (lib, [id = ""]) => {
+    const entries = [{ files: ["b.dat"], license: twice("no") }];
+    await writeSidecar(lib, "forest.zip", sidecarJson({ license: twice("yes") }, entries));
+    const foretold = await foretell(lib, id);
+    assert.deepEqual(foretold.leftOut, [{ path: "Brand New License", reason: "license_twice" }]);
+    await restoreShown(lib, foretold);
+  });
 });

@@ -22,9 +22,10 @@ import {
 import { LICENSE_TERMS, type LicenseTermKey } from "../rules/license-terms.ts";
 import { isBlank } from "../rules/plain-text.ts";
 import { foldName } from "../rules/words.ts";
-import { copiesOf, withDetails } from "./references.ts";
+import { copiesOf, findDetails, withDetails } from "./references.ts";
+import type { UnusedPath, UnusedReason } from "./restore-groups.ts";
 import { toPastTime } from "./restore-statements.ts";
-import type { Sidecar, SidecarCopy, SidecarLicense } from "./schema.ts";
+import type { Sidecar, SidecarCopy, SidecarLicense, SidecarLicenseDetails } from "./schema.ts";
 
 /** A term that nobody stated. */
 export const NO_TERM: TermRecord = { value: "unknown", note: null, sourceText: null };
@@ -86,8 +87,13 @@ export class LicenseRestore {
   readonly #files: ReadonlyMap<string, LicenseFile>;
   readonly #restored = new Map<string, Restored>();
   readonly #choices = new Map<string, LicenseChoice>();
-  /** Licenses whose terms the sidecar has given already. */
-  readonly #settled = new Set<string>();
+  /** Licenses whose terms the sidecar has given already, and how. */
+  readonly #settled = new Map<string, SidecarLicense>();
+  /** Licenses that this restore made. */
+  readonly #made = new Set<string>();
+  /** The details in the list of the sidecar that something there names. */
+  readonly #named = new Set<SidecarLicenseDetails | undefined>();
+  readonly #unused = new Map<string, UnusedPath>();
   readonly #otherTerms = new Set<string>();
   #formerNames: ReadonlyMap<string, string | null> | null = null;
 
@@ -110,10 +116,24 @@ export class LicenseRestore {
     const known = this.#restored.get(key);
     if (known) return known.id;
     const given = withDetails(this.#sidecar.licenses, mention);
+    this.#named.add(findDetails(this.#sidecar.licenses, mention));
     const id = await this.#findOrMake(given);
     const copyIds = await this.#restoreCopies(id, copiesOf(this.#sidecar.licenses, mention));
     this.#restored.set(key, { id, copyIds });
     return id;
+  }
+
+  /** What the sidecar says about licenses in vain. Call it after the last `choose`. */
+  listUnused(): readonly UnusedPath[] {
+    for (const details of this.#sidecar.licenses ?? []) {
+      if (!this.#named.has(details)) this.#drop(details.name, "unnamed_license");
+    }
+    return [...this.#unused.values()];
+  }
+
+  /** Thousands of assets can have the same license, which is told once. */
+  #drop(name: string, reason: UnusedReason): void {
+    this.#unused.set(JSON.stringify([name, reason]), { path: name, reason });
   }
 
   /**
@@ -143,7 +163,10 @@ export class LicenseRestore {
     const isAsGiven = LICENSE_TERMS.every(({ key }) =>
       isDeepStrictEqual(terms.get(key) ?? NO_TERM, termOf(given, key) ?? NO_TERM),
     );
-    if (!isAsGiven) return { id, state: "proposed", confirmedCopyId: null };
+    if (!isAsGiven) {
+      this.#drop(mention.name, "confirmation");
+      return { id, state: "proposed", confirmedCopyId: null };
+    }
     return { id, state, confirmedCopyId: copyIds[mention.confirmed_copy ?? -1] ?? null };
   }
 
@@ -165,15 +188,15 @@ export class LicenseRestore {
     const id = existing?.id ?? (await this.#readFormerNames()).get(foldName(given.name));
     if (!id) return this.#insert(given, new Map());
     const license = this.known.get(id) ?? (await this.#read(id));
-    this.known.set(license.id, license);
-    if (!license.isCurated) {
-      await this.#update(license, given);
-      return license.id;
-    }
+    if (!this.#made.has(id)) this.known.set(id, license);
+    if (!license.isCurated) await this.#update(license, given);
+    if (given.slug && !(await this.#hasName(id, given.name)))
+      this.#drop(given.name, "other_license");
+    if (!license.isCurated) return id;
     if (hasGivenTerms(license, given)) return license.id;
     const copy = await this.#findLocalCopy(license, given);
     if (copy !== null) {
-      this.known.set(copy.id, copy);
+      if (!this.#made.has(copy.id)) this.known.set(copy.id, copy);
       return copy.id;
     }
     const { slug: _, ...details } = given;
@@ -181,6 +204,12 @@ export class LicenseRestore {
     const { version, publisher, spdx_id, url, credit_text } = license;
     const curated = { version, publisher, spdx_id, url, credit_text };
     return this.#insert({ ...curated, ...withoutNulls(details), name }, license.terms);
+  }
+
+  /** Whether a license is called this now, or was before. */
+  async #hasName(id: string, name: string): Promise<boolean> {
+    if ((await this.#readFormerNames()).get(foldName(name)) === id) return true;
+    return foldName((await this.#read(id)).name) === foldName(name);
   }
 
   async #readFormerNames(): Promise<ReadonlyMap<string, string | null>> {
@@ -200,7 +229,8 @@ export class LicenseRestore {
         LICENSE_TERMS.map(({ key }) => [key, termOf(given, key) ?? others.get(key) ?? NO_TERM]),
       ),
     );
-    this.#settled.add(id);
+    this.#settled.set(id, given);
+    this.#made.add(id);
     return id;
   }
 
@@ -230,8 +260,13 @@ export class LicenseRestore {
 
   async #update(license: LicenseRecord, given: SidecarLicense): Promise<void> {
     // A hand-written sidecar can name one license twice with other terms. The first time counts.
-    if (this.#settled.has(license.id)) return;
-    this.#settled.add(license.id);
+    const first = this.#settled.get(license.id);
+    if (first) {
+      if (saysMore(given, first, await this.#read(license.id)))
+        this.#drop(given.name, "license_twice");
+      return;
+    }
+    this.#settled.set(license.id, given);
     const details = await this.#changedDetails(license, given);
     const terms = LICENSE_TERMS.flatMap(({ key }) => {
       const to = termOf(given, key);
@@ -437,6 +472,19 @@ function termOf({ terms }: SidecarLicense, key: LicenseTermKey): TermRecord | nu
   const term = terms?.[key];
   if (!term) return null;
   return { value: term.value, note: term.note || null, sourceText: term.source_quote || null };
+}
+
+/** Whether a later mention of a license states anything that neither the first one nor it has. */
+function saysMore(later: SidecarLicense, first: SidecarLicense, now: LicenseRecord): boolean {
+  const [details, known] = [detailsOf(later), detailsOf(first)];
+  return (
+    !hasGivenTerms(now, later) ||
+    LICENSE_DETAILS.some((field) => {
+      const value = details[field];
+      // It was found by its name or its slug, so another name is told with the slug.
+      return field !== "name" && value !== null && value !== now[field] && value !== known[field];
+    })
+  );
 }
 
 const hasGivenTerms = (license: LicenseRecord, given: SidecarLicense): boolean =>

@@ -208,7 +208,7 @@ async function planPack(
     assets,
     licenses: before.licenses,
   };
-  return { after, unused };
+  return { after, unused: [...unused, ...licenses.listUnused()] };
 }
 
 function findEntitlement(

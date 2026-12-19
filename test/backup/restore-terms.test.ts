@@ -197,7 +197,16 @@ test("AC-S35 sources of tags and long lists of files are told by what differs", 
     await set(0.25).execute();
     const row = told(await foretell(lib, id)).find(([, field]) => field === "tag_sources");
     assert.deepEqual(row?.slice(2), ["tag o (agent, 0.25)", "tag o (agent, 0.5)"]);
-    await set(0.5).execute();
+    // Another tag that goes does not hide it.
+    const { tags } = await readPackRecord(lib.ctx, id);
+    const all = tags.map((tag) => tag.name);
+    await editPackShown(lib.ctx, id, { tags: [...all, "zebra"] });
+    const both = told(await foretell(lib, id)).filter(([, field]) => field?.startsWith("tag"));
+    assert.deepEqual(both, [
+      ["pack", "tags", "zebra", null],
+      ["pack", "tag_sources", "tag o (agent, 0.25)", "tag o (agent, 0.5)"],
+    ]);
+    await restoreShown(lib, await foretell(lib, id));
 
     await writeMoved(lib, sidecar, Object.keys(files));
     const moved = told(await foretell(lib, id)).filter(([, field]) => field === "files");

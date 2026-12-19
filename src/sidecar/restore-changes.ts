@@ -217,16 +217,20 @@ function compareEntities(
   if (!isDeepStrictEqual(namesOf(tagsBefore), namesOf(tagsAfter))) {
     const isPersonal = losesOwn || isDecided("tags");
     found.push(...moved("tags", namesOf(tagsBefore), namesOf(tagsAfter), isPersonal));
-  } else if (!isDeepStrictEqual(tagsBefore, tagsAfter)) {
-    const isPersonal = tagsBefore.some((tag) => tag.source === "human");
-    const [change] = moved(
-      "tag_sources",
-      tagsBefore.map(describeTag),
-      tagsAfter.map(describeTag),
-      isPersonal,
-    );
-    if (change) found.push({ ...change, isRecord: true });
   }
+  // Who gave a tag that stays is told on its own, whatever happens to the others.
+  const present = new Map(tagsAfter.map((tag) => [tag.name, tag]));
+  const regiven = tagsBefore.flatMap((from) => {
+    const to = present.get(from.name);
+    return to && !isDeepStrictEqual(from, to) ? [{ from, to }] : [];
+  });
+  const [change] = moved(
+    "tag_sources",
+    regiven.map(({ from }) => describeTag(from)),
+    regiven.map(({ to }) => describeTag(to)),
+    regiven.some(({ from }) => from.source === "human"),
+  );
+  if (change) found.push({ ...change, isRecord: true });
 
   const nameOf = (entity: Entity | null, licenses: LicenseMap): string | null =>
     nameLicense(entity?.license?.id, licenses, names);
