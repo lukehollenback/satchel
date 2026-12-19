@@ -1,4 +1,4 @@
-import { splitWords } from "./words.ts";
+import { foldName, splitWords } from "./words.ts";
 
 /** A part of a text that people may also write as one word, such as `Stone_wall02`. */
 export interface WordRun {
@@ -33,13 +33,15 @@ export function searchWords(text: string): string {
 
 /**
  * Whether what was typed begins at one of the words of a name. It does not matter how either of
- * them separates its words, or whether it writes them as one. Every name begins with nothing.
+ * them separates its words, or whether it writes them as one. Every name begins with nothing. Signs
+ * alone are no word, so the name itself has to begin with them.
  */
 export function beginsAtWord(name: string, typed: string): boolean {
   const wordsOf = (text: string) => wordRuns(text).flatMap((run) => run.words);
   const start = wordsOf(typed).join("");
+  if (start === "") return foldName(name).startsWith(foldName(typed));
   const words = wordsOf(name);
-  return start === "" || words.some((_, from) => words.slice(from).join("").startsWith(start));
+  return words.some((_, from) => words.slice(from).join("").startsWith(start));
 }
 
 /** Each word of many paths once. The frames of an animation would repeat the same ones. */
