@@ -43,7 +43,7 @@ test(
   async (t) => {
     const site = await openSite(t);
     for (const name of ["Castle", "Cave", "Desert"]) await addReady(site, name);
-    const page = await site.open("/inbox");
+    const page = await site.open("/inbox", { expected: [NO_PREVIEW] });
     const item = itemOf(page, TITLE);
     await button(item, "Review").click();
     await button(item, "Mark 3 Packs as Reviewed").waitFor();

@@ -372,8 +372,9 @@ test("AC-U43 logging out clears every tab of the browser", TEST_TIMEOUT, async (
   });
   await openSettings(second);
   await second.getByRole("button", { name: "Log Out" }).waitFor();
-  // The time of both goes on together.
+  // The time of both goes on together, and Settings also asks for the last export by itself.
   await second.route(ACTIVITY, () => {});
+  await second.route("**/api/v1/export/sidecars", () => {});
   await first.context().clearCookies();
   await first.clock.fastForward(POLL_MS);
   await login(first).getByText("Your session has ended.").waitFor();
