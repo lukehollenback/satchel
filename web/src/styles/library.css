@@ -8,7 +8,8 @@
   /* Also below the panel of an asset. What makes room for that is `.beside`, and not the window. */
   grid-area: 1 / 1 / auto / -1;
   display: grid;
-  grid-template: auto 1fr / 204px minmax(0, 1fr);
+  /* The last row is as high as the cells, so that the room below them is kept. */
+  grid-template: auto minmax(min-content, 1fr) / 204px minmax(0, 1fr);
   column-gap: 14px;
   padding: var(--above) 8px var(--below);
   overflow: hidden auto;
