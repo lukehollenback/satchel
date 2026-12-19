@@ -12,6 +12,7 @@ import {
 import { GroupingConflictError } from "../query/grouping-decisions.ts";
 import { InboxConflictError } from "../query/inbox.ts";
 import { LicenseConflictError } from "../query/license-admin.ts";
+import { StoppedHalfwayError } from "../query/reviews.ts";
 import {
   DiskFullError,
   NamesRefusedError,
@@ -22,7 +23,7 @@ import {
 import type { ApiError, ErrorCode } from "./contract.ts";
 
 export type FailureStatus =
-  400 | 401 | 403 | 404 | 409 | 410 | 413 | 415 | 416 | 421 | 422 | 429 | 507;
+  400 | 401 | 403 | 404 | 409 | 410 | 413 | 415 | 416 | 421 | 422 | 429 | 500 | 507;
 
 /** What an answer can say apart from the message. The contract has what each of them means. */
 type FailureDetails = Pick<ApiError["error"], "names" | "fields" | "taken">;
@@ -69,6 +70,8 @@ const KNOWN: readonly (readonly [ErrorClass, FailureStatus, ErrorCode])[] = [
   [UploadConflictError, 409, "conflict"],
   [UploadTooLargeError, 413, "too_large"],
   [DiskFullError, 507, "disk_full"],
+  // Nobody expected the cause, but the person has to know what was done.
+  [StoppedHalfwayError, 500, "internal"],
 ];
 
 /** How to answer an error that a person can do something about, or null for any other. */

@@ -2,6 +2,7 @@ import type { Hono } from "hono";
 import type { z } from "zod";
 
 import { getAsset } from "../../query/asset-details.ts";
+import { InvalidInputError } from "../../query/errors.ts";
 import { foretellSplit, mergeAssets, splitAsset } from "../../query/grouping-decisions.ts";
 import { getPack } from "../../query/pack-details.ts";
 import { assertPackExists } from "../../query/packs.ts";
@@ -15,12 +16,12 @@ import { suggestTags } from "../../query/tags.ts";
 import type { RouteOptions } from "../app.ts";
 import {
   type AssetDetailsView,
+  detailsQuerySchema,
   type FacetsView,
   facetsQuerySchema,
   foretellSplitRequestSchema,
   type Merged,
   mergeAssetsRequestSchema,
-  noQuerySchema,
   type PackAssets,
   type PackDetailsView,
   packAssetsQuerySchema,
@@ -54,8 +55,8 @@ export function addLibraryRoutes(api: Hono, { reading, writing, previews }: Rout
   });
 
   api.get("/packs/:id", async (c) => {
-    readQuery(c, noQuerySchema);
-    return c.json((await getPack(reading, readId(c))) satisfies PackDetailsView);
+    const { policy } = readQuery(c, detailsQuerySchema);
+    return c.json((await getPack(reading, readId(c), policy)) satisfies PackDetailsView);
   });
 
   api.get("/packs/:id/assets", async (c) => {
@@ -69,8 +70,8 @@ export function addLibraryRoutes(api: Hono, { reading, writing, previews }: Rout
   });
 
   api.get("/assets/:id", async (c) => {
-    readQuery(c, noQuerySchema);
-    const asset = await getAsset(reading, readId(c));
+    const { policy } = readQuery(c, detailsQuerySchema);
+    const asset = await getAsset(reading, readId(c), policy);
     const wantsCapture = await previews.wantsCapture(asset.id);
     return c.json({ ...asset, wantsCapture } satisfies AssetDetailsView);
   });
@@ -108,7 +109,12 @@ function toFilter({
   tagMode,
   licenseState,
   status,
+  policy: policyId,
+  policyResult: result,
 }: z.output<typeof facetsQuerySchema>): AssetFilter {
+  if (policyId === undefined && result !== undefined) {
+    throw new InvalidInputError("The result of a policy can only be chosen with a policy.");
+  }
   return {
     ...(query === undefined ? {} : { query }),
     ...(kind === undefined ? {} : { kinds: kind }),
@@ -118,5 +124,8 @@ function toFilter({
     ...(tagMode === undefined ? {} : { tagMode }),
     ...(licenseState === undefined ? {} : { licenseStates: licenseState }),
     ...(status === undefined ? {} : { statuses: status }),
+    ...(policyId === undefined
+      ? {}
+      : { policy: { id: policyId, ...(result === undefined ? {} : { result }) } }),
   };
 }

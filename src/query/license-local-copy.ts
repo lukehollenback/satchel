@@ -5,7 +5,9 @@ import type { LicensesTable } from "../db/schema.ts";
 import { duplicateDismissal, licenseCopyItemKey } from "./inbox-dismissals.ts";
 import { duplicateCopies } from "./license-copies.ts";
 import { duplicateLastVisit } from "./license-copy-jobs.ts";
+import { listUses } from "./license-uses.ts";
 import { findLicenseWithName, insertLicense, type TermStatements } from "./licenses.ts";
+import { refreshStates } from "./search-index.ts";
 
 /**
  * Makes a local license with all that the curated one has, and moves the packs, assets and
@@ -48,6 +50,11 @@ export async function moveToLocalCopy(
     .set({ license_id: localId, ...stamp })
     .where("license_id", "=", license.id)
     .execute();
+  // The state of each stays, but policies go by the license that an asset has in the index.
+  await refreshStates(
+    ctx,
+    (await listUses(ctx, localId)).map((use) => use.packId),
+  );
   return localId;
 }
 

@@ -109,23 +109,28 @@ test("an unknown id is 404 and a malformed one is 400", async (t) => {
     if (path.endsWith("/merge")) {
       return { revision: "x", others: [{ assetId: OTHER_ID, revision: "x" }] };
     }
+    if (path.endsWith("/entitlement")) return { revision: null, entitlement: null };
+    if (path.endsWith("/policies/:id")) {
+      return { revision: "x", name: "Mine", rules: {}, allowUnconfirmed: false };
+    }
     if (!path.endsWith("/confirmations")) return {};
     return { revision: "x", packs: [{ packId: UNKNOWN_ID, revision: "x" }] };
   };
   for (const { method, path } of routes) {
     const ask = (id: string) => {
       const isUpload = path.includes("/uploads/");
+      const isJson = /\/(entitlement|policies\/:id)$/.test(path);
       const full = path
         .replace("/api/v1", "")
         .replace(":id", id)
         .replace(/:path.*/, "a.png");
       const asked = isUpload && path.endsWith("/files") ? `${full}?path=a.zip` : full;
       if (method === "GET") return api.send(asked);
-      if (path.endsWith("/tags/:id") && method === "DELETE") {
-        const headers = { "content-type": "application/json" };
-        return api.send(`${full}?revision=x&count=1`, { method, headers });
+      if (method === "DELETE" && !isUpload) {
+        const count = path.endsWith("/tags/:id") ? "&count=1" : "";
+        return api.post(`${full}?revision=x${count}`, {}, method);
       }
-      if (method !== "PUT") return api.post(full, body(path), method);
+      if (method !== "PUT" || isJson) return api.post(full, body(path), method);
       const headers = { "content-type": isUpload ? "application/octet-stream" : "image/png" };
       const sent = path.endsWith("/preview") ? `${full}?revision=x` : asked;
       return api.send(sent, { method, headers, body: "png" });

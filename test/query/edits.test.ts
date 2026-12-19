@@ -360,9 +360,12 @@ test("AC-D19 a field with its present value is accepted, and nothing else change
     assert.equal(records.get("style")?.acceptedAt, null);
     assert.equal(records.has("description"), false);
     // Only the record and the event are new.
-    const { provenance: _, events: __, ...rest } = await contentOf(ctx);
-    const { provenance: ___, events: ____, ...restBefore } = before;
-    assert.deepEqual(rest, restBefore);
+    const others = ({ provenance: _, events: __, packs, ...rest }: typeof before) => ({
+      ...rest,
+      // A review shows who accepted what, so this counts for it (AC-R8).
+      packs: packs.map(({ revision: ___, ...pack }) => pack),
+    });
+    assert.deepEqual(others(await contentOf(ctx)), others(before));
     assert.deepEqual(await payloadsOf(ctx, "asset.edited"), [
       { fields: [], changes: {}, accepted: ["name", "isIgnored"] },
     ]);

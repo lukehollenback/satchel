@@ -310,7 +310,7 @@ async function describePack(
     const boughtId = pack.license && (await licenses.idFor(ctx, pack.license, licenseId));
     if (licenseId === null || licenseId !== boughtId) {
       warnings.push("The entitlement was left out, because the pack does not have its license.");
-    } else if (current.entitlementId === null || current.hasImportedEntitlement) {
+    } else if (!current.isEntitlementDecided) {
       await setPackEntitlement(ctx, packId, licenseId, pack.entitlement, current.entitlementId);
       await recordProvenance(ctx, "pack", [packId], ["entitlement"], origin);
     }

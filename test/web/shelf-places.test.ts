@@ -29,6 +29,7 @@ function shelfWith(packId: string, total: number, given = total): ShelfView {
     previewKey: "key",
     licenseState: "unknown" as const,
     hasLicenseCopy: null,
+    blockedBy: null,
     isAgentNamed: false,
     hasNotice: false,
   }));
@@ -42,6 +43,7 @@ function shelfWith(packId: string, total: number, given = total): ShelfView {
     licenseState: "unknown",
     notices: 0,
     total,
+    allowed: null,
     assets,
   };
 }

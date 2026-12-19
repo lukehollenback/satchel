@@ -50,7 +50,7 @@ async function withLibrary(
   }
 }
 
-test("creates every table of milestones 1 and 2", () =>
+test("creates every table of milestones 1 to 3", () =>
   withLibrary(async ({ ctx }) => {
     const tables = await userTables(ctx.db);
     for (const expected of [
@@ -77,6 +77,7 @@ test("creates every table of milestones 1 and 2", () =>
       "inbox_dismissals",
       "preview_failures",
       "asset_search",
+      "policies",
     ]) {
       assert.ok(tables.includes(expected), `Missing table ${expected}.`);
     }
@@ -194,7 +195,7 @@ test("reopening a database file migrates and seeds only once", async () => {
       );
       assert.deepEqual(
         migrations.rows.map((row) => row.name),
-        ["0001-initial", "0002-browse", "0003-notices", "0004-editing"],
+        ["0001-initial", "0002-browse", "0003-notices", "0004-editing", "0005-policies"],
       );
       assert.equal((await second.selectFrom("licenses").select("id").execute()).length, 5);
       assert.equal((await second.selectFrom("users").select("id").execute()).length, 1);
@@ -394,7 +395,7 @@ test("a file that is no database is closed again when opening it fails", (t) =>
 async function assertOpensWhole(file: string): Promise<void> {
   const db = await openDatabase(file);
   try {
-    assert.equal((await userTables(db)).length, 24);
+    assert.equal((await userTables(db)).length, 25);
     assert.equal((await db.selectFrom("licenses").select("id").execute()).length, 5);
     assert.deepEqual(await db.selectFrom("jobs").selectAll().execute(), []);
   } finally {

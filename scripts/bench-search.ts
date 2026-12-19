@@ -7,6 +7,7 @@ import { performance } from "node:perf_hooks";
 
 import { type Context, IMPORTER } from "../src/context.ts";
 import { createContext, openDatabaseForReading } from "../src/db/database.ts";
+import { listPolicies } from "../src/query/policies.ts";
 import {
   type AssetFilter,
   countFacets,
@@ -149,6 +150,21 @@ try {
       licenseStates: ["unknown"],
     },
   ]);
+  // Judged by the licenses, so it costs about what the same search without a policy does (AC-Q18).
+  const policyId = (await listPolicies(ctx)).find((policy) => policy.isDefault)?.id;
+  if (policyId === undefined) throw new Error("The library has no default policy.");
+  for (const result of ["allowed", "blocked"] as const) {
+    const policy = { id: policyId, result };
+    cases.push(
+      [`${result} by a policy`, { policy }],
+      [`${result}, broadest ranked`, { policy, query: broad }],
+      [`${result}, one letter`, { policy, query: common.slice(0, 1) }],
+      [
+        `${result}, one letter, any tag`,
+        { policy, query: common.slice(0, 1), tags, tagMode: "any" },
+      ],
+    );
+  }
   console.log(`First page of ${SHELVES.limit} shelves with facets, ${ROUNDS} rounds each.`);
   for (const [label, filter] of cases) {
     const { ms, facets } = await measure(ctx, filter);

@@ -13,6 +13,7 @@ import { initialMigration } from "./migrations/0001-initial.ts";
 import { browseMigration } from "./migrations/0002-browse.ts";
 import { noticesMigration } from "./migrations/0003-notices.ts";
 import { editingMigration } from "./migrations/0004-editing.ts";
+import { policiesMigration } from "./migrations/0005-policies.ts";
 import type { DatabaseSchema } from "./schema.ts";
 import { seedDatabase } from "./seeds.ts";
 
@@ -28,6 +29,7 @@ const MIGRATIONS = {
   "0002-browse": browseMigration,
   "0003-notices": noticesMigration,
   "0004-editing": editingMigration,
+  "0005-policies": policiesMigration,
 };
 
 export interface OpenOptions {

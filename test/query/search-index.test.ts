@@ -51,6 +51,7 @@ async function readIndex({ db }: Context) {
       asset: row.asset_id,
       pack: row.pack_id,
       facts: [row.kind, row.status, row.license_state, row.name_key, row.has_preview],
+      license: row.license_id,
       words: (wordsByRow.get(row.row_no) ?? []).map(({ col, offset, term }) => [col, offset, term]),
     })),
     // Text that belongs to no asset would be found and then lead nowhere.
@@ -159,7 +160,13 @@ test("AC-Q8 the index equals a rebuild after licenses are assigned, confirmed an
     const local = await editShown(counting, mit, { ai_training: { value: "no" } });
     assert.notEqual(local, mit);
     await createLicense(counting, { name: "Example License" });
-    assert.deepEqual(await assertEqualsRebuild(ctx, "after an edit"), confirmed);
+    const edited = await assertEqualsRebuild(ctx, "after an edit");
+    // Everything that had the curated license has the local copy now (AC-L6).
+    const moved = confirmed.assets.map((asset) =>
+      asset.license === mit ? { ...asset, license: local } : asset,
+    );
+    assert.deepEqual(edited.assets, moved);
+    assert.notDeepEqual(moved, confirmed.assets);
 
     await assignLicense(counting, given.slice(0, 2), mit, PAGES_ALLOWED);
     const dropped = await assertEqualsRebuild(ctx, "after a dropped confirmation");
@@ -245,11 +252,22 @@ function withSqlite(file: string, use: (sqlite: Database.Database) => void): voi
   }
 }
 
+/** All of them came later than the index. */
+function dropTriggers(sqlite: Database.Database): string {
+  const named = sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger'").pluck();
+  return named
+    .all()
+    .map((name) => `DROP TRIGGER ${name};`)
+    .join(" ");
+}
+
 /** Turns a library back into one of milestone 1, which had its packs but nothing to search. */
 function removeIndex(file: string): void {
   withSqlite(file, (sqlite) =>
     sqlite.exec(`
     DROP TABLE asset_search; DROP TABLE assets_fts; DROP TABLE inbox_dismissals;
+    DROP TABLE policies;
+    ${dropTriggers(sqlite)}
     DROP TABLE preview_failures; DROP TABLE license_copy_attempts;
     ALTER TABLE packs DROP COLUMN confirmed_copy_id;
     ALTER TABLE assets DROP COLUMN confirmed_copy_id;
@@ -267,6 +285,7 @@ function removeIndex(file: string): void {
     DROP INDEX files_missing;
     ALTER TABLE files DROP COLUMN gone_at;
     ALTER TABLE packs DROP COLUMN ready_at;
+    ALTER TABLE packs DROP COLUMN revision;
     DELETE FROM kysely_migration WHERE name <> '0001-initial';
     PRAGMA user_version = 0;
   `),

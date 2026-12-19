@@ -1,7 +1,7 @@
 import type { Context } from "../../src/context.ts";
 
 /** Columns that differ between two libraries with the same content. */
-const INCIDENTAL = /^(id|.*_id|entity|.*_(at|by)|root_path|missing|texture_refs)$/;
+const INCIDENTAL = /^(id|.*_id|entity|.*_(at|by)|root_path|missing|texture_refs|revision)$/;
 
 type Row = Record<string, unknown>;
 
@@ -12,7 +12,7 @@ function content(row: Row): Row {
 const byText = (a: unknown, b: unknown): number => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1);
 
 /**
- * Everything a library knows about its packs, without ids, folders and times. Two libraries that
+ * Everything a library knows about its packs, without ids, folders, times and revisions. Two libraries that
  * hold the same packs, groups, metadata, statuses, licenses and provenance give equal dumps.
  */
 export async function dumpLibrary({ db }: Context) {

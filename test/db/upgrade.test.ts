@@ -73,6 +73,14 @@ async function resultsOf(ctx: Context): Promise<unknown> {
   );
 }
 
+async function listIndexedLicenses({ db }: Context) {
+  return db
+    .selectFrom("asset_search")
+    .select(["asset_id", "license_id"])
+    .orderBy("row_no")
+    .execute();
+}
+
 test("AC-A9 AC-Q8 a library of milestone 2 keeps its search and takes new names", async (t) => {
   const before = await openDatabaseFolder(t);
   const now = await before.open();
@@ -94,9 +102,13 @@ test("AC-A9 AC-Q8 a library of milestone 2 keeps its search and takes new names"
   let isBuilt = false;
   const migrated = await openDatabase(file, { onIndexBuild: () => (isBuilt = true) });
   await migrated.destroy();
-  assert.equal(isBuilt, false);
+  // The index of milestone 2 does not know the licenses, which policies go by (AC-L32).
+  assert.equal(isBuilt, true);
   const ctx = await open();
   assert.deepEqual(await resultsOf(ctx), expected);
+  const licenses = await listIndexedLicenses(ctx);
+  assert.deepEqual(licenses, await listIndexedLicenses(now));
+  assert.equal(licenses.filter(({ license_id }) => license_id !== null).length, trees.length);
   const settings = await sql<{ k: string; v: number }>`
     SELECT k, v FROM assets_fts_config WHERE k <> 'version' ORDER BY k
   `.execute(ctx.db);

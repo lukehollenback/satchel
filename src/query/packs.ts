@@ -88,6 +88,7 @@ export function lowestStatus(statuses: readonly PackStatus[]): PackStatus {
   return STATUS_ORDER.find((status) => statuses.includes(status)) ?? "imported";
 }
 
+/** Writes nothing when the pack has this status already. */
 export async function setPackStatus(
   ctx: Context,
   packId: string,
@@ -98,12 +99,9 @@ export async function setPackStatus(
     .updateTable("packs")
     .set({ status, ...stamp })
     // Only when it becomes ready, because a dismissal of the review holds until then (spec §11.1).
-    .$if(status === "analyzed", (query) =>
-      query.set("ready_at", (eb) =>
-        eb.case().when("status", "=", status).then(eb.ref("ready_at")).else(stamp.updated_at).end(),
-      ),
-    )
+    .$if(status === "analyzed", (query) => query.set({ ready_at: stamp.updated_at }))
     .where("id", "=", packId)
+    .where("status", "!=", status)
     .execute();
 }
 
@@ -134,8 +132,8 @@ export interface PackLicensing {
   /** True when a person chose or confirmed the license. */
   readonly isLicenseDecided: boolean;
   readonly entitlementId: string | null;
-  /** True when the entitlement came from a sidecar and no person took it over. */
-  readonly hasImportedEntitlement: boolean;
+  /** True when a person wrote, accepted or removed the entitlement. */
+  readonly isEntitlementDecided: boolean;
 }
 
 export async function getPackLicensing(ctx: Context, packId: string): Promise<PackLicensing> {
@@ -160,13 +158,22 @@ export async function getPackLicensing(ctx: Context, packId: string): Promise<Pa
     confirmedCopyId: pack.confirmed_copy_id,
     isLicenseDecided: decided.get("license") === true,
     entitlementId: pack.entitlement_id,
-    hasImportedEntitlement: decided.get("entitlement") === false,
+    isEntitlementDecided: decided.get("entitlement") === true,
   };
 }
 
 export async function assertPackExists({ db }: Context, id: string): Promise<void> {
   const pack = await db.selectFrom("packs").select("id").where("id", "=", id).executeTakeFirst();
   if (!pack) throw new NotFoundError("pack", id);
+}
+
+const MAX_PACKS_NAMED = 3;
+
+/** The first few packs of a list, for a message. */
+export function namePacks(packs: readonly { readonly name: string }[]): string {
+  const names = packs.slice(0, MAX_PACKS_NAMED).map((pack) => `"${pack.name}"`);
+  const more = packs.length - names.length;
+  return `${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 }
 
 /** The names of these packs, by id. */

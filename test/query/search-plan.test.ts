@@ -6,6 +6,7 @@ import { mergeAssets } from "../../src/query/grouping-decisions.ts";
 import { listLicenseFiles } from "../../src/query/license-evidence.ts";
 import { listUses } from "../../src/query/license-uses.ts";
 import { listPackDocuments } from "../../src/query/pack-documents.ts";
+import { listPolicies } from "../../src/query/policies.ts";
 import {
   type AssetFilter,
   countFacets,
@@ -28,6 +29,8 @@ test("AC-Q4 a first page, a pack page and the facets read indexes and no whole t
     const tags = { tags: ["old", "new"], tagMode: "any" } as const;
     const narrow = { kinds: ["sprite"], licenseStates: ["unknown"] } as const;
     const unranked = { maxRanked: 1 };
+    const [policy = assert.fail()] = await listPolicies(ctx);
+    const blocked = { id: policy.id, result: "blocked" } as const;
     const cases: readonly { filter: AssetFilter; options?: SearchOptions; uses: string[] }[] = [
       { filter: {}, uses: ["asset_search_names"] },
       { filter: narrow, uses: ["asset_search_names"] },
@@ -36,6 +39,14 @@ test("AC-Q4 a first page, a pack page and the facets read indexes and no whole t
       { filter: { query: "wall", ...tags }, uses: ["asset_tags_tag_id", "asset_search_rows"] },
       { filter: { query: "wall", ...narrow }, options: unranked, uses: ["asset_search_facets"] },
       { filter: { query: "wall", ...tags }, options: unranked, uses: ["asset_search_facets"] },
+      { filter: { policy: blocked }, uses: ["asset_search_names"] },
+      { filter: { ...tags, policy: blocked }, uses: ["asset_tags_tag_id", "asset_search_rows"] },
+      { filter: { query: "wall", policy: blocked }, uses: [] },
+      {
+        filter: { query: "wall", policy: blocked },
+        options: unranked,
+        uses: ["asset_search_facets"],
+      },
     ];
     for (const { filter, options, uses } of cases) {
       const label = JSON.stringify({ filter, ...options });

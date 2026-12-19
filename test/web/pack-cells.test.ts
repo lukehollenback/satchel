@@ -33,6 +33,7 @@ function partsOf(count: number, perPart: number) {
       previewKey: "key",
       licenseState: "unknown",
       hasLicenseCopy: null,
+      blockedBy: null,
       isAgentNamed: false,
       hasNotice: false,
     }),

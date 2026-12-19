@@ -2,11 +2,13 @@ import { sql } from "kysely";
 
 import type { Context } from "../context.ts";
 import type { AssetKind } from "../rules/kinds.ts";
+import type { BlockReason } from "../rules/policy.ts";
 import { choosePreviewFile, isPixelArt } from "../rules/previews.ts";
 import { inChunks } from "./chunks.ts";
 import { selectCopyMark, toCopyMark } from "./copy-mark.ts";
 import type { Notices } from "./inbox.ts";
 import type { LicenseState } from "./licenses.ts";
+import type { OpenPolicy } from "./policy-judge.ts";
 
 export interface AssetCard {
   readonly id: string;
@@ -29,6 +31,8 @@ export interface AssetCard {
   readonly licenseState: LicenseState;
   /** Whether that license has a saved copy of its text, or null without a license. */
   readonly hasLicenseCopy: boolean | null;
+  /** What keeps it from passing the policy that was asked for. Null when none was. */
+  readonly blockedBy: readonly BlockReason[] | null;
   /** True when an agent chose the name and no person has accepted it. */
   readonly isAgentNamed: boolean;
   /** Whether the asset itself has a notice (spec §11.1), because one of its files is gone. */
@@ -40,12 +44,14 @@ export async function loadCards(
   ctx: Context,
   assets: readonly { readonly id: string }[],
   { hasMissingFiles }: Pick<Notices, "hasMissingFiles">,
+  policy: OpenPolicy | null = null,
 ): Promise<readonly AssetCard[]> {
   const cards = new Map<string, AssetCard>();
   for (const chunk of inChunks(assets)) {
     for (const card of await loadChunk(
       ctx,
       chunk.map((asset) => asset.id),
+      policy,
     )) {
       // A dismissal of the notice is about the whole pack.
       const hasNotice = card.hasNotice && hasMissingFiles(card.packId);
@@ -61,12 +67,13 @@ const IS_FILE_MISSING = sql<number>`(assets.status <> 'ignored' AND EXISTS (
   WHERE gone.missing = 1 AND gone.pack_id = assets.pack_id AND gone.asset_id = assets.id
 ))`;
 
-const APPLIED_LICENSE_ID = sql<string | null>`coalesce(assets.license_id, packs.license_id)`;
-
-async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly AssetCard[]> {
+async function loadChunk(
+  ctx: Context,
+  ids: readonly string[],
+  policy: OpenPolicy | null,
+): Promise<readonly AssetCard[]> {
   const rows = await ctx.db
     .selectFrom("assets")
-    .innerJoin("packs", "packs.id", "assets.pack_id")
     .innerJoin("asset_search", "asset_search.asset_id", "assets.id")
     .innerJoin("files", "files.id", "assets.primary_file_id")
     .leftJoin("provenance", (join) =>
@@ -81,6 +88,7 @@ async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly
       "assets.name",
       "assets.kind",
       "assets.style",
+      "asset_search.license_id as licenseId",
       "asset_search.license_state as licenseState",
       "asset_search.has_preview",
       "assets.grouped_by",
@@ -91,7 +99,7 @@ async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly
       "files.height",
       "provenance.source",
       "provenance.accepted_at",
-      selectCopyMark(APPLIED_LICENSE_ID).as("copyMark"),
+      selectCopyMark(sql.ref("asset_search.license_id")).as("copyMark"),
       IS_FILE_MISSING.as("isFileMissing"),
     ])
     .where("assets.id", "in", ids)
@@ -122,6 +130,7 @@ async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly
       previewKey: preview && toPreviewKey(preview.sha256, row),
       licenseState: row.licenseState as LicenseState,
       hasLicenseCopy: toCopyMark(row.copyMark),
+      blockedBy: policy === null ? null : policy.judge.judge(row.licenseId, row.licenseState),
       isAgentNamed: row.source === "agent" && row.accepted_at === null,
       hasNotice: row.isFileMissing === 1,
     };

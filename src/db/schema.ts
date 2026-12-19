@@ -30,6 +30,12 @@ export interface PacksTable extends Audited {
   entitlement_id: string | null;
   /** When it last became `analyzed`, and with that ready for a review. Null when it never did. */
   ready_at: string | null;
+  /**
+   * Another number after each change of a value, a tag, a status, a main file or the assets, which
+   * is what a review accepts (spec §10). Triggers of the database raise it, so nothing has to write
+   * it, except when a pack gets another collection.
+   */
+  revision: Generated<number>;
   /** The newest copy of the license's text when a person confirmed it. */
   confirmed_copy_id: string | null;
 }
@@ -236,6 +242,16 @@ export interface LicenseCopyAttemptsTable extends Audited {
   tried_at: string;
 }
 
+export interface PoliciesTable extends Audited {
+  id: string;
+  name: string;
+  /** JSON of `PolicyRules`, with the terms and values in their own order. */
+  rules: string;
+  allow_unconfirmed: number;
+  /** 1 for exactly one of them. */
+  is_default: number;
+}
+
 /** A name that a person took away from something, and what it means now (spec §3.1). */
 export interface FormerNamesTable extends Audited {
   id: string;
@@ -271,7 +287,8 @@ export interface AssetSearchTable extends Audited {
   pack_id: string;
   kind: string;
   status: string;
-  /** That of the license that applies to the asset, its own or its pack's. */
+  /** The license that applies to the asset, its own or its pack's, and its state there. */
+  license_id: string | null;
   license_state: string;
   /** Sorts names with their numbers in natural order. */
   name_key: string;
@@ -335,6 +352,7 @@ export interface DatabaseSchema {
   license_evidence: LicenseEvidenceTable;
   license_copies: LicenseCopiesTable;
   license_copy_attempts: LicenseCopyAttemptsTable;
+  policies: PoliciesTable;
   former_names: FormerNamesTable;
   inbox_dismissals: InboxDismissalsTable;
   preview_failures: PreviewFailuresTable;

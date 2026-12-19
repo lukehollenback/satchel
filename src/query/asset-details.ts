@@ -14,6 +14,7 @@ import { editRevisionOf, ownTagNames } from "./edit-forms.ts";
 import { NotFoundError } from "./errors.ts";
 import { type InboxItem, type Notices, readNotices } from "./inbox.ts";
 import type { PackStatus } from "./packs.ts";
+import { openPolicy, type PolicyResult } from "./policy-judge.ts";
 
 export interface AssetFileView {
   readonly id: string;
@@ -39,6 +40,8 @@ export interface AssetDetails extends AssetCard {
   readonly style: string | null;
   readonly status: PackStatus;
   readonly license: AppliedLicenseView | null;
+  /** The result for the policy that was asked for. */
+  readonly policy: PolicyResult | null;
   /** Whether the license is the asset's own and not its pack's. */
   readonly hasOwnLicense: boolean;
   readonly tags: readonly TagView[];
@@ -57,12 +60,17 @@ export interface AssetDetails extends AssetCard {
  * All of it is from one moment, so that the revision is about what is shown. Only the notices are
  * those of the Inbox as it was read last, because reading it for each asset would take too long.
  */
-export async function getAsset(ctx: Context, id: string): Promise<AssetDetails> {
+export async function getAsset(ctx: Context, id: string, policyId?: string): Promise<AssetDetails> {
   const notices = await readNotices(ctx);
-  return inSnapshot(ctx, (tx) => readAsset(tx, id, notices));
+  return inSnapshot(ctx, (tx) => readAsset(tx, id, notices, policyId));
 }
 
-async function readAsset(ctx: Context, id: string, notices: Notices): Promise<AssetDetails> {
+async function readAsset(
+  ctx: Context,
+  id: string,
+  notices: Notices,
+  policyId?: string,
+): Promise<AssetDetails> {
   const asset = await ctx.db
     .selectFrom("assets")
     .innerJoin("packs", "packs.id", "assets.pack_id")
@@ -70,7 +78,8 @@ async function readAsset(ctx: Context, id: string, notices: Notices): Promise<As
     .select(["assets.primary_file_id", "assets.license_id", "packs.license_id as packLicenseId"])
     .where("assets.id", "=", id)
     .executeTakeFirst();
-  const [card] = await loadCards(ctx, [{ id }], notices);
+  const policy = policyId === undefined ? null : await openPolicy(ctx, policyId);
+  const [card] = await loadCards(ctx, [{ id }], notices, policy);
   const whole = (await loadWholeAssets(ctx, [id])).get(id);
   if (!asset || !card || !whole) throw new NotFoundError("asset", id);
   const licenseId = asset.license_id ?? asset.packLicenseId;
@@ -82,6 +91,7 @@ async function readAsset(ctx: Context, id: string, notices: Notices): Promise<As
     style: asset.style,
     status: asset.status as PackStatus,
     license: await loadAppliedLicense(ctx, licenseId, card.licenseState),
+    policy: policy && { id: policy.id, name: policy.name, blockedBy: card.blockedBy ?? [] },
     hasOwnLicense: asset.license_id !== null,
     tags,
     provenance: await listProvenance(ctx, "asset", id),

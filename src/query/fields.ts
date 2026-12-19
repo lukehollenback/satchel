@@ -103,6 +103,27 @@ export async function acceptFields(ctx: Context, entity: FieldEntity, id: string
 }
 
 /**
+ * Accepts what agents and the importer said about many packs or assets at once, and says how many
+ * values that were. A license is left out, because only a confirmation stands for it (AC-R7). It is
+ * one part of a review, which records its own event.
+ */
+export async function acceptValues(
+  ctx: Context,
+  entity: FieldEntity,
+  ids: readonly string[],
+): Promise<number> {
+  assertHuman(ctx, "accept metadata");
+  let accepted = 0;
+  for (const chunk of inChunks(ids)) {
+    const { numUpdatedRows } = await acceptOpen(ctx, entity, chunk)
+      .where("field", "!=", "license")
+      .executeTakeFirstOrThrow();
+    accepted += Number(numUpdatedRows);
+  }
+  return accepted;
+}
+
+/**
  * Marks those of these values as accepted that an agent or the importer gave, and returns their
  * fields. It is a part of a change that records its own event, for which the caller has checked
  * that a person acts.
@@ -114,17 +135,22 @@ export async function acceptGiven(
   fields: readonly string[],
 ): Promise<readonly string[]> {
   if (fields.length === 0) return [];
-  const rows = await ctx.db
-    .updateTable("provenance")
-    .set({ accepted_at: ctx.now().toISOString(), ...touchStamp(ctx) })
-    .where("entity", "=", entity)
-    .where("entity_id", "=", id)
+  const rows = await acceptOpen(ctx, entity, [id])
     .where("field", "in", fields)
-    .where("source", "!=", "human")
-    .where("accepted_at", "is", null)
     .returning("field")
     .execute();
   return rows.map((row) => row.field);
+}
+
+/** Accepts the values of these entities that no person gave or accepted. */
+function acceptOpen(ctx: Context, entity: FieldEntity, ids: readonly string[]) {
+  return ctx.db
+    .updateTable("provenance")
+    .set({ accepted_at: ctx.now().toISOString(), ...touchStamp(ctx) })
+    .where("entity", "=", entity)
+    .where("entity_id", "in", ids)
+    .where("source", "!=", "human")
+    .where("accepted_at", "is", null);
 }
 
 /**

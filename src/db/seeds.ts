@@ -1,5 +1,6 @@
 import { auditStamp, type Context } from "../context.ts";
 import { LICENSE_TERMS } from "../rules/license-terms.ts";
+import type { PolicyRules } from "../rules/policy.ts";
 
 interface LicenseSeed {
   readonly slug: string;
@@ -76,6 +77,19 @@ const LICENSES: readonly LicenseSeed[] = [
   },
 ];
 
+const COMMERCIAL: PolicyRules = { commercial_use: ["yes"], modification: ["yes"] };
+
+/** The first one is the default. The terms of each are in the order of `LICENSE_TERMS`. */
+const POLICIES: readonly { readonly name: string; readonly rules: PolicyRules }[] = [
+  { name: "Commercial Game", rules: COMMERCIAL },
+  {
+    name: "Commercial, No Attribution",
+    rules: { ...COMMERCIAL, attribution_required: ["no"] },
+  },
+  { name: "Open-Source Repo", rules: { ...COMMERCIAL, redistribute_source: ["yes"] } },
+  { name: "AI Training", rules: { ai_training: ["yes"] } },
+];
+
 const OWNER_ROLE = "owner";
 
 /** Seeds reference data. Safe to run on every start: existing rows are left alone. */
@@ -127,6 +141,24 @@ export async function seedDatabase(ctx: Context): Promise<void> {
         .onConflict((conflict) => conflict.columns(["license_id", "term_key"]).doNothing())
         .execute();
     }
+  }
+
+  // One of them is always there, so a library without any never had them. What a person changed or
+  // deleted stays as it is (AC-L36).
+  if (!(await ctx.db.selectFrom("policies").select("id").limit(1).executeTakeFirst())) {
+    await ctx.db
+      .insertInto("policies")
+      .values(
+        POLICIES.map(({ name, rules }, index) => ({
+          id: ctx.newId(),
+          name,
+          rules: JSON.stringify(rules),
+          allow_unconfirmed: 0,
+          is_default: index === 0 ? 1 : 0,
+          ...auditStamp(ctx),
+        })),
+      )
+      .execute();
   }
 
   const owner = await ctx.db

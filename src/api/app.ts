@@ -15,6 +15,8 @@ import { addFileRoutes } from "./routes/files.ts";
 import { addInboxRoutes } from "./routes/inbox.ts";
 import { addLibraryRoutes } from "./routes/library.ts";
 import { addLicenseRoutes } from "./routes/licenses.ts";
+import { addPackRoutes } from "./routes/packs.ts";
+import { addPolicyRoutes } from "./routes/policies.ts";
 import { addSessionRoutes } from "./routes/session.ts";
 import { addSettingsRoutes } from "./routes/settings.ts";
 import { addUploadRoutes, isFileOfUpload } from "./routes/uploads.ts";
@@ -86,6 +88,8 @@ export function createApp(options: ApiOptions): Hono {
   addEditRoutes(api, options);
   addFileRoutes(api, options);
   addLicenseRoutes(api, options);
+  addPolicyRoutes(api, options);
+  addPackRoutes(api, options);
   addInboxRoutes(api, options);
   addArchiveRoutes(api, options);
   addSettingsRoutes(api, options);
@@ -98,9 +102,10 @@ export function createApp(options: ApiOptions): Hono {
   app.onError((error, c) => {
     const failure = toFailure(error);
     if (failure) {
+      if (failure.status === 500) reportError(`${c.req.method} ${c.req.path}`, error);
       const { status, code, message, details, headers } = failure;
-      const error = { code, message, ...details };
-      return c.json({ error } satisfies ApiError, status, headers);
+      const answer = { code, message, ...details };
+      return c.json({ error: answer } satisfies ApiError, status, headers);
     }
     // Nobody waits for this answer any more, and what stopped was asked to.
     if (!c.req.raw.signal.aborted) reportError(`${c.req.method} ${c.req.path}`, error);

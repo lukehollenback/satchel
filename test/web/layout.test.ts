@@ -31,6 +31,7 @@ const CARD: AssetCardView = {
   previewKey: "key",
   licenseState: "confirmed",
   hasLicenseCopy: true,
+  blockedBy: null,
   isAgentNamed: false,
   hasNotice: false,
 };

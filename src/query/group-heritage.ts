@@ -1,14 +1,12 @@
 import type { Context } from "../context.ts";
 import { inChunks } from "./chunks.ts";
 import { copyProvenance, markAccepted } from "./fields.ts";
-import { type LicenseState, setAssetLicense } from "./licenses.ts";
+import { LICENSE_STATES, setAssetLicense } from "./licenses.ts";
 import { getPackLicensing, lowestStatus, type PackStatus } from "./packs.ts";
 import { type PackAsset, setAssetStatus } from "./regroup.ts";
 
 // What an asset takes over from the assets that its files come from, whether a sidecar or a person
 // put them together (spec §5.4 and §6.3).
-
-const LICENSE_STATES: readonly LicenseState[] = ["unknown", "proposed", "confirmed"];
 
 /** A license with the state that goes with it. `id` is null when nothing is assigned. */
 export interface AppliedLicense {

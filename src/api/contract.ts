@@ -3,8 +3,9 @@ import { z } from "zod";
 import { ID_PATTERN } from "../rules/ids.ts";
 import { ASSET_KINDS } from "../rules/kinds.ts";
 import { LICENSE_TERMS } from "../rules/license-terms.ts";
-import { cleanText, isBlank } from "../rules/plain-text.ts";
-import { label, MAX_LABEL, MAX_PROSE, optionalLine, prose } from "../rules/value-fields.ts";
+import { isBlank } from "../rules/plain-text.ts";
+import { BLOCK_REASONS, POLICY_VALUES } from "../rules/policy.ts";
+import { label, MAX_LABEL, optionalLine, prose } from "../rules/value-fields.ts";
 import { webAddressSchema } from "../rules/web-address.ts";
 
 // What the API takes and gives (spec §2.4 and §11). The web page uses these types too, so nothing
@@ -12,6 +13,7 @@ import { webAddressSchema } from "../rules/web-address.ts";
 // added to it and not to the contract.
 
 const MAX_QUERY = 300;
+const MAX_RECEIPT = 2048;
 const MAX_TAGS = 20;
 const MAX_PASSWORD = 1000;
 /** Far more packs than any library seen, and still less than the body of a request may have. */
@@ -44,13 +46,15 @@ const revisionSchema = z.string().min(1).max(100);
 // Requests.
 
 /** One line for people. A name that looks like another one because of a hidden character is refused. */
-const lineSchema = z
-  .string()
-  .trim()
+const oneLine = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .regex(/^[^\p{Cc}\u2028\u2029]*$/u, "Expected one line without control characters.")
+    .refine((text) => text.isWellFormed(), "Expected valid text.");
+const lineSchema = oneLine(MAX_LABEL)
   .min(1, "Is required.")
-  .max(MAX_LABEL)
-  .regex(/^[^\p{Cc}\u2028\u2029]*$/u, "Expected one line without control characters.")
-  .refine((text) => text.isWellFormed(), "Expected valid text.")
   .refine((text) => !isBlank(text), "Is required.");
 
 /** In the address of a request every value is a list, because a name can be there more than once. */
@@ -81,6 +85,10 @@ const filterFields = {
   tagMode: once(z.enum(["all", "any"])).optional(),
   licenseState: several(z.enum(LICENSE_STATES), LICENSE_STATES.length).optional(),
   status: several(z.enum(STATUSES), STATUSES.length).optional(),
+  /** Every asset then says what blocks it. */
+  policy: once(idSchema).optional(),
+  /** Only with a policy. */
+  policyResult: once(z.enum(["allowed", "blocked"])).optional(),
 };
 const cursorField = once(z.string().min(1).max(MAX_CURSOR)).optional();
 
@@ -102,6 +110,8 @@ export const packAssetsQuerySchema = z.strictObject({
   cursor: cursorField,
   limit: numberUpTo(500).default(100),
 });
+/** Of a pack and of an asset, which then say whether the policy allows them. */
+export const detailsQuerySchema = z.strictObject({ policy: filterFields.policy });
 export const previewQuerySchema = z.strictObject({
   size: once(
     z.enum(["256", "1024"]).transform((size): 256 | 1024 => (size === "256" ? 256 : 1024)),
@@ -122,11 +132,7 @@ const termChangesSchema = z.partialRecord(
   z.strictObject({
     value: z.enum(TERM_VALUES, "Choose one of the values."),
     /** Left out, the note stays. Null or an empty one removes it. */
-    note: z
-      .string()
-      .max(MAX_PROSE)
-      .transform((text) => cleanText(text).trim())
-      .nullish(),
+    note: prose.nullish(),
   }),
 );
 
@@ -237,6 +243,55 @@ export const assignLicenseRequestSchema = z.strictObject({
   seenLicenseId: idSchema.nullable(),
 });
 
+/** For each term the policy cares about, the answers that it accepts. The others do not matter. */
+const policyRulesSchema = z.partialRecord(
+  z.enum(LICENSE_TERMS.map(({ key }) => key)),
+  z.array(z.enum(POLICY_VALUES)).min(1).max(POLICY_VALUES.length).readonly(),
+);
+export const foretellPolicyRequestSchema = z.strictObject({
+  rules: policyRulesSchema,
+  allowUnconfirmed: z.boolean(),
+});
+export const createPolicyRequestSchema = foretellPolicyRequestSchema.extend({
+  name: lineSchema,
+});
+export const editPolicyRequestSchema = createPolicyRequestSchema.extend({
+  revision: revisionSchema,
+});
+export const deletePolicyQuerySchema = z.strictObject({ revision: once(revisionSchema) });
+
+export const saveEntitlementRequestSchema = z.strictObject({
+  /** Of the one that was shown, or null when there was none. */
+  revision: revisionSchema.nullable(),
+  /** Null removes it. One in which nothing is filled in does too. */
+  entitlement: z
+    .strictObject({
+      store: oneLine(MAX_LABEL).nullish(),
+      account: oneLine(MAX_LABEL).nullish(),
+      orderRef: oneLine(MAX_LABEL).nullish(),
+      purchasedAt: oneLine(MAX_LABEL).nullish(),
+      seats: z.int().min(1).nullish(),
+      receipt: oneLine(MAX_RECEIPT).nullish(),
+      notes: prose.nullish(),
+      /**
+       * The license that was bought. Without it, that stays as it is, and a new one is for the
+       * license of the pack. The only other one that can be given is the license of the pack.
+       */
+      licenseId: idSchema.optional(),
+    })
+    .nullable(),
+});
+export const reviewRequestSchema = z.strictObject({
+  /** Each as it was shown. One that has another revision by now is left out. */
+  packs: z
+    .array(z.strictObject({ id: idSchema, revision: revisionSchema }))
+    .min(1)
+    .max(MAX_PACKS),
+});
+export const packsRequestSchema = z.strictObject({
+  packIds: z.array(idSchema).min(1).max(MAX_PACKS),
+});
+
 const shownAssetSchema = z.strictObject({ assetId: idSchema, revision: revisionSchema });
 
 export const splitAssetRequestSchema = z.strictObject({
@@ -285,6 +340,12 @@ export const uploadFileQuerySchema = z.strictObject({
   path: once(z.string().min(1).max(MAX_PATH)),
 });
 
+export type ForetellPolicyRequest = z.input<typeof foretellPolicyRequestSchema>;
+export type CreatePolicyRequest = z.input<typeof createPolicyRequestSchema>;
+export type EditPolicyRequest = z.input<typeof editPolicyRequestSchema>;
+export type SaveEntitlementRequest = z.input<typeof saveEntitlementRequestSchema>;
+export type ReviewRequest = z.input<typeof reviewRequestSchema>;
+export type PacksRequest = z.input<typeof packsRequestSchema>;
 export type OpenUploadRequest = z.input<typeof openUploadRequestSchema>;
 export type SaveCopyRequest = z.input<typeof saveCopyRequestSchema>;
 export type DismissRequest = z.input<typeof dismissRequestSchema>;
@@ -396,6 +457,9 @@ const pageOf = <T extends z.ZodType>(item: T) =>
     nextCursor: maybeText,
   });
 
+/** Empty when the policy allows it. */
+const blockedBySchema = z.array(z.enum(BLOCK_REASONS)).readonly();
+
 const assetCardSchema = z.strictObject({
   id: idSchema,
   packId: idSchema,
@@ -411,6 +475,8 @@ const assetCardSchema = z.strictObject({
   licenseState: z.enum(LICENSE_STATES),
   /** Whether the license that applies has a saved copy, or null without a license. */
   hasLicenseCopy: z.boolean().nullable(),
+  /** Null without a policy. */
+  blockedBy: blockedBySchema.nullable(),
   isAgentNamed: z.boolean(),
   /** Whether the asset itself has a notice, because one of its files is gone. */
   hasNotice: z.boolean(),
@@ -429,6 +495,8 @@ export const shelvesSchema = pageOf(
     /** How many the page of the pack shows (spec §11.1). */
     notices: count,
     total: count,
+    /** How many of the pack pass the policy, whichever result was chosen. Null without a policy. */
+    allowed: maybeCount,
     assets: z.array(assetCardSchema).readonly(),
   }),
 );
@@ -446,6 +514,8 @@ export const facetsSchema = z.strictObject({
   kinds: facet(z.enum(ASSET_KINDS)),
   licenseStates: facet(z.enum(LICENSE_STATES)),
   collections: z.array(z.strictObject({ value: idSchema, name: text, count })).readonly(),
+  /** Null without a policy. */
+  policy: z.strictObject({ allowed: count, blocked: count }).nullable(),
 });
 export type FacetsView = z.infer<typeof facetsSchema>;
 
@@ -490,6 +560,11 @@ const appliedLicenseSchema = z.strictObject({
   hasCopy: z.boolean(),
   terms: z.array(termSchema).readonly(),
 });
+
+/** The result for the policy that was asked for, or null. */
+const policyResultSchema = z
+  .strictObject({ id: idSchema, name: text, blockedBy: blockedBySchema })
+  .nullable();
 
 const tagSchema = z.strictObject({
   name: text,
@@ -627,8 +702,10 @@ const inboxItemSchema = z.discriminatedUnion("type", [
   z.strictObject({
     ...inboxItemFields,
     type: z.literal("ready-for-review"),
-    /** Only the one of the page in the details of a pack and of an asset. */
-    packs: z.array(z.strictObject({ id: idSchema, name: text })).readonly(),
+    /** Only the one of the page in the details of a pack and of an asset. For a review. */
+    packs: z
+      .array(z.strictObject({ id: idSchema, name: text, revision: revisionSchema }))
+      .readonly(),
     /** How many packs it is about, also where `packs` has one of them. */
     packCount: count,
   }),
@@ -651,6 +728,7 @@ export const packDetailsSchema = z.strictObject({
   files: count,
   license: appliedLicenseSchema.nullable(),
   hasLicenseCopy: z.boolean().nullable(),
+  policy: policyResultSchema,
   entitlement: z
     .strictObject({
       store: maybeText,
@@ -660,6 +738,11 @@ export const packDetailsSchema = z.strictObject({
       seats: maybeCount,
       receipt: maybeText,
       notes: maybeText,
+      /** The license that was bought. The pack can have another one by now. */
+      licenseId: idSchema,
+      licenseName: text,
+      /** For an edit, which is refused when it is another one by then. */
+      revision: revisionSchema,
     })
     .nullable(),
   tags: z.array(tagSchema).readonly(),
@@ -677,6 +760,8 @@ export const packDetailsSchema = z.strictObject({
     .readonly(),
   /** For an edit. It covers the fields that can be edited, but not the entitlement. */
   editRevision: revisionSchema,
+  /** For a review. It covers every value, tag and status of the pack and its assets. */
+  reviewRevision: revisionSchema,
   ...documentsSchema,
   /** Its own and those of its license. */
   notices: noticesSchema,
@@ -689,6 +774,7 @@ export const assetDetailsSchema = assetCardSchema.extend({
   style: maybeText,
   status: z.enum(STATUSES),
   license: appliedLicenseSchema.nullable(),
+  policy: policyResultSchema,
   /** Whether the license is the asset's own and not its pack's. */
   hasOwnLicense: z.boolean(),
   tags: z.array(tagSchema).readonly(),
@@ -815,6 +901,49 @@ export const confirmedSchema = z.strictObject({
   confirmed: count,
 });
 export type Confirmed = z.infer<typeof confirmedSchema>;
+
+const policySummarySchema = z.strictObject({
+  id: idSchema,
+  name: text,
+  rules: policyRulesSchema,
+  allowUnconfirmed: z.boolean(),
+  /** True for exactly one. */
+  isDefault: z.boolean(),
+  revision: revisionSchema,
+  /** How many assets of the library pass, of all that are not ignored. */
+  passing: count,
+  total: count,
+});
+/** By name. */
+export const policiesSchema = z.strictObject({ items: z.array(policySummarySchema).readonly() });
+export type Policies = z.infer<typeof policiesSchema>;
+
+/** The most frequent reason first. An asset counts for each of its reasons. */
+const blockedAssetsSchema = z
+  .array(z.strictObject({ reason: z.enum(BLOCK_REASONS), assets: count }))
+  .readonly();
+export const policyDetailsSchema = policySummarySchema.extend({ blockedBy: blockedAssetsSchema });
+export type PolicyDetailsView = z.infer<typeof policyDetailsSchema>;
+
+/** What rules that are not saved would do. */
+export const policyEffectSchema = z.strictObject({
+  passing: count,
+  total: count,
+  blockedBy: blockedAssetsSchema,
+});
+export type PolicyEffectView = z.infer<typeof policyEffectSchema>;
+
+export const changedPacksSchema = z.strictObject({
+  /** In how many of the packs something changed. */
+  changed: count,
+});
+export type ChangedPacksView = z.infer<typeof changedPacksSchema>;
+
+export const reviewedPacksSchema = changedPacksSchema.extend({
+  /** The ids of those that changed since they were shown, and were left out. */
+  outdated: z.array(idSchema).readonly(),
+});
+export type ReviewedPacksView = z.infer<typeof reviewedPacksSchema>;
 
 export const savedCopySchema = z.strictObject({
   id: idSchema,

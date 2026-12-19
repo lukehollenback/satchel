@@ -1,4 +1,5 @@
 import type { Context } from "../context.ts";
+import { inSnapshot } from "../db/database.ts";
 import type { ArchiveKind, ArchiveState } from "./archives.ts";
 import { countPackAssets } from "./assets.ts";
 import {
@@ -10,21 +11,13 @@ import {
   type TagView,
 } from "./detail-parts.ts";
 import { editRevisionOf, ownTagNames } from "./edit-forms.ts";
+import { type EntitlementView, loadEntitlement } from "./entitlements.ts";
 import { NotFoundError } from "./errors.ts";
-import { type InboxItem, readNotices } from "./inbox.ts";
+import { type InboxItem, type Notices, readNotices } from "./inbox.ts";
 import type { LicenseState } from "./licenses.ts";
 import { listPackDocuments, NO_DOCUMENTS, type PackDocuments } from "./pack-documents.ts";
 import type { PackStatus } from "./packs.ts";
-
-export interface EntitlementView {
-  readonly store: string | null;
-  readonly account: string | null;
-  readonly orderRef: string | null;
-  readonly purchasedAt: string | null;
-  readonly seats: number | null;
-  readonly receipt: string | null;
-  readonly notes: string | null;
-}
+import { openPolicy, type PolicyResult } from "./policy-judge.ts";
 
 export interface PackArchiveView {
   readonly id: string;
@@ -50,22 +43,38 @@ export interface PackDetails extends PackDocuments {
   readonly files: number;
   readonly license: AppliedLicenseView | null;
   readonly hasLicenseCopy: boolean | null;
+  /** The result of the pack's own license for the policy that was asked for. */
+  readonly policy: PolicyResult | null;
   readonly entitlement: EntitlementView | null;
   readonly tags: readonly TagView[];
   readonly provenance: readonly ProvenanceView[];
   readonly archives: readonly PackArchiveView[];
   /** An edit names this one, see `editRevisionOf`. */
   readonly editRevision: string;
+  /** A review names this one, see `packs.revision`. */
+  readonly reviewRevision: string;
   /** Its own and those of its license (spec §11.1). */
   readonly notices: readonly InboxItem[];
 }
 
-export async function getPack(ctx: Context, id: string): Promise<PackDetails> {
+/** All of it is from one moment, except for the notices, as in `getAsset`. */
+export async function getPack(ctx: Context, id: string, policyId?: string): Promise<PackDetails> {
+  const notices = await readNotices(ctx);
+  return inSnapshot(ctx, (tx) => readPack(tx, id, notices, policyId));
+}
+
+async function readPack(
+  ctx: Context,
+  id: string,
+  notices: Notices,
+  policyId?: string,
+): Promise<PackDetails> {
   const pack = await ctx.db
     .selectFrom("packs")
     .leftJoin("collections", "collections.id", "packs.collection_id")
     .select(["packs.name", "packs.description", "packs.vendor", "packs.version", "packs.status"])
     .select(["packs.source_url", "packs.license_id", "packs.license_state", "packs.entitlement_id"])
+    .select("packs.revision")
     .select(["collections.id as collectionId", "collections.name as collectionName"])
     .where("packs.id", "=", id)
     .executeTakeFirst();
@@ -76,6 +85,7 @@ export async function getPack(ctx: Context, id: string): Promise<PackDetails> {
     pack.license_id,
     pack.license_state as LicenseState,
   );
+  const policy = policyId === undefined ? null : await openPolicy(ctx, policyId);
   const tags = await listPackTags(ctx, id);
   return {
     id,
@@ -90,6 +100,11 @@ export async function getPack(ctx: Context, id: string): Promise<PackDetails> {
     files: await countPackFiles(ctx, id),
     license,
     hasLicenseCopy: license?.hasCopy ?? null,
+    policy: policy && {
+      id: policy.id,
+      name: policy.name,
+      blockedBy: policy.judge.judge(pack.license_id, pack.license_state),
+    },
     // It is kept without a license, and shows again when the pack gets one (spec §7).
     entitlement: await loadEntitlement(ctx, pack.license_id && pack.entitlement_id),
     tags,
@@ -106,7 +121,8 @@ export async function getPack(ctx: Context, id: string): Promise<PackDetails> {
       licenseId: pack.license_id,
       isIgnored: pack.status === "ignored",
     }),
-    notices: (await readNotices(ctx)).ofPack(id),
+    reviewRevision: String(pack.revision),
+    notices: notices.ofPack(id),
     ...((await listPackDocuments(ctx, [id])).get(id) ?? NO_DOCUMENTS),
   };
 }
@@ -118,19 +134,6 @@ async function countPackFiles({ db }: Context, packId: string): Promise<number> 
     .where("pack_id", "=", packId)
     .executeTakeFirstOrThrow();
   return total;
-}
-
-async function loadEntitlement(
-  { db }: Context,
-  id: string | null,
-): Promise<EntitlementView | null> {
-  if (id === null) return null;
-  return db
-    .selectFrom("entitlements")
-    .select(["store", "account", "order_ref as orderRef", "purchased_at as purchasedAt"])
-    .select(["seats", "receipt", "notes"])
-    .where("id", "=", id)
-    .executeTakeFirstOrThrow();
 }
 
 async function listPackArchives(

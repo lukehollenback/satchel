@@ -30,10 +30,10 @@ import {
 import type { LicenseFacts } from "./license-edit.ts";
 import { describeUses, type LicenseUse, listUses, type StoredUse } from "./license-uses.ts";
 import { findLicenseWithName, insertLicense, setPackLicense } from "./licenses.ts";
+import { namePacks } from "./packs.ts";
 import { revisionOf } from "./revision.ts";
 import { refreshStates } from "./search-index.ts";
 
-const MAX_PACKS_NAMED = 3;
 /** Far more than any license text. A page that is pasted whole can be large. */
 const MAX_PASTED_BYTES = 1024 * 1024;
 
@@ -387,12 +387,6 @@ function assertNoneStaged(packs: readonly PackLicense[]): void {
   throw new LicenseConflictError(
     `Nothing was changed, because these packs are not imported yet: ${namePacks(staged)}.`,
   );
-}
-
-function namePacks(packs: readonly PackLicense[]): string {
-  const names = packs.slice(0, MAX_PACKS_NAMED).map((pack) => `"${pack.name}"`);
-  const more = packs.length - names.length;
-  return `${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 }
 
 /**
