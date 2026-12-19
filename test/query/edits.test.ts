@@ -14,6 +14,7 @@ import { getPack } from "../../src/query/pack-details.ts";
 import { createStagedPack, refreshPackStatus } from "../../src/query/packs.ts";
 import { setAssetStatus } from "../../src/query/regroup.ts";
 import { getTagNamed, removeTag, renameTag } from "../../src/query/tag-edits.ts";
+import { replaceTags } from "../../src/query/tags.ts";
 import {
   assetNamed,
   contentOf,
@@ -134,28 +135,34 @@ test("AC-D6 AC-D8 AC-D11 an edit of a pack writes all of its fields at once", ()
     assert.deepEqual(event?.changes.collection, { from: "Nature", to: "Outdoors" });
   }));
 
-test("AC-D9 the same values write nothing, and only a changed field gets another origin", () =>
+test("AC-D9 what a person gave or accepted writes nothing when it is saved once more", () =>
   withContext(async (ctx) => {
     const packId = await addPack(ctx, "Forest", TREES, { collection: "Nature", tags: ["green"] });
     const id = await assetNamed(ctx, "Oak");
     const agent = withActor(ctx, { source: "agent", name: "indexer" });
     await writeFields(agent, "asset", id, { style: "painted", description: "A tree." });
-    const asset = await getAsset(ctx, id);
-    const before = await contentOf(ctx);
-    const { name, kind, description, style } = asset;
-    const primaryFileId = await mainFileOf(ctx, id);
-    const same = { name, kind, description, style, tags: ["OLD", "Leaf"], licenseId: null };
-    await editAssetShown(ctx, id, { ...same, primaryFileId, isIgnored: false });
+    const untouched = await contentOf(ctx);
     await editAssetShown(ctx, id, {});
-    await editPackShown(ctx, packId, { name: "Forest", collection: "nature", tags: ["green"] });
-    assert.deepEqual(await contentOf(ctx), before);
+    assert.deepEqual(await contentOf(ctx), untouched);
 
-    await editAssetShown(ctx, id, { ...same, description: "An oak." });
+    await editAssetShown(ctx, id, { description: "An oak." });
     const origins = await originsOf(ctx, id);
     assert.deepEqual(
       [origins.description, origins.style, origins.name, origins.tags],
       ["human", "agent", "importer", undefined],
     );
+
+    const { name, kind, description, style } = await getAsset(ctx, id);
+    const primaryFileId = await mainFileOf(ctx, id);
+    const same = { name, kind, description, style, tags: ["OLD", "Leaf"], licenseId: null };
+    const saveAgain = async () => {
+      await editAssetShown(ctx, id, { ...same, primaryFileId, isIgnored: false });
+      await editPackShown(ctx, packId, { name: "Forest", collection: "nature", tags: ["green"] });
+    };
+    await saveAgain();
+    const accepted = await contentOf(ctx);
+    await saveAgain();
+    assert.deepEqual(await contentOf(ctx), accepted);
   }));
 
 test("AC-D7 an edit is refused after a change of a shown field, and only then", () =>
@@ -315,6 +322,59 @@ test("AC-D13 a collection is gone with its last pack", () =>
     const names = await ctx.db.selectFrom("collections").select("name").execute();
     assert.deepEqual(names, [{ name: "Dry Lands" }]);
     assert.deepEqual(await folders(), before);
+  }));
+
+test("AC-D19 a field with its present value is accepted, and nothing else changes", () =>
+  withContext(async (ctx) => {
+    const packId = await addPack(ctx, "Forest", TREES, { tags: ["green"] });
+    const id = await assetNamed(ctx, "Oak");
+    const agent = withActor(ctx, { source: "agent", name: "indexer" });
+    await writeFields(agent, "asset", id, { name: "Oak", style: "painted" }, { confidence: 0.7 });
+    const { editRevision } = await getAsset(ctx, id);
+    const before = await contentOf(ctx);
+
+    await editAssetShown(ctx, id, { name: "Oak", description: null, isIgnored: false });
+    const { provenance, ...asset } = await getAsset(ctx, id);
+    assert.equal(asset.editRevision, editRevision);
+    const records = new Map(provenance.map((record) => [record.field, record]));
+    const name = records.get("name");
+    assert.deepEqual([name?.source, name?.actor, name?.confidence], ["agent", "indexer", 0.7]);
+    assert.notEqual(name?.acceptedAt, null);
+    assert.equal(records.get("style")?.acceptedAt, null);
+    assert.equal(records.has("description"), false);
+    // Only the record and the event are new.
+    const { provenance: _, events: __, ...rest } = await contentOf(ctx);
+    const { provenance: ___, events: ____, ...restBefore } = before;
+    assert.deepEqual(rest, restBefore);
+    assert.deepEqual(await payloadsOf(ctx, "asset.edited"), [
+      { fields: [], changes: {}, accepted: ["name"] },
+    ]);
+
+    // Accepting goes together with a change, also for a list of tags and for a pack.
+    await editAssetShown(ctx, id, { style: "flat", tags: ["leaf", "old"] });
+    await editPackShown(ctx, packId, { name: "Forest", tags: ["green"] });
+    const events = await payloadsOf(ctx, "asset.edited", "pack.edited");
+    assert.deepEqual(
+      events.slice(1).map(({ fields, accepted }) => [fields, accepted]),
+      [
+        [["style"], ["tags"]],
+        [[], ["name", "tags"]],
+      ],
+    );
+    const given = { source: "agent", confidence: null } as const;
+    await replaceTags(agent, "asset", [{ id, tags: ["other"], ...given }]);
+    await replaceTags(agent, "pack", [{ id: packId, tags: ["other"], ...given }]);
+    const written = await writeFields(agent, "asset", id, { name: "Elm" });
+    assert.deepEqual(written, { written: [], protected: ["name"] });
+    const later = await getAsset(ctx, id);
+    assert.deepEqual(
+      later.tags.map((tag) => [tag.name, tag.source]),
+      [
+        ["leaf", "importer"],
+        ["old", "importer"],
+        ["green", "importer"],
+      ],
+    );
   }));
 
 test("a value that a person accepted keeps its record when another field is edited", () =>

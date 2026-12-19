@@ -162,6 +162,39 @@ test("AC-D6 AC-D4 emptied fields stay empty after a late sidecar and a rescan", 
     assert.equal((await getAsset(ctx, id)).status, "analyzed");
   }));
 
+test("AC-D19 no later sidecar replaces what a person accepted as it was", () =>
+  withImportLibrary(async (lib) => {
+    const { packId, late } = await importPack(lib, ["oak"], sidecarJson(PACK, [OAK]));
+    const id = await assetNamed(lib.ctx, "Their Oak");
+    const asset = await assetForm(lib.ctx, id);
+    const pack = await packForm(lib.ctx, packId);
+    const { name, kind, description, style, tags } = asset;
+    const own = await getAsset(lib.ctx, id);
+    const licenseId = own.license?.id ?? "";
+    await editAssetShown(lib.ctx, id, { name, kind, description, style, tags, licenseId });
+    const { vendor, sourceUrl, version, collection = null } = pack;
+    const packLicense = (await getPack(lib.ctx, packId)).license?.id ?? "";
+    await editPackShown(lib.ctx, packId, {
+      ...{ vendor, sourceUrl, version, collection, tags: pack.tags },
+      ...{ description: pack.description, licenseId: packLicense },
+    });
+    const otherPack = { vendor: "Other Studio", collection: "City", description: "Houses." };
+    const otherOak = { files: ["oak.dat"], name: "Elm", kind: "icon", description: "Another." };
+    await late(
+      sidecarJson(
+        {
+          ...{ ...otherPack, source_url: "https://example.com/other", version: "2" },
+          ...{ tags: ["red"], license: { name: "MIT" } },
+        },
+        [{ ...otherOak, style: "flat", tags: ["bark"], license: LICENSE }],
+      ),
+    );
+    assert.deepEqual(await assetForm(lib.ctx, id), asset);
+    assert.deepEqual(await packForm(lib.ctx, packId), pack);
+    const origins = await originsOf(lib.ctx, id);
+    assert.deepEqual([origins.name, origins.style], ["importer", "importer"]);
+  }));
+
 test("AC-D6 AC-D15 a chosen license and a return to that of the pack outlive a sidecar", () =>
   withImportLibrary(async (lib) => {
     const { ctx } = lib;

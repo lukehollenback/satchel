@@ -1,5 +1,7 @@
+import type { Context } from "../context.ts";
 import { foldName } from "../rules/words.ts";
 import { EditConflictError, FieldsRefusedError } from "./errors.ts";
+import { acceptGiven, type FieldEntity, findDecided, recordProvenance } from "./fields.ts";
 
 // What all edits of a person have in common (spec §3.1).
 
@@ -37,6 +39,40 @@ export function findChanges<T extends object>(
   return changes;
 }
 
+/** What the record of a value is called, when it is not called like the field of the form. */
+const RECORDS: Readonly<Record<string, string>> = {
+  sourceUrl: "source_url",
+  licenseId: "license",
+  primaryFileId: "primary_file",
+};
+
+/**
+ * Accepts the values that a person gave back as they were, and returns their fields (AC-D19). One
+ * without a record was given by nobody, and one of a person needs no accepting.
+ */
+export async function acceptSame(
+  ctx: Context,
+  entity: FieldEntity,
+  id: string,
+  given: Readonly<Record<string, unknown>>,
+  changes: ReadonlyMap<string, Change>,
+): Promise<readonly string[]> {
+  const same = Object.keys(given).filter(
+    (field) => given[field] !== undefined && !changes.has(field),
+  );
+  const recordOf = (field: string) => RECORDS[field] ?? field;
+  const accepted = new Set(await acceptGiven(ctx, entity, id, same.map(recordOf)));
+  // Each tag has its own record, and the list has one only when a person decided about it.
+  const tags = same.includes("tags") ? given.tags : [];
+  if (Array.isArray(tags) && tags.length > 0) {
+    if ((await findDecided(ctx, entity, [id], "tags")).size === 0) {
+      await recordProvenance(ctx, entity, [id], ["tags"]);
+      accepted.add("tags");
+    }
+  }
+  return same.filter((field) => accepted.has(recordOf(field)));
+}
+
 /** Whether two lists name the same tags, which do not differ by case or spacing. */
 export function areSameTags(a: readonly string[], b: readonly string[]): boolean {
   const names = new Set(a.map(foldName));
@@ -68,9 +104,13 @@ export function pickColumns<T extends string>(
 }
 
 /** What the event of an edit keeps, so that a value that was replaced is not lost. */
-export function describeEdit(changes: ReadonlyMap<string, Change>): {
+export function describeEdit(
+  changes: ReadonlyMap<string, Change>,
+  accepted: readonly string[],
+): {
   readonly fields: readonly string[];
   readonly changes: Readonly<Record<string, Change>>;
+  readonly accepted: readonly string[];
 } {
-  return { fields: [...changes.keys()], changes: Object.fromEntries(changes) };
+  return { fields: [...changes.keys()], changes: Object.fromEntries(changes), accepted };
 }

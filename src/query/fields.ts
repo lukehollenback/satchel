@@ -103,6 +103,31 @@ export async function acceptFields(ctx: Context, entity: FieldEntity, id: string
 }
 
 /**
+ * Marks those of these values as accepted that an agent or the importer gave, and returns their
+ * fields. It is a part of a change that records its own event, for which the caller has checked
+ * that a person acts.
+ */
+export async function acceptGiven(
+  ctx: Context,
+  entity: FieldEntity,
+  id: string,
+  fields: readonly string[],
+): Promise<readonly string[]> {
+  if (fields.length === 0) return [];
+  const rows = await ctx.db
+    .updateTable("provenance")
+    .set({ accepted_at: ctx.now().toISOString(), ...touchStamp(ctx) })
+    .where("entity", "=", entity)
+    .where("entity_id", "=", id)
+    .where("field", "in", fields)
+    .where("source", "!=", "human")
+    .where("accepted_at", "is", null)
+    .returning("field")
+    .execute();
+  return rows.map((row) => row.field);
+}
+
+/**
  * The fields of an entity that the acting party may not change, because a person wrote or accepted
  * their value (spec §3). Nothing is protected from a person.
  */
