@@ -23,6 +23,8 @@ const TEST_TIMEOUT = { timeout: 60_000 };
 const DESKTOP = { width: 1400, height: 900 };
 const PHONE = { width: 390, height: 844 };
 const DEFAULT = "Commercial Game";
+/** How often a page asks for the activity. */
+const POLL_MS = 5000;
 
 const button = (place: Locator | Page, name: string | RegExp): Locator =>
   place.getByRole("button", { name, exact: true });
@@ -212,6 +214,24 @@ test("AC-U192 another policy keeps the place in a long list", TEST_TIMEOUT, asyn
       `the same place with ${name}`,
     );
   }
+});
+
+test("AC-U193 the numbers of the policies follow the library", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", plainAssets(2));
+  const page = await site.open("/");
+  await waitForPacks(page, ["Castle"]);
+  await addPack(site.ctx, "Forest", plainAssets(3));
+  await page.clock.fastForward(POLL_MS);
+  await button(page, "Show Changes").waitFor();
+  // The library has read the policies before the change, and this page shows them too.
+  await page.getByRole("link", { name: "Licenses" }).click();
+  const policies = page.getByRole("list", { name: "Policies" });
+  await policies.getByText("0 of 5 Assets Allowed").first().waitFor();
+  assert.equal(await button(page, "Show Changes").count(), 0);
+  await addPack(site.ctx, "Harbor", plainAssets(1));
+  await page.clock.fastForward(POLL_MS);
+  await policies.getByText("0 of 6 Assets Allowed").first().waitFor();
 });
 
 test("AC-U4 a policy is chosen on a small window", TEST_TIMEOUT, async (t) => {

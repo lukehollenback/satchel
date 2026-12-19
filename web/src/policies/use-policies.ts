@@ -8,9 +8,12 @@ import { sendJson } from "../api.ts";
 import { go, readCurrentAddress } from "../navigation.tsx";
 import { useRead } from "../queries.ts";
 
-/** Every policy, by name. */
+/**
+ * Every policy, by name. They are choices and numbers and not a list that a person is reading, so
+ * they follow the library at once (AC-U193).
+ */
 export function usePolicies(): UseQueryResult<Policies> {
-  return useRead<Policies>("/policies");
+  return useRead<Policies>("/policies", undefined, { isLive: true });
 }
 
 /** Leaves a policy out of the address that was deleted, for the library and a pack (AC-U192). */
