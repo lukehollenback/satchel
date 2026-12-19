@@ -4,14 +4,16 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
-
+import { foretellRestore, requestRestore } from "../src/backup/restore.ts";
 import { runCli } from "../src/cli.ts";
 import { createImportHandlers } from "../src/import/import-archive.ts";
 import { countArchivesByState, IMPORT_JOB } from "../src/query/archives.ts";
+import { writeFields } from "../src/query/fields.ts";
 import { type WatchOptions, watchCommand } from "../src/watch-command.ts";
 import type { WatchFolder } from "../src/watcher.ts";
 import { allowReading, CAN_DENY_READING, denyReading } from "./support/access.ts";
 import { writeZip, type ZipEntries } from "./support/archives.ts";
+import { shown } from "./support/backups.ts";
 import { deferred } from "./support/deferred.ts";
 import { type ImportLibrary, openImportLibrary, packRows } from "./support/importing.ts";
 import { openTestLibrary } from "./support/library.ts";
@@ -217,6 +219,29 @@ test("the watch command", { concurrency: true }, async (t) => {
       await output.waitFor(/^Imported → forest\.zip/);
       await writeSidecar(lib, "forest.zip", sidecarJson({ name: "Forest Tiles" }));
       await output.waitFor(/^Sidecar applied → forest\.zip/);
+    }),
+  );
+
+  await t.test("AC-S20 a restore and one that failed are told", TEST_TIMEOUT, (t) =>
+    withWatch(t, async ({ lib, output }) => {
+      const { ctx, config } = lib;
+      for (const name of ["castle", "forest"]) {
+        await arrive(lib, `${name}.zip`, { [`${name}.png`]: name });
+        await output.waitFor(new RegExp(`^Imported → ${name}`));
+        await writeSidecar(lib, `${name}.zip`, sidecarJson({ name, vendor: "A vendor" }));
+        await output.waitFor(new RegExp(`^Sidecar applied → ${name}`));
+      }
+      const packs = [];
+      for (const { id } of await packRows(ctx)) {
+        await writeFields(ctx, "pack", id, { vendor: "Later" });
+        packs.push(shown(await foretellRestore(ctx, config, id)));
+      }
+      await requestRestore(ctx, config, packs);
+      await writeFields(ctx, "pack", packs[0]?.packId ?? "", { vendor: "Even later" });
+      // Anything that arrives wakes the runner, which has the restores in its queue.
+      await arrive(lib, "ocean.zip", { "ocean.png": "ocean" });
+      await output.waitFor(/^Not restored → castle\.zip → The pack or its sidecar changed/);
+      await output.waitFor(/^Restored → forest\.zip/);
     }),
   );
 

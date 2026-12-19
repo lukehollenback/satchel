@@ -126,6 +126,18 @@ test("AC-S11 a group that the sidecar says no more about has the weakest of its 
     assert.deepEqual([license?.id, license?.state, values.status], [mit, "proposed", "imported"]);
   }));
 
+test("AC-S21 a confirmation that the sidecar does not mention goes away with its terms too", () =>
+  withPack(async ({ ctx, id, restore, assetOf }) => {
+    const license = { name: "House License", terms: { modification: { value: "yes" } } };
+    await restore(sidecarJson({ license }, [{ files: ["b.dat"], license }]));
+    await confirmShown(ctx, await licenseIdOf(ctx, "house-license"), [id]);
+    const other = { ...license, terms: { modification: { value: "no" } } };
+    await restore(sidecarJson({}, [{ files: ["a.dat"], license: other }]));
+    const { license: own } = await readPackRecord(ctx, id);
+    assert.deepEqual([own?.state, own?.confirmedCopyId], ["proposed", null]);
+    assert.equal((await assetOf("b.dat")).license?.state, "proposed");
+  }));
+
 test("AC-S24 what a sidecar leaves out stays, and only a complete one empties it", () =>
   withPack(async ({ ctx, id, restore }) => {
     const agent = withActor(ctx, { source: "agent", name: "indexer" });

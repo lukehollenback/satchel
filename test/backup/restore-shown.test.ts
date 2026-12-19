@@ -223,6 +223,26 @@ test("AC-S20 a pack that changes while its restore waits is left, and the activi
     assert.deepEqual(await listFailedRestores(ctx, 10), []);
   }));
 
+test("AC-S20 a state that nobody gave by hand counts too, and one that was lowered does not", () =>
+  withPacks(["forest"], async (lib, [id = ""]) => {
+    const { ctx, config } = lib;
+    const set = (state: string) =>
+      ctx.db.updateTable("packs").set({ license_state: state }).where("id", "=", id).execute();
+    await propose(ctx, id, await licenseIdOf(ctx, "mit"));
+    await exportAll(lib);
+    const isTaken = async (shownAs: string, now: string): Promise<boolean> => {
+      await set(shownAs);
+      const request = shown(await foretell(lib, id));
+      await set(now);
+      return (await requestRestore(ctx, config, [request])).queued === 1;
+    };
+    assert.equal(await isTaken("proposed", "confirmed"), false);
+    assert.equal(await isTaken("proposed", "unknown"), false);
+    assert.equal(await isTaken("confirmed", "unknown"), false);
+    // The restore of another pack with other terms does this (AC-S30).
+    assert.equal(await isTaken("confirmed", "proposed"), true);
+  }));
+
 const HOUSE = {
   name: "House License",
   terms: { commercial_use: { value: "yes" }, ai_training: { value: "yes", note: "As told." } },

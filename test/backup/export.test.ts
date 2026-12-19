@@ -11,7 +11,9 @@ import { dismissInboxItem, listInbox } from "../../src/query/inbox.ts";
 import { EXPORT_JOB, readExport, requestExport } from "../../src/query/sidecar-exports.ts";
 import { requestSidecar } from "../../src/query/sidecars.ts";
 import { parseSidecar } from "../../src/sidecar/schema.ts";
+import { MAX_SIDECAR_BYTES } from "../../src/sidecar/sidecar-file.ts";
 import { writeZip } from "../support/archives.ts";
+import { exportAll } from "../support/backups.ts";
 import { deferred } from "../support/deferred.ts";
 import { dumpLibrary } from "../support/dump.ts";
 import { type FsHook, withFsHook } from "../support/fs-hook.ts";
@@ -26,6 +28,7 @@ import {
   withImportLibrary,
   writeTree,
 } from "../support/importing.ts";
+import { growPack } from "../support/large-packs.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
 const SUFFIX = ".satchel.json";
@@ -45,12 +48,6 @@ async function withPacks(
     await scanAndImport(lib);
     await run(lib);
   });
-}
-
-async function exportAll(lib: ImportLibrary, packIds?: readonly string[]) {
-  await requestExport(lib.ctx, packIds);
-  await runJobs(lib);
-  return (await readExport(lib.ctx)) ?? assert.fail("There was no export.");
 }
 
 async function packIdOf({ ctx }: ImportLibrary, name: string): Promise<string> {
@@ -410,3 +407,22 @@ test("AC-S17 a hidden file of a killed export is removed, also when the pack is 
     assert.equal((await exportAll(lib)).leftOut.length, 1);
     assert.ok(!(await readdir(dirname(hidden))).some((name) => name.startsWith(".")));
   }));
+
+test(
+  "AC-S28 a pack of 50,000 assets that an agent described is exported",
+  { timeout: 240_000 },
+  () =>
+    withPacks(["forest"], async (lib) => {
+      const count = 50_000;
+      await growPack(lib.ctx, await packIdOf(lib, "Forest"), count);
+      const done = await exportAll(lib);
+      assert.deepEqual([done.written, done.leftOut], [1, []]);
+      const text = await read(lib, "forest");
+      assert.ok(text.length < MAX_SIDECAR_BYTES, `It has ${text.length} bytes.`);
+      const { assets = [], origins } = parseSidecar(text);
+      assert.equal(assets?.length, count + 2);
+      const last = assets?.find((asset) => asset.name === `Wall ${count - 1}`);
+      const said = origins?.[last?.field_provenance?.description ?? -1];
+      assert.deepEqual([said?.actor, said?.set_at], ["indexer", "2026-01-01T13:53:19.000Z"]);
+    }),
+);
