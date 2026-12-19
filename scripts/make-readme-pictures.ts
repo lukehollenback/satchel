@@ -59,22 +59,24 @@ async function makeLibrary(folder: string): Promise<void> {
   }
 }
 
+/** The notice of the Inbox that one of the licenses is not confirmed. */
+const openLicenseNotice = (page: Page) =>
+  page
+    .getByRole("listitem")
+    .filter({ hasText: "License Not Confirmed" })
+    .filter({ hasText: OPEN_LICENSE.name });
+
 async function untilImported(page: Page): Promise<void> {
   await page.goto("/inbox");
-  const item = page.getByRole("heading", { name: `Confirm ${OPEN_LICENSE.name}` });
-  await item.waitFor();
+  await openLicenseNotice(page).waitFor();
   // Each import is a line of its own, and nothing else has the number of its assets.
-  const lines = page.getByText(/^\d+ assets/);
+  const lines = page.getByText(/^\d+ Assets?$/);
   await lines.nth(PACKS.length - 1).waitFor();
 }
 
 /** One of the two licenses, so that the pictures show both states. */
 async function confirmOne(page: Page): Promise<void> {
-  await page
-    .getByRole("listitem")
-    .filter({ has: page.getByRole("heading", { name: `Confirm ${OPEN_LICENSE.name}` }) })
-    .getByRole("link", { name: "Review License" })
-    .click();
+  await openLicenseNotice(page).getByRole("link", { name: "Review" }).click();
   await page.getByRole("button", { name: /^Confirm for / }).click();
   await page.getByText(/^Confirmed for /).waitFor();
 }

@@ -6,7 +6,7 @@ A self-hosted game asset library. People browse it in a web UI, agents use it ov
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/library-dark.webp">
-  <img src="docs/pictures/library-light.webp" width="1280" alt="The library: a shelf of previews for each pack with its vendor and license, and filters at the left.">
+  <img src="docs/pictures/library-light.webp" width="1280" alt="The library: a shelf of previews for each pack with its vendor and the number of its assets, and filters at the left.">
 </picture>
 
 <picture>
@@ -28,6 +28,7 @@ Satchel imports game asset archives from a folder and keeps a catalog of them in
 - Each pack has a page with all of its assets. An asset opens beside the list, with its picture, sound, font or 3D model, its license and its files. One asset can be split into two, and several can be merged.
 - Its Inbox has everything that needs a person: licenses to confirm, possible updates and failed imports. Archives and folders can be uploaded there.
 - Each license has a page with what it allows, saved copies of its text and the packs that have it, and one person confirms it for all of them.
+- Packs, assets, collections, tags and licenses can be edited. What a person wrote is not replaced by a later import.
 - `satchel serve` has these pages and the HTTP API behind them. It listens only to its own computer until you change that, and can ask for a password.
 - It runs with Node or in a container.
 
