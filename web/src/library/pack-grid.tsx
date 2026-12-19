@@ -25,7 +25,7 @@ import {
 } from "./pack-cells.ts";
 import { isLeft, useKeptPlace } from "./place.ts";
 import { gridFor } from "./shelf-places.ts";
-import { spanInView, useView } from "./view.ts";
+import { lineEnd, spanInView, useView } from "./view.ts";
 
 /** More assets are read when fewer than this many pixels are left below the view. */
 const AHEAD = 2000;
@@ -81,7 +81,8 @@ export function PackGrid(props: PackGridProps) {
       anchorAt: (top: number) => {
         const seen = spanInView(list.current as HTMLElement);
         const bottom = top + seen.bottom - seen.top;
-        return anchorIn(placed, { top, bottom }, latest.current.split(" "));
+        const clear = top + Math.max(0, lineEnd(list.current as HTMLElement) - seen.top);
+        return anchorIn(placed, { top, bottom, clear }, latest.current.split(" "));
       },
       topOf: (anchor: CellAnchor) => topOfAnchor(placed, anchor),
       topAfter: (anchor: CellAnchor) => topAfterAnchor(placed, anchor),

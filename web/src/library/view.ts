@@ -27,6 +27,13 @@ export function spanInView(element: Element): Span {
   return { top: start + covered, bottom: start + main.clientHeight };
 }
 
+/** Where the line above the cells ends, which stays in view and lies over them, in the same way. */
+export function lineEnd(element: Element): number {
+  const line = mainOf(element).querySelector(".bar");
+  if (line === null) return 0;
+  return line.getBoundingClientRect().bottom - element.getBoundingClientRect().top;
+}
+
 /** How far the view begins below the top of the element. Negative while that is not reached. */
 export const scrolledInto = (element: Element): number => spanInView(element).top;
 

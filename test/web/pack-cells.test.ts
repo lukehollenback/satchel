@@ -93,6 +93,14 @@ test("AC-U95 the asset at the top is found again with cells of another size", ()
   }
 });
 
+test("AC-U95 an asset below the line over the cells is kept, and not one that it covers", () => {
+  const place = { packed: packGrid(partsOf(1000, 200), gridOf(12)), unit: 70 };
+  const view = { top: 3000, bottom: 3800, clear: 3040 };
+  const anchor = anchorIn(place, view, []) ?? assert.fail("There is an asset.");
+  const cell = place.packed.cells.find(({ card }) => card.id === anchor.assetId) ?? assert.fail();
+  assert.ok(cell.y * place.unit >= view.clear, "It is seen whole at the top.");
+});
+
 test("AC-U95 an asset that is open keeps its place, and not the one at the top", () => {
   const parts = partsOf(1000, 200);
   const before = { packed: packGrid(parts, gridOf(12)), unit: 70 };
