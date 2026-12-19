@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { LicenseTerms } from "../asset/applied-license.tsx";
+import { Glyph } from "../glyph.tsx";
 import { markDirections } from "../licenses/direction-marks.ts";
 import { Subject } from "../notice.tsx";
 import { formatCount, formatNumber } from "../words.ts";
@@ -18,10 +19,61 @@ export interface RestorePreviewProps {
   readonly hasNames: boolean;
 }
 
-/** What a restore would change, pack by pack (AC-U204). */
+type Confirmed = ForetoldPack["confirmed"][number];
+
+/** A license with the packs in which it becomes confirmed as it is. */
+interface SharedLicense {
+  readonly license: Confirmed;
+  readonly packs: readonly string[];
+}
+
+/** What tells licenses apart. Another note or quote is another thing to accept. */
+const contentOf = ({ id, name, terms }: Confirmed): string => JSON.stringify([id, name, terms]);
+
+/** Those that several packs have, all of it the same, so that a person reads them once. */
+function findShared(packs: readonly ForetoldPack[]): ReadonlyMap<string, SharedLicense> {
+  const uses = packs.flatMap(({ packName, confirmed }) =>
+    confirmed.map((license) => ({ license, packName })),
+  );
+  const groups = Map.groupBy(uses, ({ license }) => contentOf(license));
+  return new Map(
+    [...groups].flatMap(([content, [first, ...others]]) =>
+      first === undefined || others.length === 0
+        ? []
+        : [
+            [
+              content,
+              {
+                license: first.license,
+                packs: [first, ...others].map(({ packName }) => packName),
+              },
+            ] as const,
+          ],
+    ),
+  );
+}
+
+/** What a restore would change, pack by pack below the licenses of several (AC-U204). */
 export function RestorePreview({ packs, hasNames }: RestorePreviewProps) {
+  const shared = findShared(packs);
   return (
     <section className="restore-preview" aria-label="What Changes">
+      {[...shared].map(([content, { license, packs: names }]) => (
+        <section key={content} className="inset" aria-label={license.name}>
+          <ConfirmedLicense license={license} />
+          <Part title="Packs">
+            <ul>
+              {names.map((name, index) => (
+                // Packs can have the same name, and the list never changes.
+                // biome-ignore lint/suspicious/noArrayIndexKey: The place is all that tells them apart.
+                <li key={index} className="change">
+                  <Name>{name}</Name>
+                </li>
+              ))}
+            </ul>
+          </Part>
+        </section>
+      ))}
       {packs.map((pack) => (
         <section key={pack.packId} className="inset" aria-label={pack.packName}>
           {hasNames && (
@@ -29,14 +81,37 @@ export function RestorePreview({ packs, hasNames }: RestorePreviewProps) {
               <Subject glyph="pack" name={pack.packName} />
             </h3>
           )}
-          {pack.problem === null ? <Foretold pack={pack} /> : <p className="no">{pack.problem}</p>}
+          {pack.problem === null ? (
+            <Foretold pack={pack} shared={shared} />
+          ) : (
+            <p className="no">{pack.problem}</p>
+          )}
         </section>
       ))}
     </section>
   );
 }
 
-function Foretold({ pack }: { readonly pack: ForetoldPack }) {
+/** Its name is all of what a person accepts, so it is never cut. */
+function ConfirmedLicense({ license: { name, terms } }: { readonly license: Confirmed }) {
+  return (
+    <Part title="License Becomes Confirmed">
+      <p className="confirmed-name">
+        <Glyph name="license" />
+        <Name>{name}</Name>
+      </p>
+      <LicenseTerms terms={terms} hasNotes hasQuotes />
+    </Part>
+  );
+}
+
+interface ForetoldProps {
+  readonly pack: ForetoldPack;
+  /** Licenses that are shown above already. */
+  readonly shared: ReadonlyMap<string, SharedLicense>;
+}
+
+function Foretold({ pack, shared }: ForetoldProps) {
   const { changes, moreChanges, otherPacks, confirmed, leftOut, moreLeftOut, isOtherArchive } =
     pack;
   return (
@@ -48,12 +123,11 @@ function Foretold({ pack }: { readonly pack: ForetoldPack }) {
           changes.
         </p>
       )}
-      {confirmed.map(({ id, name, terms }) => (
-        <Part key={id ?? name} title="License Becomes Confirmed">
-          <Subject glyph="license" name={name} />
-          <LicenseTerms terms={terms} hasNotes hasQuotes />
-        </Part>
-      ))}
+      {confirmed
+        .filter((license) => !shared.has(contentOf(license)))
+        .map((license) => (
+          <ConfirmedLicense key={license.id ?? license.name} license={license} />
+        ))}
       <Changes title="Set by a Person" changes={changes.filter((change) => change.isPersonal)} />
       <Changes title="Other Changes" changes={changes.filter((change) => !change.isPersonal)} />
       {moreChanges > 0 && <p className="quiet">{formatNumber(moreChanges)} More Changes</p>}

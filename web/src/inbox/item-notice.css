@@ -162,6 +162,25 @@
 }
 
 /* What a restore would change, pack by pack. */
+/* Stays without anything in it too, because it takes the focus. */
+.restore-shown {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.restore-shown:has(> :only-child:empty) {
+  margin-bottom: -6px;
+}
+
+.confirmed-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
 .restore-preview {
   display: grid;
   grid-column: 1 / -1;

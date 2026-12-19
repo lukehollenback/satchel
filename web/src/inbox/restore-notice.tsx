@@ -1,5 +1,6 @@
 import { useRef } from "react";
 
+import { ignoreHeldEnter } from "../keep-enter.ts";
 import { Notice, type NoticeSubject } from "../notice.tsx";
 import { formatCount } from "../words.ts";
 import { type Tell, useItemActions } from "./item-actions.tsx";
@@ -50,6 +51,7 @@ export function RestoreNotice({ item, place, subject, isHere, tell }: RestoreNot
             className={isOpen ? "plain" : "act"}
             aria-expanded={isOpen}
             aria-disabled={restore?.attempt?.isChanging === true}
+            onKeyDown={ignoreHeldEnter}
             onClick={isOpen ? cancel : () => openRestore(place, item)}
           >
             {isOpen ? "Cancel" : "Restore"}
