@@ -72,15 +72,24 @@ test("AC-U169 the end of a page can be scrolled above the bar", TEST_TIMEOUT, as
   const site = await openSite(t);
   for (let n = 1; n <= 8; n += 1) await addPack(site.ctx, `Pack ${n}`, plain(`Wall ${n}`));
   const page = await site.open("/", { viewport: PHONE, expected: [NO_PREVIEW] });
+  // Only the shelves near the view are in the page, so the last one there need not be the last pack.
   for (const [path, end] of [
-    ["/", "[data-asset]"],
-    ["/icons", "main li"],
+    ["/", '[data-shelf="7"] [data-asset]'],
+    ["/icons", "section:last-of-type li:last-child"],
   ] as const) {
     await page.goto(path);
-    await page.locator(end).first().waitFor();
-    await page.evaluate(`document.querySelector("main").scrollTop = 1e6`);
-    const { y, height } = await boxOf(page.locator(end).last());
-    assert.ok(y + height <= (await boxOf(tabs(page))).y, `Nothing lies over the end of ${path}.`);
+    await page.locator("main li").first().waitFor();
+    const toEnd = `document.querySelector("main").scrollTop = 1e6`;
+    await page.evaluate(toEnd);
+    await page.locator(end).last().waitFor();
+    // The font can come after the first scroll and make the page longer, so both are in one step.
+    const [bottom, bar] = await page.evaluate<readonly [number, number]>(`(() => {
+      ${toEnd};
+      const end = [...document.querySelectorAll(${JSON.stringify(end)})].at(-1);
+      const bar = document.querySelector('nav[aria-label="Main"]');
+      return [end.getBoundingClientRect().bottom, bar.getBoundingClientRect().top];
+    })()`);
+    assert.ok(bottom <= bar, `The end of ${path} is at ${bottom}, and the bar at ${bar}.`);
   }
 });
 
