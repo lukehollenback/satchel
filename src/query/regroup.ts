@@ -4,7 +4,13 @@ import { type ActorSource, type Context, IMPORTER, touchStamp } from "../context
 import type { AssetKind } from "../rules/kinds.ts";
 import { compareText } from "../rules/path-parts.ts";
 import { inChunks } from "./chunks.ts";
-import { type FieldOrigin, inheritDecisions, recordProvenance } from "./fields.ts";
+import {
+  copyProvenance,
+  type FieldOrigin,
+  findDecided,
+  inheritDecisions,
+  recordProvenance,
+} from "./fields.ts";
 import type { PackStatus } from "./packs.ts";
 
 /** A cataloged file with what grouping needs to know, and its place in its asset. */
@@ -240,9 +246,21 @@ export async function absorbAsset(
   intoId: string,
 ): Promise<readonly string[]> {
   const lost = await inheritDecisions(ctx, fromId, intoId);
-  await moveTags(ctx, [fromId], intoId, ["human"]);
+  const decided = await findDecided(ctx, "asset", [fromId, intoId], "tags");
+  if (decided.has(fromId) && !decided.has(intoId)) {
+    // The list as a whole is the person's, so it replaces one that others made.
+    await ctx.db
+      .deleteFrom("asset_tags")
+      .where("asset_id", "=", intoId)
+      .where("source", "!=", "human")
+      .execute();
+    await moveTags(ctx, [fromId], intoId, ["human", "agent", "importer"]);
+    await copyProvenance(ctx, { entity: "asset", id: fromId }, intoId, "tags");
+  } else {
+    await moveTags(ctx, [fromId], intoId, ["human"]);
+  }
   await removeAssets(ctx, [fromId]);
-  return lost;
+  return lost.filter((field) => field !== "tags");
 }
 
 /**

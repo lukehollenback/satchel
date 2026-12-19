@@ -4,12 +4,17 @@ import { packNameOf } from "../plan-assets.ts";
 import { getImportTarget, type ImportTarget } from "../query/archives.ts";
 import { setSidecarEvidence } from "../query/assets.ts";
 import { assignCollection } from "../query/collections.ts";
-import { listProtectedFields, recordProvenance, writeFields } from "../query/fields.ts";
+import {
+  findDecided,
+  listProtectedFields,
+  recordProvenance,
+  writeFields,
+} from "../query/fields.ts";
 import {
   type AppliedLicense,
   getPackLicense,
   isDecided,
-  ownLicense,
+  licenseOfAsset,
 } from "../query/group-heritage.ts";
 import {
   fillFromPack,
@@ -279,7 +284,11 @@ async function describePack(
       await setPackLicense(ctx, packId, wantedId, stateOf(pack.license));
       await recordProvenance(ctx, "pack", [packId], ["license"], origin);
     } else if (licenseId !== wantedId) {
-      warnings.push("The pack keeps its license, because a person chose or confirmed it.");
+      warnings.push(
+        licenseId === null
+          ? "The pack stays without a license, because a person took it away."
+          : "The pack keeps its license, because a person chose or confirmed it.",
+      );
     }
   }
   if (pack.entitlement && Object.values(pack.entitlement).some(Boolean)) {
@@ -340,6 +349,7 @@ async function describeAssets(
   const warnings: string[] = [];
   const tags: TagAssignment[] = [];
   const statuses = new StatusChanges();
+  const isSetAside = (await findDecided(packAuthor.ctx, "pack", [packId], "status")).size > 0;
   for (const asset of await listPackAssets(packAuthor.ctx, packId)) {
     const entry = byAsset.get(asset.id);
     const author = entryAuthor(packAuthor, entry);
@@ -353,7 +363,10 @@ async function describeAssets(
         tags.push({ id: asset.id, tags: entry.asset.tags, source, confidence });
       }
     }
-    if (isDecided(asset, "status")) continue;
+    if (isSetAside) continue;
+    if (isDecided(asset, "status") && !isTakenBack(asset, entry?.asset.status ?? pack.status)) {
+      continue;
+    }
     if (entry?.asset.status) {
       statuses.add(author, asset, entry.asset.status);
     } else if (pack.status && asset.status !== "ignored") {
@@ -366,6 +379,11 @@ async function describeAssets(
   return warnings;
 }
 
+/** What a person took back is new again. Others may work on it, but not set it aside once more. */
+function isTakenBack(asset: PackAsset, wanted: Status | null | undefined): boolean {
+  return asset.status === "imported" && wanted !== "ignored";
+}
+
 async function describeAsset(
   { ctx, origin }: Author,
   current: PackAsset,
@@ -375,9 +393,12 @@ async function describeAsset(
   const fields = statedFields(asset, ["name", "kind", "description", "style"]);
   if (Object.keys(fields).length > 0) await writeFields(ctx, "asset", current.id, fields, origin);
   const primaryFile = files.get(primary ?? "");
-  // The main file is a part of what a person decided about the files (AC-S16).
-  if (primaryFile && !primaryFile.isPrimary && !current.isGroupedByPerson)
+  // The main file is a part of what a person decided about the files (AC-S16), or it was chosen by
+  // itself (spec §3.1).
+  const isSettled = current.isGroupedByPerson || isDecided(current, "primary_file");
+  if (primaryFile && !primaryFile.isPrimary && !isSettled) {
     await setPrimaryFile(ctx, current.id, primaryFile.id);
+  }
 }
 
 /** An entry can name who wrote it. Otherwise it is whoever wrote the sidecar. */
@@ -469,7 +490,7 @@ class EntryLicensing {
     own: MatchedEntry | undefined,
   ): Promise<readonly string[]> {
     // An asset without a license of its own would otherwise leave the one a person chose for its pack.
-    const applied = ownLicense(asset) ?? this.#packLicense;
+    const applied = licenseOfAsset(asset, this.#packLicense);
     const isHeld = isHeldByPerson(applied);
     const source = this.#findSource(paths, own);
     const { ctx, origin } = entryAuthor(packAuthor, source?.entry);
