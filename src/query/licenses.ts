@@ -67,7 +67,7 @@ async function takeCopies(
   }
   for (const { text } of copies) {
     if (await hasLicenseText(ctx, licenseId, text)) continue;
-    return [`The license "${name}" keeps its saved texts, so those in the sidecar were left out.`];
+    return [`The license "${name}" keeps its saved texts and not those of the sidecar.`];
   }
   return [];
 }
@@ -98,7 +98,7 @@ export async function findLicenseByName(
 function findNameMismatch(existing: LicenseRow, { name }: SidecarLicense): readonly string[] {
   if (foldName(name) === foldName(existing.name) || name.toLowerCase() === existing.slug) return [];
   return [
-    `The sidecar's slug "${existing.slug}" means the license "${existing.name}", which was used, but its name says "${name}".`,
+    `The sidecar says "${name}", but its slug "${existing.slug}" means the license "${existing.name}", which was used.`,
   ];
 }
 

@@ -251,7 +251,7 @@ async function assertRefused(ctx: Context, request: LicenseConfirmation, reason:
   await assert.rejects(confirmLicense(ctx, request), (error) => {
     assert.ok(error instanceof LicenseConflictError);
     assert.match(error.message, reason);
-    assert.match(error.message, /nothing was confirmed/);
+    assert.match(error.message, /nothing was confirmed/i);
     return true;
   });
   assert.deepEqual(await contentOf(ctx), before);

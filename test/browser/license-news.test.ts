@@ -673,7 +673,7 @@ for (const changed of ["the terms", "only a pack"] as const) {
       assert.equal((await confirmed).status(), 409);
       assert.ok(!Object.values(await statesOf(site, id)).includes("confirmed"));
 
-      await news(page).getByText("nothing was confirmed").waitFor();
+      await news(page).getByText("Nothing was confirmed").waitFor();
       const text = changed === "the terms" ? "Allows Changes is No now." : "so it is not selected";
       await news(page).getByText(text).waitFor();
       await reason(page).getByText("Read it or select a pack before you confirm.").waitFor();

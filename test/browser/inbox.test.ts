@@ -204,7 +204,7 @@ test("AC-L12 a page that refused asks for the text with the address", TEST_TIMEO
   const { ctx } = site;
   const mit = await licenseIdOf(ctx, "mit");
   await propose(ctx, await addPack(ctx, "Castle"), mit);
-  const reason = "The site does not let Satchel read it (403).";
+  const reason = "The page refused with 403.";
   const { readPage } = fakeReader(() => new PageRefusedError(reason));
   const job = createLicenseCopyHandler(ctx, readPage);
   await job({ licenseId: mit, isRequested: true }, { attempts: 1 });

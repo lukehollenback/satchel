@@ -341,7 +341,7 @@ test(
 
     await editShown(ctx, id, { modification: { value: "no" } });
     await button(page, "Confirm for 2 Packs").click();
-    await news(page).getByText("nothing was confirmed").waitFor();
+    await news(page).getByText("Nothing was confirmed").waitFor();
     await news(page).getByText("Allows Changes is No now.").waitFor();
     await page.locator(".what-changed:focus").waitFor();
     await assertChecked(answer(page, "Allows Changes", "No"), true, "The new state");
