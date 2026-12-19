@@ -178,7 +178,7 @@ The pack is the unit of purchase and license. The asset is the unit people and a
 | `events` | Local event log | type, actor, entity, payload, ts |
 | `users` | One implicit owner in v1 | display_name, role |
 | `jobs` | Background queue | type, payload, next_payload (one more run after the running one), state, attempts, error |
-| `asset_search` | What searches filter and sort by, one row for each asset (§8) | row_no, asset_id, pack_id, kind, status, license_state, name_key, has_preview |
+| `asset_search` | What searches filter and sort by, one row for each asset (§8) | row_no, asset_id, pack_id, kind, status, license_id (the one that applies), license_state, name_key, has_preview |
 | `assets_fts` | FTS5 index without stored text, whose rowid is `row_no` (§8) | name, tags, description, pack (with its collection), paths |
 
 **Asset kinds** → `sprite`, `spritesheet`, `tileset`, `background`, `icon`, `texture`, `material`, `model`, `animation`, `hdri`, `audio_sfx`, `audio_music`, `font`, `ui`, `vfx`, `shader`, `other`.
@@ -524,9 +524,10 @@ The UI shows the values as Yes, No and Not Stated, never as a blank, each with i
 **Policies.** A policy lists the acceptable values (`yes`, `no`) for each term it cares about, and ignores terms it does not mention. A rule cannot list `unknown`. A license that is not `confirmed` fails every policy unless the policy sets `allow_unconfirmed`. Policies are created and edited only by people.
 
 - An asset without a license has `unknown` for every term and no confirmation.
-- The result for an asset is that it passes, or the list of what blocks it: `license_unconfirmed`, and each term whose value the policy does not accept, in the order of the table above. A missing license is `license_missing` instead of `license_unconfirmed`, also for a policy with `allow_unconfirmed` that mentions a term. The same function decides for a page, for an agent and for a project, behind the interface `PolicyEvaluator` (§12).
+- The result for an asset is that it passes, or the list of what blocks it: `license_unconfirmed`, and each term whose value the policy does not accept, in the order of the table above. A missing license is `license_missing` instead of `license_unconfirmed`, also for a policy with `allow_unconfirmed` that mentions a term. The terms that such a policy mentions are listed after it, because all of them are `unknown`. The same function decides for a page, for an agent and for a project, behind the interface `PolicyEvaluator` (§12).
 - A policy has a name of its own, compared without case and spacing. One policy is the default, and always exactly one. It cannot be deleted before another one is the default, and neither can one that a project uses.
-- An edit names the revision of the policy that was shown, and is refused when it is another one now.
+- An edit and a deletion name the revision of the policy that was shown, and are refused when it is another one now. The revision covers the name, the rules and `allow_unconfirmed`. Whether the policy is the default is not part of it, because no edit changes that.
+- How many assets pass is counted over all that are not ignored.
 - The starter policies are added to a library that has none. One that a person changed or deleted does not come back.
 
 **License proposals.** A sidecar assigns its license to the pack with the state `proposed`. An agent's `propose_license` only moves the state from `unknown` to `proposed` → the license, and any draft terms, stay in the proposal until a person acts. Confirming a proposal creates the license record if it is a draft, assigns it and confirms it, in one step that shows the terms and evidence. Confirming always records the person in the provenance of the license. Other open license proposals for that pack are then rejected. Rejecting the last open proposal returns the state to `unknown`, unless a license is assigned.
@@ -547,7 +548,7 @@ The UI shows the values as Yes, No and Not Stated, never as a blank, each with i
 - The local copy of a curated license takes over its details, terms and saved copies, and is called "… (local copy)", with a number when that name is taken. Packs, asset overrides and entitlements of the curated license move to it with their states. A confirmation then points to the same text as before.
 - A new license needs a name that no sidecar would already match (§6.4), because the two could not be told apart.
 
-**Entitlements.** The entitlement of a pack says what was bought: store, account, order reference, purchase date, seats, receipt and notes. Each is optional. A person adds, changes and removes it on the page of the pack, for the license that applies there. It needs a license, so a pack without one refuses it. An edit names the revision of the entitlement that was shown, or that there was none. What a person wrote is protected, and no later sidecar replaces it. An entitlement changes no term, no confirmation and no policy result.
+**Entitlements.** The entitlement of a pack says what was bought: store, account, order reference, purchase date, seats, receipt and notes. Each is optional. A person adds, changes and removes it on the page of the pack, for the license that applies there. It needs a license, so a pack without one refuses it. An edit names the revision of the entitlement that was shown, or that there was none. One in which nothing is filled in is the same as none. What a person wrote is protected, and no later sidecar replaces it. What a person removed stays removed, too. An entitlement changes no term, no confirmation and no policy result.
 
 **Evidence.** A pack's evidence is each of its license files, and each web address in its files or given for its license by its sidecar, when that is the address of a license in the catalog or of a saved copy of one. A pack keeps the address from the sidecar that was applied last and gave one. When that is the address it has already, nothing is written. An address that a sidecar gives for the license of a single asset is no evidence for the pack. Any other address, such as a store page, says nothing about a license. Addresses are the same when they differ only in `http` or `https`, `www.`, the case of the host, the part after `#` or a slash at the end.
 
@@ -563,7 +564,7 @@ An address belongs to the license that has it. A license file belongs to the lic
 **Seeds.**
 
 - Licenses → CC0 1.0, CC BY 4.0, CC BY-SA 4.0, OFL 1.1 and MIT. AI terms are `unknown` except for CC0.
-- Policies → Commercial game (the default: `commercial_use` and `modification` are `yes`); Commercial, no attribution (adds `attribution_required` is `no`); Open-source repo (`commercial_use`, `modification` and `redistribute_source` are `yes`); AI training (`ai_training` is `yes`).
+- Policies → "Commercial Game" (the default: `commercial_use` and `modification` are `yes`), "Commercial, No Attribution" (adds `attribution_required` is `no`), "Open-Source Repo" (`commercial_use`, `modification` and `redistribute_source` are `yes`) and "AI Training" (`ai_training` is `yes`).
 
 Settings says "Terms are notes, not legal advice.", and no other page repeats it.
 
@@ -650,8 +651,8 @@ Full-text search covers asset name, description, tags, pack and collection names
 - **Order of shelves** → without a query by the pack's name, and with one by the best match in the pack. Numbers in names sort in natural order, so "Pack 2" comes before "Pack 12". A query with more than 100,000 matches keeps the order of names, because a word that so many assets have does not say which is better.
 - **Order in a pack** → the best match first, or by name without a query. The assets on a shelf are the first ones of that list.
 - **Facets** → each list of choices is counted without its own filter, so a person sees what another choice would give.
-- **Policy** → a search can name a policy, and then each asset says whether it passes and what blocks it. The results are not filtered by that, unless the search asks for those that pass or those that are blocked. The facets have the number of each.
-- **Index** → it changes in the same transaction as the library, once for each pack that changed. A change of licenses alone writes only the license states. When a newer Satchel indexes differently, it builds the index again at its start. Words are also indexed by their first letter and their first two, because a person who begins to type matches most of the library.
+- **Policy** → a search can name a policy, and then each asset says whether it passes and what blocks it. The results are not filtered by that, unless the search asks for those that pass or those that are blocked. The facets have the number of each, counted like every other choice without its own filter, and so has a shelf the number of its assets that pass. A policy gives the same result for every asset with the same license in the same state, so the one count of the matches is kept by license too, and another policy or an edit of one needs no new count.
+- **Index** → it changes in the same transaction as the library, once for each pack that changed. A change of licenses alone writes only which license applies and its state, and a review only the status. When a newer Satchel indexes differently, it builds the index again at its start. Words are also indexed by their first letter and their first two, because a person who begins to type matches most of the library.
 - **Counting** → the shelves and the facets of a search are added up from one count of its matches. It is kept until anything in the library changes, so another kind, license state, collection or page needs no new count.
 - **Preview file** → the preview of an asset is made from its primary file if that is a PNG, JPEG, WebP, GIF, SVG, TIFF or AVIF image or a TTF, OTF or WOFF font, otherwise from its first such image by path, otherwise from its first such font. An asset without one has no preview. WOFF2 is not among them, because nothing that Satchel ships can draw it.
 - **Pixel art** → an image whose larger side is at most 128 px, and every asset whose style or tags say "pixel art". An asset that is shown by an SVG is never pixel art, because an SVG scales without loss.
@@ -746,7 +747,9 @@ An agent can describe a group before anyone accepts it, by passing the group's p
 
 A pack that arrived with a sidecar has no proposals. The Inbox lists it as ready for review, and a person can mark one pack or many as reviewed, which marks their fields as accepted. This is optional → `analyzed` assets are already searchable and, once their license is confirmed, usable.
 
-**Reviewing by hand** → marks every asset of the chosen packs that is `imported` or `analyzed` as `reviewed`, and the pack with them, and accepts the values that agents and the importer gave them. Ignored assets stay ignored. It changes no license and no license state. Sending packs back does the reverse for the status → `analyzed` and `reviewed` assets are `imported` again, and what was accepted or written by a person stays protected. A pack that is still `staged` refuses both.
+**Reviewing by hand** → marks every asset of the chosen packs that is `imported` or `analyzed` as `reviewed`, and the pack with them, and accepts the values that agents and the importer gave them. Ignored assets stay ignored. It changes no license and no license state, and accepts no license either, because only a confirmation does that (§7). Sending packs back does the reverse for the status → `analyzed` and `reviewed` assets are `imported` again, and what was accepted or written by a person stays protected, except for the status itself, which an agent or a sidecar may raise again.
+
+When one of the chosen packs is still `staged` or does not exist, both are refused for all of them. Otherwise each pack is changed in a transaction of its own, so that other requests and imports get their turn while a whole library is marked. When something fails on the way, the answer says how many packs were done. Those stay, and asking again does the rest.
 
 `agent_auto_accept` is off by default. When on, metadata and grouping proposals at or above the confidence threshold (default 0.8) apply at once and mark the asset `reviewed`.
 
@@ -775,6 +778,7 @@ Starter styles → pixel art, low poly, hand-painted, stylized PBR, realistic PB
 - **AC-R6** An agent can group files and describe the group in one pass, and a person can accept both in one review.
 - **AC-R7** Marking many sidecar packs as reviewed confirms no license.
 - **AC-R8** Marking packs as reviewed touches no pack that the person did not choose, writes one event for each pack, and changes nothing when it is asked for again.
+- **AC-R9** While all packs of a large library are marked as reviewed, other requests are answered between two packs. When it stops halfway, each pack is changed wholly or not at all, the answer says how many were, and the same request does the rest.
 
 ## 11. Web UI & HTTP API
 
