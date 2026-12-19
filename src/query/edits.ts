@@ -1,7 +1,8 @@
 import type { Context } from "../context.ts";
 import { foldName } from "../rules/words.ts";
 import { EditConflictError, FieldsRefusedError } from "./errors.ts";
-import { acceptGiven, type FieldEntity, findDecided, recordProvenance } from "./fields.ts";
+import { acceptGiven, type FieldEntity } from "./fields.ts";
+import { acceptTags } from "./tags.ts";
 
 // What all edits of a person have in common (spec §3.1).
 
@@ -63,12 +64,8 @@ export async function acceptSame(
   const recordOf = (field: string) => RECORDS[field] ?? field;
   const accepted = new Set(await acceptGiven(ctx, entity, id, same.map(recordOf)));
   // Each tag has its own record, and the list has one only when a person decided about it.
-  const tags = same.includes("tags") ? given.tags : [];
-  if (Array.isArray(tags) && tags.length > 0) {
-    if ((await findDecided(ctx, entity, [id], "tags")).size === 0) {
-      await recordProvenance(ctx, entity, [id], ["tags"]);
-      accepted.add("tags");
-    }
+  if (same.includes("tags") && (await acceptTags(ctx, entity, [id])).length > 0) {
+    accepted.add("tags");
   }
   return same.filter((field) => accepted.has(recordOf(field)));
 }

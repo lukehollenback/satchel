@@ -102,8 +102,15 @@ export type InboxItem = InboxItemBase &
       }
     | {
         readonly type: "ready-for-review";
-        /** Only the one of the page in the details of a pack and of an asset. */
-        readonly packs: readonly { readonly id: string; readonly name: string }[];
+        /**
+         * Only the one of the page in the details of a pack and of an asset. A review names the
+         * `revision` of each, see `packs.revision`.
+         */
+        readonly packs: readonly {
+          readonly id: string;
+          readonly name: string;
+          readonly revision: string;
+        }[];
         /** How many packs it is about, also where `packs` has one of them. */
         readonly packCount: number;
       }
@@ -534,8 +541,8 @@ async function describeAssets(
 
 /** An agent or a sidecar described these, and looking them over is optional (spec §10). */
 async function findPacksToReview({ db }: Context): Promise<readonly Notice[]> {
-  const { rows } = await sql<{ id: string; name: string; readyAt: string }>`
-    SELECT id, name, ready_at AS "readyAt" FROM packs WHERE status = 'analyzed'
+  const { rows } = await sql<{ id: string; name: string; readyAt: string; revision: number }>`
+    SELECT id, name, ready_at AS "readyAt", revision FROM packs WHERE status = 'analyzed'
   `.execute(db);
   const [first, ...others] = sortNaturally(rows, (row) => row.name);
   if (!first) return [];
@@ -552,7 +559,7 @@ async function findPacksToReview({ db }: Context): Promise<readonly Notice[]> {
             .at(-1) ?? first.readyAt,
         ...aboutPacks(packs),
         canDismiss: true,
-        packs: packs.map(nameOf),
+        packs: packs.map((pack) => ({ ...nameOf(pack), revision: String(pack.revision) })),
         packCount: packs.length,
       },
       packIds: packs.map((pack) => pack.id),

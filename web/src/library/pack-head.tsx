@@ -18,7 +18,7 @@ import { PackEdit } from "./pack-edit.tsx";
 type Entitlement = NonNullable<PackDetailsView["entitlement"]>;
 type Archive = PackDetailsView["archives"][number];
 
-type EntitlementField = Exclude<keyof Entitlement, "revision">;
+type EntitlementField = Exclude<keyof Entitlement, "revision" | "licenseId" | "licenseName">;
 
 const ENTITLEMENT_LABELS: Readonly<Record<EntitlementField, string>> = {
   store: "Seller",

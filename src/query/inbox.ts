@@ -96,9 +96,15 @@ function relate(notices: readonly Notice[]): Notices {
  * library names just that pack there, because a person opens hundreds of them (AC-U189).
  */
 function itemForPacks(item: InboxItem): (packId: string) => InboxItem {
-  if (item.type !== "choose-license" && item.type !== "ready-for-review") return () => item;
-  const packs = Map.groupBy(item.packs, (pack) => pack.id);
-  return (packId) => ({ ...item, packs: packs.get(packId) ?? [] });
+  if (item.type === "choose-license") {
+    const packs = Map.groupBy(item.packs, (pack) => pack.id);
+    return (packId) => ({ ...item, packs: packs.get(packId) ?? [] });
+  }
+  if (item.type === "ready-for-review") {
+    const packs = Map.groupBy(item.packs, (pack) => pack.id);
+    return (packId) => ({ ...item, packs: packs.get(packId) ?? [] });
+  }
+  return () => item;
 }
 
 /** An item as a person saw it. */

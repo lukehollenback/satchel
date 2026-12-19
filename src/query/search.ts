@@ -1,6 +1,7 @@
 import { type RawBuilder, sql } from "kysely";
 
 import type { Context } from "../context.ts";
+import { inSnapshot } from "../db/database.ts";
 import type { AssetKind } from "../rules/kinds.ts";
 import { naturalSortKey, wordRuns } from "../rules/search-words.ts";
 import { foldName } from "../rules/words.ts";
@@ -14,11 +15,11 @@ import {
   type SortOrder,
   type SortPlace,
 } from "./cursors.ts";
-import { readNotices } from "./inbox.ts";
+import { type Notices, readNotices } from "./inbox.ts";
 import type { LicenseState } from "./licenses.ts";
 import type { PackStatus } from "./packs.ts";
 import { type OpenPolicy, openPolicy } from "./policy-judge.ts";
-import { remember } from "./remembered.ts";
+import { readConsistently, remember } from "./remembered.ts";
 
 export type { AssetCard };
 
@@ -90,12 +91,33 @@ export interface SearchOptions {
   readonly maxRanked?: number;
 }
 
-/** The packs with a match, each with its first matching assets and how many there are. */
+interface ShelvesPage {
+  readonly cursor?: string;
+  readonly limit: number;
+  readonly perShelf: number;
+}
+
+/**
+ * The packs with a match, each with its first matching assets and how many there are. All of it is
+ * about one state of the library (AC-L32). Only the notices are those of the Inbox as it was read
+ * last, which is so in every list and every page of details.
+ */
 export async function searchShelves(
   ctx: Context,
   filter: AssetFilter,
-  page: { readonly cursor?: string; readonly limit: number; readonly perShelf: number },
+  page: ShelvesPage,
   { maxRanked = MAX_RANKED }: SearchOptions = {},
+): Promise<Page<Shelf>> {
+  const notices = await readNotices(ctx);
+  return readConsistently(ctx, (tx) => readShelves(tx, filter, page, maxRanked, notices));
+}
+
+async function readShelves(
+  ctx: Context,
+  filter: AssetFilter,
+  page: ShelvesPage,
+  maxRanked: number,
+  notices: Notices,
 ): Promise<Page<Shelf>> {
   const key = keyOf("shelves", filter);
   const from = page.cursor === undefined ? null : decodeCursor(key, page.cursor);
@@ -123,7 +145,6 @@ export async function searchShelves(
   const packIds = shown.map((place) => place.id);
   const details = await describePacks(ctx, packIds);
   const found = await findAssets(ctx, search, packIds, page.perShelf, null);
-  const notices = await readNotices(ctx);
   const cards = Map.groupBy(
     await loadCards(ctx, found, notices, search.policy),
     (card) => card.packId,
@@ -162,20 +183,29 @@ export async function listPackAssets(
 ): Promise<Page<AssetCard>> {
   const key = keyOf("assets", filter);
   const from = page.cursor === undefined ? null : decodeCursor(key, page.cursor);
-  const search = await openSearch(ctx, filter, maxRanked, from?.order);
-  const found = await findAssets(ctx, search, [filter.packId], page.limit + 1, from?.place ?? null);
-  const shown = found.slice(0, page.limit);
-  const last = shown.at(-1);
-  return {
-    items: await loadCards(ctx, shown, await readNotices(ctx), search.policy),
-    nextCursor:
-      last && found.length > shown.length
-        ? encodeCursor(key, { order: orderOf(search), place: last })
-        : null,
-  };
+  const notices = await readNotices(ctx);
+  // Both are remembered, which needs to be outside of the snapshot.
+  const order = from?.order ?? (await chooseOrder(ctx, toMatch(filter.query ?? ""), maxRanked));
+  return inSnapshot(ctx, async (tx) => {
+    const search = await openSearch(tx, filter, maxRanked, order);
+    const places = [filter.packId];
+    const found = await findAssets(tx, search, places, page.limit + 1, from?.place ?? null);
+    const shown = found.slice(0, page.limit);
+    const last = shown.at(-1);
+    return {
+      items: await loadCards(tx, shown, notices, search.policy),
+      nextCursor:
+        last && found.length > shown.length ? encodeCursor(key, { order, place: last }) : null,
+    };
+  });
 }
 
-export async function countFacets(ctx: Context, filter: AssetFilter): Promise<Facets> {
+/** How many assets match, all of it about one state of the library (AC-L32). */
+export function countFacets(ctx: Context, filter: AssetFilter): Promise<Facets> {
+  return readConsistently(ctx, (tx) => readFacets(tx, filter));
+}
+
+async function readFacets(ctx: Context, filter: AssetFilter): Promise<Facets> {
   const { collectionId } = filter;
   const search = await openSearch(ctx, filter, MAX_RANKED);
   const matches = await countMatches(ctx, search);
@@ -286,14 +316,20 @@ async function openSearch(
   order?: SortOrder,
 ): Promise<Search> {
   const match = toMatch(filter.query ?? "");
-  const isRanked = async (): Promise<boolean> => {
-    if (order !== undefined) return order === "rank";
-    if (match === null) return false;
-    const key = JSON.stringify(["is ranked", match, maxRanked]);
-    return remember(ctx, key, async () => !(await hasMoreMatches(ctx, match, maxRanked)));
-  };
+  const isRanked = (order ?? (await chooseOrder(ctx, match, maxRanked))) === "rank";
   const policy = filter.policy ? await openPolicy(ctx, filter.policy.id) : null;
-  return { filter, match, isRanked: await isRanked(), policy };
+  return { filter, match, isRanked, policy };
+}
+
+async function chooseOrder(
+  ctx: Context,
+  match: string | null,
+  maxRanked: number,
+): Promise<SortOrder> {
+  if (match === null) return "name";
+  const key = JSON.stringify(["has too many to rank", match, maxRanked]);
+  const isTooMuch = await remember(ctx, key, () => hasMoreMatches(ctx, match, maxRanked));
+  return isTooMuch ? "name" : "rank";
 }
 
 const orderOf = ({ isRanked }: Search): SortOrder => (isRanked ? "rank" : "name");

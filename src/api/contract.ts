@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ID_PATTERN } from "../rules/ids.ts";
 import { ASSET_KINDS } from "../rules/kinds.ts";
 import { LICENSE_TERMS } from "../rules/license-terms.ts";
+import { isBlank } from "../rules/plain-text.ts";
 import { BLOCK_REASONS, POLICY_VALUES } from "../rules/policy.ts";
 import { label, line, MAX_LABEL, prose, tagList } from "../rules/value-fields.ts";
 import { webAddressSchema } from "../rules/web-address.ts";
@@ -240,7 +241,9 @@ export const foretellPolicyRequestSchema = z.strictObject({
   rules: policyRulesSchema,
   allowUnconfirmed: z.boolean(),
 });
-export const createPolicyRequestSchema = foretellPolicyRequestSchema.extend({ name: lineSchema });
+export const createPolicyRequestSchema = foretellPolicyRequestSchema.extend({
+  name: lineSchema.refine((name) => !isBlank(name), "Is required."),
+});
 export const editPolicyRequestSchema = createPolicyRequestSchema.extend({
   revision: revisionSchema,
 });
@@ -259,8 +262,20 @@ export const saveEntitlementRequestSchema = z.strictObject({
       seats: z.int().min(1).nullish(),
       receipt: oneLine(MAX_RECEIPT).nullish(),
       notes: prose.nullish(),
+      /**
+       * The license that was bought. Without it, that stays as it is, and a new one is for the
+       * license of the pack. The only other one that can be given is the license of the pack.
+       */
+      licenseId: idSchema.optional(),
     })
     .nullable(),
+});
+export const reviewRequestSchema = z.strictObject({
+  /** Each as it was shown. One that has another revision by now is left out. */
+  packs: z
+    .array(z.strictObject({ id: idSchema, revision: revisionSchema }))
+    .min(1)
+    .max(MAX_PACKS),
 });
 export const packsRequestSchema = z.strictObject({
   packIds: z.array(idSchema).min(1).max(MAX_PACKS),
@@ -318,6 +333,7 @@ export type ForetellPolicyRequest = z.input<typeof foretellPolicyRequestSchema>;
 export type CreatePolicyRequest = z.input<typeof createPolicyRequestSchema>;
 export type EditPolicyRequest = z.input<typeof editPolicyRequestSchema>;
 export type SaveEntitlementRequest = z.input<typeof saveEntitlementRequestSchema>;
+export type ReviewRequest = z.input<typeof reviewRequestSchema>;
 export type PacksRequest = z.input<typeof packsRequestSchema>;
 export type OpenUploadRequest = z.input<typeof openUploadRequestSchema>;
 export type SaveCopyRequest = z.input<typeof saveCopyRequestSchema>;
@@ -675,8 +691,10 @@ const inboxItemSchema = z.discriminatedUnion("type", [
   z.strictObject({
     ...inboxItemFields,
     type: z.literal("ready-for-review"),
-    /** Only the one of the page in the details of a pack and of an asset. */
-    packs: z.array(z.strictObject({ id: idSchema, name: text })).readonly(),
+    /** Only the one of the page in the details of a pack and of an asset. For a review. */
+    packs: z
+      .array(z.strictObject({ id: idSchema, name: text, revision: revisionSchema }))
+      .readonly(),
     /** How many packs it is about, also where `packs` has one of them. */
     packCount: count,
   }),
@@ -709,6 +727,9 @@ export const packDetailsSchema = z.strictObject({
       seats: maybeCount,
       receipt: maybeText,
       notes: maybeText,
+      /** The license that was bought. The pack can have another one by now. */
+      licenseId: idSchema,
+      licenseName: text,
       /** For an edit, which is refused when it is another one by then. */
       revision: revisionSchema,
     })
@@ -728,6 +749,8 @@ export const packDetailsSchema = z.strictObject({
     .readonly(),
   /** For an edit. It covers the fields that can be edited, but not the entitlement. */
   editRevision: revisionSchema,
+  /** For a review. It covers every value, tag and status of the pack and its assets. */
+  reviewRevision: revisionSchema,
   ...documentsSchema,
   /** Its own and those of its license. */
   notices: noticesSchema,
@@ -904,6 +927,12 @@ export const changedPacksSchema = z.strictObject({
   changed: count,
 });
 export type ChangedPacksView = z.infer<typeof changedPacksSchema>;
+
+export const reviewedPacksSchema = changedPacksSchema.extend({
+  /** The ids of those that changed since they were shown, and were left out. */
+  outdated: z.array(idSchema).readonly(),
+});
+export type ReviewedPacksView = z.infer<typeof reviewedPacksSchema>;
 
 export const savedCopySchema = z.strictObject({
   id: idSchema,

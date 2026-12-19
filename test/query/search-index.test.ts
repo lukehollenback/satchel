@@ -252,12 +252,22 @@ function withSqlite(file: string, use: (sqlite: Database.Database) => void): voi
   }
 }
 
+/** All of them came later than the index. */
+function dropTriggers(sqlite: Database.Database): string {
+  const named = sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger'").pluck();
+  return named
+    .all()
+    .map((name) => `DROP TRIGGER ${name};`)
+    .join(" ");
+}
+
 /** Turns a library back into one of milestone 1, which had its packs but nothing to search. */
 function removeIndex(file: string): void {
   withSqlite(file, (sqlite) =>
     sqlite.exec(`
     DROP TABLE asset_search; DROP TABLE assets_fts; DROP TABLE inbox_dismissals;
     DROP TABLE policies;
+    ${dropTriggers(sqlite)}
     DROP TABLE preview_failures; DROP TABLE license_copy_attempts;
     ALTER TABLE packs DROP COLUMN confirmed_copy_id;
     ALTER TABLE assets DROP COLUMN confirmed_copy_id;
@@ -275,6 +285,7 @@ function removeIndex(file: string): void {
     DROP INDEX files_missing;
     ALTER TABLE files DROP COLUMN gone_at;
     ALTER TABLE packs DROP COLUMN ready_at;
+    ALTER TABLE packs DROP COLUMN revision;
     DELETE FROM kysely_migration WHERE name <> '0001-initial';
     PRAGMA user_version = 0;
   `),

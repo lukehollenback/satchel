@@ -1,12 +1,16 @@
 import { sql } from "kysely";
 
 import type { Context } from "../context.ts";
+import { inSnapshot } from "../db/database.ts";
 
 /**
  * Enough for one person with a few tabs, because a search with a query keeps two. A count can take
  * almost 3 MiB with 1,400 packs, so more would cost much memory for little.
  */
 const MAX_REMEMBERED = 8;
+
+/** How often a read is done without a snapshot, before others have changed the library too often. */
+const MAX_TRIES = 2;
 
 interface Remembered {
   /** What the database was like just before the results were read. */
@@ -49,6 +53,24 @@ export async function remember<T>(ctx: Context, key: string, read: () => Promise
     if (results.get(key) === result) results.delete(key);
     throw error;
   }
+}
+
+/**
+ * Runs `read` so that all of it is about one state of the database. Unlike `inSnapshot` it can use
+ * what is remembered, which a search needs to be fast. When something changed meanwhile, it reads
+ * again, and takes a snapshot in the end, because others can write without a pause.
+ */
+export async function readConsistently<T>(
+  ctx: Context,
+  read: (ctx: Context) => Promise<T>,
+): Promise<T> {
+  if (ctx.db.isTransaction) return read(ctx);
+  for (let tries = 0; tries < MAX_TRIES; tries += 1) {
+    const before = await readState(ctx);
+    const result = await read(ctx);
+    if ((await readState(ctx)) === before) return result;
+  }
+  return inSnapshot(ctx, read);
 }
 
 /** Differs after every change: the first number for those of others, the second for our own. */

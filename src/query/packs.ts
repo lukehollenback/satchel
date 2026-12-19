@@ -88,6 +88,7 @@ export function lowestStatus(statuses: readonly PackStatus[]): PackStatus {
   return STATUS_ORDER.find((status) => statuses.includes(status)) ?? "imported";
 }
 
+/** Writes nothing when the pack has this status already. */
 export async function setPackStatus(
   ctx: Context,
   packId: string,
@@ -98,12 +99,9 @@ export async function setPackStatus(
     .updateTable("packs")
     .set({ status, ...stamp })
     // Only when it becomes ready, because a dismissal of the review holds until then (spec §11.1).
-    .$if(status === "analyzed", (query) =>
-      query.set("ready_at", (eb) =>
-        eb.case().when("status", "=", status).then(eb.ref("ready_at")).else(stamp.updated_at).end(),
-      ),
-    )
+    .$if(status === "analyzed", (query) => query.set({ ready_at: stamp.updated_at }))
     .where("id", "=", packId)
+    .where("status", "!=", status)
     .execute();
 }
 

@@ -3,9 +3,11 @@ import { test } from "node:test";
 
 import { type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { type EntitlementInput, savePackEntitlement } from "../../src/query/entitlements.ts";
+import { createLicense } from "../../src/query/license-admin.ts";
 import { getPack } from "../../src/query/pack-details.ts";
 import { requestSidecar } from "../../src/query/sidecars.ts";
 import { writeZip } from "../support/archives.ts";
+import { editPackShown } from "../support/edits.ts";
 import {
   archiveRows,
   type ImportLibrary,
@@ -40,7 +42,8 @@ async function saveNow(
 async function shownFor(ctx: Context, packId: string) {
   const { entitlement } = await getPack(ctx, packId);
   if (entitlement === null) return null;
-  const { revision: _, ...values } = entitlement;
+  const { revision: _, licenseId, licenseName, ...values } = entitlement;
+  assert.ok(licenseId && licenseName);
   return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== null));
 }
 
@@ -86,6 +89,51 @@ test("AC-L37 a person adds, changes and removes what was bought", () =>
         ["entitlement.changed", "pack", packId, "tester"],
       );
     }
+  }));
+
+test("AC-L37 a purchase names the license that was bought, until a person says otherwise", () =>
+  withLibrary(async (ctx) => {
+    const [bought, next, other] = [
+      await createLicense(ctx, { name: "Bought", terms: {} }),
+      await createLicense(ctx, { name: "Next", terms: {} }),
+      await createLicense(ctx, { name: "Other", terms: {} }),
+    ];
+    const packId = await addPack(ctx, "Trees");
+    const show = async () => (await getPack(ctx, packId)).entitlement ?? assert.fail();
+    const named = async () => {
+      const { licenseId, licenseName, store } = await show();
+      return [licenseId, licenseName, store];
+    };
+    await propose(ctx, packId, bought);
+    await saveNow(ctx, packId, { store: "First" });
+    assert.deepEqual(await named(), [bought, "Bought", "First"]);
+
+    await editPackShown(ctx, packId, { licenseId: next });
+    assert.deepEqual(await named(), [bought, "Bought", "First"]);
+    await saveNow(ctx, packId, { store: "Second" });
+    assert.deepEqual(await named(), [bought, "Bought", "Second"], "An edit does not move it.");
+    await saveNow(ctx, packId, { store: "Second", licenseId: bought });
+    assert.deepEqual(await named(), [bought, "Bought", "Second"]);
+
+    const before = await countRows(ctx);
+    await assert.rejects(saveNow(ctx, packId, { store: "Third", licenseId: other }), {
+      name: "EditConflictError",
+      message:
+        "The pack has another license by now, so nothing was saved. Look at the purchase again.",
+    });
+    assert.deepEqual(await countRows(ctx), before);
+    const { revision } = await show();
+    await saveNow(ctx, packId, { store: "Second", licenseId: next });
+    assert.deepEqual(await named(), [next, "Next", "Second"], "The person said so.");
+    const entitlement = { store: "Second" };
+    await assert.rejects(savePackEntitlement(ctx, { packId, revision, entitlement }), {
+      name: "EditConflictError",
+    });
+
+    await saveNow(ctx, packId, null);
+    await editPackShown(ctx, packId, { licenseId: other });
+    await saveNow(ctx, packId, { store: "New" });
+    assert.deepEqual(await named(), [other, "Other", "New"], "A new one is for what it has.");
   }));
 
 test("AC-L37 a purchase is refused without a license, and when it is another one by now", () =>

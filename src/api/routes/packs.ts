@@ -6,6 +6,8 @@ import type { RouteOptions } from "../app.ts";
 import {
   type ChangedPacksView,
   packsRequestSchema,
+  type ReviewedPacksView,
+  reviewRequestSchema,
   saveEntitlementRequestSchema,
 } from "../contract.ts";
 import { readBody, readId } from "../requests.ts";
@@ -20,8 +22,8 @@ export function addPackRoutes(api: Hono, { writing }: RouteOptions): void {
   });
 
   api.post("/packs/reviewed", async (c) => {
-    const { packIds } = await readBody(c, packsRequestSchema);
-    return c.json((await reviewPacks(writing, packIds)) satisfies ChangedPacksView);
+    const { packs } = await readBody(c, reviewRequestSchema);
+    return c.json((await reviewPacks(writing, packs)) satisfies ReviewedPacksView);
   });
 
   // The name of the status that their assets have again, so agents are offered them (AC-R4).

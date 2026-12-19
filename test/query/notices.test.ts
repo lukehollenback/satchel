@@ -170,12 +170,13 @@ test("AC-U187 a dismissed review stays dismissed until another pack is ready", (
     ];
     await setPackStatus(ctx, forest, "analyzed");
     const one = await only(ctx, "ready-for-review");
+    const { reviewRevision } = await getPack(ctx, forest);
     assert.deepEqual(
       [one?.about, one?.subject, one?.packs, one?.canDismiss],
       [
         "pack",
         { id: forest, name: "Forest", assetKind: null },
-        [{ id: forest, name: "Forest" }],
+        [{ id: forest, name: "Forest", revision: reviewRevision }],
         true,
       ],
     );

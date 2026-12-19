@@ -17,7 +17,13 @@ export interface Entitlement {
   readonly notes: string | null;
 }
 
-export interface EntitlementView extends Entitlement {
+/** With the license that was bought. The pack can have another one by now. */
+interface StoredEntitlement extends Entitlement {
+  readonly licenseId: string;
+}
+
+export interface EntitlementView extends StoredEntitlement {
+  readonly licenseName: string;
   /** An edit names the one that the person saw. */
   readonly revision: string;
 }
@@ -27,22 +33,32 @@ export async function loadEntitlement(
   id: string | null,
 ): Promise<EntitlementView | null> {
   if (id === null) return null;
-  const entitlement: Entitlement = await db
+  const entitlement = await db
     .selectFrom("entitlements")
+    .innerJoin("licenses", "licenses.id", "entitlements.license_id")
     .select(["store", "account", "order_ref as orderRef", "purchased_at as purchasedAt"])
     .select(["seats", "receipt", "notes"])
-    .where("id", "=", id)
+    .select(["licenses.id as licenseId", "licenses.name as licenseName"])
+    .where("entitlements.id", "=", id)
     .executeTakeFirstOrThrow();
   return { ...entitlement, revision: revisionFor(entitlement) };
 }
 
-function revisionFor(entitlement: Entitlement): string {
-  const { store, account, orderRef, purchasedAt, seats, receipt, notes } = entitlement;
-  return revisionOf([store, account, orderRef, purchasedAt, seats, receipt, notes]);
+function revisionFor(entitlement: StoredEntitlement): string {
+  const { store, account, orderRef, purchasedAt, seats, receipt, notes, licenseId } = entitlement;
+  return revisionOf([store, account, orderRef, purchasedAt, seats, receipt, notes, licenseId]);
 }
 
 /** What a person filled in. Null and an empty text say nothing. */
-export type EntitlementInput = { readonly [K in keyof Entitlement]?: Entitlement[K] | undefined };
+export type EntitlementInput = {
+  readonly [K in keyof Entitlement]?: Entitlement[K] | undefined;
+} & {
+  /**
+   * Only to say that the purchase is for the license that the pack has now. Without it, it stays
+   * for the one that was bought.
+   */
+  readonly licenseId?: string | undefined;
+};
 
 export interface EntitlementEdit {
   readonly packId: string;
@@ -71,8 +87,9 @@ export async function savePackEntitlement(
         "The purchase changed since the page was opened, so nothing was saved. Look at it again.",
       );
     }
-    const to = entitlement && fill(entitlement);
-    if (to === null) {
+    const filled = entitlement && fill(entitlement);
+    let to: StoredEntitlement | null = null;
+    if (filled === null) {
       if (from === null || entitlementId === null) return;
       await tx.db
         .updateTable("packs")
@@ -86,19 +103,31 @@ export async function savePackEntitlement(
           "The pack has no license, so nothing was saved about its purchase. Choose its license first.",
         );
       }
+      const boughtId = entitlement?.licenseId ?? from?.licenseId ?? licenseId;
+      if (boughtId !== licenseId && boughtId !== from?.licenseId) {
+        throw new EditConflictError(
+          "The pack has another license by now, so nothing was saved. Look at the purchase again.",
+        );
+      }
+      to = { ...filled, licenseId: boughtId };
       if (isEntitlementDecided && revisionFor(to) === revision) return;
-      const { orderRef: order_ref, purchasedAt: purchased_at, ...rest } = to;
+      const { orderRef: order_ref, purchasedAt: purchased_at, ...rest } = filled;
       const values = { ...rest, order_ref, purchased_at };
-      await setPackEntitlement(tx, packId, licenseId, values, entitlementId);
+      await setPackEntitlement(tx, packId, boughtId, values, entitlementId);
     }
     await recordProvenance(tx, "pack", [packId], ["entitlement"]);
     await tx.events.record(tx, {
       type: "entitlement.changed",
       entity: "pack",
       entityId: packId,
-      payload: { from, to },
+      payload: { from: from && withoutPage(from), to },
     });
   });
+}
+
+/** What is stored of one, without what only a page needs. */
+function withoutPage({ revision: _, licenseName: __, ...stored }: EntitlementView) {
+  return stored;
 }
 
 /** Every field, with null for what says nothing. One in which nothing is filled in is none. */

@@ -1,4 +1,5 @@
 import type { Context } from "../context.ts";
+import { inSnapshot } from "../db/database.ts";
 import type { ArchiveKind, ArchiveState } from "./archives.ts";
 import { countPackAssets } from "./assets.ts";
 import {
@@ -12,7 +13,7 @@ import {
 import { editRevisionOf, ownTagNames } from "./edit-forms.ts";
 import { type EntitlementView, loadEntitlement } from "./entitlements.ts";
 import { NotFoundError } from "./errors.ts";
-import { type InboxItem, readNotices } from "./inbox.ts";
+import { type InboxItem, type Notices, readNotices } from "./inbox.ts";
 import type { LicenseState } from "./licenses.ts";
 import { listPackDocuments, NO_DOCUMENTS, type PackDocuments } from "./pack-documents.ts";
 import type { PackStatus } from "./packs.ts";
@@ -50,16 +51,30 @@ export interface PackDetails extends PackDocuments {
   readonly archives: readonly PackArchiveView[];
   /** An edit names this one, see `editRevisionOf`. */
   readonly editRevision: string;
+  /** A review names this one, see `packs.revision`. */
+  readonly reviewRevision: string;
   /** Its own and those of its license (spec §11.1). */
   readonly notices: readonly InboxItem[];
 }
 
+/** All of it is from one moment, except for the notices, as in `getAsset`. */
 export async function getPack(ctx: Context, id: string, policyId?: string): Promise<PackDetails> {
+  const notices = await readNotices(ctx);
+  return inSnapshot(ctx, (tx) => readPack(tx, id, notices, policyId));
+}
+
+async function readPack(
+  ctx: Context,
+  id: string,
+  notices: Notices,
+  policyId?: string,
+): Promise<PackDetails> {
   const pack = await ctx.db
     .selectFrom("packs")
     .leftJoin("collections", "collections.id", "packs.collection_id")
     .select(["packs.name", "packs.description", "packs.vendor", "packs.version", "packs.status"])
     .select(["packs.source_url", "packs.license_id", "packs.license_state", "packs.entitlement_id"])
+    .select("packs.revision")
     .select(["collections.id as collectionId", "collections.name as collectionName"])
     .where("packs.id", "=", id)
     .executeTakeFirst();
@@ -106,7 +121,8 @@ export async function getPack(ctx: Context, id: string, policyId?: string): Prom
       licenseId: pack.license_id,
       isIgnored: pack.status === "ignored",
     }),
-    notices: (await readNotices(ctx)).ofPack(id),
+    reviewRevision: String(pack.revision),
+    notices: notices.ofPack(id),
     ...((await listPackDocuments(ctx, [id])).get(id) ?? NO_DOCUMENTS),
   };
 }

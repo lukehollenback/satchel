@@ -47,7 +47,6 @@ export async function refreshPackSearch(ctx: Context, packId: string): Promise<v
 }
 
 /**
-/**
  * Makes the licenses, their states and the statuses in the index right again for these packs. A
  * change of these and nothing else calls this in its transaction instead of `refreshPackSearch`,
  * because it can be about many packs, and the text of all their assets stays the same.

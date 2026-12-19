@@ -1,6 +1,12 @@
 import { sql } from "kysely";
 
-import { type ActorSource, type AuditStamp, auditStamp, type Context } from "../context.ts";
+import {
+  type ActorSource,
+  type AuditStamp,
+  assertHuman,
+  auditStamp,
+  type Context,
+} from "../context.ts";
 import { foldName } from "../rules/words.ts";
 import { inChunks } from "./chunks.ts";
 import { findDecided, recordProvenance } from "./fields.ts";
@@ -129,6 +135,31 @@ export async function editTags(
     }),
   );
   await recordProvenance(ctx, entity, [id], ["tags"]);
+}
+
+/**
+ * Protects the tags that these packs or assets have themselves as a list, because a person accepted
+ * them as they are. Each tag keeps the record of who gave it. Returns those that have tags about
+ * which nobody had decided before.
+ */
+export async function acceptTags(
+  ctx: Context,
+  entity: "pack" | "asset",
+  ids: readonly string[],
+): Promise<readonly string[]> {
+  assertHuman(ctx, "accept tags");
+  const open: string[] = [];
+  for (const chunk of inChunks(ids)) {
+    const rows =
+      entity === "pack"
+        ? ctx.db.selectFrom("pack_tags").select("pack_id as id").where("pack_id", "in", chunk)
+        : ctx.db.selectFrom("asset_tags").select("asset_id as id").where("asset_id", "in", chunk);
+    const tagged = (await rows.distinct().execute()).map((row) => row.id);
+    const decided = await findDecided(ctx, entity, tagged, "tags");
+    open.push(...tagged.filter((id) => !decided.has(id)));
+  }
+  await recordProvenance(ctx, entity, open, ["tags"]);
+  return open;
 }
 
 /**

@@ -1,6 +1,7 @@
 import { assertHuman, auditStamp, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import { LICENSE_TERMS } from "../rules/license-terms.ts";
+import { dropInvisible } from "../rules/plain-text.ts";
 import {
   BLOCK_REASONS,
   type BlockReason,
@@ -18,6 +19,7 @@ import {
   readTermsByLicense,
   type StoredPolicy,
 } from "./policy-judge.ts";
+import { readConsistently } from "./remembered.ts";
 import { revisionOf } from "./revision.ts";
 import { countAssetsByLicense, type LicenseCount } from "./search.ts";
 
@@ -40,7 +42,11 @@ export interface PolicyEffect extends PolicyCounts {
 export interface PolicyDetails extends PolicySummary, PolicyEffect {}
 
 /** Every policy, by name. */
-export async function listPolicies(ctx: Context): Promise<readonly PolicySummary[]> {
+export function listPolicies(ctx: Context): Promise<readonly PolicySummary[]> {
+  return readConsistently(ctx, readSummaries);
+}
+
+async function readSummaries(ctx: Context): Promise<readonly PolicySummary[]> {
   const policies = await readPolicies(ctx);
   const counts = await countAssetsByLicense(ctx);
   const terms = await readTermsByLicense(ctx);
@@ -53,16 +59,19 @@ export async function listPolicies(ctx: Context): Promise<readonly PolicySummary
   );
 }
 
-export async function getPolicy(ctx: Context, id: string): Promise<PolicyDetails> {
-  const policy = await readPolicy(ctx, id);
-  return { ...policy, revision: revisionFor(policy), ...(await foretellPolicy(ctx, policy)) };
+export function getPolicy(ctx: Context, id: string): Promise<PolicyDetails> {
+  return readConsistently(ctx, async (tx) => {
+    const policy = await readPolicy(tx, id);
+    return { ...policy, revision: revisionFor(policy), ...(await readEffect(tx, policy)) };
+  });
 }
 
 /** What a policy with these conditions would do now. Nothing is saved (AC-L35). */
-export async function foretellPolicy(
-  ctx: Context,
-  conditions: PolicyConditions,
-): Promise<PolicyEffect> {
+export function foretellPolicy(ctx: Context, conditions: PolicyConditions): Promise<PolicyEffect> {
+  return readConsistently(ctx, (tx) => readEffect(tx, conditions));
+}
+
+async function readEffect(ctx: Context, conditions: PolicyConditions): Promise<PolicyEffect> {
   const counts = await countAssetsByLicense(ctx);
   return addUp(new PolicyJudge(conditions, await readTermsByLicense(ctx)), counts);
 }
@@ -184,11 +193,11 @@ export async function makeDefaultPolicy(ctx: Context, id: string): Promise<void>
   });
 }
 
-/** Two names that differ only in case or spacing are one for a person. */
+/** Two names that differ only in case, spacing or what nobody can see are one for a person. */
 async function assertNameIsFree(ctx: Context, name: string, ownId?: string): Promise<void> {
-  const key = foldName(name);
+  const keyOf = (text: string) => foldName(dropInvisible(text));
   const taken = (await readPolicies(ctx)).find(
-    (policy) => policy.id !== ownId && foldName(policy.name) === key,
+    (policy) => policy.id !== ownId && keyOf(policy.name) === keyOf(name),
   );
   if (taken) throw new NameTakenError("policy", name, taken);
 }

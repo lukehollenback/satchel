@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 
 import { type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { getAsset } from "../../src/query/asset-details.ts";
-import { type AssetEdit, editAsset } from "../../src/query/edit-asset.ts";
-import { editPack, type PackEdit } from "../../src/query/edit-pack.ts";
 import { assignLicense, createLicense } from "../../src/query/license-admin.ts";
-import { LICENSE_STATES } from "../../src/query/licenses.ts";
+import { LICENSE_STATES, type LicenseState } from "../../src/query/licenses.ts";
 import { getPack } from "../../src/query/pack-details.ts";
 import {
   createPolicy,
@@ -27,6 +25,7 @@ import {
 import { refreshPackSearch } from "../../src/query/search-index.ts";
 import { LICENSE_TERMS, type LicenseTermValue } from "../../src/rules/license-terms.ts";
 import { type BlockReason, evaluatePolicy, type PolicyRules } from "../../src/rules/policy.ts";
+import { editAssetShown, editPackShown } from "../support/edits.ts";
 import { pick, seededRandom } from "../support/generated-packs.ts";
 import { openDatabaseFolder, openTestLibrary } from "../support/library.ts";
 import {
@@ -37,7 +36,7 @@ import {
   PAGES_ALLOWED,
   propose,
 } from "../support/licenses.ts";
-import { recordStatements } from "../support/query-hook.ts";
+import { recordStatements, withQueryHook } from "../support/query-hook.ts";
 
 const AGENT = { source: "agent", name: "indexer" } as const;
 
@@ -207,11 +206,8 @@ test("AC-L32 AC-L7 AC-Q18 search, counts, cards and pages agree with the one fun
     await assertAllAgree(ctx, "after another license");
     await confirmShown(ctx, local, packs.slice(0, 5));
     await assertAllAgree(ctx, "after a confirmation");
-    const editNext = async (index: number, fields: PackEdit["fields"]) => {
-      const packId = packs[index] ?? assert.fail();
-      const { editRevision: revision } = await getPack(ctx, packId);
-      await editPack(ctx, { packId, revision, fields }, PAGES_ALLOWED);
-    };
+    const editNext = (index: number, fields: Parameters<typeof editPackShown>[2]) =>
+      editPackShown(ctx, packs[index] ?? assert.fail(), fields);
     await editNext(6, { licenseId: null });
     await editNext(7, { licenseId: local });
     await editNext(8, { isIgnored: true });
@@ -219,17 +215,13 @@ test("AC-L32 AC-L7 AC-Q18 search, counts, cards and pages agree with the one fun
     await editNext(9, { name: "Renamed", licenseId: licenses[4] ?? null });
     await assertAllAgree(ctx, "after edits of packs");
 
-    const editNamed = async (index: number, name: string, fields: AssetEdit["fields"]) => {
-      const { items } = await listPackAssets(ctx, { packId: packs[index] ?? "" }, { limit: 9 });
-      const { id: assetId } = items.find((card) => card.name === name) ?? assert.fail(name);
-      const { editRevision: revision } = await getAsset(ctx, assetId);
-      await editAsset(ctx, { assetId, revision, fields }, PAGES_ALLOWED);
-    };
-    await editNamed(9, "Elm", { licenseId: licenses[5] ?? null });
-    await editNamed(9, "Fir", { licenseId: local });
-    await editNamed(9, "Oak", { isIgnored: true });
+    const { items } = await listPackAssets(ctx, { packId: packs[9] ?? "" }, { limit: 9 });
+    const inRenamed = (name: string) => items.find((card) => card.name === name)?.id ?? "";
+    await editAssetShown(ctx, inRenamed("Elm"), { licenseId: licenses[5] ?? null });
+    await editAssetShown(ctx, inRenamed("Fir"), { licenseId: local });
+    await editAssetShown(ctx, inRenamed("Oak"), { isIgnored: true });
     await assertAllAgree(ctx, "after edits of assets");
-    await editNamed(9, "Elm", { name: "Elm Tree", licenseId: null });
+    await editAssetShown(ctx, inRenamed("Elm"), { name: "Elm Tree", licenseId: null });
     await editNext(8, { isIgnored: false });
     await assertAllAgree(ctx, "after a license was taken back and a pack, too");
     for (const { id, allowUnconfirmed } of await listPolicies(ctx)) {
@@ -238,6 +230,138 @@ test("AC-L32 AC-L7 AC-Q18 search, counts, cards and pages agree with the one fun
     }
     await assertAllAgree(ctx, "after other rules");
   }));
+
+const YES = { commercial_use: { value: "yes" } } as const;
+const NO = { commercial_use: { value: "no" } } as const;
+
+/**
+ * Reads again and again on one connection, while another one writes after the first statement, then
+ * after the second and so on, until a read has fewer statements. Each time it is about a new pack.
+ */
+async function readAtEachMoment(
+  t: TestContext,
+  { terms, state }: { readonly terms: typeof YES | typeof NO; readonly state: LicenseState },
+  write: (ctx: Context, licenseId: string, packId: string) => Promise<unknown>,
+  read: (ctx: Context, packId: string, policyId: string) => Promise<void>,
+): Promise<void> {
+  const { open } = await openDatabaseFolder(t);
+  const [writing, reading] = [await open(), await open()];
+  const rules: PolicyRules = { commercial_use: ["yes"] };
+  const policyId = await createPolicy(writing, { name: "Shop", rules, allowUnconfirmed: false });
+  let moments = 0;
+  for (let isWritten = true; isWritten; moments += 1) {
+    const licenseId = await createLicense(writing, { name: `License ${moments}`, terms });
+    const packId = await addPack(writing, `Pack ${moments}`, ["One"]);
+    await propose(writing, packId, licenseId, "pack", state);
+    isWritten = false;
+    let statements = 0;
+    const after = async () => {
+      statements += 1;
+      if (statements !== moments + 1) return;
+      isWritten = true;
+      await write(writing, licenseId, packId);
+    };
+    await read(withQueryHook(reading, { after }), packId, policyId);
+  }
+  assert.ok(moments > 3, `Only ${moments} moments were tried.`);
+}
+
+test("AC-L32 a pack shows the terms that its result is about, whatever is edited meanwhile", (t) =>
+  readAtEachMoment(
+    t,
+    { terms: YES, state: "confirmed" },
+    (ctx, licenseId) => editShown(ctx, licenseId, NO),
+    async (ctx, packId, policyId) => {
+      const { license, policy } = await getPack(ctx, packId, policyId);
+      const answer = license?.terms.find((term) => term.key === "commercial_use")?.value;
+      assert.deepEqual(policy?.blockedBy, answer === "yes" ? [] : ["commercial_use"]);
+    },
+  ));
+
+test("AC-L32 a shelf and its cards agree, whatever is confirmed meanwhile", (t) =>
+  readAtEachMoment(
+    t,
+    { terms: YES, state: "proposed" },
+    (ctx, licenseId, packId) => confirmShown(ctx, licenseId, [packId]),
+    async (ctx, packId, policyId) => {
+      const filter = { packId, policy: { id: policyId } };
+      const { items } = await searchShelves(ctx, filter, { limit: 5, perShelf: 5 });
+      const [shelf = assert.fail()] = items;
+      const allowed = shelf.assets.filter((card) => card.blockedBy?.length === 0).length;
+      assert.equal(shelf.allowed, allowed);
+    },
+  ));
+
+/** How many assets each page says that a policy allows. */
+async function listAllowedCounts(ctx: Context, policyId: string, packId: string) {
+  const filter = { packId, policy: { id: policyId, result: "allowed" } } as const;
+  const { rules, allowUnconfirmed, passing } = await getPolicy(ctx, policyId);
+  return [
+    passing,
+    (await foretellPolicy(ctx, { rules, allowUnconfirmed })).passing,
+    (await policyNamed(ctx, "Shop")).passing,
+    (await countFacets(ctx, filter)).policy?.allowed,
+    (await searchShelves(ctx, filter, { limit: 5, perShelf: 5 })).items.length,
+    (await listPackAssets(ctx, filter, { limit: 5 })).items.length,
+  ];
+}
+
+async function assertNoneAllowed(ctx: Context, packId: string, policyId: string): Promise<void> {
+  assert.deepEqual(new Set(await listAllowedCounts(ctx, policyId, packId)), new Set([0]));
+}
+
+test("AC-L32 an asset whose license is confirmed only without its terms is never allowed", (t) =>
+  readAtEachMoment(
+    t,
+    { terms: YES, state: "proposed" },
+    async (ctx, licenseId, packId) => {
+      await editShown(ctx, licenseId, NO);
+      await confirmShown(ctx, licenseId, [packId]);
+    },
+    assertNoneAllowed,
+  ));
+
+test("AC-L32 an asset whose license gets its terms only unconfirmed is never allowed", (t) =>
+  readAtEachMoment(
+    t,
+    { terms: NO, state: "confirmed" },
+    async (ctx, licenseId, packId) => {
+      await propose(ctx, packId, licenseId);
+      await editShown(ctx, licenseId, YES);
+    },
+    assertNoneAllowed,
+  ));
+
+test("AC-L32 a read ends with one state also while others write without a pause", {
+  timeout: 60_000,
+}, async (t) => {
+  const { open } = await openDatabaseFolder(t);
+  const [writing, reading] = [await open(), await open()];
+  const rules: PolicyRules = { commercial_use: ["yes"] };
+  const policyId = await createPolicy(writing, { name: "Shop", rules, allowUnconfirmed: false });
+  const licenseId = await createLicense(writing, { name: "License", terms: YES });
+  const packId = await addPack(writing, "Trees", ["Oak"]);
+  await propose(writing, packId, licenseId);
+  // The license allows something or is confirmed, but never both.
+  const writes = [
+    () => editShown(writing, licenseId, NO),
+    () => confirmShown(writing, licenseId, [packId]),
+    () => propose(writing, packId, licenseId),
+    () => editShown(writing, licenseId, YES),
+  ];
+  let written = 0;
+  const writeNext = async () => {
+    const write = writes[written % writes.length];
+    written += 1;
+    await write?.();
+  };
+  const busy = withQueryHook(reading, { after: writeNext });
+  for (let round = 0; round < writes.length; round += 1) {
+    await assertNoneAllowed(busy, packId, policyId);
+    // So that the next round meets the writes at other statements.
+    await writeNext();
+  }
+});
 
 test("AC-L3 an asset's own license counts and not its pack's, with its state", () =>
   withLibrary(async (ctx) => {
@@ -442,7 +566,7 @@ test("AC-L34 a policy that changed since is neither saved nor deleted", () =>
     assert.equal(await countEvents(ctx), events, "The same rules in another order are no change.");
   }));
 
-test("AC-L34 a name that is taken is refused, whatever its case and spacing", () =>
+test("AC-L34 a name that is taken is refused, whatever its case, spacing and hidden characters", () =>
   withLibrary(async (ctx) => {
     const input = { rules: {}, allowUnconfirmed: false };
     await assert.rejects(createPolicy(ctx, { name: "ai  training", ...input }), {
@@ -452,6 +576,9 @@ test("AC-L34 a name that is taken is refused, whatever its case and spacing", ()
     });
     const id = await createPolicy(ctx, { name: "Mine", ...input });
     await assert.rejects(editNow(ctx, id, { name: "AI TRAINING" }), /already means the policy/);
+    await assert.rejects(createPolicy(ctx, { name: "Mi\u200bne", ...input }), {
+      name: "NameTakenError",
+    });
     await editNow(ctx, id, { name: "MINE" });
     assert.equal((await getPolicy(ctx, id)).name, "MINE", "Its own name is free for it.");
     assert.equal((await listPolicies(ctx)).length, 5);

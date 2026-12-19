@@ -71,7 +71,7 @@ test("rules that mean nothing are refused", async (t) => {
     const policy = { name: "Mine", ...conditions };
     await assertRefused(await api.post("/policies", policy), 400, "bad_request");
   }
-  for (const name of ["", "  ", "two\nlines"]) {
+  for (const name of ["", "  ", "two\nlines", "\u200b", " \u2800\u00ad"]) {
     await assertRefused(await api.post("/policies", { ...MINE, name }), 400, "bad_request");
   }
 });

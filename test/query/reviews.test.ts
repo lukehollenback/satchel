@@ -2,17 +2,37 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { type Context, IMPORTER, withActor } from "../../src/context.ts";
+import { getAsset } from "../../src/query/asset-details.ts";
 import { writeFields } from "../../src/query/fields.ts";
+import { mergeAssets } from "../../src/query/grouping-decisions.ts";
 import { listInbox } from "../../src/query/inbox.ts";
 import { getPack } from "../../src/query/pack-details.ts";
-import { createStagedPack, type PackStatus, refreshPackStatus } from "../../src/query/packs.ts";
+import {
+  createStagedPack,
+  type PackStatus,
+  refreshPackStatus,
+  setPackStatus,
+} from "../../src/query/packs.ts";
+import { setAssetStatus } from "../../src/query/regroup.ts";
 import { reviewPacks, sendPacksBack } from "../../src/query/reviews.ts";
 import { countFacets } from "../../src/query/search.ts";
 import { refreshStatus } from "../../src/query/search-index.ts";
+import { replaceTags } from "../../src/query/tags.ts";
+import { writeZip } from "../support/archives.ts";
 import { deferred } from "../support/deferred.ts";
+import {
+  applyLate,
+  assetNamed,
+  contentOf,
+  editAssetShown,
+  editPackShown,
+  originsOf,
+} from "../support/edits.ts";
+import { archiveRows, packRows, scanAndImport, withImportLibrary } from "../support/importing.ts";
 import { openTestLibrary } from "../support/library.ts";
 import { addPack, licenseIdOf, propose } from "../support/licenses.ts";
 import { withQueryHook, writtenTable } from "../support/query-hook.ts";
+import { sidecarJson } from "../support/sidecars.ts";
 
 const AGENT = { source: "agent", name: "indexer" } as const;
 
@@ -24,6 +44,14 @@ async function withLibrary(run: (ctx: Context) => Promise<void>): Promise<void> 
     await lib.close();
   }
 }
+
+/** What a page sends that shows these packs now. */
+const shownPacks = (ctx: Context, ids: readonly string[]) =>
+  Promise.all(ids.map(async (id) => ({ id, revision: (await getPack(ctx, id)).reviewRevision })));
+
+/** Marks packs as reviewed right after the page was opened. */
+const reviewShown = async (ctx: Context, ids: readonly string[]) =>
+  reviewPacks(ctx, await shownPacks(ctx, ids));
 
 /** The status of each asset of a pack and of the pack itself, with the index beside it. */
 async function statusesOf({ db }: Context, packId: string) {
@@ -47,7 +75,7 @@ async function setStatus(ctx: Context, name: string, status: PackStatus): Promis
   const { db } = ctx;
   const assets = await db.selectFrom("assets").select("id").where("name", "=", name).execute();
   const ids = assets.map(({ id }) => id);
-  await db.updateTable("assets").set({ status }).where("id", "in", ids).execute();
+  await setAssetStatus(withActor(ctx, IMPORTER), ids, status);
   await refreshStatus(ctx, ids, status);
 }
 
@@ -82,7 +110,7 @@ test("AC-R7 a review accepts what agents said, and confirms no license", () =>
       await writeFields(agent, "pack", packId, { description: "Of an agent." });
     }
     await propose(ctx, packs[0] ?? "", mit, ["Elm"]);
-    assert.deepEqual(await reviewPacks(ctx, packs), { changed: 2 });
+    assert.deepEqual(await reviewShown(ctx, packs), { changed: 2, outdated: [] });
     for (const packId of packs) {
       assert.equal((await getPack(ctx, packId)).license?.state, "proposed");
     }
@@ -110,7 +138,7 @@ test("AC-R8 only the chosen packs are reviewed, with one event for each, and onc
     await setStatus(ctx, "Elm", "analyzed");
     await setStatus(ctx, "Fir", "reviewed");
     const others = await everythingBut(ctx, trees);
-    assert.deepEqual(await reviewPacks(ctx, [trees, trees]), { changed: 1 });
+    assert.deepEqual(await reviewShown(ctx, [trees, trees]), { changed: 1, outdated: [] });
     assert.deepEqual(await everythingBut(ctx, trees), others);
     assert.deepEqual(await statusesOf(ctx, trees), {
       pack: "reviewed",
@@ -121,10 +149,9 @@ test("AC-R8 only the chosen packs are reviewed, with one event for each, and onc
       [event?.type, event?.entity, event?.entity_id, event?.actor, more.length],
       ["pack.reviewed", "pack", trees, "tester", 0],
     );
-    const provenance = await ctx.db.selectFrom("provenance").selectAll().execute();
-    assert.deepEqual(await reviewPacks(ctx, [trees]), { changed: 0 });
-    assert.equal((await events(ctx)).length, 1);
-    assert.deepEqual(await ctx.db.selectFrom("provenance").selectAll().execute(), provenance);
+    const content = await contentOf(ctx);
+    assert.deepEqual(await reviewShown(ctx, [trees]), { changed: 0, outdated: [] });
+    assert.deepEqual(await contentOf(ctx), content);
   }));
 
 test("AC-R4 a pack that is sent back is offered again and keeps what a person accepted", () =>
@@ -133,28 +160,160 @@ test("AC-R4 a pack that is sent back is offered again and keeps what a person ac
     await writeFields(withActor(ctx, AGENT), "pack", packId, { description: "Of an agent." });
     await setStatus(ctx, "Ash", "ignored");
     await setStatus(ctx, "Elm", "analyzed");
-    await reviewPacks(ctx, [packId]);
+    await reviewShown(ctx, [packId]);
     assert.deepEqual(await sendPacksBack(ctx, [packId]), { changed: 1 });
     assert.deepEqual(await statusesOf(ctx, packId), {
       pack: "imported",
       assets: ["ignored", "imported", "imported"],
     });
-    const origins = await ctx.db
+    const sourceOf = async (name: string) =>
+      (await originsOf(ctx, await assetNamed(ctx, name))).status;
+    assert.deepEqual(
+      [await sourceOf("Ash"), await sourceOf("Elm"), await sourceOf("Oak")],
+      ["importer", "human", "human"],
+      "The person made those new again that were sent back.",
+    );
+    const { accepted_at } = await ctx.db
       .selectFrom("provenance")
-      .select(["entity", "field", "source", "accepted_at"])
-      .where("field", "in", ["status", "description"])
-      .execute();
-    const statuses = origins.filter((row) => row.field === "status" && row.entity === "asset");
-    assert.equal(statuses.length, 3);
-    assert.ok(statuses.every((row) => row.source !== "human" && row.accepted_at === null));
-    const description = origins.find((row) => row.field === "description");
-    assert.ok(description?.accepted_at, "It was accepted, and that stays.");
+      .select("accepted_at")
+      .where("field", "=", "description")
+      .executeTakeFirstOrThrow();
+    assert.ok(accepted_at, "It was accepted, and that stays.");
     assert.deepEqual(
       (await events(ctx)).map((event) => event.type),
       ["pack.reviewed", "pack.sent_back"],
     );
     assert.deepEqual(await sendPacksBack(ctx, [packId]), { changed: 0 });
     assert.equal((await events(ctx)).length, 2);
+  }));
+
+type Said = Readonly<Record<string, unknown>>;
+
+/** An imported pack of two files. `say` applies a sidecar of an agent about the pack and Oak. */
+function withImportedPack(
+  run: (
+    ctx: Context,
+    packId: string,
+    say: (pack: Said, oak: Said) => Promise<unknown>,
+  ) => Promise<void>,
+) {
+  return withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    await writeZip(await lib.inDownloads("pack.zip"), { "elm.dat": "elm", "oak.dat": "oak" });
+    await scanAndImport(lib);
+    const [archive = assert.fail()] = await archiveRows(ctx);
+    const [pack = assert.fail()] = await packRows(ctx);
+    const provenance = { source: "agent", actor: "indexer", confidence: 0.6 };
+    await run(ctx, pack.id, (said, oak) =>
+      applyLate(
+        ctx,
+        archive.id,
+        sidecarJson(said, [{ files: ["oak.dat"], ...oak }], { provenance }),
+      ),
+    );
+  });
+}
+
+test("AC-R4 a later sidecar raises an asset that was sent back, and cannot set it aside", () =>
+  withImportedPack(async (ctx, packId, say) => {
+    const oak = await assetNamed(ctx, "Oak");
+    const statusOf = async () => (await getAsset(ctx, oak)).status;
+    await editAssetShown(ctx, oak, { isIgnored: true });
+    await editAssetShown(ctx, oak, { isIgnored: false });
+    await reviewShown(ctx, [packId]);
+    await sendPacksBack(ctx, [packId]);
+    await say({}, { status: "ignored" });
+    assert.equal(await statusOf(), "imported");
+    await say({}, { status: "analyzed" });
+    assert.equal(await statusOf(), "analyzed");
+  }));
+
+test("AC-R10 a later sidecar replaces neither values nor tags that a review accepted", () =>
+  withImportedPack(async (ctx, packId, say) => {
+    const oak = await assetNamed(ctx, "Oak");
+    const good = { description: "Good.", tags: ["forest"] };
+    await say(good, { description: "Good.", tags: ["tree"] });
+    const show = async () => {
+      const [pack, asset] = [await getPack(ctx, packId), await getAsset(ctx, oak)];
+      const own = asset.tags.filter((tag) => !tag.isFromPack);
+      return [pack, { ...asset, tags: own }].map(({ description, tags }) => ({
+        description,
+        tags: tags.map((tag) => [tag.name, tag.source]),
+      }));
+    };
+    const described = [
+      { description: "Good.", tags: [["forest", "agent"]] },
+      { description: "Good.", tags: [["tree", "agent"]] },
+    ];
+    assert.deepEqual(await show(), described);
+    const { outdated } = await reviewShown(ctx, [packId]);
+    assert.deepEqual(outdated, []);
+    await say({ description: "Bad.", tags: ["desert"] }, { description: "Bad.", tags: ["cactus"] });
+    assert.deepEqual(await show(), described);
+
+    // Elm had no tags to accept, so the list is still open for others.
+    const elm = await assetNamed(ctx, "Elm");
+    assert.equal((await originsOf(ctx, elm)).tags, undefined);
+    const content = await contentOf(ctx);
+    assert.deepEqual(await reviewShown(ctx, [packId]), { changed: 0, outdated: [] });
+    assert.deepEqual(await contentOf(ctx), content);
+  }));
+
+test("AC-R8 a review leaves out a pack that changed since it was shown, and names it", () =>
+  withLibrary(async (ctx) => {
+    const agent = withActor(ctx, AGENT);
+    const trees = await addPack(ctx, "Trees", ["Ash", "Elm", "Fir", "Oak"]);
+    const doors = await addPack(ctx, "Doors");
+    const [ash, elm, fir] = [
+      await assetNamed(ctx, "Ash"),
+      await assetNamed(ctx, "Elm"),
+      await assetNamed(ctx, "Fir"),
+    ];
+    const tag = (entity: "pack" | "asset", id: string, tags: readonly string[]) =>
+      replaceTags(agent, entity, [{ id, tags, source: "agent", confidence: 0.5 }]);
+    const merge = async () => {
+      const revisionOf = async (id: string) => (await getAsset(ctx, id)).revision;
+      await mergeAssets(ctx, {
+        assetId: elm,
+        revision: await revisionOf(elm),
+        others: [{ assetId: fir, revision: await revisionOf(fir) }],
+      });
+    };
+    const changes: readonly (readonly [string, () => Promise<unknown>])[] = [
+      ["a value of the pack", () => writeFields(agent, "pack", trees, { description: "New." })],
+      ["a value of an asset", () => writeFields(agent, "asset", ash, { style: "pixel art" })],
+      ["a tag of the pack", () => tag("pack", trees, ["forest"])],
+      ["a tag of an asset", () => tag("asset", ash, ["tree"])],
+      ["no tag any more", () => tag("asset", ash, [])],
+      ["a status", () => setStatus(agent, "Ash", "analyzed")],
+      ["an edit of a person", () => editAssetShown(ctx, ash, { name: "Grey Ash" })],
+      ["fewer assets", merge],
+    ];
+    for (const [what, change] of changes) {
+      const shown = await shownPacks(ctx, [trees]);
+      await change();
+      const content = await contentOf(ctx);
+      assert.deepEqual(await reviewPacks(ctx, shown), { changed: 0, outdated: [trees] }, what);
+      assert.deepEqual(await contentOf(ctx), content, what);
+    }
+
+    const shown = await shownPacks(ctx, [trees, doors]);
+    await writeFields(agent, "asset", ash, { description: "Unseen." });
+    assert.deepEqual(await reviewPacks(ctx, shown), { changed: 1, outdated: [trees] });
+    assert.equal((await statusesOf(ctx, trees)).pack, "imported");
+    assert.equal((await statusesOf(ctx, doors)).pack, "reviewed");
+    assert.deepEqual(await reviewShown(ctx, [trees]), { changed: 1, outdated: [] });
+  }));
+
+test("AC-R8 what a review does not accept keeps no pack out of it", () =>
+  withLibrary(async (ctx) => {
+    const trees = await addPack(ctx, "Trees", ["Ash", "Oak"]);
+    const doors = await addPack(ctx, "Doors");
+    const shown = await shownPacks(ctx, [trees]);
+    await propose(ctx, trees, await licenseIdOf(ctx, "mit"));
+    await propose(ctx, trees, await licenseIdOf(ctx, "mit"), ["Oak"]);
+    await writeFields(withActor(ctx, AGENT), "pack", doors, { description: "Of another pack." });
+    assert.deepEqual(await reviewPacks(ctx, shown), { changed: 1, outdated: [] });
   }));
 
 test("a review takes a pack out of what the Inbox says is ready for one", () =>
@@ -165,15 +324,57 @@ test("a review takes a pack out of what the Inbox says is ready for one", () =>
     const ready = async () =>
       (await listInbox(ctx)).filter((item) => item.type === "ready-for-review").length;
     assert.equal(await ready(), 1);
-    await reviewPacks(ctx, [packId]);
+    const shown = (await listInbox(ctx)).flatMap((notice) =>
+      notice.type === "ready-for-review" ? notice.packs : [],
+    );
+    assert.deepEqual(
+      shown.map(({ id, revision }) => ({ id, revision })),
+      await shownPacks(ctx, [packId]),
+    );
+    assert.deepEqual(await reviewPacks(ctx, shown), { changed: 1, outdated: [] });
     assert.equal(await ready(), 0);
+  }));
+
+/** Both requests, as if the page had just been opened. */
+const CHANGES = [
+  (ctx: Context, ids: readonly string[]) =>
+    reviewPacks(
+      ctx,
+      ids.map((id) => ({ id, revision: "1" })),
+    ),
+  sendPacksBack,
+] as const;
+
+test("a pack that is set aside as a whole is left as it is", () =>
+  withLibrary(async (ctx) => {
+    const trees = await addPack(ctx, "Trees");
+    await writeFields(withActor(ctx, AGENT), "pack", trees, { description: "Of an agent." });
+    await editPackShown(ctx, trees, { isIgnored: true });
+    const content = await contentOf(ctx);
+    assert.deepEqual(await reviewShown(ctx, [trees]), { changed: 0, outdated: [] });
+    assert.deepEqual(await sendPacksBack(ctx, [trees]), { changed: 0 });
+    assert.deepEqual(await contentOf(ctx), content);
+  }));
+
+test("a pack without assets refuses the whole request", () =>
+  withLibrary(async (ctx) => {
+    const trees = await addPack(ctx, "Trees");
+    const empty = await addPack(ctx, "Empty", []);
+    await setPackStatus(ctx, empty, "imported");
+    for (const change of CHANGES) {
+      await assert.rejects(change(ctx, [trees, empty]), {
+        name: "EditConflictError",
+        message: 'These packs have no assets, so nothing was changed: "Empty".',
+      });
+    }
+    assert.deepEqual(await events(ctx), []);
   }));
 
 test("a pack that is unknown or not imported yet refuses the whole request", () =>
   withLibrary(async (ctx) => {
     const trees = await addPack(ctx, "Trees");
     const staged = await createStagedPack(withActor(ctx, IMPORTER), "Doors", "Doors");
-    for (const change of [reviewPacks, sendPacksBack]) {
+    for (const change of CHANGES) {
       await assert.rejects(change(ctx, [trees, "gone"]), { name: "NotFoundError" });
       await assert.rejects(change(ctx, [trees, staged]), {
         name: "EditConflictError",
@@ -197,14 +398,15 @@ test("AC-R9 other work is done between two packs, and not after all of them", ()
         if (writtenTable(node) === "events") began.resolve();
       },
     });
-    const review = reviewPacks(slow, packs).then((result) => {
+    const shown = await shownPacks(ctx, packs);
+    const review = reviewPacks(slow, shown).then((result) => {
       finished = true;
       return result;
     });
     await began.promise;
-    await ctx.db.updateTable("packs").set({ description: "Meanwhile." }).execute();
+    await ctx.db.updateTable("packs").set({ version: "Meanwhile." }).execute();
     assert.equal(finished, false, "A change of something else did not wait for all packs.");
-    assert.deepEqual(await review, { changed: 6 });
+    assert.deepEqual(await review, { changed: 6, outdated: [] });
   }));
 
 test("AC-R9 a review that stops halfway says how far it came, and the next one does the rest", () =>
@@ -220,9 +422,15 @@ test("AC-R9 a review that stops halfway says how far it came, and the next one d
           if (written === at) throw new Error("The disk is gone.");
         },
       });
-    await assert.rejects(reviewPacks(failing(1), packs), /The disk is gone/, "Nothing was done.");
+    const shown = await shownPacks(ctx, packs);
+    await assert.rejects(reviewPacks(failing(1), shown), {
+      name: "StoppedHalfwayError",
+      message:
+        "None of the 3 packs were done, because something went wrong in Satchel. Try again to do them.",
+    });
+    assert.deepEqual(await events(ctx), []);
     written = 0;
-    await assert.rejects(reviewPacks(failing(3), packs), {
+    await assert.rejects(reviewPacks(failing(3), shown), {
       name: "StoppedHalfwayError",
       message:
         "Only 2 of 3 packs were done, because something went wrong in Satchel. Try again to do the rest.",
@@ -236,6 +444,7 @@ test("AC-R9 a review that stops halfway says how far it came, and the next one d
         ["imported", "imported", "imported"],
       ],
     );
-    assert.deepEqual(await reviewPacks(ctx, packs), { changed: 1 });
+    // The same request again. The first two have another revision by now, but nothing is left to do.
+    assert.deepEqual(await reviewPacks(ctx, shown), { changed: 1, outdated: [] });
     assert.equal((await events(ctx)).length, 3);
   }));
