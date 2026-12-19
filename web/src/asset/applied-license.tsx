@@ -2,7 +2,12 @@ import type { AssetDetailsView } from "../../../src/api/contract.ts";
 import { Glyph } from "../glyph.tsx";
 import { LicenseStateLabel } from "../license-state.tsx";
 import { Link } from "../navigation.tsx";
-import { PolicyResult, type PolicyVerdict } from "../policies/policy-result.tsx";
+import {
+  blockedByOf,
+  type Judged,
+  PolicyResult,
+  type PolicyVerdict,
+} from "../policies/policy-result.tsx";
 import { toneOf } from "../term-tone.ts";
 import { POLICY_RESULT_LABELS, TERM_VALUE_LABELS } from "../words.ts";
 
@@ -22,13 +27,13 @@ export interface LicenseCardProps {
   readonly license: License;
   /** Whether it is the asset's own and not that of its pack. */
   readonly isOwn: boolean;
-  /** Null without a policy. */
-  readonly policy: PolicyVerdict | null;
+  readonly policy: Judged;
 }
 
 /** The license that applies with its terms, as one thing (spec §11, "License"). */
 export function LicenseCard({ license, isOwn, policy }: LicenseCardProps) {
-  const isUnconfirmed = policy?.blockedBy.includes("license_unconfirmed");
+  const blockedBy = blockedByOf(policy);
+  const isUnconfirmed = blockedBy.includes("license_unconfirmed");
   return (
     <section className="inset license-card">
       <h2>
@@ -50,7 +55,7 @@ export function LicenseCard({ license, isOwn, policy }: LicenseCardProps) {
         </p>
       )}
       {license !== null && (
-        <LicenseTerms terms={license.terms} hasNotes={false} blockedBy={policy?.blockedBy} />
+        <LicenseTerms terms={license.terms} hasNotes={false} blockedBy={blockedBy} />
       )}
     </section>
   );

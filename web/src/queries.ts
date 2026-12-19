@@ -12,6 +12,7 @@ import { useState } from "react";
 
 import { readJson } from "./api.ts";
 import { noteReads } from "./live.ts";
+import { lastAnswerFor } from "./policies/verdicts.ts";
 
 declare module "@tanstack/react-query" {
   interface Register {
@@ -65,18 +66,29 @@ export interface ReadOptions<T = unknown> {
 
 /** What was read last from the same address, while the next answer is under way. */
 const lastFrom =
-  (path: string) =>
-  <T>(last: T | undefined, { queryKey: [from] }: Pick<Query, "queryKey"> = { queryKey: [] }) =>
-    from === path ? last : undefined;
+  (path: string, asked: string) =>
+  <T>(
+    last: T | undefined,
+    { queryKey: [from, lastAsked] }: Pick<Query, "queryKey"> = { queryKey: [] },
+  ) =>
+    from === path && last !== undefined ? lastAnswerFor(asked, String(lastAsked), last) : undefined;
 
 /** Keeps what is shown also when the next question gets no answer, which the page has to tell. */
-function useLast<Q extends Pick<UseQueryResult, "data" | "isError">>(path: string, query: Q): Q {
+function useLast<Q extends Pick<UseQueryResult, "data" | "isError">>(
+  path: string,
+  asked: string,
+  query: Q,
+): Q {
   const { data, isError } = query;
-  const [last, setLast] = useState({ path, data });
-  if (data !== undefined && data !== last.data) setLast({ path, data });
+  const [last, setLast] = useState({ path, asked, data });
+  if (data !== undefined && (data !== last.data || asked !== last.asked)) {
+    setLast({ path, asked, data });
+  }
   if (data !== undefined || !isError || last.path !== path) return query;
   // Not a copy, because reading each field would make the page follow all of them.
-  return Object.create(query, { data: { value: last.data } }) as Q;
+  return Object.create(query, {
+    data: { value: lastAnswerFor(asked, last.asked, last.data) },
+  }) as Q;
 }
 
 /** For every answer of an address, whatever its parameters are. */
@@ -108,10 +120,11 @@ export function useRead<T>(
     everyMs,
   }: ReadOptions<T> = {},
 ): UseQueryResult<T> {
+  const asked = params?.toString() ?? "";
   const query = useQuery<T, Error, T, readonly string[]>({
     ...readingOf<T>(path, params, { isLive, isOfServer }),
     enabled: isNeeded,
-    ...(keepsLast ? { placeholderData: lastFrom(path) } : {}),
+    ...(keepsLast ? { placeholderData: lastFrom(path, asked) } : {}),
     ...(everyMs === undefined
       ? {}
       : {
@@ -120,7 +133,7 @@ export function useRead<T>(
         }),
     ...(isOfServer ? { refetchOnMount: "always", refetchOnWindowFocus: "always" } : {}),
   });
-  const kept = useLast(path, query);
+  const kept = useLast(path, asked, query);
   return keepsLast ? kept : query;
 }
 
@@ -177,8 +190,8 @@ export function useReadParts<
     },
     initialPageParam: null as string | null,
     getNextPageParam: ({ nextCursor }) => nextCursor,
-    placeholderData: lastFrom(path),
+    placeholderData: lastFrom(path, list),
     select: withoutRepeats<PartOf<T>>,
   });
-  return useLast(path, query);
+  return useLast(path, list, query);
 }

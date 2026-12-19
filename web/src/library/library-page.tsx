@@ -15,6 +15,7 @@ import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
 import { cameFromHistory, go, Link } from "../navigation.tsx";
 import { Failed, Loaded, Page } from "../page.tsx";
+import { isJudging } from "../policies/policy-result.tsx";
 import { FollowedPolicy } from "../policies/use-policies.ts";
 import { useRead, useReadParts } from "../queries.ts";
 import { formatCount } from "../words.ts";
@@ -207,6 +208,7 @@ function FoundShelves({ address, shelves, beside, packs, size }: FoundShelvesPro
             packs={packs}
             address={address}
             beside={beside}
+            isJudging={isJudging(address.filter, query)}
             size={size}
             start={start}
             onMove={remember}
