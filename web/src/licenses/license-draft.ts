@@ -15,7 +15,7 @@ import {
   type LicenseUse,
   type PackChoices,
 } from "./pack-choices.ts";
-import { dropSaved, dropSent, type TermDrafts } from "./term-drafts.ts";
+import { dropSaved, dropSent, type TermDraft, type TermDrafts } from "./term-drafts.ts";
 
 interface Confirming {
   /** The state that the page showed. */
@@ -196,6 +196,19 @@ export function changeDetails(
   change: (details: EditDraft<LicenseFields>) => EditDraft<LicenseFields>,
 ): LicenseDraft {
   return draft.details === null ? draft : { ...draft, details: change(draft.details) };
+}
+
+/** Changes the answer or the note of a term. What was refused was what it held before. */
+export function editTerm(
+  draft: LicenseDraft,
+  key: keyof TermDrafts,
+  edit: TermDraft,
+): LicenseDraft {
+  const terms = { ...draft.terms, [key]: { ...draft.terms[key], ...edit } };
+  return changeDetails({ ...draft, terms }, (details) => {
+    const { [key]: _, ...refusals } = details.refusals;
+    return { ...details, refusals };
+  });
 }
 
 /** Leaves everything as it was saved (AC-U176). */

@@ -1,115 +1,148 @@
-.upload {
-  margin-block: 16px;
-  border: 1px dashed var(--line);
-  border-radius: var(--inner);
-  overflow-wrap: anywhere;
-}
-
-.upload.over {
-  border: 1px solid var(--act);
-  box-shadow: 0 0 0 1px var(--act);
-  background: var(--glass);
-}
-
+/* A folder or an archive is dropped anywhere on the page, so this only says that it can be. */
 .upload .choose {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 18px;
-  padding: 10px 12px;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 8px 8px 14px;
+  border-style: dashed;
+  box-shadow: none;
+  color: var(--quiet);
+}
+
+.upload .choose.over {
+  border: 1px solid var(--act);
+  box-shadow: 0 0 0 1px var(--act);
+  color: var(--ink);
 }
 
 .upload .choose p {
-  flex: 1 1 260px;
+  flex: 1 1 200px;
   margin: 0;
 }
 
+/* What was dropped together. */
 .upload .one {
-  padding: 10px 12px;
-  background: var(--glass);
-  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  overflow-wrap: anywhere;
 }
 
 /* It gets the focus only to say where the keyboard goes on. */
-.upload .one:focus {
+.upload :is(.one, .asks):focus {
   outline: none;
 }
 
-.upload .one:last-child {
-  border-radius: 0 0 var(--inner) var(--inner);
+.upload .one > * {
+  margin-inline: 8px;
 }
 
 .upload .with-button {
-  display: flex;
-  align-items: baseline;
-  gap: 8px 18px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 10px;
+  min-height: 30px;
 }
 
-.upload .with-button > :first-child {
-  flex: 1;
-  min-width: 0;
+/* Both buttons have the same room, because never more than one is there. */
+.upload .with-button > div {
+  grid-area: 1 / 2 / span 2 / auto;
+  justify-self: end;
 }
 
-.upload .one [role="alert"] {
-  margin-block: 10px;
+.upload .fact-row p,
+.upload .with-button > p {
+  margin: 0;
+}
+
+.upload .with-button > p {
+  grid-area: 2 / 1;
+  color: var(--quiet);
 }
 
 .upload .asks {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 18px;
-  margin-block: 10px;
-  outline: none;
+  gap: 6px;
+  margin-block: 6px;
 }
 
-.upload .asks p {
-  flex-basis: 100%;
+.upload .asks > p {
+  flex: 1 0 100%;
   margin: 0;
 }
 
-/* Only its room goes away, because a screen reader has to know it before it says anything. */
-.upload .one p:empty {
-  margin: 0;
-}
-
-.upload .not-added {
-  margin-top: 14px;
+.upload .numbers {
+  margin-block: 6px 0;
+  color: var(--quiet);
 }
 
 .upload ul {
   list-style: none;
-  margin: 10px 0 0;
+  margin: 0;
   padding: 0;
-}
-
-.upload .not-added ul {
-  margin-top: 4px;
-}
-
-.upload li {
-  padding: 7px 0;
-  border-top: 1px solid var(--line);
 }
 
 .upload .files > li {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 2px 18px;
+  gap: 2px 12px;
+  padding: 6px 0;
+}
+
+.upload .files > li + li {
+  border-top: 1px solid var(--line);
 }
 
 .upload .files bdi {
-  flex: 1;
+  flex: 1 1 40%;
   min-width: 0;
 }
 
-.upload .files > li > :is(progress, p) {
-  flex-basis: 100%;
+.upload .files .numbers {
+  margin: 0;
+}
+
+/* Below the name, with room for the button beside it. */
+.upload .files > li > p {
+  flex: 1 1 calc(100% - 130px);
+  margin: 0;
+}
+
+.upload .not-added {
+  margin-top: 6px;
+}
+
+.upload .not-added > .plain {
+  margin-left: -10px;
+}
+
+.upload .fact-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin-top: 6px;
+  color: var(--quiet);
+}
+
+.upload .fact-row > h4 {
+  flex: 0 0 100px;
+  margin: 0;
+  color: var(--ink);
+  font: 600 12px / 1.5 var(--display);
+}
+
+.upload .fact-row > div {
+  flex: 1 1 200px;
+  min-width: 0;
 }
 
 .upload progress {
   display: block;
+  flex: 0 0 100%;
   width: 100%;
   height: 6px;
   margin-top: 4px;
@@ -130,4 +163,14 @@
 
 .upload progress::-moz-progress-bar {
   background: var(--act);
+}
+
+@media (max-width: 520px) {
+  .upload .choose p {
+    flex-basis: calc(100% - 30px);
+  }
+
+  .upload .choose .plain {
+    flex: 1;
+  }
 }

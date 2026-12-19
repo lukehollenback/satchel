@@ -1,43 +1,80 @@
+.inbox-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+/* The kinds are pushed aside on a small window, and never make the page wider. */
+.inbox-head > .segments {
+  min-width: 0;
+}
+
 /* Follows the person down the page, because the notice that it is about may be far below. */
 .inbox .told:not(:empty) {
   position: sticky;
-  top: calc(var(--above) + 8px);
+  /* It is counted from below the padding of the page, so this leaves a gap of 8 px. */
+  top: -2px;
   z-index: 1;
   border-radius: var(--inner);
   background: var(--sheet);
 }
 
+.inbox .nothing-to-do {
+  margin: 0;
+  padding: 6px 8px;
+}
+
 .log,
 .log ul {
-  list-style: none;
   margin: 0;
   padding: 0;
+  list-style: none;
 }
 
-.log {
-  overflow-wrap: anywhere;
-}
-
+/* One line for each, as wide as a notice. */
 .log > li {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 18px;
-  padding: 8px 0;
-  border-top: 1px solid var(--line);
+  align-items: center;
+  gap: 0 12px;
+  min-height: 32px;
+  padding: 4px 8px;
+  color: var(--quiet);
 }
 
-.log > li > span:last-of-type {
+.log .numbers {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 18px;
+  align-items: center;
+  gap: 0 12px;
+  margin-left: auto;
+  font-size: 11.5px;
 }
 
 .log > li > p,
 .log .warnings {
-  flex-basis: 100%;
+  flex: 0 0 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.log .warnings {
+  padding-left: 17px;
 }
 
 .log .warnings li {
-  padding: 4px 0;
+  padding: 2px 0;
+}
+
+@media (max-width: 900px) {
+  .inbox-head > .segments {
+    width: 100%;
+  }
+
+  /* As high with a link in it as without one. */
+  .log > li {
+    min-height: 48px;
+  }
 }

@@ -57,7 +57,7 @@ export function LicenseBar(props: LicenseBarProps) {
       aria-label="Save and Confirm"
       tabIndex={-1}
     >
-      <div className="confirm-place">
+      <div>
         {canConfirm && (
           <ConfirmButton
             isActive={!(isBusy || isEditing || isUndecided || chosenCount === 0)}
@@ -77,7 +77,8 @@ export function LicenseBar(props: LicenseBarProps) {
             </button>
           </p>
         )}
-        <p id={`${id}packs`} className="quiet">
+        {/* One of the two is enough to see, and each button has its own reason. */}
+        <p id={`${id}packs`} className={isEditing && isSaveHeld ? "unseen" : "quiet"}>
           {canConfirm && describeConfirmation(props)}
         </p>
         <p id={`${id}edit`} className="quiet">

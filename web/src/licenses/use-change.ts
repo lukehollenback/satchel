@@ -61,7 +61,8 @@ export function useChange<TInput, TResult>({
     },
     onError: async (error) => {
       onFailed?.(isRefusal(error));
-      if (!isConflict(error)) return;
+      // That a name is taken says nothing about the state that the page shows.
+      if (!isConflict(error) || error.taken !== undefined) return;
       await refresh();
       onConflict?.(error.message);
     },
@@ -86,7 +87,7 @@ function isRefusal(error: Error): boolean {
   return error instanceof ApiError && error.status >= 400 && error.status < 500;
 }
 
-function isConflict(error: Error): boolean {
+function isConflict(error: Error): error is ApiError {
   return error instanceof ApiError && error.code === "conflict";
 }
 

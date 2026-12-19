@@ -2,7 +2,8 @@
 .library {
   container-type: size;
   display: grid;
-  grid-template: auto minmax(0, 1fr) / 232px minmax(0, 1fr);
+  /* The last row is as high as the cells, so that the room below them is kept. */
+  grid-template: auto minmax(min-content, 1fr) / 232px minmax(0, 1fr);
   /* What is longer than the window goes over its lower padding, so `.found` keeps the room there. */
   padding: var(--above) 8px 0;
   overflow: hidden auto;

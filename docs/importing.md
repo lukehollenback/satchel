@@ -127,7 +127,7 @@ UI_PASSWORD='choose your own'
 
 Then open `http://<address of that computer>:8480` on the other device, for example `http://192.168.1.20:8480`. If nothing answers, a firewall on the computer that runs Satchel may be in the way.
 
-- **Password** → each browser asks for it once, and again after 30 days or when you change it. After 5 wrong passwords in a minute, Satchel makes that device wait. "Log Out" at the top ends the session of that browser.
+- **Password** → each browser asks for it once, and again after 30 days or when you change it. After 5 wrong passwords in a minute, Satchel makes that device wait. "Log Out" in Settings ends the session of that browser.
 - **By name** → Satchel answers at an IP address and at `localhost`. If you open it by another name, such as `http://nas.local:8480`, set `PUBLIC_BASE_URL` to exactly that address. Otherwise it answers that it does not know the name. This keeps a site on the internet from reaching your library through your own browser.
 - **Not on the internet** → Satchel speaks plain HTTP, so a password can be read on the way. Keep the port inside your network, or put a proxy with `https` in front and set `PUBLIC_BASE_URL` to its address. The proxy has to pass on the `Host` of the request as it is, or Satchel answers that it does not know the name. Behind a proxy all people come from one address for Satchel, so 5 wrong passwords of one of them make everybody wait for up to a minute.
 

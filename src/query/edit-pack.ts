@@ -4,6 +4,7 @@ import { assignCollection } from "./collections.ts";
 import { checkLicense } from "./edit-asset.ts";
 import { editRevisionOf, loadPackForm, type PackForm } from "./edit-forms.ts";
 import {
+  acceptSame,
   areSameTags,
   assertNoProblems,
   assertSeen,
@@ -25,7 +26,7 @@ export interface PackEdit {
   readonly packId: string;
   /** The `editRevision` of the pack that was shown. */
   readonly revision: string;
-  /** Only what changes. */
+  /** Only what changes, and what the person accepts as it is. */
   readonly fields: { readonly [K in keyof PackForm]?: PackForm[K] | undefined };
 }
 
@@ -41,7 +42,7 @@ const COLUMNS = {
 const SEARCHED = ["name", "collection", "tags"] as const;
 
 /**
- * Writes what a person changed about a pack, and nothing else (spec §3.1). It can queue a visit to
+ * Writes what a person changed or accepted about a pack, and nothing else (spec §3.1). It can queue a visit to
  * the page of a license, so the caller must wake the runner afterwards.
  */
 export async function editPack(
@@ -54,7 +55,6 @@ export async function editPack(
     const form = await loadPackForm(tx, id);
     assertSeen(`The pack "${form.name}"`, editRevisionOf(form), revision);
     const changes = findChanges(form, fields, { tags: areSameTags, collection: isSameName });
-    if (changes.size === 0) return id;
     const { tags, collection, licenseId, isIgnored, sourceUrl } = fields;
     const urlProblem = changes.has("sourceUrl") ? describeAddressProblem(sourceUrl) : null;
     assertNoProblems({
@@ -65,6 +65,8 @@ export async function editPack(
         : {}),
     });
 
+    const accepted = await acceptSame(tx, "pack", id, fields, changes);
+    if (changes.size + accepted.length === 0) return id;
     const columns = pickColumns(changes, COLUMNS);
     if (Object.keys(columns).length > 0) await storeFields(tx, "pack", id, columns);
     if (changes.has("collection") && collection !== undefined) {
@@ -80,12 +82,12 @@ export async function editPack(
     }
     if (changes.has("isIgnored")) await (isIgnored ? setPackAside : takePackBack)(tx, id);
     if (SEARCHED.some((field) => changes.has(field))) await refreshAssetSearch(tx, id);
-    else await refreshStates(tx, [id]);
+    else if (changes.size > 0) await refreshStates(tx, [id]);
     await tx.events.record(tx, {
       type: "pack.edited",
       entity: "pack",
       entityId: id,
-      payload: describeEdit(changes),
+      payload: describeEdit(changes, accepted),
     });
     return id;
   });

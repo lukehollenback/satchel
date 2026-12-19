@@ -1,5 +1,6 @@
 import {
   type ChangeEvent,
+  type ReactNode,
   type RefObject,
   useEffect,
   useId,
@@ -10,39 +11,50 @@ import {
 } from "react";
 
 import { BarButton } from "../bar-button.tsx";
+import { Glyph } from "../glyph.tsx";
 import { useFocusHandedOn } from "../hand-on-focus.ts";
 import { formatCount, formatNumber, formatSize } from "../words.ts";
 import { draggedFiles, takeChosen, takeDropped } from "./chosen-files.ts";
 import { Name } from "./item-frame.tsx";
 import { uploads } from "./page-uploads.ts";
+import type { UnitEnd } from "./unit-upload.ts";
 import type { ChangedName, DropView, Hold, SendingRow, UnitRow, UploadView } from "./uploads.ts";
 import "./upload.css";
 
 const MAX_NAMES_TOLD = 5;
-const LIST = new Intl.ListFormat("en");
-const IMPORT_GOES_ON = "The import goes on by itself and shows under Recent Activity.";
 
 /** Takes what is dropped or chosen, and shows how it arrives (spec §11.3). */
 export function Upload() {
   const views = useSyncExternalStore(uploads.subscribe, uploads.get);
   const isOver = useDrop();
   const choose = useRef<HTMLButtonElement>(null);
+  const parts = useRef<HTMLDivElement>(null);
+  useNewInView(parts, views.length);
   return (
-    <section className={isOver ? "upload over" : "upload"} aria-label="Upload">
-      <div className="choose">
-        <p>
-          {isOver
-            ? "Let go to upload it."
-            : "Drop archives, sidecars or folders anywhere on this page."}
-        </p>
+    <section className="upload" aria-label="Upload">
+      <div className={isOver ? "glass choose over" : "glass choose"}>
+        <Glyph name="upload" />
+        <p>{isOver ? "Let Go to Upload" : "Drop Archives, Folders or Sidecars"}</p>
         <ChooseButton label="Choose Files" button={choose} />
         <ChooseButton label="Choose Folder" isFolder />
       </div>
-      {views.map((view) => (
-        <UploadPart key={view.key} view={view} focusAfter={choose} />
-      ))}
+      <div ref={parts}>
+        {views.map((view) => (
+          <UploadPart key={view.key} view={view} focusAfter={choose} />
+        ))}
+      </div>
     </section>
   );
+}
+
+/** Files can be dropped anywhere on the page, so what becomes of them may be far below. */
+function useNewInView(parts: RefObject<HTMLElement | null>, count: number): void {
+  const before = useRef(count);
+  useEffect(() => {
+    if (count > before.current)
+      parts.current?.lastElementChild?.scrollIntoView({ block: "nearest" });
+    before.current = count;
+  }, [parts, count]);
 }
 
 /** Takes files that are dropped anywhere, and says whether some are held over the page. */
@@ -139,15 +151,22 @@ function UploadPart({ view, focusAfter }: UploadPartProps) {
   const id = useId();
   return (
     // biome-ignore lint/a11y/useSemanticElements: A fieldset is for a form.
-    <div ref={part} className="one" role="group" aria-labelledby={id} tabIndex={-1}>
+    <div ref={part} className="glass card one" role="group" aria-labelledby={id} tabIndex={-1}>
       <div className="with-button">
         <h3 id={id}>
           <Title view={view} />
         </h3>
-        {/* It keeps its place when it is not there, so no other button appears where it was. */}
+        {/* Always there, so that a screen reader says what appears in it. */}
+        <p role="status">{describeStatus(view)}</p>
+        {/* They keep their place when they are not there, so no other button appears where one was. */}
         <div className={canCancel ? undefined : "unused"}>
           <BarButton className="plain" onClick={cancel}>
             Cancel
+          </BarButton>
+        </div>
+        <div className={canClose ? undefined : "unused"}>
+          <BarButton className="plain" onClick={() => uploads.forget(key)}>
+            Close
           </BarButton>
         </div>
       </div>
@@ -161,40 +180,15 @@ function UploadPart({ view, focusAfter }: UploadPartProps) {
         />
       )}
       {isDrop && view.hold !== null && <HoldProblem hold={view.hold} keepFocus={keepFocus} />}
-      {/* Always there, so that a screen reader says what appears in it. */}
-      <div className="with-button">
-        <p role="status">{describeStatus(view)}</p>
-        {canClose && (
-          <BarButton className="plain" onClick={() => uploads.forget(key)}>
-            Close
-          </BarButton>
-        )}
-      </div>
       {isDrop && <Details view={view} keepFocus={keepFocus} />}
     </div>
   );
 }
 
 function Title({ view }: { readonly view: UploadView }) {
-  if (view.kind === "reading") return "Reading what you chose";
-  if (view.kind === "empty") return "There is nothing to upload";
-  const names = <Names names={view.names} />;
-  switch (view.phase) {
-    case "waiting":
-      return (
-        <>
-          {names} {view.names.length === 1 ? "waits" : "wait"} for another upload
-        </>
-      );
-    case "running":
-      return <>Uploading {names}</>;
-    case "held":
-      return <>The upload of {names} needs you</>;
-    case "cancelling":
-      return <>Cancelling the upload of {names}</>;
-    case "ended":
-      return <>Upload of {names}</>;
-  }
+  if (view.kind === "reading") return "Reading Files";
+  if (view.kind === "empty") return "Nothing to Upload";
+  return <Names names={view.names} />;
 }
 
 /** Its answers are at the other side than "Cancel", so one click cannot be both (AC-U116). */
@@ -205,7 +199,7 @@ function Question({ onAnswer }: { readonly onAnswer: (isYes: boolean) => void })
   return (
     // biome-ignore lint/a11y/useSemanticElements: A fieldset is for a form.
     <div ref={question} className="asks" role="group" aria-labelledby={id} tabIndex={-1}>
-      <p id={id}>Cancel what is not added yet? What was added stays.</p>
+      <p id={id}>Cancel what is not added yet?</p>
       <BarButton className="act" onClick={() => onAnswer(true)}>
         Cancel Upload
       </BarButton>
@@ -223,7 +217,7 @@ interface HoldProblemProps {
 
 function HoldProblem({ hold, keepFocus }: HoldProblemProps) {
   return (
-    <div role="alert">
+    <div className="asks" role="alert">
       <p className="no">{describeHold(hold)}</p>
       <BarButton
         className="act"
@@ -249,103 +243,119 @@ function Details({ view, keepFocus }: DetailsProps) {
   return (
     <>
       {phase !== "ended" && <Progress view={view} />}
-      {leavesFolders && (
-        <p className="quiet">
-          The archives go to the top of downloads, without the folders that they were in.
-        </p>
-      )}
-      {there.length > 0 && units.total > 1 && (
-        <p className="quiet">
-          {formatCount(there.length, "name")} {wasOrWere(there.length)} in downloads already:{" "}
-          <ListedNames names={there} /> Only names were compared
-          {isFolderThere && ", so what is new in a folder was not added"}.
-        </p>
-      )}
-      <NotAdded view={view} keepFocus={keepFocus} />
       <Sending rows={view.sending} />
-      {emptyFolders > 0 && (
-        <p className="quiet">
-          {formatCount(emptyFolders, "empty folder")} {wasOrWere(emptyFolders)} left out, because
-          only files can be uploaded.
-        </p>
+      <NotAdded view={view} keepFocus={keepFocus} />
+      {there.length > 0 && (
+        <Fact label={units.total > 1 ? "Already There" : null}>
+          {units.total > 1 && <FirstNames names={there} />}
+          <p>
+            {isFolderThere
+              ? "Only names were compared, so what is new in a folder was not added."
+              : "Only names were compared."}
+          </p>
+        </Fact>
       )}
       {renamed.length > 0 && (
-        <p className="quiet">
+        <Fact label="Renamed">
           <Renamed names={renamed} />
-        </p>
+        </Fact>
+      )}
+      {(leavesFolders || emptyFolders > 0) && (
+        <Fact label="Left Out">
+          {leavesFolders && <p>Folders Around Archives</p>}
+          {emptyFolders > 0 && <p>{formatCount(emptyFolders, "Empty Folder")}</p>}
+        </Fact>
       )}
     </>
   );
 }
 
-function describeStatus(view: UploadView): string | null {
-  if (view.kind === "reading") return null;
-  if (view.kind === "empty") return "It has no file that Satchel would import.";
-  if (view.phase === "ended") return describeOutcome(view);
-  return view.isRetrying ? "There was no answer. The page tries again by itself." : null;
+interface FactProps {
+  /** Null when what stands above says it. */
+  readonly label: string | null;
+  readonly children: ReactNode;
 }
 
+/** Something to know about what was dropped, which stays until it is closed. */
+function Fact({ label, children }: FactProps) {
+  return (
+    <div className="fact-row">
+      {label !== null && <h4>{label}</h4>}
+      <div>{children}</div>
+    </div>
+  );
+}
+
+/** One word or number for each case, which is said when it changes. */
+function describeStatus(view: UploadView): string | null {
+  if (view.kind !== "drop") return null;
+  if (view.phase === "ended") return describeOutcome(view);
+  return view.phase === "running" && view.isRetrying
+    ? "No Answer, Trying Again"
+    : PHASE_LABELS[view.phase];
+}
+
+const PHASE_LABELS: Readonly<Record<Exclude<DropView["phase"], "ended">, string>> = {
+  waiting: "Waiting",
+  running: "Uploading",
+  held: "Stopped",
+  cancelling: "Cancelling",
+};
+
+/** Why nothing goes on, and what to do about it. */
 function describeHold({ kind, error }: Hold): string {
   switch (kind) {
     case "login":
-      return "Your session has ended. Log in, and then go on. What has arrived is not sent again.";
+      return "Your session has ended. Log in, and then go on.";
     case "disk":
       return `${error.message} Make room, and then go on.`;
     case "failing":
-      return "Several failed one after the other, so nothing more is sent. The reasons are below.";
+      return "Several failed one after the other, so nothing more is sent.";
   }
 }
 
-/** How an upload ended, for one archive or folder or for many (AC-U117, AC-U118). */
-function describeOutcome({ units, isFolderThere, isCancelled }: DropView): string {
-  const { total, added, there, refused, failed, unsure } = units;
-  if (total === 1) {
-    if (added === 1) return `It was added. ${IMPORT_GOES_ON}`;
-    if (there === 1) {
-      const loss = isFolderThere ? ", so what is new in the folder was not added" : "";
-      return `It was not added, because its name is in downloads already. Only the name was compared${loss}.`;
-    }
-    if (unsure === 1) return "Nobody can tell whether it was added.";
-    return isCancelled ? "It was cancelled, so nothing was added." : "It was not added.";
-  }
-  const others = [
-    ...(there > 0 ? [`${formatNumber(there)} ${wasOrWere(there)} there already`] : []),
-    ...(refused > 0 ? [`${formatNumber(refused)} ${wasOrWere(refused)} refused`] : []),
-    ...(failed > 0 ? [`${formatNumber(failed)} failed`] : []),
-    ...(unsure > 0 ? [`${formatNumber(unsure)} may have been added`] : []),
-  ];
-  const rest = total - added;
+const END_LABELS: Readonly<Record<UnitEnd, string>> = {
+  added: "Added",
+  there: "Already There",
+  refused: "Refused",
+  failed: "Failed",
+  unsure: "Not Certain",
+  cancelled: "Cancelled",
+};
+const ENDS = Object.keys(END_LABELS) as readonly UnitEnd[];
+
+/**
+ * How an upload ended, for one archive or folder or for many, with how many were added and how many
+ * not (AC-U117, AC-U118).
+ */
+function describeOutcome({ units }: DropView): string {
+  const { total, added } = units;
+  const others = ENDS.filter((end) => end !== "added" && units[end] > 0);
+  if (total === 1) return END_LABELS[others[0] ?? "added"];
   const count =
-    rest === 0
-      ? `All ${formatNumber(total)} were added.`
-      : `${formatNumber(added)} of ${formatNumber(total)} ${wasOrWere(added)} added, and ${formatNumber(rest)} ${wasOrWere(rest)} not.`;
-  return [
-    ...(isCancelled ? ["It was cancelled."] : []),
-    count,
-    ...(others.length > 0 ? [`Of those, ${LIST.format(others)}.`] : []),
-    ...(added > 0 ? [IMPORT_GOES_ON] : []),
-  ].join(" ");
-}
-
-function wasOrWere(count: number): string {
-  return count === 1 ? "was" : "were";
+    added === total
+      ? `All ${formatNumber(total)} Added`
+      : `${formatNumber(added)} of ${formatNumber(total)} Added`;
+  return [count, ...others.map((end) => `${formatNumber(units[end])} ${END_LABELS[end]}`)].join(
+    ", ",
+  );
 }
 
 function Progress({ view: { units, files, bytes } }: { readonly view: DropView }) {
   const texts = [
     ...(units.total > 1
-      ? [`${formatNumber(units.added)} of ${formatNumber(units.total)} added`]
+      ? [`${formatNumber(units.added)} of ${formatNumber(units.total)} Added`]
       : []),
     ...(files.total > 1
-      ? [`${formatNumber(files.arrived)} of ${formatCount(files.total, "file")} arrived`]
+      ? [`${formatNumber(files.arrived)} of ${formatCount(files.total, "File")}`]
       : []),
-    `${formatSize(bytes.sent)} of ${formatSize(bytes.total)} sent`,
+    `${formatSize(bytes.sent)} of ${formatSize(bytes.total)}`,
   ];
   return (
-    <>
-      <p className="quiet">{texts.join(", ")}</p>
-      <Bar label="The whole upload" {...bytes} />
-    </>
+    <div>
+      <p className="numbers">{texts.join(", ")}</p>
+      <Bar label="All Files" {...bytes} />
+    </div>
   );
 }
 
@@ -368,7 +378,7 @@ function Sending({ rows }: { readonly rows: readonly SendingRow[] }) {
       {rows.map(({ path, sent, size }) => (
         <li key={path}>
           <Name>{path}</Name>
-          <span className="quiet">
+          <span className="numbers">
             {formatSize(sent)} of {formatSize(size)}
           </span>
           <Bar label={`Progress of ${path}`} sent={sent} total={size} />
@@ -379,29 +389,27 @@ function Sending({ rows }: { readonly rows: readonly SendingRow[] }) {
 }
 
 function NotAdded({ view, keepFocus }: DetailsProps) {
-  const { key, notAdded, moreNotAdded, canSendAll } = view;
+  const { key, units, notAdded, moreNotAdded, canSendAll } = view;
   if (notAdded.length === 0) return null;
   return (
     <div className="not-added">
-      <div className="with-button">
-        <p className="quiet">These were not added at first.</p>
-        {canSendAll && (
-          <BarButton
-            className="plain"
-            onClick={() => {
-              keepFocus();
-              uploads.sendAgain(key);
-            }}
-          >
-            Send All Again
-          </BarButton>
-        )}
-      </div>
+      {canSendAll && (
+        <BarButton
+          className="plain"
+          onClick={() => {
+            keepFocus();
+            uploads.sendAgain(key);
+          }}
+        >
+          Send All Again
+        </BarButton>
+      )}
       <ul className="files" aria-label="Not Added">
         {notAdded.map((row) => (
           <NotAddedRow
             key={row.index}
             row={row}
+            isOnly={units.total === 1}
             sendAgain={() => {
               keepFocus();
               uploads.sendAgain(key, row.index);
@@ -409,53 +417,46 @@ function NotAdded({ view, keepFocus }: DetailsProps) {
           />
         ))}
       </ul>
-      {moreNotAdded > 0 && (
-        <p className="quiet">
-          {formatNumber(moreNotAdded)} more {wasOrWere(moreNotAdded)} not added. Only the first{" "}
-          {notAdded.length} are listed.
-        </p>
-      )}
+      {moreNotAdded > 0 && <p className="quiet">{formatNumber(moreNotAdded)} More Not Added</p>}
     </div>
   );
 }
 
 interface NotAddedRowProps {
   readonly row: UnitRow;
+  /** The name and the state of the only one are above it already. */
+  readonly isOnly: boolean;
   readonly sendAgain: () => void;
 }
 
-function NotAddedRow({ row, sendAgain }: NotAddedRowProps) {
+/** It stays in the list when it is sent again, so that nothing moves under the pointer (AC-U116). */
+function NotAddedRow({ row, isOnly, sendAgain }: NotAddedRowProps) {
   const { name, state, error, canSend } = row;
   return (
     <li>
-      <Name>{name}</Name>
-      <span className={isGood(state) ? "quiet" : "no"}>{UNIT_LABELS[state]}</span>
+      {!isOnly && (
+        <>
+          <Name>{name}</Name>
+          <span className={isGood(state) ? "quiet" : "no"}>{UNIT_LABELS[state]}</span>
+        </>
+      )}
       {state === "unsure" && <p>It may have been added. Look under Recent Activity.</p>}
-      {error !== null && state !== "there" && (
-        <p>
-          {error.message}{" "}
-          {canSend && (
-            <BarButton className="plain" onClick={sendAgain}>
-              Send Again
-            </BarButton>
-          )}
-        </p>
+      {error !== null && state !== "there" && <p>{error.message}</p>}
+      {canSend && (
+        <BarButton className="plain" onClick={sendAgain}>
+          Send Again
+        </BarButton>
       )}
     </li>
   );
 }
 
 const UNIT_LABELS: Readonly<Record<UnitRow["state"], string>> = {
-  waiting: "Waits to be sent again",
-  opening: "Sent again",
-  sending: "Sent again",
-  adding: "Sent again",
-  added: "Added",
-  there: "There already",
-  refused: "Refused",
-  failed: "Failed",
-  unsure: "Not certain",
-  cancelled: "Cancelled",
+  ...END_LABELS,
+  waiting: "Waiting",
+  opening: "Sending Again",
+  sending: "Sending Again",
+  adding: "Sending Again",
 };
 
 function isGood(state: UnitRow["state"]): boolean {
@@ -468,41 +469,39 @@ function Names({ names }: { readonly names: readonly string[] }) {
   return (
     <>
       <Name>{first}</Name>
-      {others.length > 0 && ` and ${formatNumber(others.length)} more`}
+      {others.length > 0 && ` and ${formatNumber(others.length)} More`}
     </>
   );
 }
 
-/** The first names with commas, and how many there are besides those. */
-function ListedNames({ names }: { readonly names: readonly string[] }) {
-  const more = names.length - MAX_NAMES_TOLD;
+/** The first names, and how many there are besides those. */
+function FirstNames({ names }: { readonly names: readonly string[] }) {
   return (
-    <>
-      {names.slice(0, MAX_NAMES_TOLD).map((name, index) => (
-        <span key={name}>
-          {index > 0 && ", "}
+    <ul className="names">
+      {names.slice(0, MAX_NAMES_TOLD).map((name) => (
+        <li key={name}>
           <Name>{name}</Name>
-        </span>
+        </li>
       ))}
-      {more > 0 && ` and ${formatNumber(more)} more`}.
-    </>
+      <More count={names.length - MAX_NAMES_TOLD} />
+    </ul>
   );
 }
 
-/** Says which names some disk cannot hold, and what they are now (AC-U81). */
+/** Names that some disk cannot hold, and what they are now (AC-U81). */
 function Renamed({ names }: { readonly names: readonly ChangedName[] }) {
-  if (names.length === 0) return null;
-  const more = names.length - MAX_NAMES_TOLD;
   return (
-    <>
-      Some disks cannot hold every name, so{" "}
-      {names.slice(0, MAX_NAMES_TOLD).map(({ from, to }, index) => (
-        <span key={from}>
-          {index > 0 && ", "}
-          <Name>{from}</Name> is now <Name>{to}</Name>
-        </span>
+    <ul className="names">
+      {names.slice(0, MAX_NAMES_TOLD).map(({ from, to }) => (
+        <li key={from}>
+          <Name>{from}</Name> → <Name>{to}</Name>
+        </li>
       ))}
-      {more > 0 && ` and ${formatNumber(more)} more were changed`}.
-    </>
+      <More count={names.length - MAX_NAMES_TOLD} />
+    </ul>
   );
+}
+
+function More({ count }: { readonly count: number }) {
+  return count > 0 && <li className="quiet">{formatNumber(count)} More</li>;
 }
