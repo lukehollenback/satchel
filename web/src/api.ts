@@ -46,8 +46,12 @@ export async function readJson<T>(
 }
 
 /** Reads a file as it is, in the same way. */
-export async function readBytes(path: string, signal?: AbortSignal): Promise<Uint8Array> {
-  return read(path, acceptBytes, signal);
+export async function readBytes(
+  path: string,
+  signal?: AbortSignal,
+  limitMs?: number,
+): Promise<Uint8Array> {
+  return read(path, acceptBytes, signal, limitMs);
 }
 
 async function read<T>(
