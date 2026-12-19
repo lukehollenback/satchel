@@ -9,6 +9,8 @@ import { getPack } from "../../src/query/pack-details.ts";
 import { setPackStatus } from "../../src/query/packs.ts";
 import { listPackAssets, searchShelves } from "../../src/query/search.ts";
 import { writeZip } from "../support/archives.ts";
+import { editAssetShown, editPackShown } from "../support/edits.ts";
+import { mergeShown } from "../support/grouping.ts";
 import { scanAndImport, withImportLibrary } from "../support/importing.ts";
 import { openTestLibrary } from "../support/library.ts";
 import { addPack, confirmShown, licenseIdOf, propose } from "../support/licenses.ts";
@@ -173,7 +175,7 @@ test("AC-U187 a dismissed review stays dismissed until another pack is ready", (
       [
         "pack",
         { id: forest, name: "Forest", assetKind: null },
-        [{ id: forest, name: "Forest", assets: 1 }],
+        [{ id: forest, name: "Forest" }],
         true,
       ],
     );
@@ -224,11 +226,11 @@ test("AC-U162 AC-U188 a pack has its notices and those of its license, and a lic
         cc0: typesOf(notices.ofLicense(cc0)),
       };
     };
-    const ofForest = ["confirm-license", "license-copy", "license-copy", "file-missing"];
+    const ofForest = ["confirm-license", "license-copy", "license-copy"];
     assert.deepEqual(await about(), {
       Bare: ["choose-license"],
       Castle: ["confirm-license", "license-copy"],
-      Forest: [...ofForest, "ready-for-review"],
+      Forest: ["file-missing", "ready-for-review", ...ofForest],
       mit: ["confirm-license", "license-copy"],
       cc0: ["license-copy"],
     });
@@ -240,11 +242,69 @@ test("AC-U162 AC-U188 a pack has its notices and those of its license, and a lic
     assert.deepEqual(after, {
       Bare: ["choose-license"],
       Castle: ["confirm-license", "license-copy"],
-      Forest: ["license-copy", "license-copy", "file-missing"],
+      Forest: ["file-missing", "license-copy", "license-copy"],
       mit: ["confirm-license", "license-copy"],
       cc0: ["license-copy"],
     });
     assert.deepEqual(typesOf((await getPack(ctx, bare)).notices), ["choose-license"]);
+  }));
+
+test("AC-U189 a notice about many packs lists only its own in the details of a pack or an asset", () =>
+  withContext(async (ctx) => {
+    const ids: string[] = [];
+    for (let n = 0; n < 1400; n += 1) {
+      const packId = await addPack(ctx, `A pack with a name of usual length ${n}`);
+      await setPackStatus(ctx, packId, "analyzed");
+      ids.push(packId);
+    }
+    const packId = ids[700] ?? "";
+    const [assetId] = (await assetIds(ctx, packId)).values();
+    const asset = await getAsset(ctx, assetId ?? "");
+    assert.ok(JSON.stringify(asset).length < 10_000, `${JSON.stringify(asset).length}`);
+
+    const whole = await listInbox(ctx);
+    const { notices } = await getPack(ctx, packId);
+    assert.deepEqual(asset.notices, notices);
+    assert.deepEqual(typesOf(notices), ["choose-license", "ready-for-review"]);
+    for (const [index, item] of whole.entries()) {
+      assert.ok(item.type === "choose-license" || item.type === "ready-for-review");
+      assert.deepEqual([item.packs.length, item.packCount], [1400, 1400]);
+      const packs = item.packs.filter((pack) => pack.id === packId);
+      assert.equal(packs.length, 1);
+      assert.deepEqual(notices[index], { ...item, packs });
+    }
+
+    const review = notices.find((item) => item.type === "ready-for-review") ?? assert.fail();
+    await dismissInboxItem(ctx, review.key, review.fingerprint);
+    assert.deepEqual(typesOf(await listInbox(ctx)), ["choose-license"]);
+  }));
+
+test("AC-U186 files that are gone count anew when their asset stops being ignored", () =>
+  withContext(async (ctx) => {
+    const packId = await addPack(ctx, "Forest", ["Oak", "Elm", "Ash"]);
+    const ids = await assetIds(ctx, packId);
+    const idOf = (name: string) => ids.get(name) ?? "";
+    const missing = async () => (await only(ctx, "file-missing"))?.files ?? null;
+    await editAssetShown(ctx, idOf("Elm"), { isIgnored: true });
+    await scanned(ctx, packId, ["Elm"], "gone");
+    await scanned(ctx, packId, ["Oak"], "gone");
+    await dismiss(ctx, "file-missing");
+    await editAssetShown(ctx, idOf("Elm"), { isIgnored: false });
+    assert.equal(await missing(), 2, "Taken back alone.");
+
+    await dismiss(ctx, "file-missing");
+    await editPackShown(ctx, packId, { isIgnored: true });
+    await editPackShown(ctx, packId, { isIgnored: false });
+    assert.equal(await missing(), 2, "Taken back with its pack.");
+
+    await editAssetShown(ctx, idOf("Elm"), { isIgnored: true });
+    await dismiss(ctx, "file-missing");
+    await mergeShown(ctx, idOf("Ash"), [idOf("Elm")]);
+    assert.equal(await missing(), 2, "Merged into one that is not ignored.");
+
+    await dismiss(ctx, "file-missing");
+    await editAssetShown(ctx, idOf("Oak"), { isIgnored: true });
+    assert.equal(await missing(), null, "Less is left than was dismissed.");
   }));
 
 test("AC-U162 an asset has its own notices first, then those of its pack and of its license", () =>
@@ -266,9 +326,9 @@ test("AC-U162 an asset has its own notices first, then those of its pack and of 
       ["license-copy", "CC0 1.0"],
     ]);
     assert.deepEqual(await of("Oak"), [
+      ["file-missing", "Elm"],
       ["confirm-license", "MIT License"],
       ["license-copy", "MIT License"],
-      ["file-missing", "Elm"],
     ]);
   }));
 
@@ -313,6 +373,7 @@ test("AC-U188 no notice and no page with notices reads every asset or file", () 
     const packId = await addPack(ctx, "Forest", ["Oak", "Elm"]);
     await propose(ctx, packId, await licenseIdOf(ctx, "mit"));
     await scanned(ctx, packId, ["Oak", "Elm"], "gone");
+    await setPackStatus(ctx, packId, "analyzed");
     const assetId = (await assetIds(ctx, packId)).get("Oak") ?? "";
     const runs = {
       inbox: (hooked: Context) => listInbox(hooked),
@@ -331,6 +392,8 @@ test("AC-U188 no notice and no page with notices reads every asset or file", () 
         // That index holds only the files that are gone.
         if (step.includes("COVERING INDEX files_missing")) continue;
         assert.doesNotMatch(step, /^SCAN (files|gone|assets|asset_search|s)\b/, name);
+        // To count the assets of every pack that is ready reads most of a library.
+        if (name === "inbox") assert.doesNotMatch(step, /asset_search/, name);
       }
     }
   }));

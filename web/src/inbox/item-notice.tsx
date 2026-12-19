@@ -367,7 +367,7 @@ function ReadyForReview({ item, on, tell }: NoticeOf<"ready-for-review">) {
     <Notice
       type={item.type}
       subject={subjectOf(item, on)}
-      fact={formatCount(item.packs.length, "Pack")}
+      fact={formatCount(item.packCount, "Pack")}
       problem={actions.problem}
       actions={
         <>

@@ -671,11 +671,22 @@ test("a site that cannot be reached is a failure in plain words", LIMITED, () =>
   withWebServer(
     (_request, response) => response.destroy(),
     async (server: WebServer) => {
-      const unknown = async () => {
-        throw Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" });
-      };
       const { options } = server;
-      await assertFailed(read(server.at("/"), { ...options, lookup: unknown }), /was not found/);
+      const problem = (code: string) => Object.assign(new Error(`queryA ${code}`), { code });
+      const failing = (error: Error) => ({ ...options, lookup: () => Promise.reject(error) });
+      // The name servers are asked for both kinds of addresses, and each question has an error.
+      const both = (...codes: string[]) => new AggregateError(codes.map(problem));
+      const unknown = [problem("ENOTFOUND"), problem("ENODATA"), both("ENOTFOUND", "ENODATA")];
+      for (const error of unknown) {
+        await assertFailed(read(server.at("/"), failing(error)), /^The site was not found\.$/);
+      }
+      const silent = [problem("ETIMEOUT"), problem("ESERVFAIL"), both("ENODATA", "ECONNREFUSED")];
+      for (const error of [...silent, new Error("It broke.")]) {
+        await assertFailed(
+          read(server.at("/"), failing(error)),
+          /^The name of the site could not be looked up\.$/,
+        );
+      }
       await assertFailed(
         read(server.at("/"), { ...options, lookup: async () => [] }),
         /was not found/,
