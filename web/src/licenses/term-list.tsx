@@ -137,6 +137,8 @@ function TermFields({ term, draft, now, problem, onEdit }: TermFieldsProps) {
           placeholder="Note"
           rows={1}
           maxLength={MAX_NOTE}
+          aria-invalid={problem !== undefined}
+          aria-describedby={problem === undefined ? undefined : `problem-${key}`}
           dir="auto"
           value={typed ?? saved}
           onChange={(event) => onEdit({ note: event.target.value })}
@@ -146,7 +148,7 @@ function TermFields({ term, draft, now, problem, onEdit }: TermFieldsProps) {
           }}
         />
         {problem !== undefined && (
-          <p role="alert" className="no">
+          <p id={`problem-${key}`} role="alert" className="no">
             {problem}
           </p>
         )}

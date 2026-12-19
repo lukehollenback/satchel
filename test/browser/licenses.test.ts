@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { Page } from "playwright-core";
+
 import { PageRefusedError } from "../../src/licenses/read-page.ts";
 import { assignLicense, getLicense, savePersonCopy } from "../../src/query/license-admin.ts";
 import { editLicense } from "../../src/query/license-edit.ts";
@@ -50,6 +52,14 @@ const POLL_MS = 5000;
 const REFUSED = /401 \(Unauthorized\)/;
 const CONFLICT = /409 \(Conflict\)/;
 const BAD_REQUEST = /400 \(Bad Request\)/;
+
+const loginOf = (page: Page) => page.getByRole("dialog", { name: "Log In" });
+
+async function logIn(page: Page): Promise<void> {
+  await page.getByLabel("Password").fill(PASSWORD);
+  await button(page, "Log In").click();
+  await loginOf(page).waitFor({ state: "hidden" });
+}
 test(
   "AC-U30 the list shows what each license is about, and takes another one",
   TEST_TIMEOUT,
@@ -280,6 +290,108 @@ test(
     assert.equal((await getLicense(site.ctx, id)).name, "Harbor License");
   },
 );
+
+test("AC-D17 AC-U177 a refusal of the server is told at its term", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addLicensed(site, "Castle", { "LICENSE.txt": TERMS });
+  const id = await licenseIdOf(site.ctx, "example-license");
+  const page = await site.open(`/licenses/${id}`, { expected: [BAD_REQUEST] });
+  const changes = noteChanges(page);
+  const marked = page.getByText("Nothing was saved. Change what is marked.");
+  const note = page.getByLabel("Note on AI Training");
+  await startEditing(page);
+  await page.getByLabel("Version").fill("2.0");
+  await answer(page, "AI Training", "No").click();
+  // The field takes no longer text than the server does, so only without its limit one is refused.
+  await note.evaluate("(field) => field.removeAttribute('maxlength')");
+  const tooLong = "a".repeat(10_001);
+  await note.fill(tooLong);
+  await button(page, "Save").click();
+  await marked.waitFor();
+  await term(page, "AI Training")
+    .getByRole("alert")
+    .getByText(/10,?000/)
+    .waitFor();
+  assert.equal(await page.getByRole("form").getByRole("alert").count(), 1, "At no other field");
+  assert.equal(await note.getAttribute("aria-invalid"), "true");
+  assert.equal(await note.inputValue(), tooLong);
+  await assertChecked(answer(page, "AI Training", "No"), true, "The refused answer");
+  assert.equal(await news(page).count(), 0, "This license did not change.");
+  const before = await getLicense(site.ctx, id);
+  assert.equal(before.version, null, "Nothing of it is saved.");
+
+  await note.fill("Section 3.");
+  assert.equal(await page.getByRole("form").getByRole("alert").count(), 0);
+  assert.equal(await note.getAttribute("aria-invalid"), "false");
+  assert.equal(await marked.count(), 0, "Nothing is marked.");
+  await button(page, "Save").click();
+  await said(page, "Saved").waitFor();
+  assert.deepEqual(changes, [`PATCH /licenses/${id}`, `PATCH /licenses/${id}`]);
+  const { version, terms } = await getLicense(site.ctx, id);
+  const saved = terms.find((each) => each.key === "ai_training");
+  assert.deepEqual([version, saved?.value, saved?.note], ["2.0", "no", "Section 3."]);
+});
+
+test("AC-U177 typed details are still there after a login", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t, { env: { UI_PASSWORD: PASSWORD } });
+  await addLicensed(site, "Castle", { "LICENSE.txt": TERMS });
+  const id = await licenseIdOf(site.ctx, "example-license");
+  const page = await site.open(`/licenses/${id}`, { expected: [REFUSED] });
+  const name = page.getByLabel("Name", { exact: true });
+  const credit = page.getByLabel("Credit Text");
+  const assertTyped = async (when: string): Promise<void> => {
+    assert.equal(await name.inputValue(), "Harbor License", when);
+    assert.equal(await credit.inputValue(), "Art by Harbor Works.", when);
+    await assertChecked(answer(page, "AI Training", "No"), true, when);
+  };
+  await logIn(page);
+  await startEditing(page);
+  await name.fill("Harbor License");
+  await answer(page, "AI Training", "No").click();
+  await credit.fill("Art by");
+  await page.context().clearCookies();
+  await page.clock.fastForward(POLL_MS);
+  await loginOf(page).getByText("Your session has ended.").waitFor();
+  await logIn(page);
+  // A person goes on typing where they were.
+  await page.locator("textarea:focus").waitFor();
+  await page.keyboard.type(" Harbor Works.");
+  await assertTyped("After the login");
+
+  // The same when it is the save itself that finds out.
+  const changes = noteChanges(page);
+  await settle(page);
+  await page.context().clearCookies();
+  await button(page, "Save").click();
+  await loginOf(page).waitFor();
+  await logIn(page);
+  await page.getByText("Your session had ended, so nothing was sent.").waitFor();
+  await assertTyped("After a save that was refused");
+  assert.deepEqual(changes, [`PATCH /licenses/${id}`, "POST /login"]);
+  assert.equal((await getLicense(site.ctx, id)).name, "Example License");
+  await button(page, "Save").click();
+  await said(page, "Saved").waitFor();
+  const { name: savedName, creditText } = await getLicense(site.ctx, id);
+  assert.deepEqual([savedName, creditText], ["Harbor License", "Art by Harbor Works."]);
+});
+
+test("AC-U161 the page says once that a license is not confirmed", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addLicensed(site, "Castle", { "LICENSE.txt": TERMS });
+  const id = await licenseIdOf(site.ctx, "example-license");
+  const page = await site.open(`/licenses/${id}`);
+  const main = page.getByRole("main");
+  const notice = main.getByText("License Not Confirmed", { exact: true });
+  await notice.waitFor();
+  await main.locator(".facts").getByText("1 Pack", { exact: true }).waitFor();
+  assert.equal(await main.getByText("Not Confirmed", { exact: true }).count(), 0);
+
+  // That it is confirmed says no notice.
+  await pack(page, "Castle").check();
+  await button(page, "Confirm for 1 Pack").click();
+  await notice.waitFor({ state: "detached" });
+  await main.locator(".facts").getByText("Confirmed", { exact: true }).waitFor();
+});
 
 test("AC-U70 AC-U177 no detail is saved over unread news", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
@@ -591,13 +703,8 @@ test(
     const site = await openSite(t, { env: { UI_PASSWORD: PASSWORD } });
     const mit = await licenseIdOf(site.ctx, "mit");
     const page = await site.open(`/licenses/${mit}`, { expected: [REFUSED] });
-    const login = page.getByRole("dialog", { name: "Log In" });
-    const logIn = async () => {
-      await page.getByLabel("Password").fill(PASSWORD);
-      await button(page, "Log In").click();
-      await login.waitFor({ state: "hidden" });
-    };
-    await logIn();
+    const login = loginOf(page);
+    await logIn(page);
     const field = textField(page);
     await field.fill("Half of");
     await startEditing(page);
@@ -608,7 +715,7 @@ test(
     await page.clock.fastForward(POLL_MS);
     await login.getByText("Your session has ended.").waitFor();
     assert.equal(await field.inputValue(), "Half of");
-    await logIn();
+    await logIn(page);
     // A person goes on typing where they were.
     await page.locator(".add-copy textarea:focus").waitFor();
     await page.keyboard.type(" a text");
@@ -622,7 +729,7 @@ test(
     await page.context().clearCookies();
     await button(page, "Save Copy").click();
     await login.waitFor();
-    await logIn();
+    await logIn(page);
     assert.equal(await field.inputValue(), "Half of a text");
     await page.getByText("Your session had ended, so nothing was sent.").waitFor();
     assert.deepEqual(changes, [`POST /licenses/${mit}/copies`, "POST /login"]);

@@ -54,6 +54,8 @@ interface Edit {
 export function LicenseView({ license }: { readonly license: LicenseDetailsView }) {
   const { id, name, url, uses, packs } = license;
   const state = stateOf(packs);
+  // A notice says it already, except when only packs that are ignored wait for it.
+  const isToldByNotice = license.notices.some((notice) => notice.type === "confirm-license");
   const draft = useLicenseDraft(license);
   const { known, decidedOn, confirming, choices, refusal, madeFrom, details } = draft;
   const isEditing = details !== null;
@@ -194,7 +196,7 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
         </div>
       </div>
       <p className="facts">
-        {state !== null && <LicenseStateLabel state={state} hasCopy={null} />}
+        {state !== null && !isToldByNotice && <LicenseStateLabel state={state} hasCopy={null} />}
         <span className="chip">
           <Glyph name="pack" />
           {describePacks(packs)}
