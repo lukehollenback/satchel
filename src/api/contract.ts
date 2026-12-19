@@ -617,7 +617,7 @@ const inboxItemSchema = z.discriminatedUnion("type", [
     ...inboxItemFields,
     type: z.literal("ready-for-review"),
     /** Only the one of the page in the details of a pack and of an asset. */
-    packs: z.array(z.strictObject({ id: idSchema, name: text, assets: count })).readonly(),
+    packs: z.array(z.strictObject({ id: idSchema, name: text })).readonly(),
     /** How many packs it is about, also where `packs` has one of them. */
     packCount: count,
   }),

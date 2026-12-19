@@ -51,7 +51,7 @@ The look goes to `main` after task 8, milestone 3 after task 10.
 In `src/api/contract.ts`:
 
 - Every Inbox item gets `about: "license" | "pack" | "asset" | "archive"` and `subject: { id, name, assetKind: AssetKind | null } | null`, which is null when it is about several. `needsPerson` goes. `canDismiss` stays.
-- New types `file-missing` (`files`, `assets`, `packId`) and `ready-for-review` with `packs: { id, name, assets }[]`.
+- New types `file-missing` (`files`, `assets`, `packId`) and `ready-for-review` with `packs: { id, name }[]`.
 - `packDetailsSchema`, `assetDetailsSchema` and `licenseDetailsSchema` get `notices: InboxItemView[]`, the related ones in the order of the Inbox, the subject's own first. The server takes them from the remembered Inbox, so they cost no new look at the library.
 - A shelf gets `notices: number` and `collection: { id, name } | null`, and no longer needs `hasLicenseCopy`. The list of licenses gets `notices: number`.
 - A card gets `hasNotice: boolean`, which is true when a file of the asset is missing.

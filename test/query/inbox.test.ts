@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, rename } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { auditStamp, type Context, IMPORTER, withActor } from "../../src/context.ts";
@@ -14,6 +14,7 @@ import { claimNextJob, enqueueJob, failJob, finishJob } from "../../src/query/jo
 import { assignLicense, createLicense } from "../../src/query/license-admin.ts";
 import { LICENSE_COPY_KEY } from "../../src/query/license-copy-jobs.ts";
 import { createStagedPack, setPackStatus } from "../../src/query/packs.ts";
+import { revisionOf } from "../../src/query/revision.ts";
 import { requestSidecar } from "../../src/query/sidecars.ts";
 import { writeZip, type ZipEntries } from "../support/archives.ts";
 import {
@@ -447,6 +448,20 @@ test("AC-U13 a dismissed sidecar that cannot be used comes back with the same co
     assert.equal((await onlyItem(lib.ctx, "sidecar")).detail, detail);
   }));
 
+test("AC-U8 AC-U13 other words for the same reason bring nothing back", () =>
+  withSidecar({ format: "other" }, async (lib) => {
+    await writeFile(await lib.inDownloads("broken.zip"), "no archive");
+    await scanAndImport(lib);
+    const types = ["sidecar", "failed-import"] as const;
+    for (const type of types) await dismiss(lib.ctx, type);
+    const { db } = lib.ctx;
+    const refused = db.updateTable("archives").set({ sidecar_error: "Said in another way." });
+    await refused.where("sidecar_error", "is not", null).execute();
+    const failed = db.updateTable("archives").set({ error: "Said in another way." });
+    await failed.where("state", "=", "failed").execute();
+    for (const type of types) assert.deepEqual(await itemsOf(lib.ctx, type), [], type);
+  }));
+
 test("AC-U13 a dismissed sidecar comes back when an import refuses it again", () =>
   withImportLibrary(async (lib) => {
     await addZip(lib, "forest_v1.zip", { "a.dat": "a" });
@@ -494,6 +509,20 @@ test("paths of a sidecar that match nothing are listed, at most three of them by
       item.detail,
       'No file in the pack has these paths: "1.png", "2.png", "<i>3</i>.png" and 2 more.',
     );
+    const { sidecar_sha256, sidecar_noted_at } = await only(lib);
+    assert.equal(
+      item.fingerprint,
+      revisionOf([
+        "unmatched",
+        sidecar_sha256,
+        [
+          [5, paths.slice(0, 3)],
+          [0, []],
+        ],
+        sidecar_noted_at,
+      ]),
+      "AC-U13 It is made of what is so, and not of the words for it.",
+    );
     await writeSidecar(lib, "pack.zip", sidecarJson());
     await scan(lib);
     assert.equal((await onlyItem(lib.ctx, "sidecar")).problem, "changed", "One item is enough.");
@@ -540,14 +569,8 @@ test("packs ready for review are one item at the end, until they are reviewed", 
     for (const packId of packs) await setPackStatus(ctx, packId, "analyzed");
     const item = await onlyItem(ctx, "ready-for-review");
     assert.deepEqual(
-      [item.packs.map(({ name, assets }) => [name, assets]), item.canDismiss],
-      [
-        [
-          ["Castle", 1],
-          ["Forest", 1],
-        ],
-        true,
-      ],
+      [item.packs.map(({ name }) => name), item.canDismiss],
+      [["Castle", "Forest"], true],
     );
     assert.equal((await listInbox(ctx)).at(-1)?.type, "ready-for-review");
     for (const packId of packs) await setPackStatus(ctx, packId, "reviewed");

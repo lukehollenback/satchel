@@ -103,12 +103,7 @@ export type InboxItem = InboxItemBase &
     | {
         readonly type: "ready-for-review";
         /** Only the one of the page in the details of a pack and of an asset. */
-        readonly packs: readonly {
-          readonly id: string;
-          readonly name: string;
-          /** Without ignored ones. */
-          readonly assets: number;
-        }[];
+        readonly packs: readonly { readonly id: string; readonly name: string }[];
         /** How many packs it is about, also where `packs` has one of them. */
         readonly packCount: number;
       }
@@ -364,7 +359,8 @@ async function findFailedImports({ db }: Context): Promise<readonly Notice[]> {
       item: {
         type: "failed-import",
         key: `failed-import:${row.id}`,
-        fingerprint: revisionOf([row.sha256, reason, keptFolders, row.failed_at]),
+        // Without the reason, because it can be said in other words (AC-U8).
+        fingerprint: revisionOf([row.sha256, keptFolders, row.failed_at]),
         ...aboutArchive(row.id, row.path),
         canDismiss: true,
         archiveId: row.id,
@@ -408,19 +404,20 @@ async function findSidecarProblems({ db }: Context): Promise<readonly Notice[]> 
       problem: "changed" | "invalid" | "unmatched",
       detail: string,
       content: string | null,
-      paths: number | null = null,
+      mismatches: readonly Mismatch[] = [],
     ): Notice => ({
       item: {
         type: "sidecar",
         key: `sidecar:${row.id}`,
-        fingerprint: revisionOf([problem, content, detail, row.sidecar_noted_at]),
+        // Never of the words for it, which can change without anything new (AC-U13).
+        fingerprint: revisionOf([problem, content, mismatches, row.sidecar_noted_at]),
         ...aboutArchive(row.id, row.path),
         canDismiss: true,
         archiveId: row.id,
         path: row.path,
         problem,
         detail,
-        paths,
+        paths: mismatches.length === 0 ? null : row.unmatchedCount + row.ambiguousCount,
       },
       packIds: row.pack_id === null ? [] : [row.pack_id],
       licenseId: null,
@@ -431,15 +428,19 @@ async function findSidecarProblems({ db }: Context): Promise<readonly Notice[]> 
     if (row.sidecar_error !== null) {
       return [item("invalid", row.sidecar_error, row.sidecar_refused)];
     }
-    const lists = [
-      namePaths("No file in the pack has these paths", row.unmatched, row.unmatchedCount),
-      namePaths("These paths could mean several files", row.ambiguous, row.ambiguousCount),
+    const unmatched: Mismatch = [row.unmatchedCount, JSON.parse(row.unmatched)];
+    const ambiguous: Mismatch = [row.ambiguousCount, JSON.parse(row.ambiguous)];
+    const detail = [
+      namePaths("No file in the pack has these paths", unmatched),
+      namePaths("These paths could mean several files", ambiguous),
     ].filter((text) => text !== null);
-    if (lists.length === 0) return [];
-    const paths = row.unmatchedCount + row.ambiguousCount;
-    return [item("unmatched", lists.join(" "), row.sidecar_sha256, paths)];
+    if (detail.length === 0) return [];
+    return [item("unmatched", detail.join(" "), row.sidecar_sha256, [unmatched, ambiguous])];
   });
 }
+
+/** How many paths do not fit in one way, and the first of them. */
+type Mismatch = readonly [count: number, first: readonly string[]];
 
 type ReportedPaths = "unmatchedPaths" | "ambiguousPaths";
 
@@ -455,9 +456,9 @@ function firstReported(report: Expression<string | null>, list: ReportedPaths) {
   ))`;
 }
 
-function namePaths(title: string, firstPaths: string, count: number): string | null {
+function namePaths(title: string, [count, first]: Mismatch): string | null {
   if (count === 0) return null;
-  const names = (JSON.parse(firstPaths) as readonly string[]).map((path) => `"${path}"`);
+  const names = first.map((path) => `"${path}"`);
   const more = count - names.length;
   return `${title}: ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
 }
@@ -533,11 +534,8 @@ async function describeAssets(
 
 /** An agent or a sidecar described these, and looking them over is optional (spec §10). */
 async function findPacksToReview({ db }: Context): Promise<readonly Notice[]> {
-  const { rows } = await sql<{ id: string; name: string; assets: number; readyAt: string }>`
-    SELECT id, name, ready_at AS "readyAt", (
-      SELECT count(*) FROM asset_search WHERE pack_id = packs.id AND status <> 'ignored'
-    ) AS assets
-    FROM packs WHERE status = 'analyzed'
+  const { rows } = await sql<{ id: string; name: string; readyAt: string }>`
+    SELECT id, name, ready_at AS "readyAt" FROM packs WHERE status = 'analyzed'
   `.execute(db);
   const [first, ...others] = sortNaturally(rows, (row) => row.name);
   if (!first) return [];
@@ -554,7 +552,7 @@ async function findPacksToReview({ db }: Context): Promise<readonly Notice[]> {
             .at(-1) ?? first.readyAt,
         ...aboutPacks(packs),
         canDismiss: true,
-        packs: packs.map(({ id, name, assets }) => ({ id, name, assets })),
+        packs: packs.map(nameOf),
         packCount: packs.length,
       },
       packIds: packs.map((pack) => pack.id),
