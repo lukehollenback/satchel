@@ -5,9 +5,24 @@ import { type Address, readAddress, writeAddress } from "./address.ts";
 const listeners = new Set<() => void>();
 /** Whether the browser's own back or forward led to the address that is shown. */
 let isFromHistory = false;
+/** Where a step back leads that was asked for, until the browser has taken it a moment later. */
+let ahead: string | null = null;
 addEventListener("popstate", () => {
   isFromHistory = true;
+  ahead = null;
 });
+
+const currentHref = (): string => ahead ?? location.href;
+
+function currentPath(): string {
+  const { pathname, search } = new URL(currentHref());
+  return `${pathname}${search}`;
+}
+
+/** What each address that Satchel adds to the history says about the one before it. */
+interface Entry {
+  readonly before: string;
+}
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
@@ -20,12 +35,12 @@ function subscribe(listener: () => void): () => void {
 
 /** What the address bar says now, for what happens later than it was shown. */
 export function readCurrentAddress(): Address {
-  return readAddress(new URL(location.href));
+  return readAddress(new URL(currentHref()));
 }
 
 /** What the address bar says, which is all that decides which page is shown (AC-U16). */
 export function useAddress(): Address {
-  const href = useSyncExternalStore(subscribe, () => location.href);
+  const href = useSyncExternalStore(subscribe, currentHref);
   return useMemo(() => readAddress(new URL(href)), [href]);
 }
 
@@ -40,11 +55,35 @@ export interface GoOptions {
 }
 
 export function go(address: Address, { isReplacing = false }: GoOptions = {}): void {
+  if (ahead !== null) {
+    addEventListener("popstate", () => go(address, { isReplacing }), { once: true });
+    return;
+  }
   const path = writeAddress(address);
-  if (path === `${location.pathname}${location.search}`) return;
-  if (isReplacing) history.replaceState(null, "", path);
-  else history.pushState(null, "", path);
+  const before = currentPath();
+  if (path === before) return;
+  if (isReplacing) history.replaceState(history.state, "", path);
+  else history.pushState({ before } satisfies Entry, "", path);
   isFromHistory = false;
+  tell();
+}
+
+/**
+ * Leads to what was shown before this address. When that is the one before it in the history, it is a
+ * step back, so that no address is there twice and back never seems to do nothing.
+ */
+export function goBackTo(address: Address): void {
+  const path = writeAddress(address);
+  if (ahead !== null || (history.state as Entry | null)?.before !== path) {
+    go(address, { isReplacing: true });
+    return;
+  }
+  ahead = new URL(path, location.href).href;
+  history.back();
+  tell();
+}
+
+function tell(): void {
   for (const listener of listeners) listener();
 }
 
