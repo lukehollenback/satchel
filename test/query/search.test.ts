@@ -581,6 +581,7 @@ test("a card says what its asset is shown with", () =>
       previewKey: "sha of Mixed/coin.png",
       licenseState: "proposed",
       hasLicenseCopy: false,
+      blockedBy: null,
       isAgentNamed: false,
     });
     assert.deepEqual(

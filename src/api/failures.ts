@@ -2,7 +2,7 @@ import { CaptureOutdatedError, CaptureRefusedError } from "../previews/preview-s
 import { FileChangedError } from "../previews/read-file.ts";
 import { ArchiveStateError } from "../query/archives.ts";
 import { InvalidCursorError } from "../query/cursors.ts";
-import { InvalidInputError, NotFoundError } from "../query/errors.ts";
+import { ConflictError, InvalidInputError, NotFoundError } from "../query/errors.ts";
 import { GroupingConflictError } from "../query/grouping-decisions.ts";
 import { InboxConflictError } from "../query/inbox.ts";
 import { LicenseConflictError } from "../query/license-admin.ts";
@@ -49,6 +49,7 @@ const KNOWN: readonly (readonly [ErrorClass, FailureStatus, ErrorCode])[] = [
   [NotFoundError, 404, "not_found"],
   [InvalidInputError, 400, "bad_request"],
   [InvalidCursorError, 400, "bad_request"],
+  [ConflictError, 409, "conflict"],
   [LicenseConflictError, 409, "conflict"],
   [InboxConflictError, 409, "conflict"],
   [GroupingConflictError, 409, "conflict"],

@@ -218,7 +218,9 @@ export async function listLicenseNames(
   return new Map(rows.map((row) => [row.id, row.name]));
 }
 
-export type LicenseState = "unknown" | "proposed" | "confirmed";
+/** From the least to the most certain. */
+export const LICENSE_STATES = ["unknown", "proposed", "confirmed"] as const;
+export type LicenseState = (typeof LICENSE_STATES)[number];
 
 /**
  * Assigns a license to a pack. It has no confirmed copy afterwards, because that belongs to a

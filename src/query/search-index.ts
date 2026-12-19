@@ -10,12 +10,14 @@ import { inChunks } from "./chunks.ts";
  * Raise this when the rules change that decide what is in the index. The next start then builds it
  * again for the whole library.
  */
-const SEARCH_INDEX_VERSION = 2;
+const SEARCH_INDEX_VERSION = 3;
 
 /** Few, because no request is answered while one statement changes all of their assets. */
 const PACKS_PER_UPDATE = 20;
 
-/** The state of the license that applies to an asset, its own or else its pack's (spec §7). */
+/** The license that applies to an asset, its own or else its pack's (spec §7). */
+const APPLIED_LICENSE_ID = sql<string | null>`coalesce(assets.license_id, packs.license_id)`;
+/** Its state there. */
 const APPLIED_LICENSE_STATE = sql<string>`coalesce(
   CASE WHEN assets.license_id IS NULL THEN packs.license_state ELSE assets.license_state END,
   'unknown'
@@ -35,25 +37,26 @@ export async function refreshPackSearch(ctx: Context, packId: string): Promise<v
 }
 
 /**
- * Makes the license states in the index right again for these packs. A change of licenses and
- * nothing else calls this in its transaction instead of `refreshPackSearch`, because it can be
+ * Makes the licenses and their states in the index right again for these packs. A change of licenses
+ * and nothing else calls this in its transaction instead of `refreshPackSearch`, because it can be
  * about many packs, and the text of all their assets stays the same.
  */
-export async function refreshLicenseStates(
-  ctx: Context,
-  packIds: readonly string[],
-): Promise<void> {
+export async function refreshLicenses(ctx: Context, packIds: readonly string[]): Promise<void> {
   const { updated_at, updated_by } = touchStamp(ctx);
   for (const chunk of inChunks(packIds, PACKS_PER_UPDATE)) {
     await sql`
       UPDATE asset_search
-      SET license_state = applied.state, updated_at = ${updated_at}, updated_by = ${updated_by}
+      SET license_id = applied.license_id, license_state = applied.state,
+        updated_at = ${updated_at}, updated_by = ${updated_by}
       FROM (
-        SELECT assets.id, ${APPLIED_LICENSE_STATE} AS state
+        SELECT assets.id, ${APPLIED_LICENSE_ID} AS license_id, ${APPLIED_LICENSE_STATE} AS state
         FROM assets JOIN packs ON packs.id = assets.pack_id
         WHERE assets.pack_id IN (${sql.join(chunk)})
       ) AS applied
-      WHERE asset_search.asset_id = applied.id AND asset_search.license_state <> applied.state
+      WHERE asset_search.asset_id = applied.id AND (
+        asset_search.license_id IS NOT applied.license_id
+        OR asset_search.license_state <> applied.state
+      )
     `.execute(ctx.db);
   }
 }
@@ -116,6 +119,7 @@ async function indexPack(ctx: Context, packId: string): Promise<void> {
       "assets.description",
       "assets.status",
       "assets.primary_file_id",
+      APPLIED_LICENSE_ID.as("license_id"),
       APPLIED_LICENSE_STATE.as("license_state"),
     ])
     .where("assets.pack_id", "=", packId)
@@ -147,6 +151,7 @@ async function indexPack(ctx: Context, packId: string): Promise<void> {
           pack_id: packId,
           kind: asset.kind,
           status: asset.status,
+          license_id: asset.license_id,
           license_state: asset.license_state,
           name_key: naturalSortKey(asset.name),
           has_preview: preview === null ? 0 : 1,

@@ -51,6 +51,7 @@ async function readIndex({ db }: Context) {
       asset: row.asset_id,
       pack: row.pack_id,
       facts: [row.kind, row.status, row.license_state, row.name_key, row.has_preview],
+      license: row.license_id,
       words: (wordsByRow.get(row.row_no) ?? []).map(({ col, offset, term }) => [col, offset, term]),
     })),
     // Text that belongs to no asset would be found and then lead nowhere.
@@ -159,7 +160,13 @@ test("AC-Q8 the index equals a rebuild after licenses are assigned, confirmed an
     const local = await editShown(counting, mit, { ai_training: { value: "no" } });
     assert.notEqual(local, mit);
     await createLicense(counting, { name: "Example License" });
-    assert.deepEqual(await assertEqualsRebuild(ctx, "after an edit"), confirmed);
+    const edited = await assertEqualsRebuild(ctx, "after an edit");
+    // Everything that had the curated license has the local copy now (AC-L6).
+    const moved = confirmed.assets.map((asset) =>
+      asset.license === mit ? { ...asset, license: local } : asset,
+    );
+    assert.deepEqual(edited.assets, moved);
+    assert.notDeepEqual(moved, confirmed.assets);
 
     await assignLicense(counting, given.slice(0, 2), mit, PAGES_ALLOWED);
     const dropped = await assertEqualsRebuild(ctx, "after a dropped confirmation");
@@ -250,6 +257,7 @@ function removeIndex(file: string): void {
   withSqlite(file, (sqlite) =>
     sqlite.exec(`
     DROP TABLE asset_search; DROP TABLE assets_fts; DROP TABLE inbox_dismissals;
+    DROP TABLE policies;
     DROP TABLE preview_failures; DROP TABLE license_copy_attempts;
     ALTER TABLE packs DROP COLUMN confirmed_copy_id;
     ALTER TABLE assets DROP COLUMN confirmed_copy_id;
@@ -264,7 +272,7 @@ function removeIndex(file: string): void {
     DROP TABLE license_copies;
     DROP INDEX asset_tags_tag_id; DROP INDEX assets_license_id;
     DROP INDEX license_evidence_pack_id; DROP INDEX events_entity_id;
-    DELETE FROM kysely_migration WHERE name = '0002-browse';
+    DELETE FROM kysely_migration WHERE name <> '0001-initial';
     PRAGMA user_version = 0;
   `),
   );

@@ -13,6 +13,7 @@ import { NotFoundError } from "./errors.ts";
 import type { LicenseState } from "./licenses.ts";
 import { listPackDocuments, NO_DOCUMENTS, type PackDocuments } from "./pack-documents.ts";
 import type { PackStatus } from "./packs.ts";
+import { openPolicy, type PolicyResult } from "./policy-judge.ts";
 
 export interface EntitlementView {
   readonly store: string | null;
@@ -48,13 +49,15 @@ export interface PackDetails extends PackDocuments {
   readonly files: number;
   readonly license: AppliedLicenseView | null;
   readonly hasLicenseCopy: boolean | null;
+  /** The result of the pack's own license for the policy that was asked for. */
+  readonly policy: PolicyResult | null;
   readonly entitlement: EntitlementView | null;
   readonly tags: readonly TagView[];
   readonly provenance: readonly ProvenanceView[];
   readonly archives: readonly PackArchiveView[];
 }
 
-export async function getPack(ctx: Context, id: string): Promise<PackDetails> {
+export async function getPack(ctx: Context, id: string, policyId?: string): Promise<PackDetails> {
   const pack = await ctx.db
     .selectFrom("packs")
     .leftJoin("collections", "collections.id", "packs.collection_id")
@@ -70,6 +73,7 @@ export async function getPack(ctx: Context, id: string): Promise<PackDetails> {
     pack.license_id,
     pack.license_state as LicenseState,
   );
+  const policy = policyId === undefined ? null : await openPolicy(ctx, policyId);
   return {
     id,
     name: pack.name,
@@ -83,6 +87,11 @@ export async function getPack(ctx: Context, id: string): Promise<PackDetails> {
     files: await countPackFiles(ctx, id),
     license,
     hasLicenseCopy: license?.hasCopy ?? null,
+    policy: policy && {
+      id: policy.id,
+      name: policy.name,
+      blockedBy: policy.judge.judge(pack.license_id, pack.license_state),
+    },
     entitlement: await loadEntitlement(ctx, pack.entitlement_id),
     tags: await listPackTags(ctx, id),
     provenance: await listProvenance(ctx, "pack", id),

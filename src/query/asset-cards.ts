@@ -2,10 +2,12 @@ import { sql } from "kysely";
 
 import type { Context } from "../context.ts";
 import type { AssetKind } from "../rules/kinds.ts";
+import type { BlockReason } from "../rules/policy.ts";
 import { choosePreviewFile, isPixelArt } from "../rules/previews.ts";
 import { inChunks } from "./chunks.ts";
 import { selectCopyMark, toCopyMark } from "./copy-mark.ts";
 import type { LicenseState } from "./licenses.ts";
+import type { OpenPolicy } from "./policy-judge.ts";
 
 export interface AssetCard {
   readonly id: string;
@@ -28,6 +30,8 @@ export interface AssetCard {
   readonly licenseState: LicenseState;
   /** Whether that license has a saved copy of its text, or null without a license. */
   readonly hasLicenseCopy: boolean | null;
+  /** What keeps it from passing the policy that was asked for. Null when none was. */
+  readonly blockedBy: readonly BlockReason[] | null;
   /** True when an agent chose the name and no person has accepted it. */
   readonly isAgentNamed: boolean;
 }
@@ -36,12 +40,14 @@ export interface AssetCard {
 export async function loadCards(
   ctx: Context,
   assets: readonly { readonly id: string }[],
+  policy: OpenPolicy | null = null,
 ): Promise<readonly AssetCard[]> {
   const cards = new Map<string, AssetCard>();
   for (const chunk of inChunks(assets)) {
     for (const card of await loadChunk(
       ctx,
       chunk.map((asset) => asset.id),
+      policy,
     )) {
       cards.set(card.id, card);
     }
@@ -49,12 +55,13 @@ export async function loadCards(
   return assets.flatMap(({ id }) => cards.get(id) ?? []);
 }
 
-const APPLIED_LICENSE_ID = sql<string | null>`coalesce(assets.license_id, packs.license_id)`;
-
-async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly AssetCard[]> {
+async function loadChunk(
+  ctx: Context,
+  ids: readonly string[],
+  policy: OpenPolicy | null,
+): Promise<readonly AssetCard[]> {
   const rows = await ctx.db
     .selectFrom("assets")
-    .innerJoin("packs", "packs.id", "assets.pack_id")
     .innerJoin("asset_search", "asset_search.asset_id", "assets.id")
     .innerJoin("files", "files.id", "assets.primary_file_id")
     .leftJoin("provenance", (join) =>
@@ -69,6 +76,7 @@ async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly
       "assets.name",
       "assets.kind",
       "assets.style",
+      "asset_search.license_id as licenseId",
       "asset_search.license_state as licenseState",
       "asset_search.has_preview",
       "assets.grouped_by",
@@ -79,7 +87,7 @@ async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly
       "files.height",
       "provenance.source",
       "provenance.accepted_at",
-      selectCopyMark(APPLIED_LICENSE_ID).as("copyMark"),
+      selectCopyMark(sql.ref("asset_search.license_id")).as("copyMark"),
     ])
     .where("assets.id", "in", ids)
     .execute();
@@ -109,6 +117,7 @@ async function loadChunk(ctx: Context, ids: readonly string[]): Promise<readonly
       previewKey: preview && toPreviewKey(preview.sha256, row),
       licenseState: row.licenseState as LicenseState,
       hasLicenseCopy: toCopyMark(row.copyMark),
+      blockedBy: policy === null ? null : policy.judge.judge(row.licenseId, row.licenseState),
       isAgentNamed: row.source === "agent" && row.accepted_at === null,
     };
   });

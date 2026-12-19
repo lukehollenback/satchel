@@ -4,6 +4,7 @@ import { ID_PATTERN } from "../rules/ids.ts";
 import { ASSET_KINDS } from "../rules/kinds.ts";
 import { LICENSE_TERMS } from "../rules/license-terms.ts";
 import { cleanText } from "../rules/plain-text.ts";
+import { BLOCK_REASONS, POLICY_VALUES } from "../rules/policy.ts";
 import { webAddressSchema } from "../rules/web-address.ts";
 
 // What the API takes and gives (spec §2.4 and §11). The web page uses these types too, so nothing
@@ -45,13 +46,19 @@ const revisionSchema = z.string().min(1).max(100);
 // Requests.
 
 /** One line for people. A name that looks like another one because of a hidden character is refused. */
-const lineSchema = z
+const oneLine = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .regex(/^[^\p{Cc}\u2028\u2029]*$/u, "Expected one line without control characters.")
+    .refine((text) => text.isWellFormed(), "Expected valid text.");
+const lineSchema = oneLine(MAX_LABEL).min(1, "Is required.");
+
+const noteSchema = z
   .string()
-  .trim()
-  .min(1, "Is required.")
-  .max(MAX_LABEL)
-  .regex(/^[^\p{Cc}\u2028\u2029]*$/u, "Expected one line without control characters.")
-  .refine((text) => text.isWellFormed(), "Expected valid text.");
+  .max(MAX_NOTE)
+  .transform((text) => cleanText(text).trim());
 
 /** In the address of a request every value is a list, because a name can be there more than once. */
 const once = <T extends z.ZodType>(schema: T) =>
@@ -81,6 +88,10 @@ const filterFields = {
   tagMode: once(z.enum(["all", "any"])).optional(),
   licenseState: several(z.enum(LICENSE_STATES), LICENSE_STATES.length).optional(),
   status: several(z.enum(STATUSES), STATUSES.length).optional(),
+  /** Every asset then says what blocks it. */
+  policy: once(idSchema).optional(),
+  /** Only with a policy. */
+  policyResult: once(z.enum(["allowed", "blocked"])).optional(),
 };
 const cursorField = once(z.string().min(1).max(MAX_CURSOR)).optional();
 
@@ -102,6 +113,8 @@ export const packAssetsQuerySchema = z.strictObject({
   cursor: cursorField,
   limit: numberUpTo(500).default(100),
 });
+/** Of a pack and of an asset, which then say whether the policy allows them. */
+export const detailsQuerySchema = z.strictObject({ policy: filterFields.policy });
 export const previewQuerySchema = z.strictObject({
   size: once(
     z.enum(["256", "1024"]).transform((size): 256 | 1024 => (size === "256" ? 256 : 1024)),
@@ -122,11 +135,7 @@ const termChangesSchema = z.partialRecord(
   z.strictObject({
     value: z.enum(TERM_VALUES),
     /** Left out, the note stays. Null or an empty one removes it. */
-    note: z
-      .string()
-      .max(MAX_NOTE)
-      .transform((text) => cleanText(text).trim())
-      .nullish(),
+    note: noteSchema.nullish(),
   }),
 );
 
@@ -152,6 +161,21 @@ export const assignLicenseRequestSchema = z.strictObject({
   /** What the person saw on all of these packs, or null for none. Another one by now is a 409. */
   seenLicenseId: idSchema.nullable(),
 });
+
+/** For each term the policy cares about, the answers that it accepts. The others do not matter. */
+const policyRulesSchema = z.partialRecord(
+  z.enum(LICENSE_TERMS.map(({ key }) => key)),
+  z.array(z.enum(POLICY_VALUES)).min(1).max(POLICY_VALUES.length).readonly(),
+);
+export const foretellPolicyRequestSchema = z.strictObject({
+  rules: policyRulesSchema,
+  allowUnconfirmed: z.boolean(),
+});
+export const createPolicyRequestSchema = foretellPolicyRequestSchema.extend({ name: lineSchema });
+export const editPolicyRequestSchema = createPolicyRequestSchema.extend({
+  revision: revisionSchema,
+});
+export const deletePolicyQuerySchema = z.strictObject({ revision: once(revisionSchema) });
 
 const shownAssetSchema = z.strictObject({ assetId: idSchema, revision: revisionSchema });
 
@@ -201,6 +225,9 @@ export const uploadFileQuerySchema = z.strictObject({
   path: once(z.string().min(1).max(MAX_PATH)),
 });
 
+export type ForetellPolicyRequest = z.input<typeof foretellPolicyRequestSchema>;
+export type CreatePolicyRequest = z.input<typeof createPolicyRequestSchema>;
+export type EditPolicyRequest = z.input<typeof editPolicyRequestSchema>;
 export type OpenUploadRequest = z.input<typeof openUploadRequestSchema>;
 export type SaveCopyRequest = z.input<typeof saveCopyRequestSchema>;
 export type DismissRequest = z.input<typeof dismissRequestSchema>;
@@ -305,6 +332,9 @@ const pageOf = <T extends z.ZodType>(item: T) =>
     nextCursor: maybeText,
   });
 
+/** Empty when the policy allows it. */
+const blockedBySchema = z.array(z.enum(BLOCK_REASONS)).readonly();
+
 const assetCardSchema = z.strictObject({
   id: idSchema,
   packId: idSchema,
@@ -320,6 +350,8 @@ const assetCardSchema = z.strictObject({
   licenseState: z.enum(LICENSE_STATES),
   /** Whether the license that applies has a saved copy, or null without a license. */
   hasLicenseCopy: z.boolean().nullable(),
+  /** Null without a policy. */
+  blockedBy: blockedBySchema.nullable(),
   isAgentNamed: z.boolean(),
 });
 export type AssetCardView = z.infer<typeof assetCardSchema>;
@@ -334,6 +366,8 @@ export const shelvesSchema = pageOf(
     licenseState: z.enum(LICENSE_STATES),
     hasLicenseCopy: z.boolean().nullable(),
     total: count,
+    /** How many of the pack pass the policy, whichever result was chosen. Null without a policy. */
+    allowed: maybeCount,
     assets: z.array(assetCardSchema).readonly(),
   }),
 );
@@ -351,6 +385,8 @@ export const facetsSchema = z.strictObject({
   kinds: facet(z.enum(ASSET_KINDS)),
   licenseStates: facet(z.enum(LICENSE_STATES)),
   collections: z.array(z.strictObject({ value: idSchema, name: text, count })).readonly(),
+  /** Null without a policy. */
+  policy: z.strictObject({ allowed: count, blocked: count }).nullable(),
 });
 export type FacetsView = z.infer<typeof facetsSchema>;
 
@@ -378,6 +414,11 @@ const appliedLicenseSchema = z.strictObject({
   hasCopy: z.boolean(),
   terms: z.array(termSchema).readonly(),
 });
+
+/** The result for the policy that was asked for, or null. */
+const policyResultSchema = z
+  .strictObject({ id: idSchema, name: text, blockedBy: blockedBySchema })
+  .nullable();
 
 const tagSchema = z.strictObject({
   name: text,
@@ -426,6 +467,7 @@ export const packDetailsSchema = z.strictObject({
   files: count,
   license: appliedLicenseSchema.nullable(),
   hasLicenseCopy: z.boolean().nullable(),
+  policy: policyResultSchema,
   entitlement: z
     .strictObject({
       store: maybeText,
@@ -460,6 +502,7 @@ export const assetDetailsSchema = assetCardSchema.extend({
   style: maybeText,
   status: z.enum(STATUSES),
   license: appliedLicenseSchema.nullable(),
+  policy: policyResultSchema,
   /** Whether the license is the asset's own and not its pack's. */
   hasOwnLicense: z.boolean(),
   tags: z.array(tagSchema).readonly(),
@@ -576,6 +619,37 @@ export const confirmedSchema = z.strictObject({
   confirmed: count,
 });
 export type Confirmed = z.infer<typeof confirmedSchema>;
+
+const policySummarySchema = z.strictObject({
+  id: idSchema,
+  name: text,
+  rules: policyRulesSchema,
+  allowUnconfirmed: z.boolean(),
+  /** True for exactly one. */
+  isDefault: z.boolean(),
+  revision: revisionSchema,
+  /** How many assets of the library pass, of all that are not ignored. */
+  passing: count,
+  total: count,
+});
+/** By name. */
+export const policiesSchema = z.strictObject({ items: z.array(policySummarySchema).readonly() });
+export type Policies = z.infer<typeof policiesSchema>;
+
+/** The most frequent reason first. An asset counts for each of its reasons. */
+const blockedAssetsSchema = z
+  .array(z.strictObject({ reason: z.enum(BLOCK_REASONS), assets: count }))
+  .readonly();
+export const policyDetailsSchema = policySummarySchema.extend({ blockedBy: blockedAssetsSchema });
+export type PolicyDetailsView = z.infer<typeof policyDetailsSchema>;
+
+/** What rules that are not saved would do. */
+export const policyEffectSchema = z.strictObject({
+  passing: count,
+  total: count,
+  blockedBy: blockedAssetsSchema,
+});
+export type PolicyEffectView = z.infer<typeof policyEffectSchema>;
 
 export const savedCopySchema = z.strictObject({
   id: idSchema,

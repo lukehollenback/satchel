@@ -232,6 +232,16 @@ export interface LicenseCopyAttemptsTable extends Audited {
   tried_at: string;
 }
 
+export interface PoliciesTable extends Audited {
+  id: string;
+  name: string;
+  /** JSON of `PolicyRules`, with the terms and values in their own order. */
+  rules: string;
+  allow_unconfirmed: number;
+  /** 1 for exactly one of them. */
+  is_default: number;
+}
+
 /** An item that a person dismissed from the Inbox. It holds while the fingerprint is the same. */
 export interface InboxDismissalsTable extends Audited {
   id: string;
@@ -257,7 +267,8 @@ export interface AssetSearchTable extends Audited {
   pack_id: string;
   kind: string;
   status: string;
-  /** That of the license that applies to the asset, its own or its pack's. */
+  /** The license that applies to the asset, its own or its pack's, and its state there. */
+  license_id: string | null;
   license_state: string;
   /** Sorts names with their numbers in natural order. */
   name_key: string;
@@ -321,6 +332,7 @@ export interface DatabaseSchema {
   license_evidence: LicenseEvidenceTable;
   license_copies: LicenseCopiesTable;
   license_copy_attempts: LicenseCopyAttemptsTable;
+  policies: PoliciesTable;
   inbox_dismissals: InboxDismissalsTable;
   preview_failures: PreviewFailuresTable;
   asset_search: AssetSearchTable;

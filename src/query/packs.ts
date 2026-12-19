@@ -161,6 +161,15 @@ export async function assertPackExists({ db }: Context, id: string): Promise<voi
   if (!pack) throw new NotFoundError("pack", id);
 }
 
+const MAX_PACKS_NAMED = 3;
+
+/** The first few packs of a list, for a message. */
+export function namePacks(packs: readonly { readonly name: string }[]): string {
+  const names = packs.slice(0, MAX_PACKS_NAMED).map((pack) => `"${pack.name}"`);
+  const more = packs.length - names.length;
+  return `${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+}
+
 /** The names of these packs, by id. */
 export async function listPackNames(
   ctx: Context,

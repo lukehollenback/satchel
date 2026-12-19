@@ -30,10 +30,10 @@ import {
 import { moveToLocalCopy } from "./license-local-copy.ts";
 import { describeUses, type LicenseUse, listUses, type StoredUse } from "./license-uses.ts";
 import { findLicenseByName, insertLicense, setPackLicense } from "./licenses.ts";
+import { namePacks } from "./packs.ts";
 import { revisionOf } from "./revision.ts";
-import { refreshLicenseStates } from "./search-index.ts";
+import { refreshLicenses } from "./search-index.ts";
 
-const MAX_PACKS_NAMED = 3;
 /** Far more than any license text. A page that is pasted whole can be large. */
 const MAX_PASTED_BYTES = 1024 * 1024;
 
@@ -201,7 +201,7 @@ export async function editLicenseTerms(
   assertHuman(ctx, "edit the terms of a license");
   return inTransaction(ctx, async (tx) => {
     const copyId = (await listNewestCopyIds(tx, id)).get(id) ?? null;
-    const { license, summary } = await readLicense(tx, id, copyId);
+    const { license, summary, uses } = await readLicense(tx, id, copyId);
     assertRevision(summary, revision, "nothing was saved");
     const changes = summary.terms.flatMap((term) => {
       const { key, value, note, sourceText } = term;
@@ -247,8 +247,14 @@ export async function editLicenseTerms(
         terms: Object.fromEntries(changes.map(({ key, from, to }) => [key, { from, to }])),
       },
     });
-    // A visit that waits for the curated license finds no pack there any more.
-    if (holderId !== id) await enqueueNewLicenseCopies(tx, { licenseId: holderId }, reading);
+    if (holderId !== id) {
+      await refreshLicenses(
+        tx,
+        uses.map((use) => use.packId),
+      );
+      // A visit that waits for the curated license finds no pack there any more.
+      await enqueueNewLicenseCopies(tx, { licenseId: holderId }, reading);
+    }
     return holderId;
   });
 }
@@ -294,7 +300,7 @@ export async function assignLicense(
       changed.push(id);
     }
     await recordProvenance(tx, "pack", changed, ["license"]);
-    await refreshLicenseStates(tx, changed);
+    await refreshLicenses(tx, changed);
     if (changed.length > 0) await enqueueNewLicenseCopies(tx, { licenseId }, reading);
   });
 }
@@ -402,7 +408,7 @@ export async function confirmLicense(
         },
       });
     }
-    await refreshLicenseStates(tx, confirmed);
+    await refreshLicenses(tx, confirmed);
     return { confirmed: confirmed.length };
   });
 }
@@ -432,12 +438,6 @@ function assertImported(packs: readonly PackLicense[]): void {
   throw new LicenseConflictError(
     `These packs are not imported yet: ${namePacks(staged)}. So nothing was changed.`,
   );
-}
-
-function namePacks(packs: readonly PackLicense[]): string {
-  const names = packs.slice(0, MAX_PACKS_NAMED).map((pack) => `"${pack.name}"`);
-  const more = packs.length - names.length;
-  return `${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 }
 
 /**

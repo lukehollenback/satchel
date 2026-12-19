@@ -17,6 +17,7 @@ import {
 } from "./cursors.ts";
 import type { LicenseState } from "./licenses.ts";
 import type { PackStatus } from "./packs.ts";
+import { type OpenPolicy, openPolicy } from "./policy-judge.ts";
 import { remember } from "./remembered.ts";
 
 export type { AssetCard };
@@ -35,6 +36,8 @@ export interface AssetFilter {
   readonly licenseStates?: readonly LicenseState[];
   /** Without it, every status but `ignored` is shown. */
   readonly statuses?: readonly PackStatus[];
+  /** Says of each asset what blocks it. Only with a `result` are assets left out (spec §8). */
+  readonly policy?: { readonly id: string; readonly result?: "allowed" | "blocked" };
 }
 
 /** A pack with its first matching assets, in the order in which `listPackAssets` gives them all. */
@@ -49,6 +52,8 @@ export interface Shelf {
   readonly hasLicenseCopy: boolean | null;
   /** How many assets of the pack match. */
   readonly total: number;
+  /** How many of them pass the policy, whichever result was chosen. Null without a policy. */
+  readonly allowed: number | null;
   readonly assets: readonly AssetCard[];
 }
 
@@ -67,6 +72,8 @@ export interface Facets {
   readonly kinds: readonly FacetCount<AssetKind>[];
   readonly licenseStates: readonly FacetCount<LicenseState>[];
   readonly collections: readonly (FacetCount<string> & { readonly name: string })[];
+  /** Null without a policy. */
+  readonly policy: { readonly allowed: number; readonly blocked: number } | null;
 }
 
 /** A match in the name says more than one in a path. In the order of the columns of `assets_fts`. */
@@ -97,12 +104,14 @@ export async function searchShelves(
     .selectFrom("packs")
     .select(["id", "name", "collection_id as collectionId"])
     .execute();
-  const matches = addUpPacks(filter, await countMatches(ctx, search));
+  const matches = addUpPacks(search, await countMatches(ctx, search));
   const places = packs
     .flatMap(({ id, name, collectionId }): SortPlace[] => {
       const match = matches.get(id);
       const isShown = filter.collectionId === undefined || collectionId === filter.collectionId;
-      return match && isShown ? [{ rank: match.rank, nameKey: naturalSortKey(name), id }] : [];
+      return match && match.total > 0 && isShown
+        ? [{ rank: match.rank, nameKey: naturalSortKey(name), id }]
+        : [];
     })
     .sort(comparePlaces);
   const start = after === null ? 0 : findStart(places, after);
@@ -113,12 +122,13 @@ export async function searchShelves(
   const packIds = shown.map((place) => place.id);
   const details = await describePacks(ctx, packIds);
   const found = await findAssets(ctx, search, packIds, page.perShelf, null);
-  const cards = Map.groupBy(await loadCards(ctx, found), (card) => card.packId);
+  const cards = Map.groupBy(await loadCards(ctx, found, search.policy), (card) => card.packId);
   return {
     items: packIds.flatMap((id) => {
       const pack = details.get(id);
-      const total = matches.get(id)?.total ?? 0;
-      return pack ? [{ ...pack, total, assets: cards.get(id) ?? [] }] : [];
+      const { total = 0, allowed = 0 } = matches.get(id) ?? {};
+      const counts = { total, allowed: search.policy && allowed };
+      return pack ? [{ ...pack, ...counts, assets: cards.get(id) ?? [] }] : [];
     }),
     nextCursor: hasMore ? encodeCursor(key, { order: orderOf(search), place: last }) : null,
   };
@@ -147,7 +157,7 @@ export async function listPackAssets(
   const shown = found.slice(0, page.limit);
   const last = shown.at(-1);
   return {
-    items: await loadCards(ctx, shown),
+    items: await loadCards(ctx, shown, search.policy),
     nextCursor:
       last && found.length > shown.length
         ? encodeCursor(key, { order: orderOf(search), place: last })
@@ -157,7 +167,8 @@ export async function listPackAssets(
 
 export async function countFacets(ctx: Context, filter: AssetFilter): Promise<Facets> {
   const { collectionId } = filter;
-  const matches = await countMatches(ctx, await openSearch(ctx, filter, MAX_RANKED));
+  const search = await openSearch(ctx, filter, MAX_RANKED);
+  const matches = await countMatches(ctx, search);
   const packs = await ctx.db
     .selectFrom("packs")
     .innerJoin("collections", "collections.id", "packs.collection_id")
@@ -169,12 +180,17 @@ export async function countFacets(ctx: Context, filter: AssetFilter): Promise<Fa
   const stateCounts = new Map<LicenseState, number>();
   const collectionCounts = new Map<string, number>();
   const packIds = new Set<string>();
+  const policy = { allowed: 0, blocked: 0 };
   let total = 0;
-  for (const { packId, kind, licenseState, count } of matches) {
+  for (const match of matches) {
+    const { packId, kind, licenseState, count } = match;
     const collection = collections.get(packId)?.collectionId;
     const isKind = allows(filter.kinds, kind);
     const isState = allows(filter.licenseStates, licenseState);
     const isCollection = collectionId === undefined || collection === collectionId;
+    const result = judgeMatch(search, match);
+    if (isKind && isState && isCollection && result) policy[result] += count;
+    if (!isChosen(filter, result)) continue;
     if (isState && isCollection) add(kindCounts, kind, count);
     if (isKind && isCollection) add(stateCounts, licenseState, count);
     if (isKind && isState && collection !== undefined) add(collectionCounts, collection, count);
@@ -193,7 +209,32 @@ export async function countFacets(ctx: Context, filter: AssetFilter): Promise<Fa
       ...row,
       name: names.get(row.value) ?? "",
     })),
+    policy: search.policy && policy,
   };
+}
+
+type PolicyOutcome = "allowed" | "blocked";
+
+/** What the policy of a search says about assets with this license, or null without a policy. */
+function judgeMatch(
+  { policy }: Pick<Search, "policy">,
+  { licenseId, licenseState }: Pick<MatchGroup, "licenseId" | "licenseState">,
+): PolicyOutcome | null {
+  if (policy === null) return null;
+  return policy.judge.allows(licenseId, licenseState) ? "allowed" : "blocked";
+}
+
+const isChosen = ({ policy }: AssetFilter, outcome: PolicyOutcome | null): boolean =>
+  policy?.result === undefined || policy.result === outcome;
+
+export type LicenseCount = Pick<MatchGroup, "licenseId" | "licenseState" | "count">;
+
+/**
+ * How many assets have which license in which state, without ignored ones. It is the count that the
+ * library shows without any filter, so no policy needs another one (AC-L32).
+ */
+export function countAssetsByLicense(ctx: Context): Promise<readonly LicenseCount[]> {
+  return countMatches(ctx, { filter: {}, match: null, isRanked: false, policy: null });
 }
 
 /** Whether a choice allows a value. Without a choice, all are allowed. */
@@ -218,6 +259,7 @@ interface Search {
   readonly match: string | null;
   /** Whether matches are sorted by how good they are, and not by name. */
   readonly isRanked: boolean;
+  readonly policy: OpenPolicy | null;
 }
 
 /** The ids of the tags that a filter names. An asset needs one out of each group. */
@@ -240,7 +282,8 @@ async function openSearch(
     const key = JSON.stringify(["is ranked", match, maxRanked]);
     return remember(ctx, key, async () => !(await hasMoreMatches(ctx, match, maxRanked)));
   };
-  return { filter, match, isRanked: await isRanked() };
+  const policy = filter.policy ? await openPolicy(ctx, filter.policy.id) : null;
+  return { filter, match, isRanked: await isRanked(), policy };
 }
 
 const orderOf = ({ isRanked }: Search): SortOrder => (isRanked ? "rank" : "name");
@@ -248,6 +291,7 @@ const orderOf = ({ isRanked }: Search): SortOrder => (isRanked ? "rank" : "name"
 /** The same for two filters that find the same assets, however they are written. */
 function keyOf(list: string, filter: AssetFilter): string {
   const { query = "", kinds, packId, collectionId, tags = [], tagMode, licenseStates } = filter;
+  const { policy } = filter;
   const sorted = (values: readonly string[] = []): readonly string[] => [...new Set(values)].sort();
   const tagNames = sorted(tags.map(foldName));
   return listKey([
@@ -260,6 +304,7 @@ function keyOf(list: string, filter: AssetFilter): string {
     tagNames.length > 1 && tagMode === "any",
     sorted(licenseStates),
     sorted(filter.statuses),
+    policy ? [policy.id, policy.result ?? null] : null,
   ]);
 }
 
@@ -348,10 +393,21 @@ function matchesFilter(
   return sql<boolean>`${sql.join(conditions, sql` AND `)}`;
 }
 
-/** The matches of one kind and license state in one pack. */
+/** The assets that the chosen result of a policy leaves, see `PolicyJudge`. */
+function matchesPolicy({ filter, policy }: Search): RawBuilder<boolean> {
+  const result = filter.policy?.result;
+  if (policy === null || result === undefined) return sql<boolean>`true`;
+  const allowed = sql`(coalesce(s.license_id, '') || ' ' || s.license_state) IN (
+    SELECT value FROM json_each(${JSON.stringify(policy.judge.listAllowed())})
+  )`;
+  return result === "allowed" ? sql<boolean>`${allowed}` : sql<boolean>`NOT ${allowed}`;
+}
+
+/** The matches of one kind, license and license state in one pack. */
 interface MatchGroup {
   readonly packId: string;
   readonly kind: AssetKind;
+  readonly licenseId: string | null;
   readonly licenseState: LicenseState;
   readonly count: number;
   /** The rank of the best match, or 0 when the search is not ranked. */
@@ -359,13 +415,13 @@ interface MatchGroup {
 }
 
 /**
- * Counts the matches as if no kind, license state or collection were chosen, because the facets
- * show those too. The shelves and the facets of a search are added up from this one result, and so
- * are those of the next choice. Reading every match is the slowest part of a search, so it is done
- * once.
+ * Counts the matches as if no kind, license state, collection or policy were chosen, because the
+ * facets show those too. The shelves and the facets of a search are added up from this one result,
+ * and so are those of the next choice. Reading every match is the slowest part of a search, so it
+ * is done once.
  */
 async function countMatches(ctx: Context, search: Search): Promise<readonly MatchGroup[]> {
-  const { kinds, licenseStates, collectionId, ...common } = search.filter;
+  const { kinds, licenseStates, collectionId, policy, ...common } = search.filter;
   const key = keyOf(`matches by ${orderOf(search)}`, common);
   return remember(ctx, key, async () => {
     // Looked up in here and not before, or a tag that was added in between would be missing from a
@@ -382,7 +438,8 @@ function groupMatches(
 ): RawBuilder<MatchGroup> {
   const isFound = matchesFilter(filter, tagGroups, "library");
   const group = sql`s.pack_id AS "packId", s.kind, s.license_state AS "licenseState",
-    count(*) AS count`;
+    s.license_id AS "licenseId", count(*) AS count`;
+  const by = sql`GROUP BY s.pack_id, s.kind, s.license_state, s.license_id`;
   if (isRanked) {
     return sql<MatchGroup>`
       WITH ranks AS MATERIALIZED (
@@ -390,7 +447,7 @@ function groupMatches(
       )
       SELECT ${group}, min(ranks.rank) AS rank
       FROM ranks CROSS JOIN asset_search AS s ON s.row_no = ranks.row_no
-      WHERE ${isFound} GROUP BY s.pack_id, s.kind, s.license_state`;
+      WHERE ${isFound} ${by}`;
   }
   // The plus keeps SQLite from looking up each match by its number. Reading one index of all
   // assets in the order of their packs is faster when there are many.
@@ -400,26 +457,33 @@ function groupMatches(
       : sql`AND +s.row_no IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH ${match})`;
   return sql<MatchGroup>`
     SELECT ${group}, 0 AS rank FROM asset_search AS s
-    WHERE ${isFound} ${hasText} GROUP BY s.pack_id, s.kind, s.license_state`;
+    WHERE ${isFound} ${hasText} ${by}`;
 }
 
 interface PackMatches {
   readonly total: number;
+  /** How many pass the policy, whichever result was chosen. */
+  readonly allowed: number;
   readonly rank: number;
 }
 
-/** How many assets of each pack have an allowed kind and license state, and their best rank. */
+/** How many assets of each pack have what was chosen, and their best rank. */
 function addUpPacks(
-  { kinds, licenseStates }: AssetFilter,
+  search: Search,
   groups: readonly MatchGroup[],
 ): ReadonlyMap<string, PackMatches> {
+  const { kinds, licenseStates } = search.filter;
   const packs = new Map<string, PackMatches>();
-  for (const { packId, kind, licenseState, count, rank } of groups) {
+  for (const group of groups) {
+    const { packId, kind, licenseState, count, rank } = group;
     if (!allows(kinds, kind) || !allows(licenseStates, licenseState)) continue;
-    const pack = packs.get(packId);
+    const outcome = judgeMatch(search, group);
+    const isFound = isChosen(search.filter, outcome);
+    const pack = packs.get(packId) ?? { total: 0, allowed: 0, rank: Number.POSITIVE_INFINITY };
     packs.set(packId, {
-      total: (pack?.total ?? 0) + count,
-      rank: Math.min(pack?.rank ?? rank, rank),
+      total: pack.total + (isFound ? count : 0),
+      allowed: pack.allowed + (outcome === "allowed" ? count : 0),
+      rank: isFound ? Math.min(pack.rank, rank) : pack.rank,
     });
   }
   return packs;
@@ -442,7 +506,8 @@ async function findAssets(
 ): Promise<readonly FoundAsset[]> {
   if (packIds.length === 0) return [];
   const tagGroups = await findTagGroups(ctx, search.filter);
-  const isFound = matchesFilter(search.filter, tagGroups, "few packs");
+  const isFound = sql<boolean>`${matchesFilter(search.filter, tagGroups, "few packs")}
+    AND ${matchesPolicy(search)}`;
   if (search.match !== null) {
     return findTextMatches(ctx, search, isFound, packIds, limit, after);
   }
@@ -515,7 +580,7 @@ function isRowOf(packIds: readonly string[]): RawBuilder<boolean> {
     AND (SELECT max(row_no) FROM asset_search WHERE pack_id IN ${given})`;
 }
 
-type PackDetails = Omit<Shelf, "total" | "assets">;
+type PackDetails = Omit<Shelf, "total" | "allowed" | "assets">;
 
 async function describePacks(
   ctx: Context,
