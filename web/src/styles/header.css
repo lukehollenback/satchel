@@ -108,6 +108,11 @@
   color: var(--ink);
 }
 
+/* A small window has a button of its own for that, and two crosses would do different things. */
+.search input::-webkit-search-cancel-button {
+  display: none;
+}
+
 .in-top-bar:empty {
   display: none;
 }
@@ -124,8 +129,13 @@
   width: max-content;
   max-width: calc(100vw - 20px);
   min-height: 32px;
-  padding: 3px 6px 3px 14px;
+  padding: 3px 14px;
   translate: -50% 0;
+}
+
+/* The button has room of its own around its text. */
+.status-line:has(button) {
+  padding-right: 6px;
 }
 
 .status-line > p {

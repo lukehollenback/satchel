@@ -2,10 +2,12 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type SyntheticEvent,
   useLayoutEffect,
   useRef,
 } from "react";
 
+import { isInLogin, openBelowLogin } from "./modals.ts";
 import { isSmallWindow, useSmallWindow } from "./small-window.ts";
 
 export interface SheetProps {
@@ -28,23 +30,31 @@ export function Sheet({ label, onClose, className = "", children }: SheetProps) 
   const sheet = useRef<HTMLDialogElement>(null);
   /** What had the focus before it, also when the window changed its size since. */
   const opener = useRef<Element>(null);
+  /** What had the focus in it last, for when the browser closes it. */
+  const lastInside = useRef<Element>(null);
+  /** How far it is scrolled, because it starts at the top again when it is opened anew. */
+  const scrolled = useRef(0);
 
   useLayoutEffect(() => {
     const dialog = sheet.current;
     if (dialog === null) return;
     const before = document.activeElement;
     const wasInside = dialog.contains(before);
-    if (!wasInside) opener.current = before;
+    if (!wasInside && !isInLogin(before)) opener.current = before;
     if (!isSmall) return;
     // Beside the sheet nothing can be used, and the browser keeps the focus in it.
+    const { current: top } = scrolled;
     dialog.removeAttribute("open");
-    dialog.showModal();
+    openBelowLogin(dialog);
     focus(wasInside ? before : dialog);
+    dialog.scrollTop = top;
     return () => {
       const focused = document.activeElement;
+      const { current: top } = scrolled;
       dialog.close();
       // In a window that became large it goes on in its place.
       dialog.setAttribute("open", "");
+      dialog.scrollTop = top;
       focus(isSmallWindow() ? opener.current : focused);
     };
   }, [isSmall]);
@@ -52,6 +62,8 @@ export function Sheet({ label, onClose, className = "", children }: SheetProps) 
   const press = (event: KeyboardEvent): void => {
     // In a large window the page knows what Escape is for.
     if (!isSmall || event.key !== "Escape" || event.defaultPrevented) return;
+    // This one only ends the choice of a letter, in Japanese for example.
+    if (event.nativeEvent.isComposing) return;
     event.preventDefault();
     onClose();
   };
@@ -60,6 +72,16 @@ export function Sheet({ label, onClose, className = "", children }: SheetProps) 
     const { top, bottom, left, right } = event.currentTarget.getBoundingClientRect();
     const { clientX: x, clientY: y } = event;
     if (x < left || x > right || y < top || y > bottom) onClose();
+  };
+  /** A browser closes a dialog without asking when nothing was pressed since it asked last. */
+  const reopen = ({ target, currentTarget: dialog }: SyntheticEvent<HTMLDialogElement>): void => {
+    // Whoever renders it decides whether it is open. It may also have been opened again already.
+    if (target !== dialog || dialog.open) return;
+    const { current: last } = lastInside;
+    const { current: top } = scrolled;
+    openBelowLogin(dialog);
+    focus(dialog.contains(last) ? last : dialog);
+    dialog.scrollTop = top;
   };
   return (
     <dialog
@@ -71,6 +93,14 @@ export function Sheet({ label, onClose, className = "", children }: SheetProps) 
       tabIndex={-1}
       onKeyDown={press}
       onClick={pressBeside}
+      onClose={reopen}
+      onFocus={({ target }) => {
+        lastInside.current = target;
+      }}
+      onScroll={({ currentTarget }) => {
+        // When the window has changed and this has not yet, the browser put it anywhere.
+        if (isSmallWindow() === isSmall) scrolled.current = currentTarget.scrollTop;
+      }}
       // The back gesture of a phone asks in this way.
       onCancel={(event) => {
         if (event.target !== event.currentTarget) return;
