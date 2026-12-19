@@ -7,6 +7,7 @@ import { ensureLicense } from "../../src/query/licenses.ts";
 import { refreshPackStatus, setPackStatus } from "../../src/query/packs.ts";
 import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
 import { openSite, type Site } from "../support/browser.ts";
+import { editPackShown } from "../support/edits.ts";
 import { mergeShown } from "../support/grouping.ts";
 import {
   boxOf,
@@ -521,6 +522,31 @@ test(
     assert.ok(parts <= 5, `No more is read for that than was there, and not ${parts} parts.`);
   },
 );
+
+test("AC-U95 the cells fill the view when something above them closes", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", plainAssets(600));
+  await editPackShown(site.ctx, packId, { description: "Walls and stones. ".repeat(120) });
+  for (const viewport of [PHONE, DESKTOP]) {
+    const page = await site.open(`/packs/${packId}`, { viewport });
+    const about = page.locator(".pack-head summary");
+    await assets(page).first().waitFor();
+    await about.click();
+    await scrollTo(page, 300);
+    // A press at the place of the summary is not what is tested here.
+    await about.dispatchEvent("click");
+    const { y, height } = await boxOf(page.getByRole("main"));
+    await until(
+      () =>
+        page.evaluate<boolean>(`(() => {
+          const cells = [...document.querySelectorAll("[data-asset]")];
+          return Math.max(...cells.map((cell) => cell.getBoundingClientRect().bottom)) >= ${y + height};
+        })()`),
+      `the cells as far as the end of the view at ${viewport.width} px`,
+    );
+    await page.close();
+  }
+});
 
 test(
   "AC-U95 an asset that is opened stays in view while the list makes room",

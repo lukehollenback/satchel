@@ -131,7 +131,8 @@ test("AC-A9 AC-Q8 a library of milestone 2 keeps its search and takes new names"
   const shown = await getCollection(ctx, nature.collection?.id ?? "");
   await renameCollection(ctx, { ...shown, name: "Outdoors" });
   await renameTag(ctx, { ...(await getTagNamed(ctx, "leaf")), name: "foliage" });
-  await removeTag(ctx, await getTagNamed(ctx, "old"));
+  const old = await getTagNamed(ctx, "old");
+  await removeTag(ctx, { ...old, count: old.assets });
   assert.deepEqual(await namesFound(ctx, "outdoors"), ["Oak", "Pine"]);
   assert.deepEqual(await namesFound(ctx, "nature"), []);
   assert.deepEqual(await namesFound(ctx, "foliage"), ["Oak"]);

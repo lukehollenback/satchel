@@ -1,7 +1,7 @@
-import type { Context } from "../context.ts";
+import { type Context, IMPORTER } from "../context.ts";
 import { dropProvenance, recordProvenance } from "./fields.ts";
 import { refreshPackStatus } from "./packs.ts";
-import { listPackAssets, setAssetStatus } from "./regroup.ts";
+import { setAssetStatus } from "./regroup.ts";
 
 // A pack has the status of its assets (spec §3), so a person sets it aside by setting aside all of
 // them (spec §3.1).
@@ -28,24 +28,29 @@ export async function setPackAside(ctx: Context, packId: string): Promise<void> 
   await refreshPackStatus(ctx, packId);
 }
 
-/** Takes back what was set aside with the pack, or else what somebody set aside, or else all. */
+/**
+ * Takes back what was set aside with the pack, or else what somebody set aside, or else all. What
+ * the import set aside stays the import's when a person accepted it.
+ */
 export async function takePackBack(ctx: Context, packId: string): Promise<void> {
-  const marked = await ctx.db
-    .selectFrom("provenance")
-    .innerJoin("assets", "assets.id", "provenance.entity_id")
-    .select("assets.id")
+  const all = await ctx.db
+    .selectFrom("assets")
+    .leftJoin("provenance", (join) =>
+      join
+        .onRef("provenance.entity_id", "=", "assets.id")
+        .on("provenance.entity", "=", "asset")
+        .on("provenance.field", "=", "status"),
+    )
+    .select(["assets.id", "provenance.source", "provenance.actor", "provenance.evidence"])
     .where("assets.pack_id", "=", packId)
     .where("assets.status", "=", "ignored")
-    .where("provenance.entity", "=", "asset")
-    .where("provenance.field", "=", "status")
-    .where("provenance.evidence", "=", WITH_PACK)
     .execute();
-  let chosen: readonly { readonly id: string }[] = marked;
-  if (chosen.length === 0) {
-    const all = await listPackAssets(ctx, packId);
-    const bySomebody = all.filter((asset) => asset.written.has("status"));
-    chosen = bySomebody.length > 0 ? bySomebody : all;
-  }
+  const withPack = all.filter((asset) => asset.evidence === WITH_PACK);
+  const bySomebody = all.filter(
+    ({ source, actor }) =>
+      source !== null && (source !== IMPORTER.source || actor !== IMPORTER.name),
+  );
+  const chosen = [withPack, bySomebody, all].find((assets) => assets.length > 0) ?? [];
   await setAssetStatus(
     ctx,
     chosen.map((asset) => asset.id),

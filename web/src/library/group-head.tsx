@@ -1,15 +1,15 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { Created, NamedGroup } from "../../../src/api/contract.ts";
 import { MAX_LABEL } from "../../../src/rules/value-fields.ts";
-import type { LibraryFilter } from "../address.ts";
+import { type LibraryFilter, withTags } from "../address.ts";
 import { sendJson } from "../api.ts";
 import { EditButton } from "../edit-button.tsx";
 import { EditForm, TextRow } from "../edit-form.tsx";
 import { Glyph } from "../glyph.tsx";
 import { useFocusHandedOn } from "../hand-on-focus.ts";
-import { useChange } from "../licenses/use-change.ts";
+import { type Change, useChange } from "../licenses/use-change.ts";
 import { go, readCurrentAddress } from "../navigation.tsx";
 import { keyOfRead, useRead } from "../queries.ts";
 import { useEdit, useEditState } from "../use-edit.ts";
@@ -32,7 +32,7 @@ const readingOf = (group: Group): readonly [path: string, params: URLSearchParam
  */
 function follow(group: Group, left: NamedGroup | null): void {
   const shown = readCurrentAddress();
-  const { collectionId, tag = [], ...others } = shown.filter;
+  const { collectionId, tag = [] } = shown.filter;
   const goTo = (filter: LibraryFilter): void => go({ ...shown, filter }, { isReplacing: true });
   if (group.kind === "collection") {
     if (collectionId === group.id && left !== null)
@@ -41,40 +41,47 @@ function follow(group: Group, left: NamedGroup | null): void {
   }
   if (!tag.includes(group.name)) return;
   const names = tag.flatMap((name) => (name !== group.name ? [name] : left ? [left.name] : []));
-  const collection = collectionId === undefined ? {} : { collectionId };
-  goTo({ ...others, ...collection, tag: [...new Set(names)] });
+  goTo(withTags(shown.filter, [...new Set(names)]));
 }
 
 export interface GroupHeadsProps {
   readonly filter: LibraryFilter;
-  /** Whether the filter finds something. A tag that was mistyped is nothing to ask for. */
-  readonly isFound: boolean;
 }
 
 /** The collection and the tags that the library is filtered by, above the shelves (AC-U191). */
-export function GroupHeads({ filter: { collectionId, tag = [] }, isFound }: GroupHeadsProps) {
+export function GroupHeads({ filter: { collectionId, tag = [] } }: GroupHeadsProps) {
   if (collectionId === undefined && tag.length === 0) return null;
   return (
     <div className="group-heads">
-      {collectionId !== undefined && (
-        <GroupHead group={{ kind: "collection", id: collectionId }} isFound={isFound} />
-      )}
+      {collectionId !== undefined && <GroupHead group={{ kind: "collection", id: collectionId }} />}
       {tag.map((name, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: A renamed tag keeps its place and its form.
-        <GroupHead key={index} group={{ kind: "tag", name }} isFound={isFound} />
+        <GroupHead key={index} group={{ kind: "tag", name }} />
       ))}
     </div>
   );
 }
 
-interface GroupHeadProps {
-  readonly group: Group;
-  readonly isFound: boolean;
+/** Goes on with what became of the group, which is known at once, so its heading does not go away. */
+function useFollow(group: Group): (left: NamedGroup) => void {
+  const client = useQueryClient();
+  return (left) => {
+    const { id, name } = left;
+    const next: Group = group.kind === "tag" ? { kind: "tag", name } : { kind: "collection", id };
+    client.setQueryData(keyOfRead(...readingOf(next)), left);
+    follow(group, left);
+  };
 }
 
-function GroupHead({ group, isFound }: GroupHeadProps) {
-  const { data } = useRead<NamedGroup>(...readingOf(group), { isNeeded: isFound });
+function GroupHead({ group }: { readonly group: Group }) {
+  const { data } = useRead<NamedGroup>(...readingOf(group));
+  const goOn = useFollow(group);
+  useEffect(() => {
+    // The address has a former name of the tag (spec §3.1).
+    if (group.kind === "tag" && data !== undefined && data.name !== group.name) goOn(data);
+  });
   const place = useRef<HTMLElement>(null);
+  const hadFocus = useRef(false);
   const { isOpen, open } = useEditState(data?.id ?? "");
   useFocusHandedOn(place);
   useEditFocus(place, ".group-head", "", isOpen);
@@ -89,7 +96,7 @@ function GroupHead({ group, isFound }: GroupHeadProps) {
             </bdi>
           </h2>
           {isOpen ? (
-            <GroupEdit key={data.id} group={group} saved={data} />
+            <GroupEdit key={data.id} group={group} saved={data} hadFocus={hadFocus} />
           ) : (
             <EditButton onClick={open} />
           )}
@@ -102,11 +109,22 @@ function GroupHead({ group, isFound }: GroupHeadProps) {
 interface GroupEditProps {
   readonly group: Group;
   readonly saved: NamedGroup;
+  /** Whether the last form had the focus. After a merge, the form of what is left takes its place. */
+  readonly hadFocus: RefObject<boolean>;
 }
 
 /** The name of a collection or a tag, with a merge when something else has it (AC-D10). */
-function GroupEdit({ group, saved }: GroupEditProps) {
-  const client = useQueryClient();
+function GroupEdit({ group, saved, hadFocus }: GroupEditProps) {
+  const card = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const { current } = card;
+    if (hadFocus.current) current?.querySelector("input")?.focus({ preventScroll: true });
+    hadFocus.current = false;
+    return () => {
+      hadFocus.current = current?.contains(document.activeElement) ?? false;
+    };
+  }, [hadFocus]);
+  const goOn = useFollow(group);
   const { id, name, revision } = saved;
   const { kind } = group;
   /** What the person agreed to merge it with, under the name that was typed. */
@@ -120,28 +138,37 @@ function GroupEdit({ group, saved }: GroupEditProps) {
     send: async ({ name: typed = name }, shown) => {
       const into = merge.current?.typed === typed ? merge.current.into : null;
       merge.current = null;
-      const body = { revision: shown, name: typed, ...(into === null ? {} : { merge: true }) };
+      const body =
+        into === null
+          ? { revision: shown, name: typed }
+          : { revision: shown, name: into, merge: true };
       const path = kind === "tag" ? "/tags" : "/collections";
       const result = await sendJson<Created>("PATCH", `${path}/${id}`, body);
       left.current = { ...saved, id: result.id, name: into ?? typed.trim() };
       return result;
     },
+    onSent: () => goOn(left.current),
+  });
+  const removal = useChange<void, void>({
+    send: () => {
+      const shown = new URLSearchParams({ revision, count: String(saved.assets) });
+      return sendJson("DELETE", `/tags/${id}?${shown}`, {});
+    },
     onSent: () => {
-      const { current } = left;
-      // Known at once, so that the heading does not go away until it was read.
-      const next: Group = kind === "tag" ? { kind, name: current.name } : { kind, id: current.id };
-      client.setQueryData(keyOfRead(...readingOf(next)), current);
-      follow(group, current);
+      edit.cancel();
+      follow(group, null);
     },
   });
   const field = edit.field("name");
   const { taken } = edit;
+  // Each of them makes another tag of it, so one waits for the other.
+  const isBusy = edit.isSaving || removal.isPending;
   return (
-    <div className="glass card edit-card">
+    <div ref={card} className="glass card edit-card">
       <EditForm
         label={kind === "tag" ? "Edit Tag" : "Edit Collection"}
         problem={edit.problem}
-        isSaving={edit.isSaving}
+        isSaving={isBusy}
         onSave={edit.save}
         onCancel={edit.cancel}
       >
@@ -151,7 +178,11 @@ function GroupEdit({ group, saved }: GroupEditProps) {
             <button
               type="button"
               className="plain"
-              onClick={() => {
+              aria-disabled={isBusy}
+              onClick={({ currentTarget }) => {
+                if (isBusy) return;
+                // The button goes away, so the keyboard goes on in the name.
+                currentTarget.form?.querySelector("input")?.focus();
                 merge.current = { typed: field.value, into: taken.name };
                 edit.save();
               }}
@@ -163,31 +194,25 @@ function GroupEdit({ group, saved }: GroupEditProps) {
             </button>
           </div>
         )}
-        {kind === "tag" && (
-          <RemoveTag group={group} saved={saved} isSaving={edit.isSaving} onRemoved={edit.cancel} />
-        )}
+        {kind === "tag" && <RemoveTag assets={saved.assets} isBusy={isBusy} removal={removal} />}
       </EditForm>
     </div>
   );
 }
 
-interface RemoveTagProps extends GroupEditProps {
-  /** The tag is about to be another one, so its removal waits. */
-  readonly isSaving: boolean;
-  readonly onRemoved: () => void;
+interface RemoveTagProps {
+  /** How many lose the tag. */
+  readonly assets: number;
+  readonly isBusy: boolean;
+  readonly removal: Change<void>;
 }
 
-/** The first press only asks, with the number of assets that lose the tag. */
-function RemoveTag({ group, saved, isSaving, onRemoved }: RemoveTagProps) {
-  const { id, revision, assets } = saved;
+/**
+ * The first press only asks, with the number of assets. When that is another one by now, nothing is
+ * removed, and the button has the new one for a press of its own (AC-D22).
+ */
+function RemoveTag({ assets, isBusy, removal: { make, error } }: RemoveTagProps) {
   const [isAsking, setIsAsking] = useState(false);
-  const { make, isPending, error } = useChange<void, void>({
-    send: () => sendJson("DELETE", `/tags/${id}?${new URLSearchParams({ revision })}`, {}),
-    onSent: () => {
-      onRemoved();
-      follow(group, null);
-    },
-  });
   return (
     <div className="group-acts">
       {isAsking ? (
@@ -197,9 +222,9 @@ function RemoveTag({ group, saved, isSaving, onRemoved }: RemoveTagProps) {
           ref={(button) => button?.focus()}
           type="button"
           className="plain"
-          aria-disabled={isPending || isSaving}
+          aria-disabled={isBusy}
           onClick={() => {
-            if (!isSaving) make();
+            if (!isBusy) make();
           }}
         >
           <Glyph name="close" />

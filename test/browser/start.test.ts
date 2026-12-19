@@ -6,7 +6,7 @@ import type { Page } from "playwright-core";
 import { openSite, type Site, type SiteOptions } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { launchBrowser } from "../support/launch-browser.ts";
-import { endSessionAt, logOut, waitForPacks } from "../support/library-page.ts";
+import { boxOf, endSessionAt, logOut, waitForPacks } from "../support/library-page.ts";
 import { makePng } from "../support/media.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -246,6 +246,21 @@ test("AC-U20 the theme is remembered", TEST_TIMEOUT, async (t) => {
   assert.equal(await groundOf(page), LIGHT_GROUND);
 });
 
+test("AC-U20 the chosen theme is there before the page is", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const page = await site.open("/settings", {
+    colorScheme: "dark",
+    expected: [/ERR_FAILED/],
+  });
+  await themeChoice(page, "Light").click();
+  // Without the app, only what is done before the first picture can have set it.
+  await page.route("**/assets/*.js", (route) => route.abort());
+  await page.reload();
+  assert.equal(await page.locator("#root").innerHTML(), "");
+  const ground = await page.evaluate("getComputedStyle(document.body).backgroundColor");
+  assert.equal(ground, LIGHT_GROUND);
+});
+
 test("AC-U21 a server that is gone is told in one line", TEST_TIMEOUT, async (t) => {
   const site = await openLibrary(t);
   const page = await site.open("/", { expected: [/ERR_INTERNET_DISCONNECTED/] });
@@ -254,6 +269,9 @@ test("AC-U21 a server that is gone is told in one line", TEST_TIMEOUT, async (t)
   await page.clock.fastForward(POLL_MS);
   const line = page.getByText("Satchel cannot be reached.");
   await line.waitFor();
+  const { x, width } = await boxOf(line);
+  const middle = (page.viewportSize()?.width ?? 0) / 2;
+  assert.ok(Math.abs(x + width / 2 - middle) <= 1, `Its middle is at ${x + width / 2}.`);
   await waitForPacks(page, ["Castle", "Forest"]);
   // What is opened meanwhile says nothing more, and is read when the server is back.
   await page.getByRole("link", { name: "Licenses" }).click();

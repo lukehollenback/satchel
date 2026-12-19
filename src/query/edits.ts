@@ -1,4 +1,5 @@
 import type { Context } from "../context.ts";
+import { MAX_TAGS, TOO_MANY_TAGS } from "../rules/value-fields.ts";
 import { foldName } from "../rules/words.ts";
 import { EditConflictError, FieldsRefusedError } from "./errors.ts";
 import { acceptGiven, type FieldEntity } from "./fields.ts";
@@ -45,6 +46,7 @@ const RECORDS: Readonly<Record<string, string>> = {
   sourceUrl: "source_url",
   licenseId: "license",
   primaryFileId: "primary_file",
+  isIgnored: "status",
 };
 
 /**
@@ -75,6 +77,19 @@ export function areSameTags(a: readonly string[], b: readonly string[]): boolean
   const names = new Set(a.map(foldName));
   const others = new Set(b.map(foldName));
   return names.size === others.size && [...names].every((name) => others.has(name));
+}
+
+/**
+ * What is wrong with a new list of tags. A merge can leave more than a person could type, and that
+ * list can still be saved as long as no tag in it is new (AC-D20).
+ */
+export function checkTags(
+  given: readonly string[] | undefined,
+  present: readonly string[],
+): Readonly<Record<string, string>> {
+  if (!given || given.length <= MAX_TAGS) return {};
+  const names = new Set(present.map(foldName));
+  return given.every((name) => names.has(foldName(name))) ? {} : { tags: TOO_MANY_TAGS };
 }
 
 /** Whether two names mean the same collection. */

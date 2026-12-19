@@ -46,6 +46,8 @@
 
 /* "Cancel" is at the state and "Close" at the name, so a late click on one is never the other. */
 .upload .with-button > div {
+  /* The middle of a long name can be where "Cancel" was while the files were read. */
+  align-self: start;
   justify-self: end;
 }
 

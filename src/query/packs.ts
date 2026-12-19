@@ -109,18 +109,19 @@ export async function setPackStatus(
  * Derives a pack's status from its assets: the least advanced one that is not ignored (spec §3).
  * When all of them are ignored, so is the pack. A pack without assets keeps its status.
  */
-export async function refreshPackStatus(ctx: Context, packId: string): Promise<void> {
-  await inTransaction(ctx, async (tx) => {
+export async function refreshPackStatus(ctx: Context, packId: string): Promise<PackStatus | null> {
+  return inTransaction(ctx, async (tx) => {
     const rows = await tx.db
       .selectFrom("assets")
       .select("status")
       .distinct()
       .where("pack_id", "=", packId)
       .execute();
-    if (rows.length === 0) return;
+    if (rows.length === 0) return null;
     const present = new Set(rows.map((row) => row.status));
     const status = STATUS_ORDER.find((candidate) => present.has(candidate)) ?? "ignored";
     await setPackStatus(tx, packId, status);
+    return status;
   });
 }
 

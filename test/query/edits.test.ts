@@ -243,7 +243,7 @@ test("AC-D11 nobody but a person can edit", () =>
         editLicense(other, { licenseId, revision, details: { name } }, PAGES_ALLOWED),
         renameCollection(other, { id: collectionId, revision, name }),
         renameTag(other, { id: tag.id, revision, name }),
-        removeTag(other, { id: tag.id, revision }),
+        removeTag(other, { id: tag.id, revision, count: 1 }),
       ];
       for (const edit of edits) await assert.rejects(edit, /^Error: Only a human can /);
     }
@@ -303,6 +303,23 @@ test("AC-D16 a pack comes back with what was set aside with it", () =>
     await editPackShown(ctx, packId, { isIgnored: false });
     assert.deepEqual(await namesFound(ctx, "forest"), ["Elm", "Oak", "Pine"]);
 
+    // Accepting what the import did is not setting it aside.
+    const papers = await addPack(importer, "Drafts", [
+      { name: "Sketch", status: "ignored" },
+      { name: "List" },
+      { name: "Plan", status: "ignored" },
+    ]);
+    await editAssetShown(ctx, await assetNamed(ctx, "Sketch"), { isIgnored: true });
+    const list = await assetNamed(ctx, "List");
+    await editAssetShown(ctx, list, { isIgnored: true });
+    await editPackShown(ctx, papers, { isIgnored: false });
+    assert.deepEqual(await namesFound(ctx, "drafts"), ["List"]);
+    // With nothing but the work of the import, all of them come back.
+    await setAssetStatus(importer, [list], "ignored");
+    await refreshPackStatus(ctx, papers);
+    await editPackShown(ctx, papers, { isIgnored: false });
+    assert.deepEqual(await namesFound(ctx, "drafts"), ["List", "Plan", "Sketch"]);
+
     const notes = await addPack(importer, "Papers", [{ name: "Read Me", status: "ignored" }]);
     await editPackShown(ctx, notes, { isIgnored: false });
     assert.deepEqual(await namesFound(ctx, "papers"), ["Read Me"]);
@@ -347,7 +364,7 @@ test("AC-D19 a field with its present value is accepted, and nothing else change
     const { provenance: ___, events: ____, ...restBefore } = before;
     assert.deepEqual(rest, restBefore);
     assert.deepEqual(await payloadsOf(ctx, "asset.edited"), [
-      { fields: [], changes: {}, accepted: ["name"] },
+      { fields: [], changes: {}, accepted: ["name", "isIgnored"] },
     ]);
 
     // Accepting goes together with a change, also for a list of tags and for a pack.
@@ -375,6 +392,33 @@ test("AC-D19 a field with its present value is accepted, and nothing else change
         ["green", "importer"],
       ],
     );
+  }));
+
+test("AC-D20 more than 100 tags can be saved only when none is new", () =>
+  withContext(async (ctx) => {
+    const packId = await addPack(ctx, "Forest", TREES);
+    const id = await assetNamed(ctx, "Oak");
+    // A merge can give an asset more than a person could type.
+    const tags = Array.from({ length: 150 }, (_, index) => `tag ${index}`);
+    const given = { source: "human", confidence: null } as const;
+    await replaceTags(ctx, "asset", [{ id, tags, ...given }]);
+    await replaceTags(ctx, "pack", [{ id: packId, tags, ...given }]);
+    const fewer = tags.slice(0, 120);
+    const refused = { tags: "Can have at most 100 tags." };
+    for (const edit of [
+      (list: readonly string[]) => editAssetShown(ctx, id, { tags: list }),
+      (list: readonly string[]) => editPackShown(ctx, packId, { tags: list }),
+    ]) {
+      const isRefused = (error: unknown) => {
+        assert.ok(error instanceof FieldsRefusedError);
+        assert.deepEqual(error.fields, refused);
+        return true;
+      };
+      await assert.rejects(edit([...fewer, "new"]), isRefused);
+      await edit(fewer);
+      await edit([...tags.slice(0, 99), "new"]);
+    }
+    assert.equal((await getPack(ctx, packId)).tags.length, 100);
   }));
 
 test("a value that a person accepted keeps its record when another field is edited", () =>

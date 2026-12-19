@@ -46,8 +46,8 @@ export interface LicenseDraft {
   /** The details that the person typed. Null while the license, with its terms, is only read. */
   readonly details: EditDraft<LicenseFields> | null;
   /**
-   * A save ended, and the license was not read since. Then this is when it was read before. Nothing
-   * can be done until it is read again, because the save may have changed it (AC-U71).
+   * A save or a confirmation ended, and the license was not read since. Then this is when it was read
+   * before. Nothing can be done until it is read again, because it may be another one (AC-U71).
    */
   readonly readBeforeEnd: number | null;
   readonly terms: TermDrafts;
@@ -114,8 +114,10 @@ export function listFieldEdits(
   license: LicenseDetailsView,
 ): Partial<LicenseFields> {
   const saved = fieldsOf(license);
-  const isEdited = ([key, text]: [string, string]): boolean =>
-    !isSameText(text, saved[key as keyof LicenseFields]);
+  const isEdited = ([name, text]: [string, string]): boolean => {
+    const key = name as keyof LicenseFields;
+    return !isSameText(key, text, saved[key]);
+  };
   return Object.fromEntries(Object.entries(typed).filter(isEdited));
 }
 
@@ -129,8 +131,8 @@ export function leaveFields(draft: LicenseDraft, license: LicenseDetailsView): L
   });
 }
 
-/** To be called when the page has read the license again after a change of the person's own. */
-export function learnOwn(draft: LicenseDraft, license: LicenseDetailsView): LicenseDraft {
+/** The license was read again after a change of the person's own. */
+function learnOwn(draft: LicenseDraft, license: LicenseDetailsView): LicenseDraft {
   const { own, known, decidedOn, choices } = draft;
   if (own === null) return draft;
   const terms = dropSent(draft.terms, own.terms);
@@ -162,17 +164,18 @@ function leftToEdit(
   );
 }
 
-/** Everything can be done again after a save. */
+/** Everything can be done again. */
 function unlock(draft: LicenseDraft): LicenseDraft {
   const details = draft.details && { ...draft.details, isSending: false };
   return { ...draft, details, readBeforeEnd: null };
 }
 
 /**
- * To be called when a save ended in a way that the page has to read the license for, with the time of
- * the last read. A reason is given when there was no answer, so nobody knows whether it was done.
+ * To be called when a save or a confirmation ended in a way that the page has to read the license for,
+ * with the time of the last read. A reason is given when a save got no answer, so nobody knows whether
+ * it was done.
  */
-export function endSave(
+export function waitForRead(
   draft: LicenseDraft,
   readBeforeEnd: number,
   reason: Error | null = null,
@@ -180,6 +183,17 @@ export function endSave(
   return changeDetails({ ...draft, readBeforeEnd }, (details) =>
     reason === null ? details : { ...refuseEdit(details, reason, {}), isSending: true },
   );
+}
+
+export type Waiting = "confirmation" | "save" | "read";
+
+/** What has to come before anything can be done again: an answer, or the state after a change. */
+export function waitingFor(draft: LicenseDraft): Waiting | null {
+  const { confirming, details, readBeforeEnd, own } = draft;
+  if (confirming !== null) return "confirmation";
+  // Only what was answered is the person's own.
+  if (readBeforeEnd !== null && own !== null) return "read";
+  return readBeforeEnd !== null || details?.isSending === true ? "save" : null;
 }
 
 /** To be called when a confirmation is sent. */
@@ -263,9 +277,7 @@ export function refuseEdits(draft: LicenseDraft, error: Error, sent: Sent): Lice
   return changeDetails(draft, (details) => {
     // The terms are fields of the same form, and the server names them beside the details.
     const typed = { ...details.typed, ...draft.terms };
-    const refused = refuseEdit(details, error, { ...sent.details, ...sent.terms }, typed);
-    const isOtherName = refused.taken !== null && details.typed.name !== sent.details.name;
-    const left = isOtherName ? { ...refused, taken: null, problem: null } : refused;
+    const left = refuseEdit(details, error, { ...sent.details, ...sent.terms }, typed);
     const isTold = left.problem !== null || hasMarks(left);
     return isTold ? left : { ...left, problem: "Nothing was saved." };
   });

@@ -121,7 +121,7 @@
   }
 }
 
-/* Where there is no room, the name is cut and not the number (AC-U38). */
+/* Where there is no room, the number is below the name (AC-U38). */
 .held-archive {
   display: flex;
   flex-wrap: wrap;

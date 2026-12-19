@@ -8,6 +8,7 @@ import {
   areSameTags,
   assertNoProblems,
   assertSeen,
+  checkTags,
   describeEdit,
   findChanges,
   isSameName,
@@ -42,8 +43,8 @@ const COLUMNS = {
 const SEARCHED = ["name", "collection", "tags"] as const;
 
 /**
- * Writes what a person changed or accepted about a pack, and nothing else (spec §3.1). It can queue a visit to
- * the page of a license, so the caller must wake the runner afterwards.
+ * Writes what a person changed or accepted about a pack, and nothing else (spec §3.1). It can queue
+ * a visit to the page of a license, so the caller must wake the runner afterwards.
  */
 export async function editPack(
   ctx: Context,
@@ -54,16 +55,9 @@ export async function editPack(
   return inTransaction(ctx, async (tx) => {
     const form = await loadPackForm(tx, id);
     assertSeen(`The pack "${form.name}"`, editRevisionOf(form), revision);
-    const changes = findChanges(form, fields, { tags: areSameTags, collection: isSameName });
-    const { tags, collection, licenseId, isIgnored, sourceUrl } = fields;
-    const urlProblem = changes.has("sourceUrl") ? describeAddressProblem(sourceUrl) : null;
-    assertNoProblems({
-      ...(urlProblem === null ? {} : { sourceUrl: urlProblem }),
-      ...(changes.has("licenseId") ? await checkLicense(tx, licenseId) : {}),
-      ...(changes.has("isIgnored") && !(await hasAssets(tx, id))
-        ? { isIgnored: "This pack has no assets yet, so there is nothing to set aside." }
-        : {}),
-    });
+    const changes = findPackChanges(form, fields);
+    const { tags, collection, licenseId, isIgnored } = fields;
+    assertNoProblems(await findProblems(tx, id, { form, fields }));
 
     const accepted = await acceptSame(tx, "pack", id, fields, changes);
     if (changes.size + accepted.length === 0) return id;
@@ -91,4 +85,33 @@ export async function editPack(
     });
     return id;
   });
+}
+
+const findPackChanges = (form: PackForm, fields: PackEdit["fields"]) =>
+  findChanges(form, fields, { tags: areSameTags, collection: isSameName });
+
+/** What is wrong with these values of a pack as it is now, by the name of the field (AC-D17). */
+export async function checkPackFields(
+  ctx: Context,
+  packId: string,
+  fields: PackEdit["fields"],
+): Promise<Readonly<Record<string, string>>> {
+  return findProblems(ctx, packId, { form: await loadPackForm(ctx, packId), fields });
+}
+
+async function findProblems(
+  ctx: Context,
+  packId: string,
+  { form, fields }: { readonly form: PackForm; readonly fields: PackEdit["fields"] },
+): Promise<Readonly<Record<string, string>>> {
+  const changes = findPackChanges(form, fields);
+  const urlProblem = changes.has("sourceUrl") ? describeAddressProblem(fields.sourceUrl) : null;
+  return {
+    ...checkTags(fields.tags, form.tags),
+    ...(urlProblem === null ? {} : { sourceUrl: urlProblem }),
+    ...(changes.has("licenseId") ? await checkLicense(ctx, fields.licenseId) : {}),
+    ...(changes.has("isIgnored") && !(await hasAssets(ctx, packId))
+      ? { isIgnored: "This pack has no assets yet, so there is nothing to set aside." }
+      : {}),
+  };
 }

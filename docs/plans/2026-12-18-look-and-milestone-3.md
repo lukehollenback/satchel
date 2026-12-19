@@ -78,7 +78,7 @@ Spec §3.1 and "Editing on the pages" in §11. Each page task builds the editing
 
 - `PATCH /assets/:id` `{ revision, fields: { name?, kind?, description?, style?, tags?, licenseId?, primaryFileId?, isIgnored? } }`. `licenseId: null` means that of the pack.
 - `PATCH /packs/:id` `{ revision, fields: { name?, vendor?, collection?, description?, sourceUrl?, version?, tags?, licenseId?, isIgnored? } }`. `collection` is a name, or null. `licenseId: null` takes the license away. Both, and those of a collection and a tag, answer `{ id }`.
-- `GET /collections/:id` and `GET /tags/named?name=` → `{ id, name, packs, assets, revision }`. `PATCH /collections/:id` and `PATCH /tags/:id` `{ revision, name, merge? }`, `DELETE /tags/:id?revision=` → 204.
+- `GET /collections/:id` and `GET /tags/named?name=` → `{ id, name, packs, assets, revision }`. `PATCH /collections/:id` and `PATCH /tags/:id` `{ revision, name, merge? }`, `DELETE /tags/:id?revision=&count=` → 204, where `count` is the `assets` that were shown.
 - `PATCH /licenses/:id` `{ revision, details?, terms? }` → `{ id }`, instead of `/licenses/:id/terms`.
 - `GET /suggestions?field=vendor|style|collection&query=` → `{ items: { name, count }[] }`, up to 20 that begin with a text, the most used first. Without a text, the most used of all.
 - What is edited gets an `editRevision` in its details, apart from the `revision` of an asset, which is about its files. A request sends the former as `revision`.

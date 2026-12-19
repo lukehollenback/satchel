@@ -270,9 +270,12 @@ export async function absorbAsset(
   fromId: string,
   intoId: string,
 ): Promise<readonly string[]> {
-  const lost = await inheritDecisions(ctx, fromId, intoId);
+  const lost = (await inheritDecisions(ctx, fromId, intoId)).filter((field) => field !== "tags");
   const decided = await findDecided(ctx, "asset", [fromId, intoId], "tags");
-  if (decided.has(fromId) && !decided.has(intoId)) {
+  if (decided.has(intoId)) {
+    // Nobody adds to a list that a person edited (spec §3.1).
+    if (decided.has(fromId) || (await hasPersonalTags(ctx, fromId))) lost.push("tags");
+  } else if (decided.has(fromId)) {
     // The list as a whole is the person's, so it replaces one that others made.
     await ctx.db
       .deleteFrom("asset_tags")
@@ -285,7 +288,12 @@ export async function absorbAsset(
     await moveTags(ctx, [fromId], intoId, ["human"]);
   }
   await removeAssets(ctx, [fromId]);
-  return lost.filter((field) => field !== "tags");
+  return lost;
+}
+
+async function hasPersonalTags({ db }: Context, assetId: string): Promise<boolean> {
+  const tags = db.selectFrom("asset_tags").select("id").where("asset_id", "=", assetId);
+  return (await tags.where("source", "=", "human").limit(1).executeTakeFirst()) !== undefined;
 }
 
 /**

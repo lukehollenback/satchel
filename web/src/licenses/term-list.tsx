@@ -1,3 +1,4 @@
+import { MAX_PROSE } from "../../../src/rules/value-fields.ts";
 import { Glyph } from "../glyph.tsx";
 import { toneOf } from "../term-tone.ts";
 import { TERM_VALUE_LABELS } from "../words.ts";
@@ -12,7 +13,6 @@ import {
 } from "./term-drafts.ts";
 
 const VALUES = ["yes", "no", "unknown"] as const;
-const MAX_NOTE = 10_000;
 
 export interface TermListProps {
   readonly terms: readonly Term[];
@@ -136,7 +136,7 @@ function TermFields({ term, draft, now, problem, onEdit }: TermFieldsProps) {
           aria-label={`Note on ${label}`}
           placeholder="Note"
           rows={1}
-          maxLength={MAX_NOTE}
+          maxLength={MAX_PROSE}
           aria-invalid={problem !== undefined}
           aria-describedby={problem === undefined ? undefined : `problem-${key}`}
           dir="auto"

@@ -16,7 +16,6 @@ import {
   firstDraft,
   keepChoices,
   type LicenseDraft,
-  learnOwn,
   leaveCurated,
   loseConfirmation,
   noteOwn,
@@ -26,6 +25,7 @@ import {
   startConfirmation,
   startEditing,
   stopEditing,
+  waitForRead,
 } from "../../web/src/licenses/license-draft.ts";
 import { fieldsOf, type LicenseFields } from "../../web/src/licenses/license-fields.ts";
 import { isChosen } from "../../web/src/licenses/pack-choices.ts";
@@ -215,7 +215,9 @@ test("AC-U72 what the person did is no news, and what came with it is", () => {
   const later = { ...after, terms: before.terms };
   assert.ok(textsOf(settled, later).includes("AI Training: No → Not Stated, Note Removed"));
   // The same when it happened before the page read anything.
-  assert.deepEqual(textsOf(learnOwn(draft, before), before).slice(0, 3), [
+  const waiting = waitForRead(draft, 1);
+  assert.equal(settleDraft(waiting, before, 1), waiting, "It was not read again yet.");
+  assert.deepEqual(textsOf(settleDraft(waiting, before, 2), before).slice(0, 3), [
     "Commercial Use: No → Yes",
     "Changes: Yes → Not Stated",
     "AI Training: No → Not Stated, Note Removed",
@@ -311,6 +313,11 @@ test("AC-U72 AC-U177 what is said about a license is known, and changes of it ar
   const sent = { version: "", name: " Other ", creditText: "New.\n" };
   const own = noteOwn(firstDraft(before), before, { details: sent });
   assert.deepEqual(textsOf(settleDraft(own, after), after), []);
+  // A break in a short field becomes a space there, and stays a break in a long one.
+  const lines = { name: "Other\t2", creditText: "a\tb" };
+  const named = license({ name: "Other 2", creditText: "a\tb", version: "1.0", url: before.url });
+  const ownLines = noteOwn(firstDraft(before), before, { details: lines });
+  assert.deepEqual(textsOf(settleDraft(ownLines, named), named), []);
 });
 
 test("AC-U31 AC-U73 the details stay open for what is not saved yet", () => {
