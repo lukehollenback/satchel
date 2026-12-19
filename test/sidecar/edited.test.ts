@@ -195,6 +195,108 @@ test("AC-D19 no later sidecar replaces what a person accepted as it was", () =>
     assert.deepEqual([origins.name, origins.style], ["importer", "importer"]);
   }));
 
+test("AC-D19 a main file that a sidecar chose can be accepted", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    const set = { name: "Set", files: ["a.dat", "b.dat", "c.dat"] };
+    const sidecarWith = (file: string) => sidecarJson({}, [{ ...set, primary_file: file }]);
+    const { late } = await importPack(lib, ["a", "b", "c"], sidecarWith("b.dat"));
+    const id = await assetNamed(ctx, "Set");
+    const main = async () => (await getAsset(ctx, id)).files.find((file) => file.isPrimary);
+    assert.equal((await main())?.path, "b.dat");
+    assert.equal((await originsOf(ctx, id)).primary_file, "importer");
+    await late(sidecarWith("c.dat"));
+    assert.equal((await main())?.path, "c.dat");
+    await editAssetShown(ctx, id, { primaryFileId: (await main())?.id ?? "" });
+    await late(sidecarWith("a.dat"));
+    assert.equal((await main())?.path, "c.dat");
+
+    // It is said about this file only, so it goes when the file does.
+    await splitShown(ctx, id, ["c.dat"], "Alone");
+    assert.equal((await originsOf(ctx, id)).primary_file, undefined);
+    assert.equal((await originsOf(ctx, await assetNamed(ctx, "Alone"))).primary_file, "importer");
+  }));
+
+test("AC-D19 what a person accepted as set aside or not stays so", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    const { late } = await importPack(
+      lib,
+      ["a", "b", "c"],
+      sidecarJson({}, [{ files: ["a.dat"], status: "ignored" }]),
+    );
+    const ids = await Promise.all(["A", "B", "C"].map((name) => assetNamed(ctx, name)));
+    const statuses = () => Promise.all(ids.map(async (id) => (await getAsset(ctx, id)).status));
+    const [a = "", b = "", c = ""] = ids;
+    await editAssetShown(ctx, a, { isIgnored: true });
+    await editAssetShown(ctx, b, { isIgnored: false });
+    await editAssetShown(ctx, c, { isIgnored: false });
+    await late(
+      sidecarJson({}, [
+        { files: ["a.dat"], status: "analyzed" },
+        { files: ["b.dat"], status: "ignored" },
+        { files: ["c.dat"], status: "analyzed" },
+      ]),
+    );
+    assert.deepEqual(await statuses(), ["ignored", "imported", "analyzed"]);
+  }));
+
+test("AC-D21 a late sidecar with a curated license leaves its local copy where it is", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    const sidecar = sidecarJson({ license: { name: "MIT" }, entitlement: { store: "Example" } }, [
+      { files: ["a.dat"], license: { name: "CC0-1.0" } },
+      { files: ["b.dat"], license: { name: "MIT" } },
+    ]);
+    const { packId, late } = await importPack(lib, ["a", "b"], sidecar);
+    const [a, b] = [await assetNamed(ctx, "A"), await assetNamed(ctx, "B")];
+    for (const slug of ["mit", "cc0-1.0"]) {
+      await editDetailsShown(ctx, await licenseIdOf(ctx, slug), { creditText: "Example Studio" });
+    }
+    const namesNow = async () => [
+      (await getPack(ctx, packId)).license?.name,
+      (await getAsset(ctx, a)).license?.name,
+      (await getAsset(ctx, b)).license?.name,
+    ];
+    const copies = ["MIT License (local copy)", "CC0 1.0 (local copy)", "MIT License (local copy)"];
+    assert.deepEqual(await namesNow(), copies);
+    const report = (await late(sidecar)) as { readonly warnings: readonly string[] };
+    assert.deepEqual(await namesNow(), copies);
+    assert.deepEqual(report.warnings, []);
+    // Another curated license is still a change.
+    await late(sidecarJson({ license: { name: "CC0-1.0" } }));
+    assert.equal((await getPack(ctx, packId)).license?.name, "CC0 1.0");
+  }));
+
+test("AC-D16 a pack whose assets were taken back one by one gets a status again", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    const { packId, late } = await importPack(lib, ["a", "b"]);
+    await editPackShown(ctx, packId, { isIgnored: true });
+    await editAssetShown(ctx, await assetNamed(ctx, "A"), { isIgnored: false });
+    assert.equal((await originsOf(ctx, packId)).status, undefined);
+    await editAssetShown(ctx, await assetNamed(ctx, "B"), { isIgnored: false });
+    await late(sidecarJson({ status: "analyzed" }));
+    assert.equal((await getPack(ctx, packId)).status, "analyzed");
+  }));
+
+test("AC-D6 a sidecar that groups two edited lists of tags adds nothing and says so", () =>
+  withImportLibrary(async (lib) => {
+    const { ctx } = lib;
+    const { late } = await importPack(lib, ["a", "b"]);
+    const a = await assetNamed(ctx, "A");
+    await editAssetShown(ctx, a, { tags: ["mine"] });
+    await editAssetShown(ctx, await assetNamed(ctx, "B"), { tags: ["other"] });
+    const group = { name: "Both", files: ["a.dat", "b.dat"] };
+    const report = (await late(sidecarJson({}, [group]))) as {
+      readonly warnings: readonly string[];
+    };
+    assert.deepEqual((await assetForm(ctx, a)).tags, ["mine"]);
+    assert.deepEqual(report.warnings, [
+      'The tags of "b.dat" may not fit all of its files, because the sidecar regrouped them.',
+    ]);
+  }));
+
 test("AC-D6 AC-D15 a chosen license and a return to that of the pack outlive a sidecar", () =>
   withImportLibrary(async (lib) => {
     const { ctx } = lib;

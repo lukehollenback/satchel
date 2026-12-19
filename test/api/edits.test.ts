@@ -106,6 +106,18 @@ test("AC-D17 every field that is not valid is named, and a wrong request is not"
     ["modification", "url"],
   );
   await refuse(`/tags/${assetId}`, { revision, name: "" }, ["name"]);
+  // Nobody could see or click such a name.
+  const invisible = "\u200b\u2800\u3164";
+  await refuse(`/assets/${assetId}`, { revision, fields: { name: invisible, tags: [invisible] } }, [
+    "name",
+    "tags",
+  ]);
+  await refuse(`/packs/${packId}`, { revision, fields: { name: invisible } }, ["name"]);
+  await refuse(`/licenses/${licenseId}`, { revision, details: { name: invisible } }, ["name"]);
+  for (const path of ["collections", "tags"]) {
+    await refuse(`/${path}/${assetId}`, { revision, name: invisible }, ["name"]);
+  }
+  await assertRefused(await api.post("/licenses", { name: invisible }), 400, "bad_request");
   for (const body of [
     { fields: { name: "Elm" } },
     { revision, fields: { name: "", size: 3 } },
@@ -144,13 +156,17 @@ test("AC-D10 AC-D17 collections and tags are renamed, merged and removed", async
   assert.equal((await api.read("/tags/named?name=tree", namedGroupSchema)).name, "Timber");
   await assertRefused(await api.send("/tags/named?name=bush"), 404, "not_found");
   await assertRefused(await api.send("/tags/named"), 400, "bad_request");
-  const remove = (revision: string) =>
-    api.send(`/tags/${tag.id}?revision=${revision}`, {
+  const remove = (revision: string, count = "&count=1") =>
+    api.send(`/tags/${tag.id}?revision=${revision}${count}`, {
       method: "DELETE",
       headers: { "content-type": "application/json" },
     });
   await assertRefused(await remove(tag.revision), 409, "conflict");
   const { revision } = await api.read("/tags/named?name=timber", namedGroupSchema);
+  for (const count of ["", "&count=", "&count=-1", "&count=1&count=1"]) {
+    await assertRefused(await remove(revision, count), 400, "bad_request");
+  }
+  await assertRefused(await remove(revision, "&count=2"), 409, "conflict");
   const removed = await remove(revision);
   assert.deepEqual([removed.status, await removed.text()], [204, ""]);
   await assertRefused(await api.send("/tags/named?name=timber"), 404, "not_found");

@@ -4,12 +4,15 @@ import { test } from "node:test";
 import { sql } from "kysely";
 
 import { type Context, IMPORTER, withActor } from "../../src/context.ts";
+import { getAsset } from "../../src/query/asset-details.ts";
 import {
   assignCollection,
   getCollection,
   type NamedGroup,
   renameCollection,
 } from "../../src/query/collections.ts";
+import { editAsset } from "../../src/query/edit-asset.ts";
+import { editPack } from "../../src/query/edit-pack.ts";
 import { EditConflictError, NameTakenError, NotFoundError } from "../../src/query/errors.ts";
 import { getPack } from "../../src/query/pack-details.ts";
 import { refreshAssetSearch } from "../../src/query/search-index.ts";
@@ -17,6 +20,7 @@ import { suggestValues } from "../../src/query/suggestions.ts";
 import { getTagNamed, removeTag, renameTag } from "../../src/query/tag-edits.ts";
 import { replaceTags } from "../../src/query/tags.ts";
 import {
+  assertFormerNamesLead,
   assetNamed,
   contentOf,
   editAssetShown,
@@ -26,12 +30,14 @@ import {
 } from "../support/edits.ts";
 import { killWhileOpening } from "../support/killed-process.ts";
 import { openDatabaseFolder, openTestLibrary } from "../support/library.ts";
+import { PAGES_ALLOWED } from "../support/licenses.ts";
 import { addPack } from "../support/searchable-packs.ts";
 
 async function withContext(run: (ctx: Context) => Promise<void>): Promise<void> {
   const lib = await openTestLibrary();
   try {
     await run(lib.ctx);
+    await assertFormerNamesLead(lib.ctx);
   } finally {
     await lib.close();
   }
@@ -153,13 +159,36 @@ test("AC-D10 a tag that a person gave stays theirs after a merge", () =>
     assert.deepEqual(await ownTags(ctx), { Oak: "tree:human" });
   }));
 
+test("AC-D22 a tag is not removed from more or fewer assets than were shown", () =>
+  withContext(async (ctx) => {
+    await addPack(ctx, "Forest", [{ name: "Oak", tags: ["tree"] }]);
+    const shown = await getTagNamed(ctx, "tree");
+    await addPack(ctx, "City", [{ name: "Elm" }, { name: "Ash" }], { tags: ["tree"] });
+    const now = await getTagNamed(ctx, "tree");
+    assert.deepEqual([shown.assets, now.assets], [1, 3]);
+    const before = await contentOf(ctx);
+    for (const count of [shown.assets, 4]) {
+      await assert.rejects(removeTag(ctx, { ...now, count }), (error) => {
+        assert.ok(error instanceof EditConflictError);
+        assert.match(
+          error.message,
+          new RegExp(`is on 3 assets now and not on ${count}, so it was`),
+        );
+        return true;
+      });
+    }
+    assert.deepEqual(await contentOf(ctx), before);
+    await removeTag(ctx, { ...now, count: 3 });
+    await assert.rejects(getTagNamed(ctx, "tree"), NotFoundError);
+  }));
+
 test("AC-D8 AC-D14 a removed tag is gone from everything until a person types it again", () =>
   withContext(async (ctx) => {
     const packId = await addPack(ctx, "Forest", [{ name: "Oak", tags: ["tree", "old"] }], {
       tags: ["tree"],
     });
-    const { id, revision } = await getTagNamed(ctx, "tree");
-    await removeTag(ctx, { id, revision });
+    const { id, revision, assets } = await getTagNamed(ctx, "tree");
+    await removeTag(ctx, { id, revision, count: assets });
     assert.deepEqual(await namesFound(ctx, "tree"), []);
     assert.deepEqual(await ownTags(ctx), { Oak: "old:importer" });
     assert.deepEqual(
@@ -233,8 +262,8 @@ test("AC-U191 a tag is found by a former name, unless another one has that name 
     for (const name of ["plant", "wood"]) {
       await assert.rejects(getTagNamed(ctx, name), NotFoundError, "Nothing has it any more.");
     }
-    const { revision } = await getTagNamed(ctx, "tree");
-    await removeTag(ctx, { id: (await getTagNamed(ctx, "tree")).id, revision });
+    const { id, revision, assets: count } = await getTagNamed(ctx, "tree");
+    await removeTag(ctx, { id, revision, count });
     await assert.rejects(getTagNamed(ctx, "tree"), NotFoundError);
   }));
 
@@ -245,6 +274,59 @@ test("a name that only an unused tag has is free", () =>
     const { id, revision } = await getTagNamed(ctx, "tree");
     assert.equal(await renameTag(ctx, { id, revision, name: "plant" }), id);
     assert.deepEqual(await ownTags(ctx), { Oak: "plant:importer" });
+  }));
+
+test("AC-D14 a name that an unused tag leaves takes the former names of that tag along", () =>
+  withContext(async (ctx) => {
+    const packId = await addPack(ctx, "Forest", [
+      { name: "Oak", tags: ["tree"] },
+      { name: "Fern", tags: ["plant"] },
+    ]);
+    await renameTag(ctx, { ...(await getTagNamed(ctx, "tree")), name: "wood" });
+    await editAssetShown(ctx, await assetNamed(ctx, "Oak"), { tags: [] });
+    await renameTag(ctx, { ...(await getTagNamed(ctx, "plant")), name: "wood" });
+    await assertFormerNamesLead(ctx);
+    const origin = { source: "importer", confidence: null } as const;
+    const importer = withActor(ctx, IMPORTER);
+    await replaceTags(importer, "pack", [{ id: packId, tags: ["tree"], ...origin }]);
+    const { tags } = await getPack(ctx, packId);
+    assert.deepEqual(
+      tags.map((tag) => tag.name),
+      ["wood"],
+    );
+  }));
+
+test("AC-D12 an edit during a rename waits for it, and is refused only about the same thing", () =>
+  withContext(async (ctx) => {
+    await addPack(ctx, "Forest", [
+      { name: "Oak", tags: ["old"] },
+      { name: "Pine", tags: ["old"] },
+    ]);
+    const [oak, pine] = [await assetNamed(ctx, "Oak"), await assetNamed(ctx, "Pine")];
+    const [shownOak, shownPine] = [await getAsset(ctx, oak), await getAsset(ctx, pine)];
+    const elm = await addPack(ctx, "City", [{ name: "Elm" }]);
+    const shownElm = await getPack(ctx, elm);
+    const order: string[] = [];
+    const note = (step: string) => () => order.push(step);
+    const tag = await getTagNamed(ctx, "old");
+    // Transactions follow each other in the order in which they were asked for.
+    const renaming = renameTag(ctx, { ...tag, name: "ancient" }).then(note("renamed"));
+    const other = editPack(
+      ctx,
+      { packId: elm, revision: shownElm.editRevision, fields: { name: "Town" } },
+      PAGES_ALLOWED,
+    ).then(note("edited"));
+    const same = editAsset(
+      ctx,
+      { assetId: oak, revision: shownOak.editRevision, fields: { tags: ["old", "big"] } },
+      PAGES_ALLOWED,
+    );
+    await assert.rejects(same, EditConflictError);
+    await Promise.all([renaming, other]);
+    assert.deepEqual(order, ["renamed", "edited"]);
+    assert.equal((await getPack(ctx, elm)).name, "Town");
+    assert.deepEqual(await ownTags(ctx), { Oak: "ancient:importer", Pine: "ancient:importer" });
+    assert.notEqual((await getAsset(ctx, pine)).editRevision, shownPine.editRevision);
   }));
 
 test("tags that differ only in case are renamed and removed as one", () =>

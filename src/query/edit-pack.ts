@@ -8,6 +8,7 @@ import {
   areSameTags,
   assertNoProblems,
   assertSeen,
+  checkTags,
   describeEdit,
   findChanges,
   isSameName,
@@ -58,6 +59,7 @@ export async function editPack(
     const { tags, collection, licenseId, isIgnored, sourceUrl } = fields;
     const urlProblem = changes.has("sourceUrl") ? describeAddressProblem(sourceUrl) : null;
     assertNoProblems({
+      ...checkTags(tags, form.tags),
       ...(urlProblem === null ? {} : { sourceUrl: urlProblem }),
       ...(changes.has("licenseId") ? await checkLicense(tx, licenseId) : {}),
       ...(changes.has("isIgnored") && !(await hasAssets(tx, id))

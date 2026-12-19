@@ -69,6 +69,21 @@ export async function originsOf(
   return Object.fromEntries(rows.map((row) => [row.field, row.source]));
 }
 
+/** Every former name leads to something that is there, or to nothing on purpose. */
+export async function assertFormerNamesLead({ db }: Context): Promise<void> {
+  const tables = { collection: "collections", tag: "tags", license: "licenses" } as const;
+  for (const [entity, table] of Object.entries(tables)) {
+    const strays = await db
+      .selectFrom("former_names")
+      .select("name_key")
+      .where("entity", "=", entity)
+      .where("target_id", "is not", null)
+      .where("target_id", "not in", db.selectFrom(table).select("id"))
+      .execute();
+    assert.deepEqual(strays, [], `Former names of a ${entity} that is gone`);
+  }
+}
+
 /** The payloads of all events of these types, in their order. */
 export async function payloadsOf(
   { db }: Context,
