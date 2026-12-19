@@ -1,5 +1,5 @@
 import { type Context, IMPORTER } from "../context.ts";
-import { type AppliedLicense, ownLicense } from "../query/group-heritage.ts";
+import { type AppliedLicense, licenseOfAsset } from "../query/group-heritage.ts";
 import {
   listPackAssets,
   listPackFiles,
@@ -71,15 +71,14 @@ export class PackContents {
     return asset.isGroupedByPerson ? this.filesIn(asset).map((file) => file.path) : null;
   }
 
-  /** The license that applies to an asset: its own when set, otherwise its pack's (spec §7). */
   licenseOf(asset: PackAsset): AppliedLicense {
-    return ownLicense(asset) ?? this.packLicense;
+    return licenseOfAsset(asset, this.packLicense);
   }
 }
 
-/** True when a sidecar may not replace a license, because a person stands behind it. */
+/** True when a sidecar may not replace a license or none, because a person stands behind it. */
 export function isHeldByPerson(license: AppliedLicense): boolean {
-  return license.id !== null && (license.state === "confirmed" || license.isDecided);
+  return license.state === "confirmed" || license.isDecided;
 }
 
 const VALUE_FIELDS = ["name", "kind", "description", "style"] as const;

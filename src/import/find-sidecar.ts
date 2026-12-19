@@ -61,7 +61,7 @@ function heldSidecar(archivePath: string): SidecarFile {
   return {
     path: `${archivePath}${SIDECAR_SUFFIX}`,
     fingerprint: "unread:held",
-    content: { problem: "Another program is using it." },
+    content: { problem: "Another program is using the sidecar." },
   };
 }
 

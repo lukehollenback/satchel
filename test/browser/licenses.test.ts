@@ -133,7 +133,7 @@ test("AC-L16 AC-U31 terms are shown in words and saved together", TEST_TIMEOUT, 
   await button(page, "Save Terms").click();
   await page.getByText("The terms are saved.").waitFor();
   await waitUntilActive(confirm);
-  assert.deepEqual(changes, [`PATCH /licenses/${id}/terms`]);
+  assert.deepEqual(changes, [`PATCH /licenses/${id}`]);
   assert.equal(await news(page).count(), 0, "What a person did is no news.");
   const { terms } = await getLicense(site.ctx, id);
   const saved = (key: string) => {
@@ -341,7 +341,7 @@ test(
 
     await editShown(ctx, id, { modification: { value: "no" } });
     await button(page, "Confirm for 2 Packs").click();
-    await news(page).getByText("nothing was confirmed").waitFor();
+    await news(page).getByText("Nothing was confirmed").waitFor();
     await news(page).getByText("Changes is No now.").waitFor();
     await page.locator(".what-changed:focus").waitFor();
     await assertChecked(answer(page, "Changes", "No"), true, "The new state");
@@ -409,7 +409,7 @@ test("AC-L21 AC-U32 typed terms are still there after a refusal", TEST_TIMEOUT, 
   await assertChecked(answer(page, "Changes", "Yes"), true, "Typed over a newer answer");
   await assertChecked(answer(page, "Seat Limit", "Yes"), true, "New");
   assert.equal(await page.getByLabel("Note on AI Training").inputValue(), "Section 3.");
-  assert.deepEqual(changes, [`PATCH /licenses/${id}/terms`]);
+  assert.deepEqual(changes, [`PATCH /licenses/${id}`]);
 
   await button(page, "Dismiss").click();
   await button(page, "Save Terms").click();
@@ -736,7 +736,7 @@ test("AC-U77 an answer does not take a person back", TEST_TIMEOUT, async (t) => 
     .getByRole("link")
     .click();
   await answer(page, "AI Training", "No").click();
-  await leaveWhile("PATCH", /\/terms$/, () => button(page, "Save Terms").click());
+  await leaveWhile("PATCH", /\/licenses\/[^/]+$/, () => button(page, "Save Terms").click());
   // What was saved is there, and what was chosen came along.
   await page.getByRole("navigation").getByRole("link", { name: "Licenses" }).click();
   await page

@@ -279,7 +279,7 @@ test("AC-U81 dropping the same again brings only what is missing", TEST_TIMEOUT,
     "c.zip",
   ]);
   await there3.getByText("Only names were compared.", { exact: true }).waitFor();
-  const reason = '"notes.txt" is no archive, folder or sidecar, so it would not be imported.';
+  const reason = '"notes.txt" is no archive, folder or sidecar.';
   await rowOf(page, "Not Added", "notes.txt").getByText(reason).waitFor();
   const sent = namesOf(changes).filter((name) => name.startsWith("PUT"));
   assert.deepEqual(sent.sort(), [
@@ -729,13 +729,13 @@ test(
 test("AC-U115 a full disk waits for the person", TEST_TIMEOUT, async (t) => {
   const { site, page } = await openInbox(t, {}, [FULL]);
   let isFull = true;
-  const error = { code: "disk_full", message: "The disk is full, so this could not be stored." };
+  const error = { code: "disk_full", message: "The disk is full." };
   await page.route(COMMIT, (route) =>
     isFull ? route.fulfill({ status: 507, json: { error } }) : route.continue(),
   );
   await dropOn(page, await makeArchives(site, ["a.zip", "b.zip", "c.zip"]));
   const alert = upload(page).getByRole("alert");
-  await alert.getByText("The disk is full, so this could not be stored. Make room").waitFor();
+  await alert.getByText("The disk is full. Make room").waitFor();
   await partIn(page, "a.zip and 2 More", "Stopped").waitFor();
   isFull = false;
   await button(alert, "Go On").click();
@@ -869,9 +869,7 @@ test("AC-U90 one that is too large says why, and the others go on", TEST_TIMEOUT
   const small = await next("small.zip");
   // It is told although nothing has arrived yet.
   await rowOf(page, "Not Added", "big.zip")
-    .getByText(
-      "This has 2 KB, and an archive or folder may have at most 1,000 B. EXTRACT_MAX_BYTES raises the limit.",
-    )
+    .getByText("This has 2 KB, more than the limit of 1,000 B. EXTRACT_MAX_BYTES raises it.")
     .waitFor();
   await small.route.continue();
   await told(page, "1 of 2 Added, 1 Refused").waitFor();

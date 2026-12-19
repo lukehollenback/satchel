@@ -31,7 +31,7 @@ export class NamesRefusedError extends Error {
 export class UploadNotFoundError extends Error {
   constructor() {
     super(
-      "Satchel does not have this upload any more. It was added or dropped, nothing arrived for an hour, or Satchel was started again.",
+      "Satchel does not have this upload any more. Start it again if its files are not in downloads.",
     );
     this.name = "UploadNotFoundError";
   }
@@ -55,7 +55,7 @@ export class UploadTooLargeError extends Error {
 /** The connection ended before all of a file was there, which says nothing about the file. */
 export class FileBrokeOffError extends InvalidInputError {
   constructor(options: ErrorOptions) {
-    super("The file broke off before all of it arrived. Send it again.", options);
+    super("The file did not arrive as a whole. Send it again.", options);
     this.name = "FileBrokeOffError";
   }
 }
@@ -73,7 +73,7 @@ export function explainDiskError(error: unknown): unknown {
   switch ((error as NodeJS.ErrnoException).code) {
     case "ENOSPC":
     case "EDQUOT":
-      return new DiskFullError("The disk is full, so this could not be stored.", { cause: error });
+      return new DiskFullError("The disk is full.", { cause: error });
     case "EFBIG":
       return new UploadTooLargeError("The disk cannot hold a file this large.", { cause: error });
     case "ENAMETOOLONG":

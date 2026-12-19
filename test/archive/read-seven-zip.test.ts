@@ -243,7 +243,7 @@ describe("on Windows the archive is passed by its path, without a link", () => {
         assert.ok(error.message.startsWith(start), error.message);
         // The versions of 7-Zip write the second word in two ways.
         const rest = error.message.slice(start.length);
-        assert.match(rest, /^Can ?not open the file as \[7z\] archive$/);
+        assert.match(rest, /^Can ?not open the file as \[7z\] archive\.$/);
         return true;
       });
     }

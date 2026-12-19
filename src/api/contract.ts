@@ -4,6 +4,7 @@ import { ID_PATTERN } from "../rules/ids.ts";
 import { ASSET_KINDS } from "../rules/kinds.ts";
 import { LICENSE_TERMS } from "../rules/license-terms.ts";
 import { cleanText } from "../rules/plain-text.ts";
+import { label, line, MAX_LABEL, MAX_PROSE, prose, tagList } from "../rules/value-fields.ts";
 import { webAddressSchema } from "../rules/web-address.ts";
 
 // What the API takes and gives (spec §2.4 and §11). The web page uses these types too, so nothing
@@ -11,8 +12,6 @@ import { webAddressSchema } from "../rules/web-address.ts";
 // added to it and not to the contract.
 
 const MAX_QUERY = 300;
-const MAX_LABEL = 300;
-const MAX_NOTE = 10_000;
 const MAX_TAGS = 20;
 const MAX_PASSWORD = 1000;
 /** Far more packs than any library seen, and still less than the body of a request may have. */
@@ -124,7 +123,7 @@ const termChangesSchema = z.partialRecord(
     /** Left out, the note stays. Null or an empty one removes it. */
     note: z
       .string()
-      .max(MAX_NOTE)
+      .max(MAX_PROSE)
       .transform((text) => cleanText(text).trim())
       .nullish(),
   }),
@@ -135,10 +134,84 @@ export const createLicenseRequestSchema = z.strictObject({
   url: webAddressSchema.nullish(),
   terms: termChangesSchema.optional(),
 });
-export const editTermsRequestSchema = z.strictObject({
+
+// What a person edits (spec §3.1). Only the fields that change are given. `revision` is the
+// `editRevision` of what was shown. A refusal of a field is told in `fields` of the error.
+
+/** A field that can be empty. An empty text is none, so both give null. */
+const clearable = (schema: typeof prose) => schema.transform((text) => text || null).nullable();
+const clearableLine = clearable(line(MAX_LABEL));
+const clearableAddress = z
+  .string()
+  .trim()
+  .transform((text) => text || null)
+  .pipe(webAddressSchema.nullable())
+  .nullable();
+
+export const editAssetRequestSchema = z.strictObject({
   revision: revisionSchema,
-  terms: termChangesSchema,
+  fields: z
+    .strictObject({
+      name: label,
+      kind: z.enum(ASSET_KINDS, "Choose one of the kinds."),
+      description: clearable(prose),
+      style: clearableLine,
+      /** All tags of its own, without those of its pack. */
+      tags: tagList,
+      /** Null for that of the pack. */
+      licenseId: idSchema.nullable(),
+      primaryFileId: idSchema,
+      isIgnored: z.boolean(),
+    })
+    .partial(),
 });
+export const editPackRequestSchema = z.strictObject({
+  revision: revisionSchema,
+  fields: z
+    .strictObject({
+      name: label,
+      vendor: clearableLine,
+      /** The name of one that exists, or of a new one. */
+      collection: clearableLine,
+      description: clearable(prose),
+      sourceUrl: clearableAddress,
+      version: clearableLine,
+      tags: tagList,
+      licenseId: idSchema.nullable(),
+      isIgnored: z.boolean(),
+    })
+    .partial(),
+});
+/** For a collection or a tag. */
+export const renameRequestSchema = z.strictObject({
+  revision: revisionSchema,
+  name: label,
+  /** Puts it together with the one that has the name already. Without it, that is a 409. */
+  merge: z.boolean().optional(),
+});
+export const editLicenseRequestSchema = z.strictObject({
+  revision: revisionSchema,
+  details: z
+    .strictObject({
+      name: label,
+      version: clearableLine,
+      publisher: clearableLine,
+      spdxId: clearableLine,
+      url: clearableAddress,
+      creditText: clearable(prose),
+    })
+    .partial()
+    .optional(),
+  terms: termChangesSchema.optional(),
+});
+export const removeTagQuerySchema = z.strictObject({ revision: once(revisionSchema) });
+export const tagNamedQuerySchema = z.strictObject({ name: once(z.string().min(1).max(MAX_LABEL)) });
+export const suggestionsQuerySchema = z.strictObject({
+  field: once(z.enum(["vendor", "style", "collection"])),
+  /** The beginning, as far as it is typed. Without it, the most used of all. */
+  query: once(z.string().max(MAX_LABEL)).optional(),
+});
+
 export const confirmLicenseRequestSchema = z.strictObject({
   revision: revisionSchema,
   packs: z
@@ -210,7 +283,10 @@ export type ForetellSplitRequest = z.input<typeof foretellSplitRequestSchema>;
 export type MergeAssetsRequest = z.input<typeof mergeAssetsRequestSchema>;
 export type LoginRequest = z.input<typeof loginRequestSchema>;
 export type CreateLicenseRequest = z.input<typeof createLicenseRequestSchema>;
-export type EditTermsRequest = z.input<typeof editTermsRequestSchema>;
+export type EditAssetRequest = z.input<typeof editAssetRequestSchema>;
+export type EditPackRequest = z.input<typeof editPackRequestSchema>;
+export type RenameRequest = z.input<typeof renameRequestSchema>;
+export type EditLicenseRequest = z.input<typeof editLicenseRequestSchema>;
 export type ConfirmLicenseRequest = z.input<typeof confirmLicenseRequestSchema>;
 export type AssignLicenseRequest = z.input<typeof assignLicenseRequestSchema>;
 
@@ -246,6 +322,10 @@ export const errorSchema = z.strictObject({
     ]),
     /** A sentence for a person. */
     message: text.min(1),
+    /** What is wrong with each field of an edit that is not valid, by its name (spec §3.1). */
+    fields: z.record(text, text.min(1)).optional(),
+    /** What already has the name that was asked for. */
+    taken: z.strictObject({ id: idSchema, name: text }).optional(),
     /** Only with `names_refused`, when an upload is opened or committed (spec §11.3). */
     names: z
       .strictObject({
@@ -363,6 +443,23 @@ export const tagsSchema = z.strictObject({
   items: z.array(z.strictObject({ name: text, count })).readonly(),
 });
 export type TagsView = z.infer<typeof tagsSchema>;
+
+/** Counts packs for a vendor and a collection, and assets for a style. */
+export const suggestionsSchema = tagsSchema;
+export type Suggestions = z.infer<typeof suggestionsSchema>;
+
+/** A collection or a tag, with what a change of it reaches. */
+export const namedGroupSchema = z.strictObject({
+  id: idSchema,
+  name: text,
+  /** For a tag, those that have it themselves or on an asset. */
+  packs: count,
+  /** Those that a filter by it finds. */
+  assets: count,
+  /** For an edit. */
+  revision: revisionSchema,
+});
+export type NamedGroup = z.infer<typeof namedGroupSchema>;
 
 const termSchema = z.strictObject({
   key: z.enum(LICENSE_TERMS.map((term) => term.key)),
@@ -502,6 +599,8 @@ const inboxItemSchema = z.discriminatedUnion("type", [
     path: text,
     problem: z.enum(["changed", "invalid", "unmatched"]),
     detail: text,
+    /** How many of its paths do not fit, or null when that is not the problem. */
+    paths: maybeCount,
   }),
   z.strictObject({
     ...inboxItemFields,
@@ -559,6 +658,8 @@ export const packDetailsSchema = z.strictObject({
       }),
     )
     .readonly(),
+  /** For an edit. It covers the fields that can be edited, but not the entitlement. */
+  editRevision: revisionSchema,
   ...documentsSchema,
   /** Its own and those of its license. */
   notices: noticesSchema,
@@ -598,6 +699,8 @@ export const assetDetailsSchema = assetCardSchema.extend({
   wantsCapture: z.boolean(),
   /** For a split or a merge, which are refused when it is another one by then. */
   revision: revisionSchema,
+  /** For an edit. It covers the fields that can be edited, and nothing else. */
+  editRevision: revisionSchema,
   /** Its own first, and then those of its pack and of the license that applies. */
   notices: noticesSchema,
 });
@@ -638,6 +741,13 @@ export const licensesSchema = z.strictObject({
 export type Licenses = z.infer<typeof licensesSchema>;
 
 export const licenseDetailsSchema = licenseSummarySchema.extend({
+  version: maybeText,
+  publisher: maybeText,
+  spdxId: maybeText,
+  /** What to write where the creator has to be credited. */
+  creditText: maybeText,
+  /** For an edit. It covers the details and the terms, and no saved copy. */
+  editRevision: revisionSchema,
   uses: z
     .array(
       z.strictObject({

@@ -261,7 +261,7 @@ function removeIndex(file: string): void {
     ALTER TABLE archives DROP COLUMN failed_at;
     ALTER TABLE license_evidence DROP COLUMN is_address_only;
     ALTER TABLE jobs DROP COLUMN next_payload;
-    DROP TABLE license_copies;
+    DROP TABLE license_copies; DROP TABLE former_names;
     DROP INDEX asset_tags_tag_id; DROP INDEX assets_license_id;
     DROP INDEX license_evidence_pack_id; DROP INDEX events_entity_id;
     DROP INDEX files_missing;

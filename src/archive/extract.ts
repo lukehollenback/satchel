@@ -277,7 +277,7 @@ async function extractNested(
     const problem = await tryExtractNested({ path: staged, label }, file.path, folder, depth, run);
     if (problem === null) return;
     run.warnings.push(
-      `The nested archive "${shorten(label)}" was kept as a file. ${problem.message}`,
+      `The nested archive "${shorten(label)}" was kept as a file: ${problem.message}`,
     );
     const entry = { ...file.entry, open: async () => createReadStream(staged) };
     await keepFile({ ...file, entry }, folder, run);

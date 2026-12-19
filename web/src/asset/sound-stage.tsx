@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
 import { tryFile } from "../api.ts";
+import { Glyph } from "../glyph.tsx";
 import { fileAddress, filePath } from "../licenses/file-address.ts";
 import { FILE_GONE } from "./files.ts";
 import { Unseen } from "./stage-frame.tsx";
@@ -56,6 +57,7 @@ function Player({ asset: { kind, name }, file, attempt, onReadable }: PlayerProp
   if (isSuccess) return <Unseen kind={kind}>This browser cannot play the file.</Unseen>;
   return (
     <div className="stage sound">
+      <Glyph name={kind} size={48} />
       {/* biome-ignore lint/a11y/useMediaCaption: A sound of a pack comes without any text. */}
       <audio
         controls

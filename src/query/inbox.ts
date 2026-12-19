@@ -98,14 +98,12 @@ async function getAsShown(
   if (!item) throw new InboxConflictError(SETTLED);
   if (!canAct(item)) throw new InboxConflictError(refusal);
   if (item.fingerprint !== fingerprint) {
-    throw new InboxConflictError(
-      "This changed since the page was opened, so nothing was done. Look at it again.",
-    );
+    throw new InboxConflictError("This changed since the page was opened. Look at it again.");
   }
   return item;
 }
 
-const SETTLED = "This is no longer in the Inbox, because it was settled.";
+const SETTLED = "This is no longer in the Inbox.";
 
 /**
  * Does what a person decided at an item about an archive, unless that was settled, changed or
@@ -122,7 +120,7 @@ export async function decideAtInboxItem(
       tx,
       shown,
       (item) => "archiveId" in item && item.archiveId === archiveId,
-      "This item of the Inbox is about another archive, so nothing was done.",
+      "This notice is about another archive.",
     );
     if (isDismissed(item, await listDismissals(tx))) throw new InboxConflictError(SETTLED);
     await decide(tx);
@@ -144,7 +142,7 @@ export async function dismissInboxItem(
       tx,
       { key, fingerprint },
       (item) => item.canDismiss,
-      "This cannot be dismissed. It leaves the Inbox once it is done.",
+      "This cannot be dismissed, only settled.",
     );
     if (isDismissed(item, await listDismissals(tx))) return;
     await tx.db

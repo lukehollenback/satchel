@@ -78,7 +78,7 @@ async function withFileAt<T>(
     if (isNotFound(cause)) throw new FileChangedError(path, "is missing.", { cause });
     // The system's answer to opening a link that was put there after the check.
     if ((cause as NodeJS.ErrnoException).code === "ELOOP") {
-      throw new FileChangedError(path, "is a link, which Satchel does not follow.", { cause });
+      throw new FileChangedError(path, "is a link.", { cause });
     }
     throw cause;
   }
@@ -93,7 +93,7 @@ async function assertNoLink(libraryRoot: string, full: string, path: string): Pr
     at = join(at, part);
     const stats = await lstat(at);
     if (stats.isSymbolicLink()) {
-      throw new FileChangedError(path, "is a link, which Satchel does not follow.");
+      throw new FileChangedError(path, "is a link.");
     }
     if (index === parts.length - 1 && !stats.isFile()) {
       throw new FileChangedError(path, "is no longer a file.");

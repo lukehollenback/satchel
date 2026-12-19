@@ -89,7 +89,7 @@ for (const width of WIDTHS) {
       const id = await addEvidence(site);
       const page = await site.open(`/licenses/${id}`, { viewport: { width, height: 800 } });
       const changes = noteChanges(page);
-      const save = `PATCH /licenses/${id}/terms`;
+      const save = `PATCH /licenses/${id}`;
 
       await answer(page, "AI Training", "No").click();
       const saving = await placeOf(button(page, "Save Terms"));
@@ -191,7 +191,7 @@ test(
     await news(page).getByText("nothing was saved").waitFor();
     await page.mouse.click(...saving);
     await settle(page);
-    assert.deepEqual(changes, [`PATCH /licenses/${id}/terms`]);
+    assert.deepEqual(changes, [`PATCH /licenses/${id}`]);
     assert.ok(await save.isDisabled());
     await button(page, "Dismiss").click();
     await save.click();
@@ -506,7 +506,7 @@ test(
     const page = await site.open(`/licenses/${id}`);
     const changes = noteChanges(page);
     const save = button(page, "Save Terms");
-    const path = `PATCH /licenses/${id}/terms`;
+    const path = `PATCH /licenses/${id}`;
 
     // Packs can arrive every few seconds, so they hold nothing up.
     await answer(page, "Seat Limit", "Yes").click();
@@ -671,7 +671,7 @@ for (const changed of ["the terms", "only a pack"] as const) {
       assert.equal((await confirmed).status(), 409);
       assert.ok(!Object.values(await statesOf(site, id)).includes("confirmed"));
 
-      await news(page).getByText("nothing was confirmed").waitFor();
+      await news(page).getByText("Nothing was confirmed").waitFor();
       const text = changed === "the terms" ? "Changes is No now." : "so it is not selected";
       await news(page).getByText(text).waitFor();
       await reason(page).getByText("Read it or select a pack before you confirm.").waitFor();

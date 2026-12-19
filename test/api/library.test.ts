@@ -100,7 +100,9 @@ test("an unknown id is 404 and a malformed one is 400", async (t) => {
   const routes = api.app.routes.filter(({ method, path }) => method !== "ALL" && /:id/.test(path));
   assert.ok(routes.length >= 12, `${routes.length} routes`);
   const body = (path: string): unknown => {
-    if (path.endsWith("/terms")) return { revision: "x", terms: {} };
+    if (/\/(tags|collections)\/:id$/.test(path)) return { revision: "x", name: "Other" };
+    if (path.endsWith("/licenses/:id")) return { revision: "x" };
+    if (/\/(assets|packs)\/:id$/.test(path)) return { revision: "x", fields: {} };
     if (path.endsWith("/copies")) return { text: "Terms." };
     if (path.endsWith("/split")) return { revision: "x", fileIds: [UNKNOWN_ID], name: "Part" };
     if (path.endsWith("/foretold")) return { revision: "x", fileIds: [UNKNOWN_ID] };
@@ -119,6 +121,10 @@ test("an unknown id is 404 and a malformed one is 400", async (t) => {
         .replace(/:path.*/, "a.png");
       const asked = isUpload && path.endsWith("/files") ? `${full}?path=a.zip` : full;
       if (method === "GET") return api.send(asked);
+      if (path.endsWith("/tags/:id") && method === "DELETE") {
+        const headers = { "content-type": "application/json" };
+        return api.send(`${full}?revision=x`, { method, headers });
+      }
       if (method !== "PUT") return api.post(full, body(path), method);
       const headers = { "content-type": isUpload ? "application/octet-stream" : "image/png" };
       const sent = path.endsWith("/preview") ? `${full}?revision=x` : asked;
@@ -311,10 +317,10 @@ test("AC-L18 AC-L21 a license is edited, given and confirmed only as it was show
   assert.deepEqual([use?.packId, use?.state, use?.documents], [packId, "proposed", []]);
 
   const terms = { modification: { value: "no" } };
-  const edit = { revision: shown.revision, terms };
-  const edited = await api.post(`/licenses/${id}/terms`, edit, "PATCH");
+  const edit = { revision: shown.editRevision, terms };
+  const edited = await api.post(`/licenses/${id}`, edit, "PATCH");
   assert.deepEqual([edited.status, await edited.json()], [200, { id }]);
-  await assertRefused(await api.post(`/licenses/${id}/terms`, edit, "PATCH"), 409, "conflict");
+  await assertRefused(await api.post(`/licenses/${id}`, edit, "PATCH"), 409, "conflict");
 
   const packs = [{ packId, revision: use?.revision }];
   const path = `/licenses/${id}/confirmations`;

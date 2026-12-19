@@ -208,7 +208,7 @@ test("AC-Q11 a file that also fails in a new process is drawn twice and recorded
   const log = join(dirname(cacheDir), "log");
   await get(await addAsset({ "a.png": Buffer.from("draw") }));
   const id = await addAsset({ "a.png": Buffer.from(`crash\n${log}`) });
-  const reason = "Drawing it crashed the program that draws previews.";
+  const reason = "Drawing it failed with a crash.";
   assert.deepEqual(await get(id), { failed: reason });
   assert.deepEqual(await get(id), { failed: reason });
   const processes = (await readFile(log, "utf8")).trim().split("\n");
@@ -393,7 +393,7 @@ test("AC-Q12 a link is not followed, also when a folder on the way is one", asyn
   // A junction needs no special right on Windows, and other systems ignore the type.
   await symlink(outside, folder, "junction");
   assert.deepEqual(await get(id), {
-    failed: 'The file "unsorted/pack-1/a/b.png" is a link, which Satchel does not follow.',
+    failed: 'The file "unsorted/pack-1/a/b.png" is a link.',
   });
   assert.deepEqual(await failures(ctx), []);
 });

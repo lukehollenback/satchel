@@ -345,7 +345,7 @@ test("AC-S10 AC-S16 the license of an entry reaches its files in any order, or t
           const isRefused = !isKeptOut && new Set(licenses).size > 1;
           if (!isGroup || !license || !(isKeptOut || isRefused)) continue;
           const label = isRefused
-            ? `The files of the entry "${files[0]}" were not grouped`
+            ? `The files of "${files[0]}" were not grouped`
             : `The entry "${files[0]}" was not applied`;
           const told = warnings.filter(
             (warning) => warning.startsWith(label) && warning.includes(`"${license.name}"`),
@@ -380,7 +380,7 @@ test("AC-S10 AC-S16 the license of an entry reaches its files in any order, or t
               assert.ok(isTold(/a person chose or confirmed another one/), context);
             } else if (membersOf(after, path).some(([other]) => !members.has(other))) {
               counts.mixed += 1;
-              assert.ok(isTold(/also has files that are not in the entry/), context);
+              assert.ok(isTold(/its asset has files that are not in the entry/), context);
             } else {
               counts.earlier += 1;
               assert.ok(isEarlier && isTold(/an earlier entry gives them another one/), context);

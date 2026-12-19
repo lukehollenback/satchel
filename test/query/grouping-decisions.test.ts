@@ -142,8 +142,8 @@ test("AC-I32 a split of all files or none, and a merge of what cannot be one ass
     const split = (fileIds: readonly string[]) =>
       splitAsset(ctx, { ...shown, fileIds, name: "Part" });
     await assert.rejects(split([]), /at least one/);
-    await assert.rejects(split(all), /all of its files/);
-    await assert.rejects(split([...all, ...all]), /all of its files/);
+    await assert.rejects(split(all), /Leave at least one file/);
+    await assert.rejects(split([...all, ...all]), /Leave at least one file/);
     await assert.rejects(split([strange]), /not in the asset/);
     await assert.rejects(split([all[0] ?? "", strange]), /not in the asset/);
     await assert.rejects(mergeAssets(ctx, { ...shown, others: [] }), /at least one/);

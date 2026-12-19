@@ -51,7 +51,7 @@ export function ModelStage({ asset, file }: ModelStageProps) {
   });
   if (file.isMissing) return <Unseen kind={kind}>{FILE_GONE}</Unseen>;
   if (!canDraw) {
-    return <Unseen kind={kind}>This browser has no WebGL, which it needs to draw a model.</Unseen>;
+    return <Unseen kind={kind}>This browser cannot draw models without WebGL.</Unseen>;
   }
   if (data === undefined) {
     if (error !== null) return <Unseen kind={kind}>{error.message}</Unseen>;
@@ -66,7 +66,7 @@ export function ModelStage({ asset, file }: ModelStageProps) {
   return <DrawnModel asset={asset} address={addressOf(path)} content={data.content} />;
 }
 
-const Loading = () => <p className="quiet loading">Loading the model…</p>;
+const Loading = () => <p className="quiet loading">Loading Model…</p>;
 
 interface DrawnModelProps {
   readonly asset: AssetDetailsView;
@@ -113,7 +113,7 @@ function DrawnModel({ asset, address, content }: DrawnModelProps) {
     };
     open().catch((error: unknown) => {
       console.warn(error);
-      if (!isGone) setProblem("The viewer could not be loaded. Reload the page to try it again.");
+      if (!isGone) setProblem("The viewer could not be loaded, so reload the page.");
     });
     return () => {
       isGone = true;

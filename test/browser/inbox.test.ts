@@ -247,14 +247,14 @@ test("AC-U36 an import that fails appears without a reload", TEST_TIMEOUT, async
 });
 
 test(
-  "AC-L12 a page that refused says why, and leads to where the text is added",
+  "AC-L12 a page that refused says why, and leads to its address and to where the text is added",
   TEST_TIMEOUT,
   async (t) => {
     const site = await openSite(t);
     const { ctx } = site;
     const mit = await licenseIdOf(ctx, "mit");
     await propose(ctx, await addPack(ctx, "Castle"), mit);
-    const reason = "The site does not let Satchel read it (403).";
+    const reason = "The page refused with 403.";
     const { readPage } = fakeReader(() => new PageRefusedError(reason));
     const job = createLicenseCopyHandler(ctx, readPage);
     await job({ licenseId: mit, isRequested: true }, { attempts: 1 });
@@ -264,6 +264,15 @@ test(
     await item.getByText(reason).waitFor();
     await item.getByRole("link", { name: "Add Copy" }).click();
     await page.waitForURL(`**/licenses/${mit}`);
+    const { url } = await ctx.db
+      .selectFrom("licenses")
+      .select("url")
+      .where("id", "=", mit)
+      .executeTakeFirstOrThrow();
+    assert.ok(url !== null);
+    const address = page.locator(`main a[href="${url}"]`).first();
+    await address.waitFor();
+    assert.equal(await address.getAttribute("rel"), "noreferrer");
   },
 );
 
