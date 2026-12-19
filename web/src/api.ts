@@ -65,6 +65,15 @@ export function sendJson<T = void>(
   return request<T>(path, { method, headers, body: JSON.stringify(body) });
 }
 
+/** Sends a PNG. */
+export function sendPicture(path: string, picture: Blob): Promise<void> {
+  return request(path, {
+    method: "PUT",
+    headers: { "Content-Type": "image/png" },
+    body: picture,
+  });
+}
+
 async function request<T>(path: string, init: RequestInit): Promise<T> {
   const turn = connection.startRequest();
   let response: Response;

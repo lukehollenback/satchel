@@ -6,6 +6,7 @@ import type { Locator, Page } from "playwright-core";
 import { withActor } from "../../src/context.ts";
 import { recordProvenance } from "../../src/query/fields.ts";
 import { openSite, type Site } from "../support/browser.ts";
+import { makeFont } from "../support/fonts.ts";
 import {
   boxOf,
   cellsIn,
@@ -16,7 +17,7 @@ import {
   shelfOf,
   until,
 } from "../support/library-page.ts";
-import { makePng } from "../support/media.ts";
+import { makePng, makeWav } from "../support/media.ts";
 import { addPack } from "../support/searchable-packs.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -94,7 +95,12 @@ test("the panel follows from one asset to the next", TEST_TIMEOUT, async (t) => 
 
 test("AC-U93 pixel art is enlarged by whole numbers on every ground", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t, {
-    archives: { "gems.zip": { "Gem.png": await makePng(16, 24, "#ff0000") } },
+    archives: {
+      "gems.zip": {
+        "Gem.png": await makePng(16, 24, "#ff0000"),
+        "Pearl.png": await makePng(16, 16),
+      },
+    },
   });
   for (const deviceScaleFactor of [1, 2]) {
     const page = await site.open("/", { viewport: DESKTOP, deviceScaleFactor });
@@ -125,6 +131,12 @@ test("AC-U93 pixel art is enlarged by whole numbers on every ground", TEST_TIMEO
       );
     }
     assert.equal(grounds.size, 4);
+
+    // The next asset has the one that was chosen last.
+    await panel.getByRole("button", { name: "Dark", exact: true }).click();
+    const next = await openAsset(page, "Pearl");
+    const dark = next.getByRole("button", { name: "Dark", exact: true });
+    assert.equal(await dark.getAttribute("aria-pressed"), "true");
   }
 });
 
@@ -249,4 +261,39 @@ test("AC-U91 the second click of a double-click does nothing else", TEST_TIMEOUT
   await panelOf(page).getByRole("button", { name: "Close" }).dblclick();
   await panelOf(page).waitFor({ state: "detached" });
   assert.equal(new URL(page.url()).search, "");
+});
+
+test(
+  "AC-U98 audio plays with the controls of the browser and shows its length",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t, {
+      archives: {
+        "sounds.zip": { "Door Slam.wav": makeWav(3), "Broken.wav": makeWav(1).subarray(0, 30) },
+      },
+    });
+    const page = await site.open("/", { viewport: DESKTOP, expected: [NO_PREVIEW] });
+    const panel = await openAsset(page, "Door Slam");
+    await panel.getByText("Sound, 0:03 long").waitFor();
+    const audio = 'document.querySelector("audio")';
+    assert.equal(await page.evaluate(`${audio}.controls`), true);
+    await page.evaluate(`${audio}.muted = true`);
+    await page.evaluate(`${audio}.play()`);
+    await until(() => page.evaluate<boolean>(`${audio}.currentTime > 0.1`), "the sound");
+    assert.equal(await page.evaluate(`Math.round(${audio}.duration)`), 3);
+
+    const broken = await openAsset(page, "Broken");
+    await broken.getByText("This browser cannot play the file.").waitFor();
+    await broken.locator(".stage").getByText("Sound", { exact: true }).waitFor();
+  },
+);
+
+test("a font shows its sample", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t, {
+    archives: { "letters.zip": { "Runes.ttf": makeFont("triangle", ["A", "z"]) } },
+  });
+  const page = await site.open("/", { viewport: DESKTOP });
+  const panel = await openAsset(page, "Runes");
+  await panel.getByRole("img", { name: "Runes" }).locator("img").waitFor();
+  await panel.getByText("Font", { exact: true }).waitFor();
 });

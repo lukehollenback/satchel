@@ -50,6 +50,10 @@ export interface ReadOptions {
   readonly keepsLast?: boolean;
 }
 
+/** Under which the answer of an address is kept. */
+export const keyOfRead = (path: string, params = new URLSearchParams()) =>
+  [path, params.toString()] as const;
+
 /** Reads one address of the API. `T` is the answer that the contract has for it. */
 export function useRead<T>(
   path: string,
@@ -57,7 +61,7 @@ export function useRead<T>(
   { isLive = false, keepsLast = false }: ReadOptions = {},
 ): UseQueryResult<T> {
   return useQuery({
-    queryKey: [path, params.toString()],
+    queryKey: keyOfRead(path, params),
     queryFn: ({ signal }) => readJson<T>(path, params, signal),
     meta: { isLive },
     ...(keepsLast ? { placeholderData: keepPreviousData } : {}),

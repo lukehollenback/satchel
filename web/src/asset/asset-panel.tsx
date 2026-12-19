@@ -7,10 +7,11 @@ import type { Address } from "../address.ts";
 import { go, Link } from "../navigation.tsx";
 import { Loaded } from "../page.tsx";
 import { useRead } from "../queries.ts";
-import { formatNumber, KIND_NAMES } from "../words.ts";
+import { formatLength, formatNumber, KIND_NAMES } from "../words.ts";
 import { AppliedLicense, LicenseTerms } from "./applied-license.tsx";
 import { AssetFiles } from "./asset-files.tsx";
 import { CopyPath } from "./copy-path.tsx";
+import { soundOf } from "./files.ts";
 import { Stage } from "./stage.tsx";
 import { TagList } from "./tag-list.tsx";
 
@@ -100,7 +101,10 @@ function AssetDetails({ asset, address }: AssetDetailsProps) {
   );
 }
 
-function describeKind({ kind, width, height }: AssetDetailsView): string {
+function describeKind(asset: AssetDetailsView): string {
+  const { kind, width, height } = asset;
+  const length = soundOf(asset)?.durationMs ?? null;
+  if (length !== null) return `${KIND_NAMES[kind]}, ${formatLength(length)} long`;
   const size =
     width === null || height === null
       ? ""
