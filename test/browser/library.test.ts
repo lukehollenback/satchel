@@ -1236,3 +1236,19 @@ test("AC-U165 an asset opens and closes without a change of any cell", {
   };
   await Promise.all(["/", `/packs/${packId}`].map(check));
 });
+
+test("AC-U165 the line above the cells begins and ends where they do", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", plain(60));
+  for (const path of ["/", `/packs/${packId}`]) {
+    const page = await site.open(path);
+    await page.locator("[data-asset]").first().waitFor();
+    for (const viewport of [PHONE, { width: 1024, height: 768 }, DESKTOP]) {
+      await page.setViewportSize(viewport);
+      await drawn(page);
+      const [line, list] = [await boxOf(page.locator(".bar")), await boxOf(page.locator(".found"))];
+      assert.deepEqual([line.x, line.width], [list.x, list.width], `${path} ${viewport.width}`);
+    }
+    await page.close();
+  }
+});
