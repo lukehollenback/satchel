@@ -139,6 +139,11 @@
     min-height: 40px;
   }
 
+  .pack-choices > li > :is(a, span) {
+    display: flex;
+    align-items: center;
+  }
+
   .notice-more summary {
     padding-block: 10px;
   }
@@ -160,6 +165,8 @@
 .restore-preview {
   display: grid;
   grid-column: 1 / -1;
+  /* A long name is cut in its row instead of making all of them wider. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
 }
@@ -195,9 +202,22 @@
   flex: 1 1 220px;
 }
 
+/* Short values share a line, and the arrow stays at the new one. */
+.change-step,
+.change-to {
+  display: flex;
+  min-width: 0;
+  gap: 0 6px;
+}
+
+.change-step {
+  flex-wrap: wrap;
+}
+
 /* A long description stays in its row, and the rest of it can be scrolled to. */
 .change-value {
   display: block;
+  min-width: 0;
   max-height: 9em;
   overflow: auto;
   white-space: pre-wrap;

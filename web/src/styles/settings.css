@@ -21,7 +21,15 @@
   color: var(--quiet);
 }
 
-.left-out {
+.left-out h3 {
+  margin-block: 8px 2px;
+}
+
+.left-out :is(h3, p) {
+  padding-inline: 8px;
+}
+
+.left-out ul {
   max-height: 400px;
   margin: 0;
   padding: 0;
@@ -29,12 +37,11 @@
   list-style: none;
 }
 
-.left-out > li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 12px;
-  min-height: 32px;
+.left-out li {
   padding: 4px 8px;
   overflow-wrap: anywhere;
+}
+
+.left-out li > span {
+  display: block;
 }

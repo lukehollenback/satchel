@@ -85,9 +85,9 @@ function LastExport({ last }: { readonly last: Export }) {
 /** Packs whose sidecar an export may not replace or cannot write. */
 function LeftOut({ last: { leftOut, moreLeftOut } }: { readonly last: Export }) {
   return (
-    <section aria-label="Left Out">
+    <section className="left-out" aria-label="Left Out">
       <h3>Left Out</h3>
-      <ul className="left-out">
+      <ul>
         {leftOut.map(({ packId, packName, reason }) => (
           <li key={packId}>
             <Subject glyph="pack" name={packName} to={{ page: "pack", id: packId, filter: {} }} />

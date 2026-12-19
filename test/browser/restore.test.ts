@@ -305,3 +305,29 @@ test("AC-U206 a pack is restored from its own page", TEST_TIMEOUT, async (t) => 
   await site.output.waitForCount(/^Restored → /, 2);
   await button(page, "Restore from Sidecar").and(page.locator('[aria-expanded="false"]')).waitFor();
 });
+
+test(
+  "AC-U204 a long name does not push what changes out of the window",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const castle = await addClaimed(site, "Castle");
+    // The preview names its packs when there is more than one.
+    await addClaimed(site, "Cave");
+    const name = `${"A Very Long Name ".repeat(6)}${"without_any_room_".repeat(6)}`;
+    await editPackShown(site.ctx, castle, { name });
+    const page = await site.open("/inbox", { viewport: { width: 320, height: 800 } });
+    const item = itemOf(page, TITLE);
+    await button(item, "Restore").click();
+    await button(item, SHOW).click();
+    await button(item, "Restore 2 Packs").waitFor();
+    const rightOf = async (locator: Locator): Promise<number> => {
+      const { x, width } = (await locator.boundingBox()) ?? assert.fail("It is not on the page.");
+      return x + width;
+    };
+    // The notice would grow with what is in it, so the window is what counts.
+    const end = await rightOf(page.locator("body"));
+    const parts = item.getByRole("region", { name: "What Changes" }).locator("*:visible");
+    for (const part of await parts.all()) assert.ok((await rightOf(part)) <= end);
+  },
+);

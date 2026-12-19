@@ -117,7 +117,7 @@ function ChangeRow({ change }: { readonly change: ForetoldChange }) {
           </span>
         )}
       </span>
-      <span className="change-values">
+      <span className={isList ? "change-values" : "change-values change-step"}>
         {isList ? (
           <>
             {from !== null && <Value label="Removed" text={from} />}
@@ -125,9 +125,12 @@ function ChangeRow({ change }: { readonly change: ForetoldChange }) {
           </>
         ) : (
           <>
-            <Value text={from} /> <span aria-hidden="true">→</span>
-            <span className="unseen"> Becomes </span>
-            <Value text={to} />
+            <Value text={from} />{" "}
+            <span className="change-to">
+              <span aria-hidden="true">→</span>
+              <span className="unseen"> Becomes </span>
+              <Value text={to} />
+            </span>
           </>
         )}
       </span>
