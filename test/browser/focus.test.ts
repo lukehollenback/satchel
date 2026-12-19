@@ -17,7 +17,6 @@ import {
 } from "../support/library-page.ts";
 import {
   ADDRESS,
-  answer,
   button,
   dismissNews,
   heading,
@@ -126,8 +125,8 @@ test("AC-U130 a license is edited and saved with the keyboard", TEST_TIMEOUT, as
   const bar = section(page, "Save and Confirm");
   for (const name of ["Cancel", "Save"]) {
     await button(page, "Edit").press("Enter");
-    await untilFocused(answer(page, "Commercial Use", "Not Stated"), "the first field");
-    await page.keyboard.press("ArrowLeft");
+    await untilFocused(page.getByLabel("Name"), "the first field");
+    await page.keyboard.type("My ");
     await button(page, name).press("Enter");
     await untilFocused(bar, `the bar after "${name}"`);
   }

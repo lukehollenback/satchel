@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { PageRefusedError } from "../../src/licenses/read-page.ts";
 import { assignLicense, getLicense, savePersonCopy } from "../../src/query/license-admin.ts";
+import { editLicense } from "../../src/query/license-edit.ts";
 import { openSite } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { fakeReader } from "../support/license-copies.ts";
@@ -150,6 +151,132 @@ test("AC-L16 AC-U31 terms are shown in words and saved together", TEST_TIMEOUT, 
   assert.equal(changes.length, 1);
 });
 
+test(
+  "AC-U175 AC-U176 the details of a license are edited with the keyboard alone",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    await addLicensed(site, "Castle", { "LICENSE.txt": TERMS });
+    const id = await licenseIdOf(site.ctx, "example-license");
+    const page = await site.open(`/licenses/${id}`, { viewport: { width: 390, height: 800 } });
+    const changes = noteChanges(page);
+    const { keyboard } = page;
+    await heading(page, "Example License").waitFor();
+    const main = page.getByRole("main");
+    assert.equal(await main.getByRole("textbox").count(), 0, "It is only read.");
+
+    // Nothing is sent before "Save", and "Cancel" forgets it all.
+    await startEditing(page);
+    await keyboard.type("My ");
+    await answer(page, "Changes", "Yes").click();
+    await button(page, "Cancel").click();
+    await waitForAnswer(page, "Changes", "Not Stated");
+    await startEditing(page);
+    assert.equal(await page.getByLabel("Name", { exact: true }).inputValue(), "Example License");
+
+    const values = ["Harbor License", "2.0", "Harbor Works", "LicenseRef-Harbor", `${ADDRESS}/2`];
+    for (const value of values) {
+      await keyboard.press("ControlOrMeta+a");
+      await keyboard.type(value);
+      await keyboard.press("Tab");
+    }
+    await keyboard.type("Art by Harbor Works.");
+    await answer(page, "Changes", "Yes").click();
+    assert.deepEqual(changes, []);
+    await page.getByLabel("Version").press("Enter");
+    await said(page, "Saved").waitFor();
+    assert.deepEqual(changes, [`PATCH /licenses/${id}`]);
+    await heading(page, "Harbor License").waitFor();
+    await waitForAnswer(page, "Changes", "Yes");
+    assert.deepEqual(await section(page, "Details").getByRole("definition").allInnerTexts(), [
+      "2.0",
+      "Harbor Works",
+      "LicenseRef-Harbor",
+      "Art by Harbor Works.",
+    ]);
+    const source = main.getByRole("link", { name: "Source", exact: true });
+    assert.equal(await source.getAttribute("href"), `${ADDRESS}/2`);
+    assert.equal(await news(page).count(), 0, "What a person did is no news.");
+
+    // An empty field clears it.
+    await startEditing(page);
+    await page.getByLabel("Version").fill("");
+    await button(page, "Save").click();
+    await said(page, "Saved").waitFor();
+    assert.equal((await getLicense(site.ctx, id)).version, null);
+    await goToList(page);
+    await licenseRow(page, "Harbor License").waitFor();
+  },
+);
+
+test("AC-D17 AC-U177 what is refused is told at its field and stays", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addLicensed(site, "Castle", { "LICENSE.txt": TERMS });
+  const id = await licenseIdOf(ctx, "example-license");
+  const page = await site.open(`/licenses/${id}`, { expected: [CONFLICT, BAD_REQUEST] });
+  const changes = noteChanges(page);
+  const name = page.getByLabel("Name", { exact: true });
+  const source = page.getByRole("form").getByLabel("Source");
+  await startEditing(page);
+  await name.fill("MIT License");
+  await answer(page, "Changes", "Yes").click();
+  await button(page, "Save").click();
+  await page.getByText("Nothing was saved. Change what is marked.").waitFor();
+  assert.equal(await name.getAttribute("aria-invalid"), "true");
+  assert.equal(await news(page).count(), 0, "This license did not change.");
+  await goToList(page);
+  await page.goBack();
+  assert.equal(await name.inputValue(), "MIT License");
+  await assertChecked(answer(page, "Changes", "Yes"), true, "After a look at another page");
+
+  await name.fill("Harbor License");
+  assert.equal(await name.getAttribute("aria-invalid"), "false");
+  // The browser says this one itself.
+  changes.length = 0;
+  await source.fill("nowhere");
+  await button(page, "Save").click();
+  await settle(page);
+  assert.deepEqual(changes, []);
+  // And this one is an address, but not one of a page.
+  await source.fill("ftp://license.example/terms");
+  await button(page, "Save").click();
+  await page.getByRole("alert").getByText(/http/).waitFor();
+  assert.equal(await source.getAttribute("aria-invalid"), "true");
+  await source.fill("");
+  await button(page, "Save").click();
+  await said(page, "Saved").waitFor();
+  const { name: savedName, url } = await getLicense(ctx, id);
+  assert.deepEqual([savedName, url], ["Harbor License", null]);
+});
+
+test("AC-U70 AC-U177 no detail is saved over unread news", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addLicensed(site, "Castle", { "LICENSE.txt": TERMS });
+  const id = await licenseIdOf(ctx, "example-license");
+  const page = await site.open(`/licenses/${id}`);
+  const version = page.getByLabel("Version");
+  await startEditing(page);
+  await version.fill("2.0");
+  const { editRevision: revision } = await getLicense(ctx, id);
+  await editLicense(ctx, { licenseId: id, revision, details: { version: "3.0" } }, PAGES_ALLOWED);
+  await page.clock.fastForward(POLL_MS);
+  await button(page, "Show Changes").click();
+  await newsOf(page, "Version").getByText("3.0").waitFor();
+  await page.getByText("Now: 3.0").waitFor();
+  assert.equal(await version.inputValue(), "2.0");
+  const changes = noteChanges(page);
+  await version.press("Enter");
+  await settle(page);
+  assert.deepEqual(changes, []);
+  assert.ok(await button(page, "Save").isDisabled());
+  await dismissNews(page).click();
+  await button(page, "Save").click();
+  await said(page, "Saved").waitFor();
+  assert.equal((await getLicense(ctx, id)).version, "2.0");
+});
+
 test("AC-L6 AC-U31 saving a curated license opens its local copy", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const { ctx } = site;
@@ -176,10 +303,13 @@ test("AC-L6 AC-U31 saving a curated license opens its local copy", TEST_TIMEOUT,
   // No pack has this one, so none moved.
   const unused = await site.open(`/licenses/${await licenseIdOf(ctx, "cc0-1.0")}`);
   await startEditing(unused);
+  await unused.getByLabel("Name", { exact: true }).fill("Harbor License");
   await answer(unused, "AI Training", "No").click();
   await unused.getByText("Saving makes a local copy.").waitFor();
   await button(unused, "Save").click();
+  await heading(unused, "Harbor License").waitFor();
   await unused.getByText("Local Copy", { exact: true }).waitFor();
+  assert.equal(await news(unused).count(), 0);
   assert.equal(await unused.getByText("The packs moved here.").count(), 0);
 });
 

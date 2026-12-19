@@ -2,6 +2,7 @@ import type { LicenseDetailsView } from "../../../src/api/contract.ts";
 import type { GlyphName } from "../glyphs.ts";
 import { LICENSE_STATE_LABELS, TERM_VALUE_LABELS } from "../words.ts";
 import type { KnownLicense } from "./known-license.ts";
+import { fieldsOf, LICENSE_FIELDS } from "./license-fields.ts";
 import type { LicenseUse } from "./pack-choices.ts";
 import type { Term, TermKey } from "./term-drafts.ts";
 
@@ -19,7 +20,7 @@ export function describeChanges(
   after: LicenseDetailsView,
 ): readonly Change[] {
   return [
-    ...describeRecord(before, after),
+    ...describeDetails(before, after),
     ...describeTerms(before.terms, after.terms),
     ...describeCopies(before, after),
     ...describePacks(before, after),
@@ -49,15 +50,17 @@ function describeNow({ value, note }: Term): string {
   return [TERM_VALUE_LABELS[value], ...(note === null ? [] : [note])].join(", ");
 }
 
-function describeRecord(before: KnownLicense, after: LicenseDetailsView): readonly Change[] {
-  return [
-    ...(after.name === before.name
-      ? []
-      : [{ glyph: "license", label: "Name", value: after.name } as const]),
-    ...(after.url === before.url
-      ? []
-      : [{ glyph: "external", label: "Source", value: after.url ?? "None" } as const]),
-  ];
+export function describeDetails(
+  { details }: KnownLicense,
+  after: LicenseDetailsView,
+): readonly Change[] {
+  const now = fieldsOf(after);
+  return LICENSE_FIELDS.filter(({ key }) => now[key] !== details[key]).map(
+    ({ key, label, glyph, isLong = false }) => {
+      const value = isLong ? "New Text" : now[key];
+      return { glyph, label, value: now[key] === "" ? "Removed" : value };
+    },
+  );
 }
 
 function describeTerms(before: readonly Term[], after: readonly Term[]): readonly Change[] {

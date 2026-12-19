@@ -43,6 +43,7 @@ const COMPONENTS = [
   "licenses/copy-section.tsx",
   "licenses/document-links.tsx",
   "licenses/license-bar.tsx",
+  "licenses/license-details.tsx",
   "licenses/license-page.tsx",
   "licenses/license-view.tsx",
   "licenses/licenses-page.tsx",

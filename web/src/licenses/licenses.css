@@ -52,7 +52,8 @@
 }
 
 /* The list of notices has no margin of its own. */
-.license-page > .notice-list {
+.license-page > .notice-list,
+.license-page form > .card + .card {
   margin: 12px auto 0;
 }
 
@@ -81,6 +82,12 @@
 
 .what-changed > p {
   padding-inline: 8px;
+}
+
+.detail {
+  max-height: 9em;
+  overflow: auto;
+  white-space: pre-wrap;
 }
 
 /* ---- Terms ---- */

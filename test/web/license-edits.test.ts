@@ -3,10 +3,12 @@ import { test } from "node:test";
 
 import type { LicenseDetailsView } from "../../src/api/contract.ts";
 import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
+import { changeField } from "../../web/src/edit-draft.ts";
 import { markDirections } from "../../web/src/licenses/direction-marks.ts";
 import { knownOf } from "../../web/src/licenses/known-license.ts";
-import { describeChanges } from "../../web/src/licenses/license-changes.ts";
+import { describeChanges, describeDetails } from "../../web/src/licenses/license-changes.ts";
 import {
+  changeDetails,
   choosePacks,
   dismissNews,
   firstDraft,
@@ -19,7 +21,10 @@ import {
   refuse,
   settleDraft,
   startConfirmation,
+  startEditing,
+  stopEditing,
 } from "../../web/src/licenses/license-draft.ts";
+import { fieldsOf, type LicenseFields } from "../../web/src/licenses/license-fields.ts";
 import { isChosen } from "../../web/src/licenses/pack-choices.ts";
 import { dropSent, listTermEdits, type TermDrafts } from "../../web/src/licenses/term-drafts.ts";
 
@@ -289,6 +294,45 @@ test("AC-U31 AC-U72 the local copy of a license is known like the license before
   const settled = settleDraft(draft, local);
   assert.deepEqual([...settled.known.copyIds], ["old-2"]);
   assert.deepEqual(textsOf(settled, local), ["Copy: New Copy", "Added Packs: B"]);
+});
+
+test("AC-U72 AC-U177 what is said about a license is known, and changes of it are news", () => {
+  const before = license({ version: "1.0", creditText: "Old.", url: "https://example.com/a" });
+  const after = license({ name: "Other", version: null, creditText: "New.", url: before.url });
+  assert.deepEqual(describeDetails(knownOf(before), after), [
+    { glyph: "license", label: "Name", value: "Other" },
+    { glyph: "license", label: "Version", value: "Removed" },
+    { glyph: "license", label: "Credit Text", value: "New Text" },
+  ]);
+  // What the person saved themself is none, with the white space that the server takes away.
+  const sent = { version: "", name: " Other ", creditText: "New.\n" };
+  const own = noteOwn(firstDraft(before), before, { details: sent });
+  assert.deepEqual(textsOf(settleDraft(own, after), after), []);
+});
+
+test("AC-U31 AC-U73 the details stay open for what is not saved yet", () => {
+  const before = license({ version: "1.0" });
+  const type = (draft: LicenseDraft, typed: Partial<LicenseFields>) =>
+    Object.entries(typed).reduce(
+      (changed, [key, value]) =>
+        changeDetails(changed, (details) =>
+          changeField(details, fieldsOf(before), key as keyof LicenseFields, value),
+        ),
+      draft,
+    );
+  const draft = type(startEditing(firstDraft(before)), { version: "2.0", publisher: "Some" });
+  const sent = { version: "2.0", publisher: "Some" };
+  const after = license({ ...sent });
+  const save = (typed: LicenseDraft) =>
+    settleDraft(noteOwn(typed, before, { details: sent }), after).details;
+  assert.equal(save(draft), null);
+  assert.deepEqual(save(type(draft, { publisher: "Somebody" }))?.typed, { publisher: "Somebody" });
+  assert.deepEqual(save({ ...draft, terms: { ai_training: { value: "no" } } })?.typed, {});
+
+  // Put back to what is saved, so it does not undo what someone else saves later.
+  const back = settleDraft(type(draft, { version: "1.0" }), before);
+  assert.deepEqual(back.details?.typed, { publisher: "Some" });
+  assert.equal(stopEditing(back).details, null);
 });
 
 test("AC-U75 characters that turn the direction of text are written as codes", () => {

@@ -1,4 +1,5 @@
 import type { LicenseDetailsView } from "../../../src/api/contract.ts";
+import { changedFields, type EditDraft, emptyDraft, endSending } from "../edit-draft.ts";
 import {
   inLocalCopy,
   type KnownLicense,
@@ -6,6 +7,7 @@ import {
   type OwnChanges,
   withOwnChanges,
 } from "./known-license.ts";
+import { fieldsOf, type LicenseFields } from "./license-fields.ts";
 import {
   choose,
   dropOutdated,
@@ -35,8 +37,8 @@ export interface LicenseDraft {
   readonly own: OwnChanges | null;
   /** The confirmation that was sent and has no answer yet. Nobody knows whether it was done. */
   readonly confirming: Confirming | null;
-  /** Whether the terms are shown as fields. */
-  readonly isEditing: boolean;
+  /** The details that the person typed. Null while the license, with its terms, is only read. */
+  readonly details: EditDraft<LicenseFields> | null;
   readonly terms: TermDrafts;
   readonly choices: PackChoices;
   /** A license text to add, and the address that it came from. */
@@ -55,7 +57,7 @@ export function firstDraft(license: LicenseDetailsView): LicenseDraft {
     refusal: null,
     own: null,
     confirming: null,
-    isEditing: false,
+    details: null,
     terms: {},
     choices: firstChoices(license.uses),
     text: "",
@@ -76,8 +78,20 @@ export function settleDraft(draft: LicenseDraft, license: LicenseDetailsView): L
   const current = isOld ? loseConfirmation(learned) : learned;
   const terms = dropSaved(current.terms, license.terms);
   const choices = dropOutdated(current.choices, license.uses);
-  if (terms === current.terms && choices === current.choices) return current;
-  return { ...current, terms, choices };
+  const details = current.details && dropSavedFields(current.details, fieldsOf(license));
+  const isSame =
+    terms === current.terms && choices === current.choices && details === current.details;
+  return isSame ? current : { ...current, terms, choices, details };
+}
+
+/** Without those that say what is saved already, because they would undo a later edit (AC-U73). */
+function dropSavedFields(
+  details: EditDraft<LicenseFields>,
+  saved: LicenseFields,
+): EditDraft<LicenseFields> {
+  const typed = changedFields(details, saved);
+  const isSame = Object.keys(typed).length === Object.keys(details.typed).length;
+  return isSame ? details : { ...details, typed };
 }
 
 /** To be called when the page has read the license again after a change of the person's own. */
@@ -85,7 +99,6 @@ export function learnOwn(draft: LicenseDraft, license: LicenseDetailsView): Lice
   const { own, known, decidedOn, choices } = draft;
   if (own === null) return draft;
   const terms = dropSent(draft.terms, own.terms);
-  const isSaved = Object.keys(own.terms).length > 0 && Object.keys(terms).length === 0;
   const isLocalCopy = own.shown.id !== license.id;
   const learn = (state: KnownLicense): KnownLicense =>
     withOwnChanges(isLocalCopy ? inLocalCopy(state, own.shown, license) : state, own);
@@ -95,11 +108,23 @@ export function learnOwn(draft: LicenseDraft, license: LicenseDetailsView): Lice
     decidedOn: decidedOn && learn(decidedOn),
     own: null,
     terms,
-    // What was typed while the rest was being saved is still to be saved.
-    isEditing: draft.isEditing && !isSaved,
+    details: leftToEdit(draft.details, terms, own),
     // Also when a pack is proposed again by now, which is how the page showed it before (AC-U71).
     choices: choose(choices, own.uses, false),
   };
+}
+
+/** The editing ends with a save, except for what was typed in the meantime. */
+function leftToEdit(
+  details: LicenseDraft["details"],
+  terms: TermDrafts,
+  sent: OwnChanges,
+): LicenseDraft["details"] {
+  const hasSaved = Object.keys(sent.details).length + Object.keys(sent.terms).length > 0;
+  if (details === null || !hasSaved) return details;
+  return (
+    endSending(details, sent.details) ?? (Object.keys(terms).length === 0 ? null : emptyDraft())
+  );
 }
 
 /** To be called when a confirmation is sent. */
@@ -129,9 +154,9 @@ export function loseConfirmation(draft: LicenseDraft): LicenseDraft {
  */
 export function leaveCurated(draft: LicenseDraft, license: LicenseDetailsView): LicenseDraft {
   const { own, known, decidedOn } = draft;
-  // The new terms are those of the local copy.
+  // The new details and terms are those of the local copy.
   const learn = (state: KnownLicense): KnownLicense => ({
-    ...(own === null ? state : withOwnChanges(state, { ...own, terms: {} })),
+    ...(own === null ? state : withOwnChanges(state, { ...own, details: {}, terms: {} })),
     uses: [],
   });
   return {
@@ -145,13 +170,14 @@ export function leaveCurated(draft: LicenseDraft, license: LicenseDetailsView): 
 export function noteOwn(
   draft: LicenseDraft,
   shown: LicenseDetailsView,
-  { terms = {}, copyIds = [], uses = [] }: Partial<Omit<OwnChanges, "shown">>,
+  { details = {}, terms = {}, copyIds = [], uses = [] }: Partial<Omit<OwnChanges, "shown">>,
 ): LicenseDraft {
   const before = draft.own;
   return {
     ...draft,
     own: {
       shown,
+      details: { ...before?.details, ...details },
       terms: { ...before?.terms, ...terms },
       copyIds: [...(before?.copyIds ?? []), ...copyIds],
       uses: [...(before?.uses ?? []), ...uses],
@@ -159,9 +185,22 @@ export function noteOwn(
   };
 }
 
+/** Shows the details and the terms as fields. */
+export function startEditing(draft: LicenseDraft): LicenseDraft {
+  return { ...draft, details: emptyDraft() };
+}
+
+/** Changes what was typed for the details, while the license is edited. */
+export function changeDetails(
+  draft: LicenseDraft,
+  change: (details: EditDraft<LicenseFields>) => EditDraft<LicenseFields>,
+): LicenseDraft {
+  return draft.details === null ? draft : { ...draft, details: change(draft.details) };
+}
+
 /** Leaves everything as it was saved (AC-U176). */
 export function stopEditing(draft: LicenseDraft): LicenseDraft {
-  return { ...draft, isEditing: false, terms: {} };
+  return { ...draft, details: null, terms: {} };
 }
 
 /** The person has read what changed. */

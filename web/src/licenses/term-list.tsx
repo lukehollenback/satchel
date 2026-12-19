@@ -19,12 +19,14 @@ export interface TermListProps {
   readonly drafts: TermDrafts;
   /** What something else saved meanwhile for a term that the person changed too. */
   readonly news: ReadonlyMap<TermKey, string>;
+  /** Why the server refused what was typed for a term. */
+  readonly refusals: Readonly<Record<string, string>>;
   readonly isEditing: boolean;
   readonly onEdit: (key: TermKey, edit: TermDraft) => void;
 }
 
 /** All terms with their answers, as text or as fields, which only collect them (AC-L16, AC-U31). */
-export function TermList({ terms, drafts, news, isEditing, onEdit }: TermListProps) {
+export function TermList({ terms, drafts, news, refusals, isEditing, onEdit }: TermListProps) {
   return (
     <section className="glass card" aria-labelledby="terms">
       <h2 id="terms">Terms</h2>
@@ -36,6 +38,7 @@ export function TermList({ terms, drafts, news, isEditing, onEdit }: TermListPro
               term={term}
               draft={drafts[term.key]}
               now={drafts[term.key] && news.get(term.key)}
+              problem={refusals[term.key]}
               onEdit={(edit) => onEdit(term.key, edit)}
             />
           ) : (
@@ -93,10 +96,11 @@ interface TermFieldsProps {
   readonly term: Term;
   readonly draft: TermDraft | undefined;
   readonly now: string | undefined;
+  readonly problem: string | undefined;
   readonly onEdit: (edit: TermDraft) => void;
 }
 
-function TermFields({ term, draft, now, onEdit }: TermFieldsProps) {
+function TermFields({ term, draft, now, problem, onEdit }: TermFieldsProps) {
   const { key, label, note, sourceText } = term;
   const shown = draft?.value ?? term.value;
   const saved = note ?? "";
@@ -141,6 +145,11 @@ function TermFields({ term, draft, now, onEdit }: TermFieldsProps) {
             if (typed !== undefined && cleanNote(typed) === saved) onEdit({ note: saved });
           }}
         />
+        {problem !== undefined && (
+          <p role="alert" className="no">
+            {problem}
+          </p>
+        )}
         {now !== undefined && <p>Now: {markDirections(now)}</p>}
         {sourceText !== null && <Quote text={sourceText} />}
         {sourceText !== null && hasNewValue(term, draft) && <p>This quote goes when you save.</p>}

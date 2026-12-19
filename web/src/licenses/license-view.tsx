@@ -8,7 +8,8 @@ import type {
   EditLicenseRequest,
   LicenseDetailsView,
 } from "../../../src/api/contract.ts";
-import { sendJson } from "../api.ts";
+import { ApiError, sendJson } from "../api.ts";
+import { beginSending, changedFields, refuse as refuseEdit } from "../edit-draft.ts";
 import { Glyph } from "../glyph.tsx";
 import { ItemNotices } from "../inbox/item-notice.tsx";
 import { keepEnterFromChoices } from "../keep-enter.ts";
@@ -18,8 +19,10 @@ import { formatCount } from "../words.ts";
 import { CopySection } from "./copy-section.tsx";
 import { changeDraft, moveDraft, useLicenseDraft } from "./draft-store.ts";
 import { LicenseBar } from "./license-bar.tsx";
-import { describeChanges, termNews } from "./license-changes.ts";
+import { describeChanges, describeDetails, termNews } from "./license-changes.ts";
+import { LicenseDetails } from "./license-details.tsx";
 import {
+  changeDetails,
   choosePacks,
   dismissNews,
   keepChoices,
@@ -28,8 +31,10 @@ import {
   noteOwn,
   refuse,
   startConfirmation,
+  startEditing,
   stopEditing,
 } from "./license-draft.ts";
+import { fieldsOf, type LicenseFields } from "./license-fields.ts";
 import { isChosen, type LicenseUse } from "./pack-choices.ts";
 import { describePacks, stateOf } from "./pack-counts.ts";
 import { PackList } from "./pack-list.tsx";
@@ -38,9 +43,9 @@ import { TermList } from "./term-list.tsx";
 import { problemOf, useChange } from "./use-change.ts";
 import { WhatChanged } from "./what-changed.tsx";
 
-interface TermsToSave {
-  readonly request: EditLicenseRequest;
-  /** What they were made from. */
+interface Edit {
+  readonly request: EditLicenseRequest & { readonly details: Partial<LicenseFields> };
+  /** What its terms were made from. */
   readonly drafts: TermDrafts;
 }
 
@@ -49,14 +54,15 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
   const { id, name, url, uses, packs } = license;
   const state = stateOf(packs);
   const draft = useLicenseDraft(license);
-  const { known, decidedOn, confirming, choices, refusal, madeFrom, isEditing } = draft;
+  const { known, decidedOn, confirming, choices, refusal, madeFrom, details } = draft;
+  const isEditing = details !== null;
   const [result, setResult] = useState<string | null>(null);
   const news = useRef<HTMLElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const copyField = useRef<HTMLTextAreaElement>(null);
 
-  const edits = listTermEdits(license.terms, draft.terms);
   const newTerms = useMemo(() => termNews(known, license), [known, license]);
+  const hasEditNews = newTerms.size > 0 || describeDetails(known, license).length > 0;
   const changes = useMemo(() => describeChanges(known, license), [known, license]);
   const isUndecided = useMemo(
     () => decidedOn === null || describeChanges(decidedOn, license).length > 0,
@@ -69,7 +75,8 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
     if (isRead) changeDraft(id, (before) => learnOwn(before, license));
   };
   const onConflict = (message: string): void =>
-    changeDraft(id, (before) => refuse(before, message));
+    // That a name is taken is told at its field. This license did not change.
+    changeDraft(id, (before) => (before.details?.taken ? before : refuse(before, message)));
   /** What was said about the last thing goes when a person does the next one. */
   const clearResult = (): void => {
     setResult(null);
@@ -79,9 +86,20 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
   };
 
   const save = useChange({
-    send: ({ request }: TermsToSave) => sendJson<Created>("PATCH", `/licenses/${id}`, request),
-    onSent: (saved, { drafts }) => {
-      changeDraft(id, (before) => noteOwn(before, license, { terms: drafts }));
+    send: async ({ request }: Edit) => {
+      changeDraft(id, (before) => changeDetails(before, beginSending));
+      try {
+        return await sendJson<Created>("PATCH", `/licenses/${id}`, request);
+      } catch (error) {
+        changeDraft(id, (before) =>
+          changeDetails(before, (typed) => refuseEdit(typed, error as Error)),
+        );
+        throw error;
+      }
+    },
+    onSent: (saved, { request, drafts }) => {
+      const own = { details: request.details, terms: drafts };
+      changeDraft(id, (before) => noteOwn(before, license, own));
       if (saved.id === id) return;
       moveDraft(license, saved.id);
       // Who opened another page in the meantime stays there (AC-U77).
@@ -122,24 +140,41 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
 
   const edit = (): void => {
     clearResult();
-    flushSync(() => changeDraft(id, (before) => ({ ...before, isEditing: true })));
-    form.current?.querySelector<HTMLElement>("input:checked")?.focus();
+    flushSync(() => changeDraft(id, startEditing));
+    form.current?.querySelector("input")?.focus();
   };
   const cancel = (): void => {
     clearResult();
     save.reset();
     changeDraft(id, stopEditing);
   };
+  const isBusy = save.isPending || confirm.isPending || confirming !== null;
+  // It could go over something that the person did not read yet (AC-U70).
+  const isSaveHeld = refusal !== null || hasEditNews;
   const saveEdits = (): void => {
+    if (details === null || isBusy || isSaveHeld) return;
+    const fields = changedFields(details, fieldsOf(license));
+    const terms = listTermEdits(license.terms, draft.terms);
     // Nothing is written, so there is nothing to say either.
-    if (Object.keys(edits).length === 0) {
+    if (Object.keys(fields).length + Object.keys(terms).length === 0) {
       cancel();
       return;
     }
     clearResult();
     confirm.reset();
-    save.make({ request: { revision: license.editRevision, terms: edits }, drafts: draft.terms });
+    save.make({
+      request: { revision: license.editRevision, details: fields, terms },
+      drafts: draft.terms,
+    });
   };
+
+  // What is wrong with a field is told there too.
+  const isFieldRefused = save.error instanceof ApiError && save.error.fields !== undefined;
+  const isNameTaken = isEditing && details.taken !== null;
+  const saveProblem =
+    isFieldRefused || isNameTaken
+      ? "Nothing was saved. Change what is marked."
+      : problemOf(save.error);
 
   return (
     <>
@@ -187,13 +222,25 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
       <form
         ref={form}
         aria-label="License"
-        onSubmit={(event) => event.preventDefault()}
+        onSubmit={(event) => {
+          event.preventDefault();
+          saveEdits();
+        }}
         onKeyDown={keepEnterFromChoices}
       >
+        <LicenseDetails
+          license={license}
+          draft={details}
+          onEdit={(change) => {
+            clearResult();
+            changeDraft(id, (before) => changeDetails(before, change));
+          }}
+        />
         <TermList
           terms={license.terms}
           drafts={draft.terms}
           news={newTerms}
+          refusals={details?.refusals ?? {}}
           isEditing={isEditing}
           onEdit={(key, edit) => {
             clearResult();
@@ -203,6 +250,8 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
             }));
           }}
         />
+        {/* Enter in a field does what "Save" in the bar does. */}
+        {isEditing && <button type="submit" hidden />}
       </form>
       <CopySection
         license={license}
@@ -217,15 +266,16 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
         license={license}
         isEditing={isEditing}
         chosenCount={chosen.length}
-        isBusy={save.isPending || confirm.isPending || confirming !== null}
+        isBusy={isBusy}
         isUnanswered={confirming !== null && !confirm.isPending}
-        isSaveHeld={refusal !== null || newTerms.size > 0}
+        isSaveHeld={isSaveHeld}
         hasNews={refusal !== null || changes.length > 0}
         isUndecided={isUndecided}
         result={result}
-        problem={problemOf(save.error) ?? problemOf(confirm.error)}
+        problem={saveProblem ?? problemOf(confirm.error)}
         onShowNews={() => news.current?.focus()}
-        onSave={saveEdits}
+        // The browser says first what a field cannot have.
+        onSave={() => form.current?.requestSubmit()}
         onCancel={cancel}
         onConfirm={() => {
           clearResult();
