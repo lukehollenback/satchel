@@ -247,7 +247,7 @@ function ChoiceForm({ item: { key, packs }, tell, choice, toggle }: ChoiceFormPr
           />
         </>
       )}
-      <p className="bad" role="alert">
+      <p className="no" role="alert">
         {problem ?? (catalog.error && describeProblem(catalog.error))}
       </p>
       <button

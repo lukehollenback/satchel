@@ -139,8 +139,8 @@ test("AC-U32 each thing that changed is named, and packs by their names", () => 
   });
   assert.deepEqual(describeChanges(knownOf(before), after), [
     { text: "Its address is https://example.com/license now." },
-    { text: "Allows Changes has another note." },
-    { text: "Allows AI Training is No now." },
+    { text: "Changes has another note." },
+    { text: "AI Training is No now." },
     { text: "There is a newer copy of its text." },
     { text: "This pack has the license now:", packs: ["Added"] },
     { text: "This pack does not have the license any more:", packs: ["Gone"] },
@@ -196,20 +196,20 @@ test("AC-U72 what the person did is no news, and what came with it is", () => {
   });
   const settled = settleDraft(draft, after);
   assert.deepEqual(textsOf(settled, after), [
-    "Allows Changes is No now.",
-    "Limited per Person is Yes now.",
+    "Changes is No now.",
+    "Seat Limit is Yes now.",
     "There is another copy of its text.",
     "This pack was confirmed:",
   ]);
   assert.deepEqual(settled.terms, {}, "What was sent does not go over a newer answer.");
   // What was theirs before is theirs again.
   const later = { ...after, terms: before.terms };
-  assert.ok(textsOf(settled, later).includes("Allows AI Training is Not stated now."));
+  assert.ok(textsOf(settled, later).includes("AI Training is Not Stated now."));
   // The same when it happened before the page read anything.
   assert.deepEqual(textsOf(learnOwn(draft, before), before).slice(0, 3), [
-    "Allows Commercial Use is Yes now.",
-    "Allows Changes is Not stated now.",
-    "Allows AI Training is Not stated now.",
+    "Commercial Use is Yes now.",
+    "Changes is Not Stated now.",
+    "AI Training is Not Stated now.",
   ]);
 });
 

@@ -3,15 +3,16 @@ import type { ReactNode } from "react";
 import type { PackDetailsView } from "../../../src/api/contract.ts";
 import { AppliedLicense, LicenseTerms } from "../asset/applied-license.tsx";
 import { TagList } from "../asset/tag-list.tsx";
+import { Glyph } from "../glyph.tsx";
 import { DocumentLinks } from "../licenses/document-links.tsx";
-import { TermFlags } from "../term-flags.tsx";
+import { TermMarks } from "../term-marks.tsx";
 import { formatSize } from "../words.ts";
 
 type Entitlement = NonNullable<PackDetailsView["entitlement"]>;
 type Archive = PackDetailsView["archives"][number];
 
 const ENTITLEMENT_LABELS: Readonly<Record<keyof Entitlement, string>> = {
-  store: "Store",
+  store: "Seller",
   account: "Account",
   orderRef: "Order",
   purchasedAt: "Bought",
@@ -50,13 +51,14 @@ export function PackHead({ pack, back }: PackHeadProps) {
           </span>
         )}
         {sourceUrl !== null && (
-          <a href={sourceUrl} target="_blank" rel="noreferrer">
-            Open the Store Page
+          <a className="chip" href={sourceUrl} target="_blank" rel="noreferrer">
+            <Glyph name="external" />
+            Source
           </a>
         )}
       </p>
       <AppliedLicense license={license} />
-      {license !== null && <TermFlags terms={license.terms} />}
+      {license !== null && <TermMarks terms={license.terms} />}
       <details>
         <summary>About This Pack</summary>
         <About pack={pack} />

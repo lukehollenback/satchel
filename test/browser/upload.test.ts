@@ -663,7 +663,7 @@ test("AC-U114 a proxy may take 15 minutes to pass on a file", TEST_TIMEOUT, asyn
   await dropOn(page, await makeArchives(site, ["a.zip"]));
   await silent;
   const row = rowOf(page, "Files", "a.zip");
-  await row.getByText(/^(\d+) bytes of \1 bytes$/).waitFor();
+  await row.getByText(/^(\d+) B of \1 B$/).waitFor();
   const note = told(page, "There was no answer. The page tries again by itself.");
   await page.clock.fastForward(14 * MINUTE);
   assert.equal(await note.count(), 0);
@@ -829,7 +829,7 @@ test("AC-U88 many files show the total and no line for each", TEST_TIMEOUT, asyn
   const next = await holdFiles(page);
   await dropOn(page, [join(folder, "Forest")]);
   await upload(page)
-    .getByText(/^0 of 3,000 files arrived, 0 bytes of 2.9 KB sent$/)
+    .getByText(/^0 of 3,000 files arrived, 0 B of 2.9 KB sent$/)
     .waitFor();
   const rows = upload(page).getByRole("list", { name: "Files" }).getByRole("listitem");
   await rows.nth(1).waitFor();
@@ -873,7 +873,7 @@ test("AC-U90 one that is too large says why, and the others go on", TEST_TIMEOUT
   // It is told although nothing has arrived yet.
   await rowOf(page, "Not Added", "big.zip")
     .getByText(
-      "This has 2 KB, and an archive or folder may have at most 1,000 bytes. EXTRACT_MAX_BYTES raises the limit.",
+      "This has 2 KB, and an archive or folder may have at most 1,000 B. EXTRACT_MAX_BYTES raises the limit.",
     )
     .waitFor();
   await small.route.continue();

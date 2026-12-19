@@ -1,114 +1,149 @@
 import "./styles/settings.css";
 
+import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, useId } from "react";
 
 import type { Settings } from "../../src/api/contract.ts";
+import { Glyph } from "./glyph.tsx";
+import { useConnection } from "./live.ts";
+import { Logo } from "./logo.tsx";
+import { Link } from "./navigation.tsx";
+import { Notice, NoticeList } from "./notice.tsx";
 import { Loaded, Page } from "./page.tsx";
 import { useRead } from "./queries.ts";
+import { logOut } from "./session.ts";
+import { chooseTheme, type ThemeChoice, useThemeChoice } from "./theme.ts";
+import { THEME_LABELS } from "./words.ts";
 
 type Tool = Settings["tools"][number];
 
-/** What each optional tool is for, by its variable (AC-A3). */
-const PURPOSES: Readonly<Record<string, string>> = {
-  SEVENZIP_PATH: "Opens 7z and rar archives. Without it, their import fails.",
-  FFMPEG_PATH: "Will draw the waveforms of sounds. This version does not use it yet.",
-  BLENDER_PATH: "Will draw the pictures of 3D models. This version does not use it yet.",
-};
-
-/** How Satchel was started. Nothing can be changed here so far (spec §11). */
+/** How Satchel was started, and what belongs to this browser (spec §11). */
 export function SettingsPage() {
   const settings = useRead<Settings>("/settings", undefined, { isOfServer: true });
   return (
     <Page title="Settings">
       <h1>Settings</h1>
-      <p className="quiet">
-        Satchel reads its settings when it starts. To change one, set the variable beside it and
-        start Satchel again.
-      </p>
-      <Loaded query={settings}>
-        {({ libraryRoot, downloadsDir, dataDir, publicBaseUrl, hasPassword, tools }) => (
-          <>
-            <Group title="Access">
-              <Setting name="Password" variable="UI_PASSWORD">
-                <PasswordState hasPassword={hasPassword} />
-              </Setting>
-              <Setting name="Address" variable="PUBLIC_BASE_URL">
-                <p>
-                  <bdi>{publicBaseUrl}</bdi>
-                </p>
-                <p className="quiet">
-                  The only name that Satchel answers to, besides localhost and IP addresses.
-                </p>
-              </Setting>
-            </Group>
-            <Group title="Folders">
-              <Setting name="Library" variable="LIBRARY_ROOT">
-                <p>
-                  <bdi>{libraryRoot}</bdi>
-                </p>
-              </Setting>
-              <Setting name="Downloads">
-                <p>
-                  <bdi>{downloadsDir}</bdi>
-                </p>
-                <p className="quiet">What you put here is imported. It is part of the library.</p>
-              </Setting>
-              <Setting name="Data" variable="DATA_DIR">
-                <p>
-                  <bdi>{dataDir}</bdi>
-                </p>
-                <p className="quiet">The catalog and the previews.</p>
-              </Setting>
-            </Group>
-            <Group title="Optional Tools">
-              {tools.map((tool) => (
-                <Setting key={tool.variable} name={tool.name} variable={tool.variable}>
-                  <ToolState tool={tool} />
-                </Setting>
-              ))}
-            </Group>
-          </>
-        )}
-      </Loaded>
+      <Group title="Appearance">
+        <dl className="rows">
+          <Setting name="Theme">
+            <ThemeChoices />
+          </Setting>
+        </dl>
+      </Group>
+      <Loaded query={settings}>{(loaded) => <ServerSettings settings={loaded} />}</Loaded>
+      <Group title="About">
+        <div className="about-satchel">
+          <Logo />
+          <strong>Satchel</strong>
+          <Link to={{ page: "icons", filter: {} }} className="plain">
+            Icon Key
+          </Link>
+        </div>
+      </Group>
     </Page>
   );
 }
 
-function PasswordState({ hasPassword }: Pick<Settings, "hasPassword">) {
-  if (hasPassword) {
-    return (
-      <>
-        <p className="good">A password is set</p>
-        <p className="quiet">Each browser is asked for it.</p>
-      </>
-    );
-  }
+function ServerSettings({ settings }: { readonly settings: Settings }) {
+  const { libraryRoot, downloadsDir, dataDir, publicBaseUrl, hasPassword, tools } = settings;
   return (
     <>
-      <p className="warn">No password is set</p>
-      <p>
-        Anyone who can reach the port of Satchel can act as you, and confirm licenses too. That
-        includes programs and agents on your network.
-      </p>
+      <Group title="Folders">
+        <dl className="rows">
+          <Setting name="Library" variable="LIBRARY_ROOT">
+            <bdi>{libraryRoot}</bdi>
+          </Setting>
+          <Setting name="Downloads">
+            <bdi>{downloadsDir}</bdi>
+          </Setting>
+          <Setting name="Data" variable="DATA_DIR">
+            <bdi>{dataDir}</bdi>
+          </Setting>
+        </dl>
+      </Group>
+      <Group title="Tools">
+        <dl className="rows">
+          {tools.map((tool) => (
+            <Setting key={tool.variable} name={tool.name} variable={tool.variable}>
+              <ToolState tool={tool} />
+            </Setting>
+          ))}
+        </dl>
+      </Group>
+      <Group title="Access">
+        {!hasPassword && (
+          <NoticeList label="Notices">
+            <Notice type="no-password" fact="Anyone on the network can change the library." />
+          </NoticeList>
+        )}
+        <dl className="rows">
+          <Setting name="Password" variable="UI_PASSWORD">
+            {hasPassword ? "On" : "Off"}
+            {hasPassword && <LogOut />}
+          </Setting>
+          <Setting name="Address" variable="PUBLIC_BASE_URL">
+            <bdi>{publicBaseUrl}</bdi>
+          </Setting>
+        </dl>
+      </Group>
     </>
   );
 }
 
-function ToolState({ tool: { path, isFound, variable } }: { readonly tool: Tool }) {
+function ThemeChoices() {
+  const chosen = useThemeChoice();
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: it is a row of buttons, and no part of a form.
+    <div className="segments" role="group" aria-label="Theme">
+      {(Object.keys(THEME_LABELS) as ThemeChoice[]).map((theme) => (
+        <button
+          key={theme}
+          type="button"
+          aria-pressed={theme === chosen}
+          onClick={() => chooseTheme(theme)}
+        >
+          {THEME_LABELS[theme]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Only there when a password is set, because without one nobody is logged in (AC-U23). */
+function LogOut() {
+  const { login } = useConnection();
+  const ending = useMutation({ mutationFn: logOut });
+  if (login !== "none") return null;
   return (
     <>
-      <p className={isFound ? "good" : "warn"}>{isFound ? "Found" : "Missing"}</p>
-      {path !== null &&
-        (isFound ? (
-          <p>
-            <bdi>{path}</bdi>
-          </p>
-        ) : (
-          <p>
-            There is no program at <bdi>{path}</bdi>.
-          </p>
-        ))}
-      <p className="quiet">{PURPOSES[variable]}</p>
+      <button
+        type="button"
+        className="plain"
+        aria-disabled={ending.isPending}
+        onClick={() => {
+          if (!ending.isPending) ending.mutate();
+        }}
+      >
+        Log Out
+      </button>
+      {ending.error !== null && (
+        <span role="alert" className="no">
+          {ending.error.message}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** A path without a program is named too (AC-U121). */
+function ToolState({ tool: { path, isFound } }: { readonly tool: Tool }) {
+  return (
+    <>
+      <span className={isFound ? "state ok" : "state warn"}>
+        <Glyph name={isFound ? "yes" : "no"} />
+        {isFound ? "Found" : "Missing"}
+      </span>
+      {path !== null && <bdi className="quiet">{path}</bdi>}
     </>
   );
 }
@@ -116,30 +151,26 @@ function ToolState({ tool: { path, isFound, variable } }: { readonly tool: Tool 
 function Group({ title, children }: { readonly title: string; readonly children: ReactNode }) {
   const id = useId();
   return (
-    <section aria-labelledby={id}>
+    <section className="glass card" aria-labelledby={id}>
       <h2 id={id}>{title}</h2>
-      <dl className="settings">{children}</dl>
+      {children}
     </section>
   );
 }
 
 interface SettingProps {
   readonly name: string;
-  /** What changes it. The folder of the downloads has none of its own. */
+  /** What changes it. The folder of the downloads and the theme have none. */
   readonly variable?: string;
   readonly children: ReactNode;
 }
 
 function Setting({ name, variable, children }: SettingProps) {
   return (
-    <div>
+    <div className="kv">
       <dt>{name}</dt>
-      <dd>{children}</dd>
-      {variable !== undefined && (
-        <dd className="variable">
-          <code>{variable}</code>
-        </dd>
-      )}
+      <dd className="setting-value">{children}</dd>
+      {variable !== undefined && <dd className="end">{variable}</dd>}
     </div>
   );
 }

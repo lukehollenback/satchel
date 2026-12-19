@@ -2,8 +2,10 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
 import type { FacetsView } from "../../../src/api/contract.ts";
+import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
 import { isToldAbove } from "../page.tsx";
+import { InTopBar } from "../top-bar.tsx";
 import { formatCount } from "../words.ts";
 import { FILTERS_ID } from "./filters.tsx";
 import { MAX_SIZE, MIN_SIZE } from "./shelf-places.ts";
@@ -24,9 +26,17 @@ export function ListBar({ found, children, onClear, size, onSize }: ListBarProps
   const isUncounted = found.isError && !isToldAbove(found.error);
   return (
     <div className="bar">
-      <button type="button" className="plain open-filters" popoverTarget={FILTERS_ID}>
-        Filters
-      </button>
+      <InTopBar>
+        <button
+          type="button"
+          className="round"
+          aria-label="Filters"
+          title="Filters"
+          popoverTarget={FILTERS_ID}
+        >
+          <Glyph name="filter" size={24} />
+        </button>
+      </InTopBar>
       {/* Always there, so that a screen reader says what changes in it. */}
       <p role="status">
         {isUncounted && "The number of matches could not be read."}
