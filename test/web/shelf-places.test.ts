@@ -30,15 +30,17 @@ function shelfWith(packId: string, total: number, given = total): ShelfView {
     licenseState: "unknown" as const,
     hasLicenseCopy: null,
     isAgentNamed: false,
+    hasNotice: false,
   }));
   return {
     packId,
     name: packId,
     vendor: null,
+    collection: null,
     licenseId: null,
     licenseName: null,
     licenseState: "unknown",
-    hasLicenseCopy: null,
+    notices: 0,
     total,
     assets,
   };

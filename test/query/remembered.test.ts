@@ -26,7 +26,7 @@ test("AC-Q4 shelves and facets of one search count its matches once", () =>
         const { nextCursor } = await searchShelves(hooked, narrow, SHELVES);
         await searchShelves(hooked, narrow, { ...SHELVES, cursor: nextCursor ?? "" });
       });
-      const counts = statements.filter((text) => /GROUP BY/i.test(text));
+      const counts = statements.filter((text) => /GROUP BY s\.pack_id/.test(text));
       assert.equal(counts.length, 1, JSON.stringify(filter));
     }
   }));

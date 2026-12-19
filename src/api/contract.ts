@@ -321,6 +321,8 @@ const assetCardSchema = z.strictObject({
   /** Whether the license that applies has a saved copy, or null without a license. */
   hasLicenseCopy: z.boolean().nullable(),
   isAgentNamed: z.boolean(),
+  /** Whether the asset itself has a notice, because one of its files is gone. */
+  hasNotice: z.boolean(),
 });
 export type AssetCardView = z.infer<typeof assetCardSchema>;
 
@@ -329,10 +331,12 @@ export const shelvesSchema = pageOf(
     packId: idSchema,
     name: text,
     vendor: maybeText,
+    collection: z.strictObject({ id: idSchema, name: text }).nullable(),
     licenseId: idSchema.nullable(),
     licenseName: maybeText,
     licenseState: z.enum(LICENSE_STATES),
-    hasLicenseCopy: z.boolean().nullable(),
+    /** How many the page of the pack shows (spec §11.1). */
+    notices: count,
     total: count,
     assets: z.array(assetCardSchema).readonly(),
   }),
@@ -413,105 +417,6 @@ const documentsSchema = {
   moreDocuments: count,
 };
 
-export const packDetailsSchema = z.strictObject({
-  id: idSchema,
-  name: text,
-  description: maybeText,
-  vendor: maybeText,
-  sourceUrl: maybeText,
-  version: maybeText,
-  status: z.enum(STATUSES),
-  collection: z.strictObject({ id: idSchema, name: text }).nullable(),
-  assets: count,
-  files: count,
-  license: appliedLicenseSchema.nullable(),
-  hasLicenseCopy: z.boolean().nullable(),
-  entitlement: z
-    .strictObject({
-      store: maybeText,
-      account: maybeText,
-      orderRef: maybeText,
-      purchasedAt: maybeText,
-      seats: maybeCount,
-      receipt: maybeText,
-      notes: maybeText,
-    })
-    .nullable(),
-  tags: z.array(tagSchema).readonly(),
-  provenance: z.array(provenanceSchema).readonly(),
-  archives: z
-    .array(
-      z.strictObject({
-        id: idSchema,
-        path: text,
-        kind: z.enum(["archive", "folder"]),
-        size: count,
-        state: z.enum(ARCHIVE_STATES),
-      }),
-    )
-    .readonly(),
-  ...documentsSchema,
-});
-export type PackDetailsView = z.infer<typeof packDetailsSchema>;
-
-export const assetDetailsSchema = assetCardSchema.extend({
-  packName: text,
-  description: maybeText,
-  style: maybeText,
-  status: z.enum(STATUSES),
-  license: appliedLicenseSchema.nullable(),
-  /** Whether the license is the asset's own and not its pack's. */
-  hasOwnLicense: z.boolean(),
-  tags: z.array(tagSchema).readonly(),
-  provenance: z.array(provenanceSchema).readonly(),
-  files: z
-    .array(
-      z.strictObject({
-        id: idSchema,
-        path: text,
-        size: count,
-        mime: maybeText,
-        width: maybeCount,
-        height: maybeCount,
-        durationMs: z.number().min(0).nullable(),
-        frameCount: maybeCount,
-        frameIndex: maybeCount,
-        form: maybeText,
-        isPrimary: z.boolean(),
-        /** Whether the last look at the disk did not find it. */
-        isMissing: z.boolean(),
-      }),
-    )
-    .readonly(),
-  /** Whether the browser should take a picture of the model and send it (spec §8). */
-  wantsCapture: z.boolean(),
-  /** For a split or a merge, which are refused when it is another one by then. */
-  revision: revisionSchema,
-});
-export type AssetDetailsView = z.infer<typeof assetDetailsSchema>;
-
-/** The name and the kind of the asset that stays after a split, which follow from its files. */
-export const remainingSchema = z.strictObject({ name: text, kind: z.enum(ASSET_KINDS) });
-export type Remaining = z.infer<typeof remainingSchema>;
-
-export const splitSchema = z.strictObject({
-  /** Of the new asset. */
-  id: idSchema,
-  remaining: remainingSchema,
-});
-export type Split = z.infer<typeof splitSchema>;
-
-export const mergedSchema = z.strictObject({
-  /** The first 50 values of a person that the merged asset does not have. */
-  dropped: z.array(z.strictObject({ assetName: text, field: text, value: text })).readonly(),
-  moreDropped: count,
-  /** The merge took back a person's review of some of the files. */
-  needsReview: z.boolean(),
-  /** The merge took back a person's confirmation of the license for some of the files. */
-  needsConfirmation: z.boolean(),
-});
-export type Merged = z.infer<typeof mergedSchema>;
-
 const licenseSummarySchema = z.strictObject({
   id: idSchema,
   slug: text,
@@ -523,77 +428,28 @@ const licenseSummarySchema = z.strictObject({
   revision: revisionSchema,
   terms: z.array(termSchema).readonly(),
 });
-export const licensesSchema = z.strictObject({ items: z.array(licenseSummarySchema).readonly() });
-export type Licenses = z.infer<typeof licensesSchema>;
-
-export const licenseDetailsSchema = licenseSummarySchema.extend({
-  uses: z
-    .array(
-      z.strictObject({
-        packId: idSchema,
-        name: text,
-        state: z.enum(["proposed", "confirmed"]),
-        isPackLicense: z.boolean(),
-        evidence: z.enum(EVIDENCE),
-        assetOverrides: count,
-        revision: revisionSchema,
-        ...documentsSchema,
-      }),
-    )
-    .readonly(),
-  copies: z
-    .array(
-      z.strictObject({
-        id: idSchema,
-        source: z.enum(COPY_SOURCES),
-        url: maybeText,
-        fileId: idSchema.nullable(),
-        mediaType: text,
-        /** To be shown as text and never as a page (AC-L15). */
-        text: maybeText,
-        takenAt: time,
-        takenBy: text,
-      }),
-    )
-    .readonly(),
-  /** The last visit to the page at the license's address. Null when there was none. */
-  lastVisit: z
-    .strictObject({
-      at: time,
-      /** Unchanged means that the newest copy has the same text. */
-      outcome: z.enum(VISIT_OUTCOMES),
-      /** Null when the page was read. */
-      reason: maybeText,
-    })
-    .nullable(),
-  /** Whether a visit waits or runs. */
-  isVisitPending: z.boolean(),
-});
-export type LicenseDetailsView = z.infer<typeof licenseDetailsSchema>;
-
-export const confirmedSchema = z.strictObject({
-  /** In how many of the packs something changed. */
-  confirmed: count,
-});
-export type Confirmed = z.infer<typeof confirmedSchema>;
-
-export const savedCopySchema = z.strictObject({
-  id: idSchema,
-  /** False when the newest copy had this text already, and then this is its id. */
-  isNew: z.boolean(),
-});
-export type SavedCopy = z.infer<typeof savedCopySchema>;
-
 const inboxItemFields = {
   /** Names the item in a dismissal, together with the fingerprint. */
   key: text,
   fingerprint: revisionSchema,
-  /** False for optional work, which does not count. */
-  needsPerson: z.boolean(),
+  about: z.enum(["license", "pack", "asset", "archive"]),
+  /** Null when it is about several. */
+  subject: z
+    .strictObject({
+      id: idSchema,
+      /** The path of an archive, and otherwise the name. */
+      name: text,
+      /** Null for everything but an asset. */
+      assetKind: z.enum(ASSET_KINDS).nullable(),
+    })
+    .nullable(),
   canDismiss: z.boolean(),
 };
 
-/** What only a person can do (spec §11.1). Names, paths and reasons are to be shown as text. */
+/**
+ * A notice (spec §11.1). It is the same in the Inbox and on the page of what it is about. Names,
+ * paths and reasons are to be shown as text.
+ */
 const inboxItemSchema = z.discriminatedUnion("type", [
   z.strictObject({
     ...inboxItemFields,
@@ -647,11 +503,200 @@ const inboxItemSchema = z.discriminatedUnion("type", [
     problem: z.enum(["changed", "invalid", "unmatched"]),
     detail: text,
   }),
-  z.strictObject({ ...inboxItemFields, type: z.literal("ready-for-review"), packs: count }),
+  z.strictObject({
+    ...inboxItemFields,
+    type: z.literal("file-missing"),
+    packId: idSchema,
+    /** How many files are gone, and of how many assets. Without those of ignored assets. */
+    files: count,
+    assets: count,
+  }),
+  z.strictObject({
+    ...inboxItemFields,
+    type: z.literal("ready-for-review"),
+    packs: z.array(z.strictObject({ id: idSchema, name: text, assets: count })).readonly(),
+  }),
 ]);
 export type InboxItemView = z.infer<typeof inboxItemSchema>;
 
-export const inboxSchema = z.strictObject({ items: z.array(inboxItemSchema).readonly() });
+/** In the order of the Inbox. */
+const noticesSchema = z.array(inboxItemSchema).readonly();
+
+export const packDetailsSchema = z.strictObject({
+  id: idSchema,
+  name: text,
+  description: maybeText,
+  vendor: maybeText,
+  sourceUrl: maybeText,
+  version: maybeText,
+  status: z.enum(STATUSES),
+  collection: z.strictObject({ id: idSchema, name: text }).nullable(),
+  assets: count,
+  files: count,
+  license: appliedLicenseSchema.nullable(),
+  hasLicenseCopy: z.boolean().nullable(),
+  entitlement: z
+    .strictObject({
+      store: maybeText,
+      account: maybeText,
+      orderRef: maybeText,
+      purchasedAt: maybeText,
+      seats: maybeCount,
+      receipt: maybeText,
+      notes: maybeText,
+    })
+    .nullable(),
+  tags: z.array(tagSchema).readonly(),
+  provenance: z.array(provenanceSchema).readonly(),
+  archives: z
+    .array(
+      z.strictObject({
+        id: idSchema,
+        path: text,
+        kind: z.enum(["archive", "folder"]),
+        size: count,
+        state: z.enum(ARCHIVE_STATES),
+      }),
+    )
+    .readonly(),
+  ...documentsSchema,
+  /** Its own and those of its license. */
+  notices: noticesSchema,
+});
+export type PackDetailsView = z.infer<typeof packDetailsSchema>;
+
+export const assetDetailsSchema = assetCardSchema.extend({
+  packName: text,
+  description: maybeText,
+  style: maybeText,
+  status: z.enum(STATUSES),
+  license: appliedLicenseSchema.nullable(),
+  /** Whether the license is the asset's own and not its pack's. */
+  hasOwnLicense: z.boolean(),
+  tags: z.array(tagSchema).readonly(),
+  provenance: z.array(provenanceSchema).readonly(),
+  files: z
+    .array(
+      z.strictObject({
+        id: idSchema,
+        path: text,
+        size: count,
+        mime: maybeText,
+        width: maybeCount,
+        height: maybeCount,
+        durationMs: z.number().min(0).nullable(),
+        frameCount: maybeCount,
+        frameIndex: maybeCount,
+        form: maybeText,
+        isPrimary: z.boolean(),
+        /** Whether the last look at the disk did not find it. */
+        isMissing: z.boolean(),
+      }),
+    )
+    .readonly(),
+  /** Whether the browser should take a picture of the model and send it (spec §8). */
+  wantsCapture: z.boolean(),
+  /** For a split or a merge, which are refused when it is another one by then. */
+  revision: revisionSchema,
+  /** Its own first, and then those of its pack and of the license that applies. */
+  notices: noticesSchema,
+});
+export type AssetDetailsView = z.infer<typeof assetDetailsSchema>;
+
+/** The name and the kind of the asset that stays after a split, which follow from its files. */
+export const remainingSchema = z.strictObject({ name: text, kind: z.enum(ASSET_KINDS) });
+export type Remaining = z.infer<typeof remainingSchema>;
+
+export const splitSchema = z.strictObject({
+  /** Of the new asset. */
+  id: idSchema,
+  remaining: remainingSchema,
+});
+export type Split = z.infer<typeof splitSchema>;
+
+export const mergedSchema = z.strictObject({
+  /** The first 50 values of a person that the merged asset does not have. */
+  dropped: z.array(z.strictObject({ assetName: text, field: text, value: text })).readonly(),
+  moreDropped: count,
+  /** The merge took back a person's review of some of the files. */
+  needsReview: z.boolean(),
+  /** The merge took back a person's confirmation of the license for some of the files. */
+  needsConfirmation: z.boolean(),
+});
+export type Merged = z.infer<typeof mergedSchema>;
+
+export const licensesSchema = z.strictObject({
+  items: z
+    .array(
+      licenseSummarySchema.extend({
+        /** How many the page of the license shows. */
+        notices: count,
+      }),
+    )
+    .readonly(),
+});
+export type Licenses = z.infer<typeof licensesSchema>;
+
+export const licenseDetailsSchema = licenseSummarySchema.extend({
+  uses: z
+    .array(
+      z.strictObject({
+        packId: idSchema,
+        name: text,
+        state: z.enum(["proposed", "confirmed"]),
+        isPackLicense: z.boolean(),
+        evidence: z.enum(EVIDENCE),
+        assetOverrides: count,
+        revision: revisionSchema,
+        ...documentsSchema,
+      }),
+    )
+    .readonly(),
+  copies: z
+    .array(
+      z.strictObject({
+        id: idSchema,
+        source: z.enum(COPY_SOURCES),
+        url: maybeText,
+        fileId: idSchema.nullable(),
+        mediaType: text,
+        /** To be shown as text and never as a page (AC-L15). */
+        text: maybeText,
+        takenAt: time,
+        takenBy: text,
+      }),
+    )
+    .readonly(),
+  /** The last visit to the page at the license's address. Null when there was none. */
+  lastVisit: z
+    .strictObject({
+      at: time,
+      /** Unchanged means that the newest copy has the same text. */
+      outcome: z.enum(VISIT_OUTCOMES),
+      /** Null when the page was read. */
+      reason: maybeText,
+    })
+    .nullable(),
+  /** Whether a visit waits or runs. */
+  isVisitPending: z.boolean(),
+  notices: noticesSchema,
+});
+export type LicenseDetailsView = z.infer<typeof licenseDetailsSchema>;
+
+export const confirmedSchema = z.strictObject({
+  /** In how many of the packs something changed. */
+  confirmed: count,
+});
+export type Confirmed = z.infer<typeof confirmedSchema>;
+
+export const savedCopySchema = z.strictObject({
+  id: idSchema,
+  /** False when the newest copy had this text already, and then this is its id. */
+  isNew: z.boolean(),
+});
+export type SavedCopy = z.infer<typeof savedCopySchema>;
+
+export const inboxSchema = z.strictObject({ items: noticesSchema });
 export type Inbox = z.infer<typeof inboxSchema>;
 
 export const archivesSchema = z.strictObject({
@@ -685,7 +730,7 @@ export type Archives = z.infer<typeof archivesSchema>;
 export const activitySchema = z.strictObject({
   /** Another one after each change of the library that a page can show. */
   libraryVersion: text,
-  /** How many items of the Inbox need a person. */
+  /** How many items the Inbox has. */
   inbox: count,
   running: z
     .array(

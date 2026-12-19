@@ -19,6 +19,8 @@ import {
   tagsSchema,
 } from "../../src/api/contract.ts";
 import { inTransaction } from "../../src/db/database.ts";
+import { assignCollection } from "../../src/query/collections.ts";
+import { setPackStatus } from "../../src/query/packs.ts";
 import { assertRefused, openTestApi } from "../support/api.ts";
 import { writeZip } from "../support/archives.ts";
 import { deferred } from "../support/deferred.ts";
@@ -228,7 +230,7 @@ test("a pack with many documents tells how many more there are, licenses first",
   assert.equal(pack.documents[0]?.path, "z/LICENSE.txt");
 });
 
-test("shelves, packs and assets say whether their license has a saved copy", async (t) => {
+test("packs and assets say whether their license has a saved copy", async (t) => {
   const api = await openTestApi(t);
   const { ctx } = api;
   const [mit, own] = [await licenseIdOf(ctx, "mit"), await licenseIdOf(ctx, "cc0-1.0")];
@@ -238,21 +240,47 @@ test("shelves, packs and assets say whether their license has a saved copy", asy
   await propose(ctx, packId, own, ["Fir"]);
   const marks = async () => {
     const { items } = await api.read("/shelves", shelvesSchema);
-    return items.map((shelf) => [
-      shelf.hasLicenseCopy,
-      ...shelf.assets.map((asset) => asset.hasLicenseCopy),
-    ]);
+    return items.map((shelf) => shelf.assets.map((asset) => asset.hasLicenseCopy));
   };
-  assert.deepEqual(await marks(), [
-    [false, false, false],
-    [null, null],
-  ]);
+  assert.deepEqual(await marks(), [[false, false], [null]]);
   await insertCopy(ctx, own, { text: "CC0", takenAt: "2026-01-01T00:00:00.000Z" });
-  assert.deepEqual((await marks())[0], [false, true, false]);
+  assert.deepEqual((await marks())[0], [true, false]);
   await insertCopy(ctx, mit, { text: "MIT", takenAt: "2026-01-01T00:00:00.000Z" });
-  assert.deepEqual((await marks())[0], [true, true, true]);
+  assert.deepEqual((await marks())[0], [true, true]);
   const pack = await api.read(`/packs/${packId}`, packDetailsSchema);
   assert.equal(pack.hasLicenseCopy, true);
+});
+
+test("AC-U188 shelves and licenses have the number of notices that their pages show", async (t) => {
+  const api = await openTestApi(t);
+  const { ctx } = api;
+  const mit = await licenseIdOf(ctx, "mit");
+  const packId = await addLicensedPack(ctx, "Licensed", ["Oak", "Fir"]);
+  await propose(ctx, packId, mit);
+  await assignCollection(ctx, packId, "Plants");
+  await setPackStatus(ctx, await addLicensedPack(ctx, "Without"), "analyzed");
+  const { items: shelves } = await api.read("/shelves", shelvesSchema);
+  assert.deepEqual(
+    shelves.map((shelf) => [shelf.name, shelf.collection?.name ?? null, shelf.notices]),
+    [
+      ["Licensed", "Plants", 2],
+      ["Without", null, 2],
+    ],
+  );
+  for (const shelf of shelves) {
+    const { notices, collection } = await api.read(`/packs/${shelf.packId}`, packDetailsSchema);
+    assert.equal(notices.length, shelf.notices);
+    assert.deepEqual(collection, shelf.collection);
+    const [card] = shelf.assets;
+    const asset = await api.read(`/assets/${card?.id}`, assetDetailsSchema);
+    assert.deepEqual(asset.notices, notices, "The asset has none of its own.");
+  }
+  const { items: licenses } = await api.read("/licenses", licensesSchema);
+  for (const { id, notices } of licenses) {
+    const page = await api.read(`/licenses/${id}`, licenseDetailsSchema);
+    assert.equal(page.notices.length, notices);
+    assert.equal(notices, id === mit ? 2 : 0);
+  }
 });
 
 test("AC-L18 AC-L21 a license is edited, given and confirmed only as it was shown", async (t) => {
