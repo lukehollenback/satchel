@@ -19,6 +19,7 @@ const COMPONENTS = [
   "policies/policy-result.tsx",
   "policies/policy-rules.tsx",
   "policies/policy-view.tsx",
+  "library/purchase.tsx",
   "two-presses.tsx",
   "asset/asset-edit.tsx",
   "asset/applied-license.tsx",

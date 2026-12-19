@@ -10,13 +10,13 @@ import {
   reviewRequestSchema,
   saveEntitlementRequestSchema,
 } from "../contract.ts";
-import { readBody, readId } from "../requests.ts";
+import { readBody, readEdit, readId } from "../requests.ts";
 
 /** What a person decides about packs, apart from their licenses. */
 export function addPackRoutes(api: Hono, { writing }: RouteOptions): void {
   api.put("/packs/:id/entitlement", async (c) => {
     const packId = readId(c);
-    const edit = await readBody(c, saveEntitlementRequestSchema);
+    const edit = await readEdit(c, saveEntitlementRequestSchema);
     await savePackEntitlement(writing, { packId, ...edit });
     return c.body(null, 204);
   });

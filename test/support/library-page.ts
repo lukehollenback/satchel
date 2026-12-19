@@ -69,6 +69,15 @@ export const focusedCell = (page: Page): Promise<string | null> =>
 export const hasFocus = async (place: Locator): Promise<boolean> =>
   (await place.and(place.page().locator(":focus")).count()) === 1;
 
+/** Goes on with the Tab key alone, as a person without a mouse does. */
+export async function tabTo(page: Page, target: Locator): Promise<void> {
+  for (let n = 0; n < 60; n += 1) {
+    if ((await target.and(page.locator(":focus")).count()) === 1) return;
+    await page.keyboard.press("Tab");
+  }
+  assert.fail(`The keyboard does not reach ${target}.`);
+}
+
 /** Waits until something has the focus, without giving it. */
 export const untilFocused = (place: Locator, what: string): Promise<void> =>
   until(() => hasFocus(place), `the focus on ${what}`);

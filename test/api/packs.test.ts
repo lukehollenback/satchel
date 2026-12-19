@@ -8,7 +8,7 @@ import {
   packDetailsSchema,
   reviewedPacksSchema,
 } from "../../src/api/contract.ts";
-import { assertRefused, openTestApi, type TestApi } from "../support/api.ts";
+import { assertRefused, errorOf, openTestApi, type TestApi } from "../support/api.ts";
 import { addPack, licenseIdOf, propose } from "../support/licenses.ts";
 
 const GONE = "01JAAAAAAAAAAAAAAAAAAAAAAA";
@@ -26,9 +26,12 @@ test("AC-L37 a purchase is saved, refused when it changed, and removed", async (
   const first = (await shown()) ?? assert.fail();
   assert.deepEqual([first.store, first.seats, first.account], ["Shop", 3, null]);
   await assertRefused(await save(null, { store: "Other" }), 409, "conflict", /Look at it again/);
-  for (const wrong of [{ seats: 0 }, { seats: 1.5 }, { store: "a\nb" }, { price: 3 }]) {
-    await assertRefused(await save(first.revision, wrong), 400, "bad_request");
+  // What is wrong with a field is told there (AC-D17).
+  for (const wrong of [{ seats: 0 }, { seats: 1.5 }, { store: "a\nb" }]) {
+    const { status, fields } = await errorOf(await save(first.revision, wrong));
+    assert.deepEqual([status, Object.keys(fields ?? {})], [400, Object.keys(wrong)]);
   }
+  await assertRefused(await save(first.revision, { price: 3 }), 400, "bad_request");
   assert.equal((await save(first.revision, null)).status, 204);
   assert.equal(await shown(), null);
 });

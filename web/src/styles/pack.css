@@ -51,6 +51,27 @@
   margin: 12px 0 4px;
 }
 
+.purchase-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.purchase-head > h2 {
+  margin: 0;
+}
+
+.purchase-head + .purchase {
+  margin-top: 4px;
+}
+
+/* The labels of the fields begin where those of the view begin. */
+.purchase-part .kv {
+  padding-inline: 0;
+}
+
 /* The text of a file opens below all of them. */
 .about-pack .facts > :last-child {
   flex-basis: 100%;

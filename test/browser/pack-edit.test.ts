@@ -16,6 +16,7 @@ import {
   drawn,
   plainAssets,
   seen,
+  tabTo,
   until,
   untilFocused,
   waitForPacks,
@@ -33,15 +34,6 @@ const headOf = (page: Page): Locator => page.locator(".pack-head");
 /** The heading of a collection or a tag above the shelves. */
 const groupOf = (page: Page, name: string): Locator =>
   page.locator(".group-head").filter({ has: page.getByRole("heading", { name, exact: true }) });
-
-/** Goes on with the Tab key alone, as a person without a mouse does. */
-async function tabTo(page: Page, target: Locator): Promise<void> {
-  for (let n = 0; n < 60; n += 1) {
-    if ((await target.and(page.locator(":focus")).count()) === 1) return;
-    await page.keyboard.press("Tab");
-  }
-  assert.fail(`The keyboard does not reach ${target}.`);
-}
 
 /** The requests that changed something, with what they say. */
 function watchChanges(page: Page): unknown[] {

@@ -273,7 +273,7 @@ export const saveEntitlementRequestSchema = z.strictObject({
       account: oneLine(MAX_LABEL).nullish(),
       orderRef: oneLine(MAX_LABEL).nullish(),
       purchasedAt: oneLine(MAX_LABEL).nullish(),
-      seats: z.int().min(1).nullish(),
+      seats: z.int("Expected a whole number.").min(1, "Expected 1 or more.").nullish(),
       receipt: oneLine(MAX_RECEIPT).nullish(),
       notes: prose.nullish(),
       /**

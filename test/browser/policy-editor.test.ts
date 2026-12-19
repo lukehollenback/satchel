@@ -7,7 +7,7 @@ import type { Context } from "../../src/context.ts";
 import { createPolicy, editPolicy, getPolicy, listPolicies } from "../../src/query/policies.ts";
 import { openSite } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
-import { plainAssets, until, untilFocused } from "../support/library-page.ts";
+import { plainAssets, tabTo, until, untilFocused } from "../support/library-page.ts";
 import { answer, button, heading, section } from "../support/license-page.ts";
 import { addPack } from "../support/searchable-packs.ts";
 
@@ -37,16 +37,6 @@ async function policyNamed(ctx: Context, name: string) {
 async function addPacks(ctx: Context): Promise<void> {
   await addPack(ctx, "Castle", plainAssets(2), { license: "confirmed" });
   await addPack(ctx, "Forest", plainAssets(1, "Tree"), {});
-}
-
-/** Presses Tab until the focus is there, as a person without a mouse does. */
-async function tabTo(page: Page, place: Locator): Promise<void> {
-  const focused = place.and(page.locator(":focus"));
-  for (let presses = 0; presses < 80; presses += 1) {
-    if ((await focused.count()) > 0) return;
-    await page.keyboard.press("Tab");
-  }
-  assert.fail(`The keyboard does not reach ${place}.`);
 }
 
 test("AC-U193 a policy is added, edited and deleted with the keyboard", TEST_TIMEOUT, async (t) => {

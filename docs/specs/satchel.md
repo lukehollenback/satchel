@@ -889,7 +889,7 @@ How the pages look and speak is in §11.4.
 - **Default and deletion** → a policy that is not the default has "Make Default", and its form has "Delete Policy", which asks once more. The default one has neither, because something always has to decide (§7).
 - **What a policy blocks** → is also listed there: each reason with the number of assets, the largest first, because a person wants to know which license to look at.
 
-**Purchase** → the entitlement is the part "Purchase" in "About This Pack", with "Add Purchase" or "Edit", and opens in place.
+**Purchase** → the entitlement is the part "Purchase" in "About This Pack", with "Add Purchase" or "Edit", and opens in place. When the pack has another license than the one that was bought, it names that one, and the form has "License" with both, at the one that was bought. Nothing but that choice moves the purchase. "Remove Purchase" in the form asks once more. A pack without a license has no such part (§7).
 
 **Review** → the notice "Not Reviewed" opens in place and lists the packs, all selected, with "Mark 12 Packs as Reviewed". The page of a pack has "Mark as Reviewed" or "Send Back to Agents" among its actions.
 
@@ -1006,7 +1006,7 @@ Proposals from agents come with milestone 5.
 - **AC-U192** "Clear" keeps the policy and shows the allowed and the blocked assets again. An address with a policy that was deleted leads to the same list without one. Only the picture of a blocked cell is dimmed, and no text gets pale.
 - **AC-U181** The editor shows how many assets pass before it is saved, and an answer about older rules never replaces that of newer ones. What was typed stays after a refusal.
 - **AC-U193** A policy can be added, edited, made the default and deleted with the keyboard alone, and on a small window. Nothing is deleted with the first press, and the default policy offers no deletion. A policy that was saved or deleted is so in the switcher without a reload.
-- **AC-U182** A purchase can be added, changed and removed on the page of the pack, and what was typed stays after a refusal.
+- **AC-U182** A purchase can be added, changed and removed on the page of the pack, also with the keyboard alone, and what was typed stays after a refusal. What is wrong with a field is told there. The page names the license that was bought when the pack has another one, and an edit leaves it unless the person chose the license of the pack. Nothing is removed with the first press.
 - **AC-U183** Only the packs that the person left selected are marked as reviewed or restored. A pack that becomes ready meanwhile is listed and not selected.
 - **AC-U184** Nothing can be restored before the page showed what would change for exactly those packs.
 - **AC-U185** An export can be started in Settings, and what it wrote and left out is shown there without a reload.
