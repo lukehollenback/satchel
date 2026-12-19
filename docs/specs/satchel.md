@@ -926,7 +926,7 @@ The Inbox is the one place for work that a person has to do. There is no other q
 | License Not Confirmed | License | License, whatever the number of packs | Number of packs | Review | It is confirmed for all its packs, or they get another one |
 | No License | Pack, or vendor when there are several | Vendor with packs that have none | Number of packs | Choose License | Each pack has one |
 | License Copy Missing | License | License with an address and without a copy | Why the page was not saved | Add Copy, Dismiss | A copy exists, or the person dismisses it |
-| Possible Update | Pack | Held archive | "21 of 23 Files Match" | Import, Ignore | It is imported or ignored |
+| Possible Update | Pack | Held archive | File name of the archive, and "21 of 23 Files Match" | Import, Ignore | It is imported or ignored |
 | Import Failed | Archive | Archive | The reason | Retry, Dismiss | A retry succeeds, or the person dismisses it |
 | Sidecar Changed, Sidecar Not Valid, Sidecar Mismatch | Archive | Archive | What is wrong, or "3 Paths" | Apply or Retry, Dismiss | It is applied, or the person dismisses it |
 | Sidecar Not Trusted | Pack, or none when there are several | All of them together | Number of packs | Restore, Dismiss | They are restored (§6.4), or the person dismisses it |
@@ -946,7 +946,7 @@ Proposals from agents come with milestone 5.
 - **License Not Confirmed** → counts the packs in which the license is not confirmed everywhere (§7). This is the number to show. The license in the item has numbers of its own, for the catalog, and they include ignored packs.
 - **No License** → a pack is listed when it has no license of its own and at least one of its assets, apart from ignored ones, has none either. Packs that are not imported yet are left out. Packs without a vendor are one item together.
 - **License Copy Missing** → only for a license that a pack has. While Satchel still waits to read the page, or is reading it, there is nothing for a person to do, so the item appears after that, with the reason that was stored. With `LICENSE_FETCH=false` nothing waits, so it appears at once and without a reason.
-- **Possible Update** → names the pack, and says how many files of the archive are the same in it. When none are, the fact is "Same Name". Without the numbers (§5.1) there is no fact.
+- **Possible Update** → names the pack, the file name of the archive, because several can wait for one pack, and how many files of the archive are the same in the pack. When none are, it says "Same Name" instead. Without the numbers (§5.1) the file name stands alone. Where there is no room, the file name is cut off and not the number.
 - **Import Failed** → shows the reason, and names the folders that its imports left alone because a person may have used them (§5.3).
 - **Sidecar** → one item for each archive, for the first of these that holds: the sidecar changed after it was applied, it cannot be used, or paths in it match no file or could mean several. Only archives that are imported or held have one. An import that is still to come or is tried again reads the sidecar itself, and nothing reads that of an ignored archive.
 - Only those that have "Dismiss" in the table can be dismissed, and only by a person. The others stay until they are settled. A dismissal names what the person saw. When that is something else by now, or is settled, the dismissal is refused and nothing is stored. Dismissing the same item twice changes nothing.
@@ -1009,7 +1009,7 @@ Proposals from agents come with milestone 5.
 - **AC-U35** The packs of a license are in four groups by evidence, each pack with links to its license files and readmes. The button names the number of packs that it confirms. Confirmed packs cannot be chosen, and without a chosen pack nothing can be confirmed.
 - **AC-U36** The Inbox lists its notices in the order of §11.1, each with one main action and at most one other, and shows those about one kind of subject when a person chooses it. A notice that appears or is settled while the page is open is shown or leaves without a reload. Without any the page says "Nothing to Do".
 - **AC-U37** "Choose License" gives a license from the catalog or a new one to the packs that were left selected, and to no others. A pack that arrives or gets a license meanwhile is not changed, and what was typed is still there after a refusal.
-- **AC-U38** A held archive names the pack that it may update. It shows how many files are the same, "Same Name" when none are, and no fact when the numbers are missing.
+- **AC-U38** A held archive is shown with its file name and the pack that it may update, so two of them for one pack can be told apart. It shows how many files are the same, "Same Name" when none are, and only the file name when the numbers are missing.
 - **AC-U39** An action on an item that was settled or changed elsewhere changes nothing, says so in plain words and shows the new state.
 - **AC-U40** "Recent Activity" shows what is running, how many jobs wait, and the last imports with their assets and warnings, which open in place.
 - **AC-U41** The Inbox can be used by keyboard alone. When an item leaves, the focus goes on at the next one on the page, also in another group, and what happened is announced.
