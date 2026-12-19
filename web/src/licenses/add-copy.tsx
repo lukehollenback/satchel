@@ -1,8 +1,9 @@
-import { type ChangeEvent, type SubmitEvent, useRef, useState } from "react";
+import { type ChangeEvent, type SubmitEvent, useEffect, useRef, useState } from "react";
 
 import type { SaveCopyRequest, SavedCopy } from "../../../src/api/contract.ts";
 import { isBlank } from "../../../src/rules/plain-text.ts";
 import { sendJson } from "../api.ts";
+import { useFocusHandedOn } from "../hand-on-focus.ts";
 import { changeDraft } from "./draft-store.ts";
 import type { LicenseDraft } from "./license-draft.ts";
 import { Problem } from "./problem.tsx";
@@ -14,13 +15,20 @@ const MAX_ADDRESS = 2048;
 export interface AddCopyProps {
   readonly licenseId: string;
   readonly draft: LicenseDraft;
+  /** Whether a person asked for it with a button, which is gone now. */
+  readonly takesFocus: boolean;
   readonly onStart: () => void;
   readonly onSaved: (copyId: string, isNew: boolean) => void;
 }
 
 /** Takes a text that a person pastes, or that of a file, with its address (AC-L17, AC-U33). */
-export function AddCopy({ licenseId, draft, onStart, onSaved }: AddCopyProps) {
+export function AddCopy({ licenseId, draft, takesFocus, onStart, onSaved }: AddCopyProps) {
+  const form = useRef<HTMLFormElement>(null);
+  useFocusHandedOn(form);
   const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (takesFocus) field.current?.focus();
+  }, [takesFocus]);
   const [problem, setProblem] = useState<string | null>(null);
   const edit = (typed: Partial<Pick<LicenseDraft, "text" | "address">>): void =>
     changeDraft(licenseId, (before) => ({ ...before, ...typed }));
@@ -63,7 +71,7 @@ export function AddCopy({ licenseId, draft, onStart, onSaved }: AddCopyProps) {
   };
 
   return (
-    <form className="add-copy" onSubmit={submit}>
+    <form ref={form} className="add-copy" onSubmit={submit}>
       <textarea
         ref={field}
         aria-label="License text"
@@ -84,7 +92,7 @@ export function AddCopy({ licenseId, draft, onStart, onSaved }: AddCopyProps) {
         />
       </label>
       <div className="buttons">
-        <button type="submit" className="act" disabled={save.isPending}>
+        <button type="submit" className="act" aria-disabled={save.isPending}>
           Save Copy
         </button>
         <label className="plain choose-file">

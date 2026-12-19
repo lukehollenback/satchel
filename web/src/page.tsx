@@ -1,7 +1,8 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 
 import { ApiError } from "./api.ts";
+import { useFocusHandedOn } from "./hand-on-focus.ts";
 
 export interface PageProps {
   /** What the tab of the browser says. */
@@ -44,10 +45,22 @@ export function isToldAbove(error: unknown): boolean {
 /** Says why something could not be read, with a button to try again. */
 export function Failed({ query }: { readonly query: Pick<UseQueryResult, "error" | "refetch"> }) {
   if (query.error === null || isToldAbove(query.error)) return null;
+  return <Problem message={query.error.message} onRetry={() => void query.refetch()} />;
+}
+
+interface ProblemProps {
+  readonly message: string;
+  readonly onRetry: () => void;
+}
+
+/** It is gone as soon as the button is used. */
+function Problem({ message, onRetry }: ProblemProps) {
+  const problem = useRef<HTMLDivElement>(null);
+  useFocusHandedOn(problem);
   return (
-    <div role="alert">
-      <p>{query.error.message}</p>
-      <button type="button" className="act" onClick={() => void query.refetch()}>
+    <div ref={problem} role="alert">
+      <p>{message}</p>
+      <button type="button" className="act" onClick={onRetry}>
         Try Again
       </button>
     </div>

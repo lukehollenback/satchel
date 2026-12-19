@@ -963,6 +963,7 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U123** When the answer about a file is lost, a file that arrived is not sent again, and a refusal is told with its reason. A file that breaks off 5 times while Satchel answers fails.
 - **AC-U124** A folder that only organizes is split as the import would, at any depth, also with "Choose Folder": each archive, each folder pack with a sidecar and each sidecar alone is added on its own at the top of `downloads/`, and the page says so once. Junk beside them is left out. A folder with a loose file or a sidecar of its own stays one. Dropping the same folder again sends only what is missing.
 - **AC-U125** Of two archives or folders of one drop that would get the same name in `downloads/`, the first is sent. The other one is refused with the paths of both before anything of it is sent, does not count as there already, and has no "Send Again".
+- **AC-U130** When a button goes away because it was used, the focus goes on in the nearest part of the page around it, and what is in view does not move. A button that waits for an answer or was refused keeps the focus. Who is somewhere else on the page by then stays there.
 
 ### 11.3 Uploads
 

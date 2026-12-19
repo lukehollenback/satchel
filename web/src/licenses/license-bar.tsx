@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useRef } from "react";
 
 import type { LicenseDetailsView } from "../../../src/api/contract.ts";
-import { BarButton } from "../bar-button.tsx";
+import { BarButton, type BarButtonProps } from "../bar-button.tsx";
+import { useFocusHandedOn } from "../hand-on-focus.ts";
 import { formatCount, formatNumber } from "../words.ts";
 import { Problem } from "./problem.tsx";
 
@@ -75,14 +76,13 @@ export function LicenseBar(props: LicenseBarProps) {
       </div>
       <div>
         {canConfirm && (
-          <BarButton
-            className="act"
+          <ConfirmButton
             isActive={!(isBusy || hasEdits || isUndecided || chosenCount === 0)}
             reasonId={`${id}packs`}
             onClick={onConfirm}
           >
             Confirm for {formatCount(chosenCount, "Pack")}
-          </BarButton>
+          </ConfirmButton>
         )}
       </div>
       <div ref={termButtons} className={hasEdits ? "term-buttons" : "term-buttons unused"}>
@@ -99,6 +99,17 @@ export function LicenseBar(props: LicenseBarProps) {
         </BarButton>
       </div>
     </section>
+  );
+}
+
+/** It is gone once every pack is confirmed, and the keyboard goes on at the bar. */
+function ConfirmButton(props: Omit<BarButtonProps, "className">) {
+  const place = useRef<HTMLSpanElement>(null);
+  useFocusHandedOn(place);
+  return (
+    <span ref={place}>
+      <BarButton {...props} className="act" />
+    </span>
   );
 }
 
