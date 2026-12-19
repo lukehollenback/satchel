@@ -236,7 +236,7 @@ test("AC-U203 the page of a pack reviews what it shows", TEST_TIMEOUT, async (t)
 
 for (const width of [1440, 390]) {
   test(
-    `AC-U203 a second click in the head of a pack does nothing, ${width} wide`,
+    `AC-U203 a second click on the review of a pack does nothing, ${width} wide`,
     TEST_TIMEOUT,
     async (t) => {
       const site = await openSite(t);
@@ -244,7 +244,8 @@ for (const width of [1440, 390]) {
       const viewport = { width, height: 844 };
       const page = await site.open(`/packs/${castle}`, { viewport, expected: [NO_PREVIEW] });
       const changes = countChanges(page);
-      const head = page.locator(".pack-title");
+      await page.getByText("About This Pack").click();
+      const head = page.locator(".pack-head");
       for (const [name, other, status] of [
         ["Mark as Reviewed", "Send Back to Agents", "reviewed"],
         ["Send Back to Agents", "Mark as Reviewed", "imported"],
@@ -327,15 +328,19 @@ test("AC-U201 a review that was answered in the end is no longer lost", TEST_TIM
   await told(page, "1 pack was marked as reviewed.").waitFor();
 });
 
-test("AC-U203 the head of a pack marks it and sends it back", TEST_TIMEOUT, async (t) => {
+test("AC-U203 the page of a pack marks it and sends it back", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const castle = await addPack(site.ctx, "Castle");
   const page = await site.open(`/packs/${castle}`, { expected: [/409 \(Conflict\)/, NO_PREVIEW] });
   const head = page.locator(".pack-title");
   const names = () => head.getByRole("button").allTextContents();
   const mark = button(head, "Mark as Reviewed");
-  const sendBack = button(head, "Send Back to Agents");
+  const about = page.locator(".about-pack");
+  const sendBack = button(about, "Send Back to Agents");
   await mark.waitFor();
+  await page.getByText("About This Pack").click();
+  await about.getByText("Imported", { exact: true }).first().waitFor();
+  assert.equal(await sendBack.count(), 0);
   assert.deepEqual(await names(), ["Edit", "Mark as Reviewed"]);
 
   // It is another pack by now than the one that the page shows.
@@ -352,21 +357,23 @@ test("AC-U203 the head of a pack marks it and sends it back", TEST_TIMEOUT, asyn
   await mark.focus();
   await page.keyboard.press("Enter");
   await sendBack.waitFor();
-  assert.deepEqual(await names(), ["Edit", "Send Back to Agents"]);
+  await about.getByText("Reviewed", { exact: true }).waitFor();
+  assert.deepEqual(await names(), ["Edit"]);
   assert.equal(await page.locator("body:focus").count(), 0);
   assert.deepEqual(await statuses(site), { "Old Castle": "reviewed" });
-  await sendBack.click();
+  await sendBack.press("Enter");
   await mark.waitFor();
+  await untilFocused(about.locator("section").last(), "the part of the review");
   assert.deepEqual(await statuses(site), { "Old Castle": "imported" });
 
   // The notice has the one, so the head has only the other.
   await setPackStatus(site.ctx, castle, "analyzed");
   await page.reload();
   await button(itemOf(page, TITLE), "Mark as Reviewed").waitFor();
-  assert.deepEqual(await names(), ["Edit", "Send Back to Agents"]);
+  assert.deepEqual(await names(), ["Edit"]);
   await button(itemOf(page, TITLE), "Dismiss").click();
   await mark.waitFor();
-  assert.deepEqual(await names(), ["Edit", "Send Back to Agents", "Mark as Reviewed"]);
+  assert.deepEqual(await names(), ["Edit", "Mark as Reviewed"]);
   await button(head, "Edit").click();
   assert.equal(await mark.count(), 0);
 });

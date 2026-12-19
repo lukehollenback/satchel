@@ -16,7 +16,7 @@ import { useEditFocus } from "../use-edit-focus.ts";
 import { formatSize, STATUS_LABELS } from "../words.ts";
 import { PackEdit } from "./pack-edit.tsx";
 import { PackRestore } from "./pack-restore.tsx";
-import { PackReview } from "./pack-review.tsx";
+import { PackReview, ReviewState } from "./pack-review.tsx";
 import { Purchase, purchaseIdOf } from "./purchase.tsx";
 
 type Archive = PackDetailsView["archives"][number];
@@ -180,6 +180,7 @@ function Details({ pack, policy }: PartProps) {
           <TagList tags={tags} />
         </section>
       )}
+      <ReviewState pack={pack} />
     </div>
   );
 }
