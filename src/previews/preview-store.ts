@@ -170,7 +170,7 @@ export function createPreviewStore(ctx: Context, options: PreviewStoreOptions): 
     const { recipe, isPixelArt } = plan;
     const result = await slots.run(signal, async () => {
       if (plan.files.reduce((sum, file) => sum + file.size, 0) > MAX_SOURCE_BYTES) {
-        return { failed: "Its files have more than 128 MiB, which is too much for a preview." };
+        return { failed: "Its files have more than 128 MiB." };
       }
       const files: Buffer[] = [];
       for (const file of plan.files) {

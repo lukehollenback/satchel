@@ -1,11 +1,12 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
+import { fontLicense } from "./build/font-license.ts";
 import { modelParts } from "./build/model-parts.ts";
 
 // Vite takes its configuration from a default export.
 export default defineConfig({
-  plugins: [react(), modelParts()],
+  plugins: [react(), modelParts(), fontLicense()],
   build: {
     outDir: "../dist/web",
     emptyOutDir: true,

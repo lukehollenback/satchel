@@ -34,7 +34,7 @@ import { isStillRecorded } from "./snapshot.ts";
  */
 export type SidecarAction = "release" | "apply" | "list" | "clear" | "settle";
 
-const INTERRUPTED = `Applying the sidecar was interrupted ${MAX_JOB_STARTS} times and was not tried again. Use apply-sidecar.`;
+const INTERRUPTED = `Applying the sidecar was interrupted ${MAX_JOB_STARTS} times.`;
 
 /** Null when there is nothing to do, which is the answer for a sidecar that did not change. */
 export function chooseSidecarAction(
@@ -140,9 +140,7 @@ export async function applyLateSidecar(
     return "unchanged";
   }
   if (!(await isStillRecorded(config.downloadsDir, target))) {
-    throw new SidecarError(
-      `The sidecar was not applied, because "${target.path}" is gone or changed after it was scanned. The next scan looks again.`,
-    );
+    throw new SidecarError("The archive of the sidecar is gone or changed after it was scanned.");
   }
   if (attempts > MAX_JOB_STARTS) {
     await markSidecarRefused(importer, archiveId, file, INTERRUPTED);

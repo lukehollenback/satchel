@@ -7,10 +7,9 @@ const MAX_POINTS = 10_000_000;
 const MAX_UNPACKED_MIB = 256;
 
 const UNREADABLE = "The file could not be read as a model.";
-const CLAIMS_TOO_MUCH = "The model claims more than the file holds, so it was not opened.";
-const ELSEWHERE = "so it was not opened. Download the file to open it in another program.";
-const TOO_MANY_POINTS = `The model has more than ${MAX_POINTS / 1_000_000} million points, ${ELSEWHERE}`;
-const TOO_MUCH_UNPACKED = `The model unpacks to more than ${MAX_UNPACKED_MIB} MiB, ${ELSEWHERE}`;
+const CLAIMS_TOO_MUCH = "The model claims more than the file holds.";
+const TOO_MANY_POINTS = `The model has more than ${MAX_POINTS / 1_000_000} million points.`;
+const TOO_MUCH_UNPACKED = `The model unpacks to more than ${MAX_UNPACKED_MIB} MiB.`;
 
 const MAGIC = "glTF";
 const [HEADER_BYTES, CHUNK_HEADER_BYTES] = [12, 8];

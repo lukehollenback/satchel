@@ -6,6 +6,7 @@ import { setSidecarEvidence } from "../query/assets.ts";
 import { assignCollection } from "../query/collections.ts";
 import {
   type FieldOrigin,
+  findDecided,
   listProtectedFields,
   recordProvenance,
   writeFields,
@@ -14,7 +15,7 @@ import {
   type AppliedLicense,
   getPackLicense,
   isDecided,
-  ownLicense,
+  licenseOfAsset,
 } from "../query/group-heritage.ts";
 import {
   fillFromPack,
@@ -199,7 +200,7 @@ export async function applySidecar(
 
 function checkArchive({ archive }: Sidecar, target: ImportTarget): readonly string[] {
   if (!archive.sha256 || archive.sha256.toLowerCase() === target.sha256) return [];
-  return ["The sidecar was made for a different archive, because the sha256 in it does not match."];
+  return ["The sidecar was made for another archive, because its sha256 does not match."];
 }
 
 /** Says why entries were not applied that would have moved files to another license (AC-S10). */
@@ -221,7 +222,7 @@ async function explainRefusals(
       id === null ? "no license" : `"${names.get(id)}"`,
     );
     const more = found.length > 2 ? ` and ${found.length - 2} more` : "";
-    const reason = `The files of the entry "${entryLabel(entry)}" were not grouped, because they are under different licenses: ${found.slice(0, 2).join(" and ")}${more}.`;
+    const reason = `The files of "${entryLabel(entry)}" were not grouped, because they have different licenses: ${found.slice(0, 2).join(" and ")}${more}.`;
     warnings.push(reason + (await licensing.explain(ctx, entry)));
   }
   return warnings;
@@ -235,7 +236,7 @@ async function explainKept(
 ): Promise<readonly string[]> {
   const warnings: string[] = [];
   for (const entry of kept) {
-    const reason = `The entry "${entryLabel(entry)}" was not applied, because a person split or merged the asset of one of its files.`;
+    const reason = `The entry "${entryLabel(entry)}" was not applied, because a person split or merged one of its assets.`;
     warnings.push(reason + (await licensing.explain(ctx, entry)));
   }
   return warnings;
@@ -381,7 +382,11 @@ async function describePack(
       await setPackLicense(ctx, packId, wantedId, stateOf(pack.license));
       await record("license");
     } else if (licenseId !== wantedId) {
-      warnings.push("The pack keeps its license, because a person chose or confirmed it.");
+      warnings.push(
+        licenseId === null
+          ? "The pack stays without a license, because a person took it away."
+          : "The pack keeps its license, because a person chose or confirmed it.",
+      );
     }
   }
   if (pack.entitlement && Object.values(pack.entitlement).some(Boolean)) {
@@ -390,9 +395,7 @@ async function describePack(
       ? await licenses.idOf(ctx, license)
       : pack.license && (await licenses.idOf(ctx, pack.license));
     if (!boughtId || (!license && licenseId !== boughtId)) {
-      warnings.push(
-        "The entitlement was left out, because it needs a license and the pack does not have the one in the sidecar.",
-      );
+      warnings.push("The entitlement was left out, because the pack does not have its license.");
     } else if (current.entitlementId === null || current.hasImportedEntitlement) {
       await setPackEntitlement(ctx, packId, boughtId, pack.entitlement, current.entitlementId);
       await record("entitlement");
@@ -447,6 +450,7 @@ async function describeAssets(
   const warnings: string[] = [];
   const tags: TagAssignment[] = [];
   const statuses = new StatusChanges();
+  const isSetAside = (await findDecided(ctx, "pack", [packId], "status")).size > 0;
   for (const asset of await listPackAssets(ctx, packId)) {
     const entry = byAsset.get(asset.id);
     const paths = (filesByAsset.get(asset.id) ?? []).map((file) => file.path);
@@ -455,7 +459,10 @@ async function describeAssets(
       await describeAsset(authors, asset, entry, files);
       tags.push(...tagsOf(authors, asset.id, entry.asset));
     }
-    if (isDecided(asset, "status")) continue;
+    if (isSetAside) continue;
+    if (isDecided(asset, "status") && !isTakenBack(asset, entry?.asset.status ?? pack.status)) {
+      continue;
+    }
     if (entry?.asset.status) {
       statuses.add(authors.of(entry.asset, "status"), asset, entry.asset.status);
     } else if (pack.status && asset.status !== "ignored") {
@@ -468,6 +475,11 @@ async function describeAssets(
   return warnings;
 }
 
+/** What a person took back is new again. Others may work on it, but not set it aside once more. */
+function isTakenBack(asset: PackAsset, wanted: Status | null | undefined): boolean {
+  return asset.status === "imported" && wanted !== "ignored";
+}
+
 async function describeAsset(
   authors: Authors,
   current: PackAsset,
@@ -476,9 +488,12 @@ async function describeAsset(
 ): Promise<void> {
   await writeStated(authors, "asset", current.id, asset, ["name", "kind", "description", "style"]);
   const primaryFile = files.get(primary ?? "");
-  // The main file is a part of what a person decided about the files (AC-S16).
-  if (primaryFile && !primaryFile.isPrimary && !current.isGroupedByPerson)
+  // The main file is a part of what a person decided about the files (AC-S16), or it was chosen by
+  // itself (spec §3.1).
+  const isSettled = current.isGroupedByPerson || isDecided(current, "primary_file");
+  if (primaryFile && !primaryFile.isPrimary && !isSettled) {
     await setPrimaryFile(authors.usual.ctx, current.id, primaryFile.id);
+  }
 }
 
 type Status = NonNullable<SidecarPack["status"]>;
@@ -515,7 +530,7 @@ const claimsOf = (entry: MatchedEntry | undefined): readonly LicenseClaim[] =>
 /** The reasons for which files do not get the license of an entry that is no group. */
 const MISSED_REASONS = {
   decided: "because a person chose or confirmed another one",
-  mixed: "because an asset keeps its license when it also has files that are not in the entry",
+  mixed: "because its asset has files that are not in the entry",
   earlier: "because an earlier entry gives them another one",
 } as const;
 
@@ -566,7 +581,7 @@ class EntryLicensing {
     own: MatchedEntry | undefined,
   ): Promise<readonly string[]> {
     // An asset without a license of its own would otherwise leave the one a person chose for its pack.
-    const applied = ownLicense(asset) ?? this.#packLicense;
+    const applied = licenseOfAsset(asset, this.#packLicense);
     const isHeld = isHeldByPerson(applied);
     const source = this.#findSource(paths, own);
     const { ctx, origin } = this.#authors.of(source?.entry.asset, "license");
@@ -620,14 +635,10 @@ class EntryLicensing {
     const name = await this.#licenses.nameOf(ctx, id);
     const members = new Set(entry.files);
     const missed = new Map<keyof typeof MISSED_REASONS, string[]>();
-    let given = 0;
     for (const file of entry.files) {
       const result = this.#resultAt.get(file);
       if (!result) throw new Error(`The license of "${file}" was not settled.`);
-      if (result.id === id) {
-        given += 1;
-        continue;
-      }
+      if (result.id === id) continue;
       const isMixed = !result.assetPaths.every((path) => members.has(path));
       const reason = result.isHeld ? "decided" : isMixed ? "mixed" : "earlier";
       const files = missed.get(reason);
@@ -639,7 +650,7 @@ class EntryLicensing {
       const more = others.length > 0 ? ` and ${others.length} more` : "";
       return `to "${first}"${more}, ${MISSED_REASONS[reason]}`;
     });
-    return ` Its license "${name}" applies to ${given === 0 ? "none" : given} of its ${entry.files.length} files. It was not given ${parts.join(", and not ")}.`;
+    return ` Its license "${name}" was not given ${parts.join(", and not ")}.`;
   }
 }
 

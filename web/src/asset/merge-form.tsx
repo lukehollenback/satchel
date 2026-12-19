@@ -137,7 +137,7 @@ function MergedAssets(props: MergedAssetsProps) {
   const group = useId();
   return (
     <fieldset>
-      <legend>Which one keeps its name?</legend>
+      <legend>Name to Keep</legend>
       <ul className="merged">
         {chosen.map(({ id, name }, index) => {
           const one = details.find((candidate) => candidate.id === id);
@@ -159,7 +159,7 @@ function MergedAssets(props: MergedAssetsProps) {
                 </LeavingButton>
               )}
               {one !== undefined && <FileNames files={one.files} />}
-              {problem !== null && <p className="bad">{problem}</p>}
+              {problem !== null && <p className="no">{problem}</p>}
             </li>
           );
         })}
@@ -177,7 +177,7 @@ function FileNames({ files }: Pick<AssetDetailsView, "files">) {
           {path}
         </li>
       ))}
-      {more > 0 && <li>and {formatCount(more, "more file")}</li>}
+      {more > 0 && <li>{formatCount(more, "More File")}</li>}
     </ul>
   );
 }

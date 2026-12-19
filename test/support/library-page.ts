@@ -48,7 +48,10 @@ export async function endSessionAt(page: Page, url: string | RegExp): Promise<vo
 }
 
 /** The panel of the open asset. */
-export const panelOf = (page: Page): Locator => page.getByRole("complementary", { name: "Asset" });
+export const panelOf = (page: Page): Locator =>
+  page
+    .getByRole("complementary", { name: "Asset", exact: true })
+    .or(page.getByRole("dialog", { name: "Asset", exact: true }));
 
 /** The id of the asset whose cell has the focus. */
 export const focusedCell = (page: Page): Promise<string | null> =>
@@ -124,4 +127,10 @@ export async function passUntil(page: Page, stepMs: number, found: Locator): Pro
     await page.clock.fastForward(stepMs);
     await new Promise((done) => setTimeout(done, 50));
   }
+}
+
+/** Ends the session as a person does, from any page. */
+export async function logOut(page: Page): Promise<void> {
+  await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Log Out" }).click();
 }

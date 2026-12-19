@@ -35,6 +35,28 @@ export async function writeFields(
   values: Readonly<Record<string, string | null>>,
   origin: FieldOrigin = {},
 ): Promise<FieldWriteResult> {
+  return inTransaction(ctx, async (tx) => {
+    const result = await storeFields(tx, entity, id, values, origin);
+    if (result.written.length > 0) {
+      await tx.events.record(tx, {
+        type: "metadata.changed",
+        entity,
+        entityId: id,
+        payload: { fields: result.written, protected: result.protected },
+      });
+    }
+    return result;
+  });
+}
+
+/** The same without an event, as a part of a change that records its own. Needs a transaction. */
+export async function storeFields(
+  ctx: Context,
+  entity: FieldEntity,
+  id: string,
+  values: Readonly<Record<string, string | null>>,
+  origin: FieldOrigin = {},
+): Promise<FieldWriteResult> {
   const allowed = ALLOWED_FIELDS[entity];
   for (const field of Object.keys(values)) {
     if (!allowed.includes(field)) {
@@ -44,30 +66,20 @@ export async function writeFields(
     }
   }
 
-  return inTransaction(ctx, async (tx) => {
-    const locked = await listProtectedFields(tx, entity, id);
-    const fields = Object.keys(values);
-    const written = fields.filter((field) => !locked.has(field));
-    const blocked = fields.filter((field) => locked.has(field));
-    if (written.length === 0) {
-      return { written, protected: blocked };
-    }
-
+  const locked = await listProtectedFields(ctx, entity, id);
+  const fields = Object.keys(values);
+  const written = fields.filter((field) => !locked.has(field));
+  const blocked = fields.filter((field) => locked.has(field));
+  if (written.length > 0) {
     await updateEntity(
-      tx,
+      ctx,
       entity,
       id,
       Object.fromEntries(written.map((field) => [field, values[field] ?? null])),
     );
-    await recordProvenance(tx, entity, [id], written, origin);
-    await tx.events.record(tx, {
-      type: "metadata.changed",
-      entity,
-      entityId: id,
-      payload: { fields: written, protected: blocked },
-    });
-    return { written, protected: blocked };
-  });
+    await recordProvenance(ctx, entity, [id], written, origin);
+  }
+  return { written, protected: blocked };
 }
 
 /**
@@ -108,6 +120,28 @@ export async function listProtectedFields(
     .where((eb) => eb.or([eb("source", "=", "human"), eb("accepted_at", "is not", null)]))
     .execute();
   return new Set(rows.map((row) => row.field));
+}
+
+/** Those of these entities about whose `field` a person decided. */
+export async function findDecided(
+  ctx: Context,
+  entity: FieldEntity,
+  ids: readonly string[],
+  field: string,
+): Promise<ReadonlySet<string>> {
+  const decided = new Set<string>();
+  for (const chunk of inChunks(ids)) {
+    const rows = await ctx.db
+      .selectFrom("provenance")
+      .select("entity_id")
+      .where("entity", "=", entity)
+      .where("entity_id", "in", chunk)
+      .where("field", "=", field)
+      .where((eb) => eb.or([eb("source", "=", "human"), eb("accepted_at", "is not", null)]))
+      .execute();
+    for (const row of rows) decided.add(row.entity_id);
+  }
+  return decided;
 }
 
 /**
@@ -173,12 +207,7 @@ export async function copyProvenance(
     .where("field", "=", field)
     .executeTakeFirst();
   if (!row) return;
-  await ctx.db
-    .deleteFrom("provenance")
-    .where("entity", "=", "asset")
-    .where("entity_id", "=", toId)
-    .where("field", "=", field)
-    .execute();
+  await dropProvenance(ctx, "asset", toId, field);
   await ctx.db
     .insertInto("provenance")
     .values({ ...row, id: ctx.newId(), entity: "asset", entity_id: toId, ...auditStamp(ctx) })
@@ -201,6 +230,21 @@ export async function markAccepted(ctx: Context, assetId: string, field: string)
   if ((await accept()).numUpdatedRows > 0n) return;
   await recordProvenance(ctx, "asset", [assetId], [field]);
   await accept();
+}
+
+/** Forgets where a value came from, for one that is not what somebody chose any more. */
+export async function dropProvenance(
+  ctx: Context,
+  entity: FieldEntity,
+  id: string,
+  field: string,
+): Promise<void> {
+  await ctx.db
+    .deleteFrom("provenance")
+    .where("entity", "=", entity)
+    .where("entity_id", "=", id)
+    .where("field", "=", field)
+    .execute();
 }
 
 /**

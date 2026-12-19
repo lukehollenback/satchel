@@ -33,7 +33,60 @@ export const section = (page: Page, name: string) =>
 export const pack = (page: Page, name: string) => page.getByRole("checkbox", { name, exact: true });
 export const answer = (page: Page, term: string, value: string) =>
   page.getByRole("radiogroup", { name: term, exact: true }).getByLabel(value, { exact: true });
+/** The text of a license that a person pastes, or reads from a file. */
+export const textField = (page: Page) => page.getByLabel("License Text");
 export const news = (page: Page) => section(page, "What Changed");
+/** Only that of the news, because a notice can have one too. */
+export const dismissNews = (page: Page) => news(page).getByRole("button", { name: "Dismiss" });
+/** What the news says about one thing. */
+export const newsOf = (page: Page, label: string) =>
+  news(page)
+    .locator(".kv")
+    .filter({ has: page.getByRole("term").getByText(label, { exact: true }) })
+    .getByRole("definition");
+
+/** Every line of the news, as "Changes: Yes \u2192 No". */
+export async function newsLines(page: Page): Promise<readonly string[]> {
+  const rows = await news(page).locator(".kv").all();
+  return Promise.all(
+    rows.map(async (row) =>
+      [await row.getByRole("term").innerText(), await row.getByRole("definition").innerText()].join(
+        ": ",
+      ),
+    ),
+  );
+}
+
+/** What was said about the last thing that the person did. */
+export const said = (page: Page, text: string) =>
+  page.getByRole("status").getByText(text, { exact: true });
+
+/** The page of a license is only read until then (AC-U176). */
+export async function startEditing(page: Page): Promise<void> {
+  await button(page, "Edit").click();
+  await button(page, "Save").waitFor();
+}
+
+/** The line of a term while it is only read. */
+export const term = (page: Page, name: string) =>
+  section(page, "Terms")
+    .getByRole("listitem")
+    .filter({ has: page.getByText(name, { exact: true }) });
+export const waitForAnswer = (page: Page, name: string, value: string) =>
+  term(page, name).getByText(value, { exact: true }).waitFor();
+
+/** The line of a license in the list, which is one link. */
+export const licenseRow = (page: Page, name: string) =>
+  page
+    .getByRole("list", { name: "Licenses" })
+    .getByRole("link")
+    .filter({ has: page.getByRole("heading", { name, exact: true }) });
+
+/** Goes from the page of a license to the list. */
+export async function goToList(page: Page): Promise<void> {
+  await page.getByRole("main").getByRole("link", { name: "Licenses" }).click();
+  await heading(page, "Licenses").waitFor();
+}
 
 /** Imports a pack whose sidecar names a license, as an index of a library does. */
 export async function addLicensed(

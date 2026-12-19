@@ -39,29 +39,24 @@ export async function readSidecarFile(
     const full = await findOnDisk(downloadsDir, path);
     if (full === null) return null;
     const stats = await lstat(full);
-    if (!stats.isFile()) return refuse("It is a link or another special file.", "special");
+    if (!stats.isFile()) return refuse("The sidecar is a link or another special file.", "special");
     if (stats.size > MAX_SIDECAR_BYTES) {
-      return refuse("It is larger than 32 MiB.", `${stats.size}:${stats.mtimeMs}`);
+      return refuse("The sidecar is larger than 32 MiB.", `${stats.size}:${stats.mtimeMs}`);
     }
     const bytes = await readAtMost(full, stats.size);
     const fingerprint = fingerprintOf(bytes);
     return { path, fingerprint, content: { bytes } };
   } catch (error) {
     if (isNotFound(error)) return null;
-    if (isAccessError(error)) return refuse("Access to it was denied.", "denied");
+    if (isAccessError(error)) return refuse("Access to the sidecar was denied.", "denied");
     throw error;
   }
 }
 
 /** Turns the content of a sidecar into its metadata. Throws a `SidecarError` for a person to read. */
-export function openSidecar({ path, content }: SidecarFile): Sidecar {
-  try {
-    if ("problem" in content) throw new SidecarError(content.problem);
-    return parseSidecar(decode(content.bytes));
-  } catch (cause) {
-    if (!(cause instanceof SidecarError)) throw cause;
-    throw new SidecarError(`"${path}" was not applied. ${cause.message}`, { cause });
-  }
+export function openSidecar({ content }: SidecarFile): Sidecar {
+  if ("problem" in content) throw new SidecarError(content.problem);
+  return parseSidecar(decode(content.bytes));
 }
 
 /** Accepts a byte order mark, which some editors add. */

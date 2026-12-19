@@ -15,6 +15,7 @@ import type {
   SidecarLicense,
   SidecarLicenseDetails,
 } from "../sidecar/schema.ts";
+import { dropFormerName, findByFormerName } from "./former-names.ts";
 import { addLicenseCopy, hasLicenseText, listNewestCopyIds } from "./license-copies.ts";
 import { findFreeSlug } from "./slugs.ts";
 
@@ -42,7 +43,7 @@ export async function ensureLicense(ctx: Context, license: SidecarLicense): Prom
       licenseId: existing.id,
       conflicts: await findConflicts(tx, existing, license),
       warnings: [
-        ...findNameMismatch(existing, license),
+        ...(await findNameMismatch(tx, existing, license)),
         ...(await takeCopies(tx, existing, license)),
       ],
     };
@@ -73,7 +74,7 @@ async function takeCopies(
   }
   for (const { text } of copies) {
     if (await hasLicenseText(ctx, licenseId, text)) continue;
-    return [`The license "${name}" keeps its saved texts, so those in the sidecar were left out.`];
+    return [`The license "${name}" keeps its saved texts and not those of the sidecar.`];
   }
   return [];
 }
@@ -95,24 +96,51 @@ export async function findNamedLicense(
   return (await findLicense(ctx, "slug", slug)) ?? (await findLicenseByName(ctx, name));
 }
 
-/** The license that a sidecar with this name and no slug means (spec §6.4). */
-export async function findLicenseByName(
+/**
+ * The license that has a name, without regard to case and spacing, also as the slug of a curated
+ * one (spec §3.1 and §7). `exceptId` is left out.
+ */
+export async function findLicenseWithName(
   ctx: Context,
   name: string,
+  exceptId: string | null = null,
 ): Promise<LicenseRow | undefined> {
+  const key = foldName(name);
+  const rows = await ctx.db
+    .selectFrom("licenses")
+    .select(["id", "slug", "name", "is_curated"])
+    .orderBy("id")
+    .execute();
+  const found = rows.find(
+    (row) =>
+      row.id !== exceptId &&
+      (foldName(row.name) === key || (row.is_curated === 1 && foldName(row.slug) === key)),
+  );
+  return found && { id: found.id, slug: found.slug, name: found.name };
+}
+
+/** The license that a sidecar with this name and no slug means (spec §6.4). */
+async function findLicenseByName(ctx: Context, name: string): Promise<LicenseRow | undefined> {
   return (
     (await findLicense(ctx, "name", name)) ??
     // People often write the slug of a well-known license, such as `MIT` or `CC0-1.0`. The slug of
     // a local license was made from its name, and another name can give the same one.
-    (await findLicense(ctx, "slug", name.toLowerCase(), { isCurated: true }))
+    (await findLicense(ctx, "slug", name.toLowerCase(), { isCurated: true })) ??
+    // Last of all, what a person gave another name since the sidecar was written (AC-D14).
+    (await findLicense(ctx, "id", await findByFormerName(ctx, "license", name)))
   );
 }
 
 /** Only a slug can lead to a license with another name, and then one of the two is a mistake. */
-function findNameMismatch(existing: LicenseRow, { name }: SidecarLicense): readonly string[] {
+async function findNameMismatch(
+  ctx: Context,
+  existing: LicenseRow,
+  { name }: SidecarLicense,
+): Promise<readonly string[]> {
   if (foldName(name) === foldName(existing.name) || name.toLowerCase() === existing.slug) return [];
+  if ((await findByFormerName(ctx, "license", name)) === existing.id) return [];
   return [
-    `The sidecar's slug "${existing.slug}" means the license "${existing.name}", which was used, but its name says "${name}".`,
+    `The sidecar says "${name}", but its slug "${existing.slug}" means the license "${existing.name}", which was used.`,
   ];
 }
 
@@ -124,7 +152,7 @@ export interface LicenseRow {
 
 async function findLicense(
   ctx: Context,
-  column: "slug" | "name",
+  column: "slug" | "name" | "id",
   value: string | null | undefined,
   { isCurated = false } = {},
 ): Promise<LicenseRow | undefined> {
@@ -200,6 +228,7 @@ export async function insertLicense(
   license: NewLicense,
   terms: TermStatements,
 ): Promise<string> {
+  await dropFormerName(ctx, "license", license.name);
   const id = ctx.newId();
   const stamp = auditStamp(ctx);
   const slug =
@@ -248,13 +277,13 @@ export async function listLicenseNames(
 export type LicenseState = "unknown" | "proposed" | "confirmed";
 
 /**
- * Assigns a license to a pack. It has no confirmed copy afterwards, because that belongs to a
- * confirmation, which is made by `confirmLicense`.
+ * Assigns a license to a pack, or none. It has no confirmed copy afterwards, because that belongs
+ * to a confirmation, which is made by `confirmLicense`.
  */
 export async function setPackLicense(
   ctx: Context,
   packId: string,
-  licenseId: string,
+  licenseId: string | null,
   state: LicenseState,
 ): Promise<void> {
   await ctx.db
@@ -270,14 +299,14 @@ export async function setPackLicense(
 }
 
 /**
- * Sets a license that applies to one asset instead of the pack's (spec §7). `confirmedCopyId` is
- * for a confirmation that moves here from another asset or the pack.
+ * Sets a license that applies to one asset instead of the pack's (spec §7), or takes it away with
+ * its state. `confirmedCopyId` is for a confirmation that moves here from another asset or the pack.
  */
 export async function setAssetLicense(
   ctx: Context,
   assetId: string,
-  licenseId: string,
-  state: LicenseState,
+  licenseId: string | null,
+  state: LicenseState | null,
   confirmedCopyId: string | null = null,
 ): Promise<void> {
   await ctx.db

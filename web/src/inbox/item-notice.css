@@ -1,0 +1,119 @@
+/* What opens in a notice, and what is said after an action. Every page that has notices has these. */
+.told {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.told:not(:empty) {
+  padding: 6px 10px;
+}
+
+.choose-license,
+.kept-folders {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+
+.choose-license {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 2px 4px 38px;
+}
+
+.choose-license fieldset {
+  display: contents;
+}
+
+.choose-license :is(fieldset > *, p, .act) {
+  grid-column: 1 / -1;
+}
+
+.choose-license legend {
+  padding: 0;
+}
+
+.choose-license ul,
+.kept-folders ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.choose-license ul {
+  max-height: 260px;
+  overflow: auto;
+}
+
+.choose-license li label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 26px;
+}
+
+.choose-license li bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.choose-license input[type="checkbox"] {
+  flex: none;
+  margin: 0;
+}
+
+.choose-license :is(input:not([type="checkbox"]), select) {
+  width: 100%;
+  min-width: 0;
+}
+
+.choose-license p {
+  margin: 0;
+}
+
+.choose-license button {
+  justify-self: start;
+}
+
+.choose-license > .act {
+  justify-self: end;
+}
+
+.kept-folders {
+  padding-left: 38px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+
+.kept-folders summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.kept-folders li {
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+}
+
+@container (width < 420px) {
+  .choose-license {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .choose-license,
+  .kept-folders {
+    padding-left: 0;
+  }
+}
+
+@media (max-width: 900px) {
+  .choose-license li label,
+  .kept-folders summary {
+    min-height: 40px;
+  }
+
+  .kept-folders summary {
+    padding-block: 10px;
+  }
+}

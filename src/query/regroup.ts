@@ -4,7 +4,13 @@ import { type ActorSource, type Context, IMPORTER, touchStamp } from "../context
 import type { AssetKind } from "../rules/kinds.ts";
 import { compareText } from "../rules/path-parts.ts";
 import { inChunks } from "./chunks.ts";
-import { type FieldOrigin, inheritDecisions, recordProvenance } from "./fields.ts";
+import {
+  copyProvenance,
+  type FieldOrigin,
+  findDecided,
+  inheritDecisions,
+  recordProvenance,
+} from "./fields.ts";
 import type { PackStatus } from "./packs.ts";
 
 /** A cataloged file with what grouping needs to know, and its place in its asset. */
@@ -206,6 +212,11 @@ export async function placeFiles(ctx: Context, places: readonly FilePlace[]): Pr
         asset_id: sql<string>`place.value ->> 'assetId'`,
         frame_index: sql<number | null>`place.value ->> 'frameIndex'`,
         form: sql<string | null>`place.value ->> 'form'`,
+        // Nobody was told that a file of an ignored asset is gone, so it is news in another one.
+        gone_at: sql<string | null>`CASE
+          WHEN files.missing = 1
+            AND (SELECT status FROM assets WHERE id = files.asset_id) = 'ignored'
+          THEN ${stamp.updated_at} ELSE files.gone_at END`,
         ...stamp,
       })
       .where("files.id", "=", sql<string>`place.value ->> 'id'`)
@@ -221,6 +232,25 @@ export async function setPrimaryFile(ctx: Context, assetId: string, fileId: stri
     .execute();
 }
 
+/**
+ * Nobody was told of the files that are gone from ignored assets. So they count as gone anew when
+ * these stop being ignored, or an older dismissal would hide them (AC-U186).
+ */
+export async function renewLosses(ctx: Context, assetIds: readonly string[]): Promise<void> {
+  const ignored = ctx.db
+    .selectFrom("assets")
+    .select("id")
+    .where("id", "in", assetIds)
+    .where("status", "=", "ignored");
+  const stamp = touchStamp(ctx);
+  await ctx.db
+    .updateTable("files")
+    .set({ gone_at: stamp.updated_at, ...stamp })
+    .where("asset_id", "in", ignored)
+    .where("missing", "=", 1)
+    .execute();
+}
+
 export async function setAssetStatus(
   ctx: Context,
   assetIds: readonly string[],
@@ -228,6 +258,7 @@ export async function setAssetStatus(
   origin: FieldOrigin = {},
 ): Promise<void> {
   for (const chunk of inChunks(assetIds)) {
+    if (status !== "ignored") await renewLosses(ctx, chunk);
     await ctx.db
       .updateTable("assets")
       .set({ status, ...touchStamp(ctx) })
@@ -247,9 +278,21 @@ export async function absorbAsset(
   intoId: string,
 ): Promise<readonly string[]> {
   const lost = await inheritDecisions(ctx, fromId, intoId);
-  await moveTags(ctx, [fromId], intoId, ["human"]);
+  const decided = await findDecided(ctx, "asset", [fromId, intoId], "tags");
+  if (decided.has(fromId) && !decided.has(intoId)) {
+    // The list as a whole is the person's, so it replaces one that others made.
+    await ctx.db
+      .deleteFrom("asset_tags")
+      .where("asset_id", "=", intoId)
+      .where("source", "!=", "human")
+      .execute();
+    await moveTags(ctx, [fromId], intoId, ["human", "agent", "importer"]);
+    await copyProvenance(ctx, { entity: "asset", id: fromId }, intoId, "tags");
+  } else {
+    await moveTags(ctx, [fromId], intoId, ["human"]);
+  }
   await removeAssets(ctx, [fromId]);
-  return lost;
+  return lost.filter((field) => field !== "tags");
 }
 
 /**

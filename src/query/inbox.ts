@@ -23,12 +23,13 @@ export interface NoticedAsset {
   readonly isFileMissing: boolean;
 }
 
-/** The Inbox, and what each page shows of it (spec §11.1), always in the order of the spec. */
+/** The Inbox in the order of the spec, and what each page shows of it (spec §11.1). */
 export interface Notices {
   readonly items: readonly InboxItem[];
+  /** Its own notices first, then those of its license. */
   readonly ofPack: (packId: string) => readonly InboxItem[];
   readonly ofLicense: (licenseId: string) => readonly InboxItem[];
-  /** Its own notices first. */
+  /** Its own notices first, then those of its pack, then those of its license. */
   readonly ofAsset: (asset: NoticedAsset) => readonly InboxItem[];
   /** Whether the pack has the notice about files that are gone. */
   readonly hasMissingFiles: (packId: string) => boolean;
@@ -56,11 +57,17 @@ export async function listInbox(ctx: Context): Promise<readonly InboxItem[]> {
 
 function relate(notices: readonly Notice[]): Notices {
   const byPack = new Map<string, Notice[]>();
-  for (const notice of notices) {
+  const isOfPack = (notice: Notice): boolean => notice.licenseId === null;
+  for (const notice of [
+    ...notices.filter(isOfPack),
+    ...notices.filter((notice) => !isOfPack(notice)),
+  ]) {
+    const itemFor = itemForPacks(notice.item);
     for (const packId of notice.packIds) {
+      const shown = { ...notice, item: itemFor(packId) };
       const others = byPack.get(packId);
-      if (others) others.push(notice);
-      else byPack.set(packId, [notice]);
+      if (others) others.push(shown);
+      else byPack.set(packId, [shown]);
     }
   }
   const byLicense = Map.groupBy(notices, (notice) => notice.licenseId);
@@ -84,6 +91,16 @@ function relate(notices: readonly Notice[]): Notices {
   };
 }
 
+/**
+ * The item as the page of each of its packs shows it. One that can be about every pack of the
+ * library names just that pack there, because a person opens hundreds of them (AC-U189).
+ */
+function itemForPacks(item: InboxItem): (packId: string) => InboxItem {
+  if (item.type !== "choose-license" && item.type !== "ready-for-review") return () => item;
+  const packs = Map.groupBy(item.packs, (pack) => pack.id);
+  return (packId) => ({ ...item, packs: packs.get(packId) ?? [] });
+}
+
 /** An item as a person saw it. */
 export type ShownItem = Pick<InboxItem, "key" | "fingerprint">;
 
@@ -98,14 +115,12 @@ async function getAsShown(
   if (!item) throw new InboxConflictError(SETTLED);
   if (!canAct(item)) throw new InboxConflictError(refusal);
   if (item.fingerprint !== fingerprint) {
-    throw new InboxConflictError(
-      "This changed since the page was opened, so nothing was done. Look at it again.",
-    );
+    throw new InboxConflictError("This changed since the page was opened. Look at it again.");
   }
   return item;
 }
 
-const SETTLED = "This is no longer in the Inbox, because it was settled.";
+const SETTLED = "This is no longer in the Inbox.";
 
 /**
  * Does what a person decided at an item about an archive, unless that was settled, changed or
@@ -122,7 +137,7 @@ export async function decideAtInboxItem(
       tx,
       shown,
       (item) => "archiveId" in item && item.archiveId === archiveId,
-      "This item of the Inbox is about another archive, so nothing was done.",
+      "This notice is about another archive.",
     );
     if (isDismissed(item, await listDismissals(tx))) throw new InboxConflictError(SETTLED);
     await decide(tx);
@@ -144,7 +159,7 @@ export async function dismissInboxItem(
       tx,
       { key, fingerprint },
       (item) => item.canDismiss,
-      "This cannot be dismissed. It leaves the Inbox once it is done.",
+      "This cannot be dismissed, only settled.",
     );
     if (isDismissed(item, await listDismissals(tx))) return;
     await tx.db

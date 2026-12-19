@@ -12,10 +12,22 @@ export interface View {
   readonly bottom: number;
 }
 
-/** How far the view begins below the top of the element. Negative while that is not reached. */
-export function scrolledInto(element: HTMLElement): number {
-  return mainOf(element).getBoundingClientRect().top - element.getBoundingClientRect().top;
+/** The part of an element that a person can see, in pixels from its top. */
+export interface Span {
+  readonly top: number;
+  readonly bottom: number;
 }
+
+/** Where the view of the page begins and ends in the element. It begins below the bars over the page. */
+export function spanInView(element: HTMLElement): Span {
+  const main = mainOf(element);
+  const covered = Number.parseFloat(getComputedStyle(main).scrollPaddingTop) || 0;
+  const start = main.getBoundingClientRect().top - element.getBoundingClientRect().top;
+  return { top: start + covered, bottom: start + main.clientHeight };
+}
+
+/** How far the view begins below the top of the element. Negative while that is not reached. */
+export const scrolledInto = (element: HTMLElement): number => spanInView(element).top;
 
 /** Every page scrolls inside its `main`. */
 export function mainOf(element: HTMLElement): HTMLElement {
@@ -25,8 +37,7 @@ export function mainOf(element: HTMLElement): HTMLElement {
 }
 
 function readView(element: HTMLElement): View {
-  const top = scrolledInto(element);
-  const bottom = top + mainOf(element).clientHeight;
+  const { top, bottom } = spanInView(element);
   return {
     width: element.clientWidth,
     top: Math.ceil((top - MARGIN) / STEP) * STEP,

@@ -13,6 +13,7 @@ import { refreshPackSearch } from "../../src/query/search-index.ts";
 import { replaceTags } from "../../src/query/tags.ts";
 import { writeZip } from "../support/archives.ts";
 import { copyDownloads, exportAll, readSidecars, restoreAll } from "../support/backups.ts";
+import { editAssetShown, editDetailsShown, editPackShown } from "../support/edits.ts";
 import { dumpEverything } from "../support/full-dump.ts";
 import {
   generatedPack,
@@ -61,6 +62,7 @@ async function fillLibrary(lib: ImportLibrary): Promise<void> {
   });
   await writeZip(await lib.inDownloads("castle.zip"), { "gate.dat": "gate", "wall.dat": "wall" });
   await writeZip(await lib.inDownloads("plain.zip"), { "plain.dat": "plain" });
+  await writeZip(await lib.inDownloads("aside.zip"), { "a1.dat": "a1", "b22.dat": "b22" });
   await writeTree(lib.config.downloadsDir, {
     "Cave 1.2/cave.dat": "cave",
     "Cave 1.2/bat.dat": "bat",
@@ -178,6 +180,22 @@ async function fillLibrary(lib: ImportLibrary): Promise<void> {
   await propose(ctx, cave, cc0);
   await propose(ctx, castle, cc0, ["Gate"]);
   await confirmShown(ctx, cc0, [cave]);
+
+  // What the forms of a person write: a pack without a license on purpose, one that is set aside,
+  // an asset that has the license of its pack on purpose, and new names for what others still use.
+  const [plain, aside] = [idOf("Plain"), idOf("Aside")];
+  await propose(ctx, plain, mit);
+  await editPackShown(person, plain, { licenseId: null, description: "Edited.", tags: ["own"] });
+  await editPackShown(person, aside, { isIgnored: true, collection: "Old Things" });
+  await editAssetShown(person, (await assetAt(ctx, "bat.dat")).id, { name: "Bat", tags: ["wing"] });
+  const bat = await assetAt(ctx, "bat.dat");
+  await editAssetShown(person, bat.id, { licenseId: house });
+  await editAssetShown(person, bat.id, { licenseId: null });
+  await editAssetShown(person, two.id, {
+    primaryFileId: (await assetAt(ctx, "forest/three.dat")).fileId,
+  });
+  await editDetailsShown(person, house, { name: "House Rules", publisher: "The house" });
+
   await ctx.db.transaction().execute(async (db) => {
     const current = await db.selectFrom("packs").select("entitlement_id").where("id", "=", castle);
     const { entitlement_id } = await current.executeTakeFirstOrThrow();

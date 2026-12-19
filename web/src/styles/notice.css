@@ -1,0 +1,126 @@
+/* A notice looks the same wherever it is (spec §11.1, AC-U161). */
+/* A page or a card still sets where the list stands. */
+:where(.notice-list) {
+  margin: 0;
+}
+
+.notice-list {
+  container-type: inline-size;
+  padding: 0;
+  list-style: none;
+}
+
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 8px;
+  border-radius: var(--inner);
+  background: var(--glass);
+}
+
+.notice + .notice {
+  margin-top: 4px;
+}
+
+.card > .notice-list > .notice {
+  margin: 0;
+  background: none;
+}
+
+.card > .notice-list > .notice:hover {
+  background: var(--raised);
+}
+
+.tile {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 34%, transparent);
+}
+
+.tile::before {
+  content: "";
+  grid-area: 1 / 1;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: currentColor;
+  opacity: 0.17;
+}
+
+.tile > .glyph {
+  grid-area: 1 / 1;
+}
+
+.tile.warn {
+  background: var(--tile-warn);
+  color: var(--tile-warn-ink);
+}
+
+.tile.warn::before {
+  content: none;
+}
+
+.tile.warn > .glyph {
+  color: inherit;
+}
+
+.tile.info {
+  color: var(--act);
+}
+
+.notice-text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.notice-text > h2 {
+  font: 600 13px / 1.35 var(--sans);
+}
+
+.notice-text > p {
+  margin: 0;
+}
+
+.notice-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 10px;
+  color: var(--quiet);
+}
+
+.notice-facts > .fact {
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* The main action comes first for who listens, and is at the edge for who looks. */
+.notice-acts {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 4px;
+}
+
+@container (width < 420px) {
+  .notice {
+    gap: 6px 8px;
+    padding-inline: 6px;
+  }
+}
+
+@media (max-width: 900px) {
+  .notice-acts {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+}

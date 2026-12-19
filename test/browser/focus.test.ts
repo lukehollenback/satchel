@@ -15,7 +15,15 @@ import {
   until,
   untilFocused,
 } from "../support/library-page.ts";
-import { ADDRESS, button, heading, news, section } from "../support/license-page.ts";
+import {
+  ADDRESS,
+  button,
+  dismissNews,
+  heading,
+  news,
+  section,
+  textField,
+} from "../support/license-page.ts";
 import {
   addPack as addLicensedPack,
   confirmShown,
@@ -104,8 +112,25 @@ test("AC-U130 after Confirm the keyboard goes on at the bar", TEST_TIMEOUT, asyn
   await confirm.press("Enter");
   await page.keyboard.press("Enter");
   const bar = section(page, "Save and Confirm");
-  await bar.getByText("Confirmed for 2 packs.").waitFor();
+  await bar.getByText("Confirmed for 2 Packs", { exact: true }).waitFor();
   await untilFocused(bar, "the bar");
+});
+
+test("AC-U130 a license is edited and saved with the keyboard", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  const { licenseId: id } = await ensureLicense(ctx, { name: "Example License", url: ADDRESS });
+  await propose(ctx, await addLicensedPack(ctx, "Castle"), id);
+  const page = await site.open(`/licenses/${id}`);
+  const bar = section(page, "Save and Confirm");
+  for (const name of ["Cancel", "Save"]) {
+    await button(page, "Edit").press("Enter");
+    await untilFocused(page.getByLabel("Name"), "the first field");
+    await page.keyboard.type("My ");
+    await button(page, name).press("Enter");
+    await untilFocused(bar, `the bar after "${name}"`);
+  }
+  await bar.getByText("Saved", { exact: true }).waitFor();
 });
 
 test("AC-U130 after news are dismissed the keyboard goes on", TEST_TIMEOUT, async (t) => {
@@ -120,7 +145,7 @@ test("AC-U130 after news are dismissed the keyboard goes on", TEST_TIMEOUT, asyn
   await page.clock.fastForward(POLL_MS);
   await button(page, "Show Changes").press("Enter");
   await news(page).waitFor();
-  await button(page, "Dismiss").press("Enter");
+  await dismissNews(page).press("Enter");
   await news(page).waitFor({ state: "detached" });
   await untilFocused(main(page), "the page");
 });
@@ -151,12 +176,12 @@ test("AC-U130 a text that is added keeps the keyboard at the copy", TEST_TIMEOUT
   await insertCopy(site.ctx, id, { text: "Old.", takenAt: "2026-01-01T00:00:00.000Z" });
   const page = await site.open(`/licenses/${id}`);
   const copy = section(page, "Copy");
-  await button(page, "Add Another Text").press("Enter");
-  const field = page.getByLabel("License text");
+  await button(page, "Add Copy").press("Enter");
+  const field = textField(page);
   await untilFocused(field, "the field");
   await page.keyboard.type("New.");
   await button(page, "Save Copy").press("Enter");
-  await copy.getByText("The copy is saved.").waitFor();
+  await copy.getByText("Copy Saved").waitFor();
   await untilFocused(copy, "the copy");
 
   const check = button(page, "Check for Changes");

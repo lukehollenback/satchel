@@ -1,8 +1,8 @@
 import { type Context, IMPORTER, withActor } from "../context.ts";
 import { type AssetDraft, planAssets, toNewAsset } from "../plan-assets.ts";
 import { insertAssets } from "../query/assets.ts";
-import { writeFields } from "../query/fields.ts";
-import { carryLicense, carryStatus } from "../query/group-heritage.ts";
+import { dropProvenance, writeFields } from "../query/fields.ts";
+import { carryLicense, carryStatus, isDecided } from "../query/group-heritage.ts";
 import {
   absorbAsset,
   type FilePlace,
@@ -83,7 +83,7 @@ export async function regroup(
     if (affected.length === 0) continue;
     const fields = [...new Set(affected.map((value) => value.field))].join(", ");
     warnings.push(
-      `The ${fields} that an agent or a person wrote for "${main}" no longer covers all of the asset's files, because the sidecar regrouped them.`,
+      `The ${fields} of "${main}" may not fit all of its files, because the sidecar regrouped them.`,
     );
   }
   return warnings;
@@ -233,8 +233,14 @@ async function continueAsset(
   const { draft, existing } = placement;
   if (!existing) return;
   const main = contents.fileAt(draft.group.primary);
-  if (!main.isPrimary || main.assetId !== existing.id) {
+  const shown = contents.filesIn(existing).find((file) => file.isPrimary);
+  const isChosen = isDecided(existing, "primary_file");
+  const isChosenHere = isChosen && shown && memberPaths(draft).includes(shown.path);
+  if (!isChosenHere && shown?.id !== main.id) {
     await setPrimaryFile(importer, existing.id, main.id);
+  }
+  if (isChosen && !isChosenHere) {
+    await dropProvenance(importer, "asset", existing.id, "primary_file");
   }
   if (isSameAsset(placement, contents)) return;
   const derived = Object.entries({ name: draft.name, kind: draft.kind }).filter(
@@ -261,12 +267,12 @@ async function carryHeritage(
   const warnings: string[] = [];
   if (await carryStatus(importer, heir, status)) {
     warnings.push(
-      `The asset of "${first}" must be reviewed again, because the sidecar put files into it that nobody reviewed.`,
+      `The asset of "${first}" must be reviewed again, because the sidecar added files to it.`,
     );
   }
   if (await carryLicense(importer, heir, existing, pack)) {
     warnings.push(
-      `The license of "${first}" must be confirmed again, because the sidecar put files into its asset for which nobody confirmed it.`,
+      `The license of "${first}" must be confirmed again, because the sidecar added files to its asset.`,
     );
   }
   return warnings;

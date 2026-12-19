@@ -240,6 +240,16 @@ export interface LicenseCopyAttemptsTable extends Audited {
   tried_at: string;
 }
 
+/** A name that a person took away from something, and what it means now (spec §3.1). */
+export interface FormerNamesTable extends Audited {
+  id: string;
+  entity: string;
+  /** Without case and spacing. */
+  name_key: string;
+  /** Null for a tag that the person removed. */
+  target_id: string | null;
+}
+
 /** An item that a person dismissed from the Inbox. It holds while the fingerprint is the same. */
 export interface InboxDismissalsTable extends Audited {
   id: string;
@@ -348,6 +358,7 @@ export interface DatabaseSchema {
   license_evidence: LicenseEvidenceTable;
   license_copies: LicenseCopiesTable;
   license_copy_attempts: LicenseCopyAttemptsTable;
+  former_names: FormerNamesTable;
   inbox_dismissals: InboxDismissalsTable;
   preview_failures: PreviewFailuresTable;
   sidecar_exports: SidecarExportsTable;

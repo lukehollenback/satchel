@@ -9,44 +9,44 @@ export interface LicenseTerm {
 export const LICENSE_TERMS = [
   {
     key: "commercial_use",
-    label: "Allows Commercial Use",
+    label: "Commercial Use",
     question: "Can it ship in a commercial product?",
   },
-  { key: "modification", label: "Allows Changes", question: "Can it be modified?" },
+  { key: "modification", label: "Changes", question: "Can it be modified?" },
   {
     key: "attribution_required",
-    label: "Requires Attribution",
+    label: "Attribution Required",
     question: "Must the creator be credited?",
   },
   {
     key: "redistribute_source",
-    label: "Allows Sharing Raw Files",
+    label: "Sharing Raw Files",
     question: "Can the raw files be redistributed, for example in a public repo?",
   },
   {
     key: "resale_as_asset",
-    label: "Allows Resale as Assets",
+    label: "Resale as Assets",
     question: "Can it be resold inside another asset pack or template?",
   },
   {
     key: "ai_training",
-    label: "Allows AI Training",
+    label: "AI Training",
     question: "Can it be used to train AI models?",
   },
   {
     key: "ai_generation_input",
-    label: "Allows Use as AI Input",
+    label: "AI Input",
     question: "Can it be used as input or reference for AI generation?",
   },
   {
     key: "engine_restricted",
-    label: "Limited to Some Engines",
+    label: "Engine Lock",
     question: "Is use limited to particular engines?",
   },
-  { key: "seat_limited", label: "Limited per Person", question: "Is the license per seat?" },
+  { key: "seat_limited", label: "Seat Limit", question: "Is the license per seat?" },
   {
     key: "project_limited",
-    label: "Limited Number of Projects",
+    label: "Project Limit",
     question: "Is it limited to a number of projects?",
   },
 ] as const satisfies readonly LicenseTerm[];

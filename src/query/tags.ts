@@ -1,8 +1,10 @@
 import { sql } from "kysely";
 
-import { type ActorSource, auditStamp, type Context } from "../context.ts";
+import { type ActorSource, type AuditStamp, auditStamp, type Context } from "../context.ts";
 import { foldName } from "../rules/words.ts";
 import { inChunks } from "./chunks.ts";
+import { findDecided, recordProvenance } from "./fields.ts";
+import { dropFormerName, listFormerNames } from "./former-names.ts";
 
 export interface TagAssignment {
   /** The pack or asset. */
@@ -12,28 +14,36 @@ export interface TagAssignment {
   readonly confidence: number | null;
 }
 
-/** Gives packs or assets new tags in place of their old ones. Tags from a person stay. */
+/**
+ * Gives packs or assets new tags in place of their old ones. Tags from a person stay, and nobody
+ * else changes a list that a person edited (AC-D4).
+ */
 export async function replaceTags(
   ctx: Context,
   entity: "pack" | "asset",
-  assignments: readonly TagAssignment[],
+  wanted: readonly TagAssignment[],
 ): Promise<void> {
+  const ids = wanted.map((assignment) => assignment.id);
+  const decided =
+    ctx.actor.source === "human" ? new Set() : await findDecided(ctx, entity, ids, "tags");
+  const assignments = wanted.filter(({ id }) => !decided.has(id));
   if (assignments.length === 0) return;
   const idOf = await ensureTags(
     ctx,
     assignments.flatMap((assignment) => assignment.tags),
   );
   const stamp = auditStamp(ctx);
-  const rows = assignments.flatMap(({ id, tags, source, confidence }) =>
-    [...new Set(tags.map(idOf))].map((tagId) => ({
+  const rows = assignments.flatMap(({ id, tags, source, confidence }) => {
+    const own = new Set(tags.map(idOf).filter((tagId) => tagId !== null));
+    return [...own].map((tagId) => ({
       id: ctx.newId(),
       entityId: id,
       tag_id: tagId,
       source,
       confidence,
       ...stamp,
-    })),
-  );
+    }));
+  });
   for (const chunk of inChunks(assignments.map((assignment) => assignment.id))) {
     const remove =
       entity === "pack"
@@ -41,8 +51,24 @@ export async function replaceTags(
         : ctx.db.deleteFrom("asset_tags").where("asset_id", "in", chunk);
     await remove.where("source", "!=", "human").execute();
   }
+  await insertTagRows(ctx, entity, rows);
+}
+
+interface NewTagRow extends AuditStamp {
+  readonly id: string;
+  readonly entityId: string;
+  readonly tag_id: string;
+  readonly source: ActorSource;
+  readonly confidence: number | null;
+}
+
+/** A tag that is there already stays as it is, with the record of who gave it. */
+async function insertTagRows(
+  ctx: Context,
+  entity: "pack" | "asset",
+  rows: readonly NewTagRow[],
+): Promise<void> {
   for (const chunk of inChunks(rows)) {
-    // A tag that a person gave is still there, and it is theirs.
     if (entity === "pack") {
       await ctx.db
         .insertInto("pack_tags")
@@ -59,18 +85,74 @@ export async function replaceTags(
   }
 }
 
-/** Gives the id of each of these tags by its name, after adding those that the vocabulary lacks. */
+/**
+ * Makes these names all the tags that a pack or an asset has itself, because a person said so
+ * (spec §3.1). One that it has already keeps the record of who gave it.
+ */
+export async function editTags(
+  ctx: Context,
+  entity: "pack" | "asset",
+  id: string,
+  names: readonly string[],
+): Promise<void> {
+  const wanted = new Set(names.map(foldName));
+  const rows =
+    entity === "pack"
+      ? await ctx.db
+          .selectFrom("pack_tags")
+          .innerJoin("tags", "tags.id", "pack_tags.tag_id")
+          .select(["pack_tags.id", "tags.name"])
+          .where("pack_tags.pack_id", "=", id)
+          .execute()
+      : await ctx.db
+          .selectFrom("asset_tags")
+          .innerJoin("tags", "tags.id", "asset_tags.tag_id")
+          .select(["asset_tags.id", "tags.name"])
+          .where("asset_tags.asset_id", "=", id)
+          .execute();
+  const removed = rows.filter((row) => !wanted.has(foldName(row.name))).map((row) => row.id);
+  for (const chunk of inChunks(removed)) {
+    const table = entity === "pack" ? "pack_tags" : "asset_tags";
+    await ctx.db.deleteFrom(table).where("id", "in", chunk).execute();
+  }
+  const present = new Set(rows.map((row) => foldName(row.name)));
+  const added = names.filter((name) => !present.has(foldName(name)));
+  const idOf = await ensureTags(ctx, added);
+  const stamp = auditStamp(ctx);
+  const { source } = ctx.actor;
+  await insertTagRows(
+    ctx,
+    entity,
+    added.flatMap((name) => {
+      const tagId = idOf(name);
+      const row = { id: ctx.newId(), entityId: id, source, confidence: null, ...stamp };
+      return tagId === null ? [] : [{ ...row, tag_id: tagId }];
+    }),
+  );
+  await recordProvenance(ctx, entity, [id], ["tags"]);
+}
+
+/**
+ * Gives the id of each of these tags by its name, after adding those that the vocabulary lacks. One
+ * that a person removed is not added again by anybody else, so it has no id here (AC-D14).
+ */
 export async function ensureTags(
   ctx: Context,
   names: readonly string[],
-): Promise<(name: string) => string> {
+): Promise<(name: string) => string | null> {
   const rows = await ctx.db.selectFrom("tags").select(["id", "name"]).orderBy("id").execute();
   // The oldest tag wins when two differ only in case, spacing or category.
   const ids = new Map(rows.reverse().map((row) => [foldName(row.name), row.id]));
+  const former = await listFormerNames(ctx, "tag");
   const added: { id: string; name: string }[] = [];
   for (const name of names) {
     const key = foldName(name);
     if (ids.has(key)) continue;
+    const meant = former.get(key);
+    if (meant !== undefined) {
+      if (meant !== null) ids.set(key, meant);
+      continue;
+    }
     const id = ctx.newId();
     ids.set(key, id);
     added.push({ id, name });
@@ -82,12 +164,13 @@ export async function ensureTags(
       .values(chunk.map((tag) => ({ ...tag, ...stamp })))
       .execute();
   }
-  return (name) => ids.get(foldName(name)) ?? "";
+  for (const { name } of added) await dropFormerName(ctx, "tag", name);
+  return (name) => ids.get(foldName(name)) ?? null;
 }
 
 export interface TagSuggestion {
   readonly name: string;
-  /** How many assets a filter by this tag finds. */
+  /** How many assets a filter by this tag finds, or what has a value of another field. */
   readonly count: number;
 }
 
@@ -146,7 +229,7 @@ async function countEach(
 }
 
 /** How many assets have any of a few tags, each asset once. */
-async function countAny(ctx: Context, tagIds: readonly string[]): Promise<number> {
+export async function countAny(ctx: Context, tagIds: readonly string[]): Promise<number> {
   const given = sql`(${sql.join(tagIds)})`;
   const { rows } = await sql<{ count: number }>`
     SELECT count(*) AS count FROM asset_search AS s

@@ -6,7 +6,7 @@ import { slugify } from "../paths.ts";
 import { inChunks } from "./chunks.ts";
 import { assignCollection } from "./collections.ts";
 import type { AssetRecord, EntitlementRecord, PackRecord, ValueRecord } from "./pack-record.ts";
-import { type FilePlace, placeFiles, removeAssets } from "./regroup.ts";
+import { type FilePlace, placeFiles, removeAssets, renewLosses } from "./regroup.ts";
 import { ensureTags } from "./tags.ts";
 
 type Entity = "pack" | "asset";
@@ -73,9 +73,7 @@ async function writePackValues(ctx: Context, before: PackRecord, after: PackReco
       .execute();
   }
   if (collection !== before.values.collection) {
-    if (collection) await assignCollection(ctx, id, collection);
-    else
-      await ctx.db.updateTable("packs").set({ collection_id: null }).where("id", "=", id).execute();
+    await assignCollection(ctx, id, collection ?? null);
   }
   await writeEntitlement(ctx, id, before.entitlement, after.entitlement);
 }
@@ -178,6 +176,14 @@ async function updateAssets(ctx: Context, changes: readonly AssetChange[]): Prom
       ? []
       : [{ id: after.id, ...columns }];
   });
+  const shown = changes.filter(({ after }) => after.values.status !== "ignored");
+  const wasIgnored = shown.filter(({ before }) => before?.values.status === "ignored");
+  for (const chunk of inChunks(wasIgnored)) {
+    await renewLosses(
+      ctx,
+      chunk.map(({ after }) => after.id),
+    );
+  }
   const stamp = touchStamp(ctx);
   const read = (column: string) => sql<string>`changed.value ->> ${sql.lit(`$.${column}`)}`;
   // Thousands of assets can change, so they are not written one by one.
@@ -278,10 +284,13 @@ async function writeTags(ctx: Context, entity: Entity, changes: readonly Change[
   const rows = changed.flatMap(({ after }) => {
     // Two spellings of one tag are one, and the first one says whose it is.
     const tags = new Map([...after.tags].reverse().map((tag) => [idOf(tag.name), tag]));
-    return [...tags].map(([tagId, { source, confidence }]) => ({
-      entityId: after.id,
-      row: { id: ctx.newId(), tag_id: tagId, source, confidence, ...stamp },
-    }));
+    return [...tags].map(([tagId, { name, source, confidence }]) => {
+      if (tagId === null) throw new Error(`The tag "${name}" has no id.`);
+      return {
+        entityId: after.id,
+        row: { id: ctx.newId(), tag_id: tagId, source, confidence, ...stamp },
+      };
+    });
   });
   for (const chunk of inChunks(rows)) {
     if (entity === "pack") {

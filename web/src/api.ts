@@ -6,9 +6,8 @@ const API = "/api/v1";
 
 export type RefusedNames = NonNullable<ApiErrorBody["error"]["names"]>;
 
-interface ApiErrorOptions extends ErrorOptions {
-  readonly names?: RefusedNames | undefined;
-}
+/** What an error says beside its message. */
+type Details = Pick<ApiErrorBody["error"], "names" | "fields" | "taken">;
 
 /** A request that Satchel refused, or that got no answer. The message is for a person. */
 export class ApiError extends Error {
@@ -18,13 +17,19 @@ export class ApiError extends Error {
   readonly code: string;
   /** Names of an upload that cannot be taken, only with `names_refused`. */
   readonly names: RefusedNames | undefined;
+  /** What is wrong with each field of an edit, by its name. */
+  readonly fields: Details["fields"];
+  /** What already has the name that was asked for. */
+  readonly taken: Details["taken"];
 
-  constructor(status: number, code: string, message: string, options: ApiErrorOptions = {}) {
+  constructor(status: number, code: string, message: string, options: ErrorOptions & Details = {}) {
     super(message, options);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.names = options.names;
+    this.fields = options.fields;
+    this.taken = options.taken;
   }
 }
 
@@ -171,7 +176,8 @@ export function readAnswer<T>(turn: number, status: number, text: string): T {
   if (error === undefined) throw gotNoAnswer(new Error(`Something answered with ${status}.`));
   if (error.code === "login_required") connection.needsLogin(turn);
   else connection.gotRefusal();
-  throw new ApiError(status, error.code, error.message, { names: error.names });
+  const { code, message, names, fields, taken } = error;
+  throw new ApiError(status, code, message, { names, fields, taken });
 }
 
 /** Notes that Satchel cannot be reached, and gives the error that says so. */

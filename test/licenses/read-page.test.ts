@@ -325,13 +325,13 @@ test("AC-L12 a site that refuses is asked once, and the reason is plain", LIMITE
     },
     async (server) => {
       const cases = [
-        [401, /does not let Satchel read it \(401\)/],
-        [403, /does not let Satchel read it \(403\)/],
-        [429, /does not let Satchel read it \(429\)/],
+        [401, /^The page refused with 401\.$/],
+        [403, /^The page refused with 403\.$/],
+        [429, /^The page refused with 429\.$/],
         [404, /no page at this address \(404\)/],
         [410, /no page at this address \(410\)/],
-        [500, /answered with an error \(500\)/],
-        [503, /answered with an error \(503\)/],
+        [500, /answered with the error 500\./],
+        [503, /answered with the error 503\./],
         [202, /without the page \(202\)/],
         [204, /without the page \(204\)/],
         [206, /without the page \(206\)/],
@@ -392,7 +392,7 @@ test("AC-L12 what is not a page of text is refused unread", LIMITED, () =>
     async (server) => {
       const at = (type: string) => server.at(`/${encodeURIComponent(type)}`);
       for (const type of ["application/pdf", "image/svg+xml", "text/css", "", "nonsense"]) {
-        await assertRefused(read(at(type), server.options), /not a page of text/, type);
+        await assertRefused(read(at(type), server.options), /a file that is no text/, type);
       }
       for (const type of ["text/plain", "TEXT/MARKDOWN; charset=utf-8"]) {
         assert.equal((await read(at(type), server.options)).mediaType, type);
@@ -447,8 +447,8 @@ test("a compressed page that grows is cut off, and a usual one is unpacked", LIM
           await assertRefused(work, /too large/, `${encoding} ${size}`);
         }
       }
-      await assertRefused(read(server.at("/gzip,gzip"), options), /compressed/);
-      await assertRefused(read(server.at("/zstd"), options), /compressed/);
+      await assertRefused(read(server.at("/gzip,gzip"), options), /unknown compression/);
+      await assertRefused(read(server.at("/zstd"), options), /unknown compression/);
     },
   );
 });
@@ -517,7 +517,7 @@ test("a damaged page ends at once, with the damage at its start or its end", LIM
         // In between, brotli does not notice all damage, because it has no checksum.
         for (const place of [0, 1]) {
           const url = server.at(`${path}?${place}`);
-          await assertFailed(read(url, options), /could not be read/);
+          await assertFailed(read(url, options), /The connection to the site failed/);
         }
       }
     },
@@ -536,7 +536,10 @@ test("a compressed page that breaks off fails at once, and not at its limit", LI
     },
     async (server) => {
       for (const path of ["/gzip", "/br"]) {
-        await assertFailed(read(server.at(path), server.options), /could not be read/);
+        await assertFailed(
+          read(server.at(path), server.options),
+          /The connection to the site failed/,
+        );
       }
     },
   ),
@@ -617,7 +620,10 @@ test("a damaged or broken off page is a failure and not half a text", LIMITED, (
     },
     async (server) => {
       for (const path of ["/damaged", "/cut"]) {
-        await assertFailed(read(server.at(path), server.options), /could not be read/);
+        await assertFailed(
+          read(server.at(path), server.options),
+          /The connection to the site failed/,
+        );
       }
     },
   ),
@@ -665,16 +671,27 @@ test("a site that cannot be reached is a failure in plain words", LIMITED, () =>
   withWebServer(
     (_request, response) => response.destroy(),
     async (server: WebServer) => {
-      const unknown = async () => {
-        throw Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" });
-      };
       const { options } = server;
-      await assertFailed(read(server.at("/"), { ...options, lookup: unknown }), /was not found/);
+      const problem = (code: string) => Object.assign(new Error(`queryA ${code}`), { code });
+      const failing = (error: Error) => ({ ...options, lookup: () => Promise.reject(error) });
+      // The name servers are asked for both kinds of addresses, and each question has an error.
+      const both = (...codes: string[]) => new AggregateError(codes.map(problem));
+      const unknown = [problem("ENOTFOUND"), problem("ENODATA"), both("ENOTFOUND", "ENODATA")];
+      for (const error of unknown) {
+        await assertFailed(read(server.at("/"), failing(error)), /^The site was not found\.$/);
+      }
+      const silent = [problem("ETIMEOUT"), problem("ESERVFAIL"), both("ENODATA", "ECONNREFUSED")];
+      for (const error of [...silent, new Error("It broke.")]) {
+        await assertFailed(
+          read(server.at("/"), failing(error)),
+          /^The name of the site could not be looked up\.$/,
+        );
+      }
       await assertFailed(
         read(server.at("/"), { ...options, lookup: async () => [] }),
         /was not found/,
       );
-      await assertFailed(read(server.at("/"), options), /could not be read/);
+      await assertFailed(read(server.at("/"), options), /The connection to the site failed/);
     },
   ),
 );

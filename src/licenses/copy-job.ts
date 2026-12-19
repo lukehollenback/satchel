@@ -19,7 +19,7 @@ import { PageFailedError, type PageReader, PageRefusedError } from "./read-page.
 /** Fewer characters are a sign-in form or an error, and no license. */
 const MIN_TEXT_LENGTH = 200;
 const MAX_REASON_LENGTH = 200;
-const INTERRUPTED = `Satchel was interrupted ${MAX_JOB_STARTS} times while it read the page.`;
+const INTERRUPTED = `Reading the page was interrupted ${MAX_JOB_STARTS} times.`;
 
 /** Visits have places of their own, so that slow pages hold up no import (AC-L25). */
 export const PAGES_ASIDE: NonNullable<JobRunnerOptions["aside"]> = {

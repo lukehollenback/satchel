@@ -81,10 +81,12 @@ async function makeCollection(site: Site, archives: readonly Archive[]): Promise
   return folder;
 }
 
-const todo = (page: Page, title: string) =>
+const todo = (page: Page, title: string, about: string) =>
   page
+    .getByRole("list", { name: "Notices" })
     .getByRole("listitem")
-    .filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+    .filter({ has: page.getByRole("heading", { name: title }) })
+    .filter({ has: page.getByText(about, { exact: true }) });
 const upload = (page: Page) => page.getByRole("region", { name: "Upload" });
 
 /**
@@ -211,10 +213,10 @@ test(
     await passUntil(page, POLL_MS, inbox.getByText("1", { exact: true }));
     await tabTo(page, inbox, "Shift+Tab");
     await keyboard.press("Enter");
-    const item = todo(page, "Confirm Field License");
-    await item.getByText("It is not confirmed for 2 packs.").waitFor();
+    const item = todo(page, "License Not Confirmed", "Field License");
+    await item.getByText("2 Packs", { exact: true }).waitFor();
     await untilFocused(main, "the Inbox");
-    await tabTo(page, item.getByRole("link", { name: "Review License" }));
+    await tabTo(page, item.getByRole("link", { name: "Review" }));
     await keyboard.press("Enter");
     await heading(page, "Field License").waitFor();
     await untilFocused(main, "the page of the license");
@@ -225,7 +227,7 @@ test(
     await tabTo(page, confirm);
     await keyboard.press("Enter");
     const bar = section(page, "Save and Confirm");
-    await bar.getByText("Confirmed for 2 packs.").waitFor();
+    await bar.getByText("Confirmed for 2 Packs").waitFor();
     await untilFocused(bar, "the bar, whose button is gone");
     await keyboard.press("Tab");
     const licenseId = await licenseIdOf(site.ctx, "field-license");
@@ -252,11 +254,11 @@ test(
     await dropOn(page, [join(folder, "Assets")]);
     await upload(page).getByRole("status").getByText("All 5 were added.").waitFor();
     await site.output.waitForCount(/^Imported → /, 5);
-    const confirmField = todo(page, "Confirm Field License");
-    const confirmRiver = todo(page, "Confirm River License");
-    await passUntil(page, POLL_MS, confirmField.getByText("not confirmed for 3 packs"));
-    await passUntil(page, POLL_MS, confirmRiver.getByText("not confirmed for 2 packs"));
-    assert.equal(await page.getByRole("heading", { name: /^Confirm / }).count(), 2);
+    const confirmField = todo(page, "License Not Confirmed", "Field License");
+    const confirmRiver = todo(page, "License Not Confirmed", "River License");
+    await passUntil(page, POLL_MS, confirmField.getByText("3 Packs", { exact: true }));
+    await passUntil(page, POLL_MS, confirmRiver.getByText("2 Packs", { exact: true }));
+    assert.equal(await page.getByRole("heading", { name: "License Not Confirmed" }).count(), 2);
 
     await page.getByRole("link", { name: "Library", exact: true }).click();
     const all = ["Brook", "Dune", "Hill", "Lake", "Meadow"];
@@ -269,16 +271,16 @@ test(
     ] as const) {
       const shown = await licenseOn(name);
       assert.ok(shown.includes(license), `${name} has ${shown.join()}`);
-      assert.ok(shown.includes("Not confirmed"), `${name} has ${shown.join()}`);
+      assert.ok(shown.includes("Not Confirmed"), `${name} has ${shown.join()}`);
     }
     const filters = page.getByRole("complementary", { name: "Filters" });
     await filters.getByRole("button", { name: /^Water/ }).click();
     await waitForPacks(page, ["Brook", "Lake"]);
 
     await page.getByRole("link", { name: /^Inbox/ }).click();
-    await confirmField.getByRole("link", { name: "Review License" }).click();
+    await confirmField.getByRole("link", { name: "Review" }).click();
     await button(page, "Confirm for 3 Packs").click();
-    await page.getByText("Confirmed for 3 packs.").waitFor();
+    await page.getByText("Confirmed for 3 Packs").waitFor();
     await page.getByRole("link", { name: /^Inbox/ }).click();
     await confirmRiver.waitFor();
     assert.equal(await confirmField.count(), 0);

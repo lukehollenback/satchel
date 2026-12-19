@@ -37,17 +37,21 @@ The look goes to `main` after task 8, milestone 3 after task 10.
 | `web/src/logo.tsx` | `<Logo />`, and the same picture as the icon of the page |
 | `web/src/notice.tsx` | `<NoticeList label>` and `<Notice type subject? fact? problem? form? actions />`, with the hand-over of the focus that the Inbox has today |
 | `web/src/notice-words.ts` | `NOTICES: Record<NoticeType, { title; glyph; tone: "warn" \| "no" \| "info" }>` |
-| `web/src/term-marks.tsx` | `<TermMarks terms />` for the three terms of §11.4, and the tone of an answer |
-| `web/src/sheet.tsx` | `<Sheet label onClose>` → in place in a large window, a sheet from the bottom in a small one, with scrim, Escape and the return of the focus |
+| `web/src/term-marks.tsx` | `<TermMarks terms />` for the three terms of §11.4, from a record of the three or from the list of all terms |
+| `web/src/term-tone.ts` | `toneOf(key, value): "ok" \| "no" \| "warn"`, which is also the class of the answer |
+| `web/src/sheet.tsx` | `<Sheet label onClose>` → in place in a large window, a sheet from the bottom in a small one, with scrim, Escape and the return of the focus. It is open as long as it is rendered. In a large window Escape is for the page |
+| `web/src/edit-form.tsx` | `<EditForm label problem isSaving onSave onCancel>` with the rows `<TextRow>`, `<ChoiceRow>` and `<ChipsRow>`. Each takes `problem` for a refused field and `now` for what something else saved meanwhile, and lies where the read-only row `.kv` was |
+| `web/src/top-bar.tsx` | `<InTopBar>` puts a button of a page into the bar at the top of a small window |
+| `test/support/texts.ts`, `test/web/texts.test.ts` | The check of AC-U160. A page that gets the new look adds its components to `COMPONENTS` |
 | `web/src/small-window.ts` | `useSmallWindow(): boolean` for 900 px and below |
-| `web/src/styles/tokens.css`, `base.css` | Colors, surfaces, shapes and type, and the classes `.glass`, `.act`, `.plain`, `.chip`, `.count`, `.round`, `.segments`, `.row-link`, `.sheet` |
+| `web/src/styles/tokens.css`, `base.css` | Colors, surfaces, shapes and type, and the classes `.glass`, `.card`, `.inset`, `.act`, `.plain`, `.chip`, `.count`, `.round`, `.segments`, `.row-link`, `.rows` with `.kv`, `.marks`, `.state`, `.sheet`. A page is below the bars, so it keeps `--above` and `--below` free |
 
 ### Task 2 → pages, task 4
 
 In `src/api/contract.ts`:
 
 - Every Inbox item gets `about: "license" | "pack" | "asset" | "archive"` and `subject: { id, name, assetKind: AssetKind | null } | null`, which is null when it is about several. `needsPerson` goes. `canDismiss` stays.
-- New types `file-missing` (`files`, `assets`, `packId`) and `ready-for-review` with `packs: { id, name, assets }[]`.
+- New types `file-missing` (`files`, `assets`, `packId`) and `ready-for-review` with `packs: { id, name }[]`.
 - `packDetailsSchema`, `assetDetailsSchema` and `licenseDetailsSchema` get `notices: InboxItemView[]`, the related ones in the order of the Inbox, the subject's own first. The server takes them from the remembered Inbox, so they cost no new look at the library.
 - A shelf gets `notices: number` and `collection: { id, name } | null`, and no longer needs `hasLicenseCopy`. The list of licenses gets `notices: number`.
 - A card gets `hasNotice: boolean`, which is true when a file of the asset is missing.
@@ -73,10 +77,10 @@ In `src/api/contract.ts`:
 Spec §3.1 and "Editing on the pages" in §11. Each page task builds the editing of what it shows, with the form pieces of Task 1.
 
 - `PATCH /assets/:id` `{ revision, fields: { name?, kind?, description?, style?, tags?, licenseId?, primaryFileId?, isIgnored? } }`. `licenseId: null` means that of the pack.
-- `PATCH /packs/:id` `{ revision, fields: { name?, vendor?, collection?, description?, sourceUrl?, version?, tags?, licenseId?, isIgnored? } }`. `collection` is a name, or null.
-- `GET /collections/:id` and `GET /tags/named?name=` → `{ id, name, packs, assets, revision }`. `PATCH /collections/:id` and `PATCH /tags/:id` `{ revision, name, merge? }`, `DELETE /tags/:id?revision=`.
+- `PATCH /packs/:id` `{ revision, fields: { name?, vendor?, collection?, description?, sourceUrl?, version?, tags?, licenseId?, isIgnored? } }`. `collection` is a name, or null. `licenseId: null` takes the license away. Both, and those of a collection and a tag, answer `{ id }`.
+- `GET /collections/:id` and `GET /tags/named?name=` → `{ id, name, packs, assets, revision }`. `PATCH /collections/:id` and `PATCH /tags/:id` `{ revision, name, merge? }`, `DELETE /tags/:id?revision=` → 204.
 - `PATCH /licenses/:id` `{ revision, details?, terms? }` → `{ id }`, instead of `/licenses/:id/terms`.
-- `GET /suggestions?field=vendor|style|collection&query=` → up to 20 that begin with a text, the most used first.
+- `GET /suggestions?field=vendor|style|collection&query=` → `{ items: { name, count }[] }`, up to 20 that begin with a text, the most used first. Without a text, the most used of all.
 - What is edited gets an `editRevision` in its details, apart from the `revision` of an asset, which is about its files. A request sends the former as `revision`.
 - A refusal of a field is 400 with `fields: { [field]: message }`. Another state is 409. A name that is taken is 409 with `taken: { id, name }`.
 

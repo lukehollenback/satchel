@@ -8,7 +8,7 @@ import { enqueueNewLicenseCopies } from "../query/license-copy-jobs.ts";
 import { listUses } from "../query/license-uses.ts";
 import { readLicenses, readPackRecord } from "../query/pack-record.ts";
 import { listPackNames } from "../query/packs.ts";
-import { refreshLicenseStates, refreshPackSearch } from "../query/search-index.ts";
+import { refreshPackSearch, refreshStates } from "../query/search-index.ts";
 import { markSidecarApplied, RESTORE_JOB } from "../query/sidecars.ts";
 import { type Restored, restoreSidecar } from "../sidecar/restore.ts";
 import { listChanges, type RestoreChange } from "../sidecar/restore-changes.ts";
@@ -217,7 +217,7 @@ export async function restorePack(
     await markSidecarApplied(tx, archiveId, file, false);
     await enqueueNewLicenseCopies(tx, { packId }, config);
     await refreshPackSearch(tx, packId);
-    await refreshLicenseStates(tx, loweredPacks);
+    await refreshStates(tx, loweredPacks);
     await tx.events.record(tx, {
       type: "sidecar.restored",
       entity: "pack",

@@ -19,7 +19,7 @@ export function LicensePage({ id }: { readonly id: string }) {
   return (
     <Page title={license.data?.name ?? "License"} className="page license-page">
       <Link to={{ page: "licenses", filter: {} }} className="back">
-        Back to Licenses
+        ← Licenses
       </Link>
       <Loaded query={license}>{(data) => <LicenseView license={data} />}</Loaded>
     </Page>

@@ -1,41 +1,21 @@
 import { memo, useMemo } from "react";
 
+import { Glyph } from "../glyph.tsx";
 import { Link } from "../navigation.tsx";
-import { formatCount } from "../words.ts";
+import { formatCount, formatNumber, LICENSE_STATE_LABELS } from "../words.ts";
 import { DocumentLinks } from "./document-links.tsx";
 import type { LicenseUse } from "./pack-choices.ts";
 
-interface Group {
+/** The surest first (spec §7). */
+const GROUPS = [
+  { evidence: "same", title: "Same License File" },
+  { evidence: "mentioned", title: "Only Linked" },
+  { evidence: "different", title: "Other License File" },
+  { evidence: "none", title: "No Evidence" },
+] as const satisfies readonly {
   readonly evidence: LicenseUse["evidence"];
   readonly title: string;
-  readonly meaning: string;
-}
-
-/** The surest first (spec §7). */
-const GROUPS: readonly Group[] = [
-  {
-    evidence: "same",
-    title: "The Same License File",
-    meaning: "A license file in each of these packs belongs to this license.",
-  },
-  {
-    evidence: "mentioned",
-    title: "Only Mentioned",
-    meaning:
-      "These packs have no license file, but the address of this license is somewhere in them or in their sidecar. Read what is said beside it.",
-  },
-  {
-    evidence: "different",
-    title: "Another License File",
-    meaning:
-      "Something in these packs belongs to another license, or a license file has a text that this license does not have. Read it before you confirm.",
-  },
-  {
-    evidence: "none",
-    title: "No Evidence",
-    meaning: "Nothing in these packs says which license they have.",
-  },
-];
+}[];
 
 type OnChoose = (uses: readonly LicenseUse[], isWanted: boolean) => void;
 
@@ -51,9 +31,8 @@ export const PackList = memo(function PackList({ uses, chosen, onChoose }: PackL
   const chosenIds = useMemo(() => new Set(chosen.map((use) => use.packId)), [chosen]);
   const groups = useMemo(() => Map.groupBy(uses, (use) => use.evidence), [uses]);
   return (
-    <section aria-labelledby="packs">
-      <h2 id="packs">Packs</h2>
-      {uses.length === 0 && <p className="quiet">No pack has this license.</p>}
+    <section className="glass card" aria-labelledby="packs">
+      <h2 id="packs">{uses.length === 0 ? "No Packs" : "Packs"}</h2>
       {GROUPS.map((group) => {
         const members = groups.get(group.evidence);
         if (members === undefined) return null;
@@ -72,22 +51,25 @@ export const PackList = memo(function PackList({ uses, chosen, onChoose }: PackL
 });
 
 interface PackGroupProps {
-  readonly group: Group;
+  readonly group: (typeof GROUPS)[number];
   readonly uses: readonly LicenseUse[];
   readonly chosenIds: ReadonlySet<string>;
   readonly onChoose: OnChoose;
 }
 
 function PackGroup({ group, uses, chosenIds, onChoose }: PackGroupProps) {
-  const { evidence, title, meaning } = group;
+  const { evidence, title } = group;
   const open = uses.filter((use) => use.state === "proposed");
   const isAllChosen = open.every((use) => chosenIds.has(use.packId));
   const action = isAllChosen ? "Select None" : "Select All";
   return (
     <section className="pack-group" aria-labelledby={`packs-${evidence}`}>
       <div className="pack-group-head">
-        <h3 id={`packs-${evidence}`}>{title}</h3>
-        <span className="quiet">{formatCount(uses.length, "pack")}</span>
+        <h3 id={`packs-${evidence}`} className={evidence === "same" ? "mark ok" : "mark warn"}>
+          <Glyph name="license" />
+          {title}
+        </h3>
+        <span className="quiet mono">{formatNumber(uses.length)}</span>
         {open.length > 1 && (
           <button
             type="button"
@@ -99,7 +81,6 @@ function PackGroup({ group, uses, chosenIds, onChoose }: PackGroupProps) {
           </button>
         )}
       </div>
-      <p className="quiet">{meaning}</p>
       <ul className="packs">
         {uses.map((use) => (
           <PackRow
@@ -127,16 +108,20 @@ const PackRow = memo(function PackRow({ use, isChosen, onChoose }: PackRowProps)
   return (
     <li>
       {state === "proposed" ? (
-        <input
-          type="checkbox"
-          aria-label={name}
-          checked={isChosen}
-          onChange={(event) => onChoose([use], event.target.checked)}
-        />
+        <label className="pack-choice">
+          <input
+            type="checkbox"
+            aria-label={name}
+            checked={isChosen}
+            onChange={(event) => onChoose([use], event.target.checked)}
+          />
+        </label>
       ) : (
-        <span className="good">Confirmed</span>
+        <span className="pack-choice ok">
+          <Glyph name="confirmed" label={LICENSE_STATE_LABELS.confirmed} />
+        </span>
       )}
-      <div>
+      <div className="pack-facts">
         <Link to={{ page: "pack", id: packId, filter: {} }} dir="auto">
           {name}
         </Link>
@@ -149,7 +134,7 @@ const PackRow = memo(function PackRow({ use, isChosen, onChoose }: PackRowProps)
 
 /** Null when the license is that of the whole pack and nothing else. */
 function describePart({ isPackLicense, assetOverrides }: LicenseUse): string | null {
-  const assets = formatCount(assetOverrides, "asset");
-  if (!isPackLicense) return `Only ${assets} in it`;
-  return assetOverrides === 0 ? null : `Also given to ${assets} in it`;
+  const assets = formatCount(assetOverrides, "Asset");
+  if (!isPackLicense) return `Only ${assets}`;
+  return assetOverrides === 0 ? null : `Also on ${assets}`;
 }

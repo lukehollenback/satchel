@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { type Context, withActor } from "../../src/context.ts";
+import { type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { inTransaction } from "../../src/db/database.ts";
 import { writeFields } from "../../src/query/fields.ts";
+import { findByFormerName } from "../../src/query/former-names.ts";
+import { getLicense } from "../../src/query/license-admin.ts";
 import { readPackRecord } from "../../src/query/pack-record.ts";
 import { replaceTags } from "../../src/query/tags.ts";
 import { restoreSidecar } from "../../src/sidecar/restore.ts";
 import { parseSidecar } from "../../src/sidecar/schema.ts";
 import { writeZip } from "../support/archives.ts";
+import { editDetailsShown } from "../support/edits.ts";
 import { mergeShown } from "../support/grouping.ts";
 import {
   archiveRows,
@@ -180,6 +183,43 @@ test("AC-S3 a status on the pack is one on each of its assets that is not ignore
     const [a, b] = [await assetOf("a.dat"), await assetOf("b.dat")];
     assert.deepEqual([a.values.status, b.values.status], ["ignored", "reviewed"]);
     assert.equal(b.provenance.get("status")?.source, "human");
+  }));
+
+test("AC-U186 a file that was lost while its asset was ignored is news when a restore shows it", () =>
+  withPack(async ({ ctx, restore, assetOf }) => {
+    const { id } = await assetOf("a.dat");
+    const old = "2026-01-01T00:00:00.000Z";
+    await ctx.db.updateTable("files").set({ missing: 1, gone_at: old }).execute();
+    await ctx.db.updateTable("assets").set({ status: "ignored" }).where("id", "=", id).execute();
+    await restore(sidecarJson({}, [{ files: ["a.dat"], status: "analyzed" }]));
+    const files = await ctx.db.selectFrom("files").select(["rel_path", "gone_at"]).execute();
+    const renewed = files.filter((file) => file.gone_at !== old).map((file) => file.rel_path);
+    assert.deepEqual(renewed, ["a.dat"]);
+  }));
+
+test("AC-D14 a license that gets its earlier name back is still found by the one it had", () =>
+  withPack(async ({ ctx, restore }) => {
+    const license = { name: "House License", slug: "house-license" };
+    await restore(sidecarJson({ license }));
+    const id = await licenseIdOf(ctx, "house-license");
+    await editDetailsShown(ctx, id, { name: "House Rules" });
+    await restore(sidecarJson({ license }));
+    const importer = withActor(ctx, IMPORTER);
+    const formerId = (name: string) => findByFormerName(importer, "license", name);
+    assert.equal((await getLicense(ctx, id)).name, "House License");
+    assert.deepEqual(
+      [await formerId("House Rules"), await formerId("House License")],
+      [id, undefined],
+    );
+  }));
+
+test("AC-S24 a pack that has no license because a person took it away stays so", () =>
+  withPack(async ({ ctx, id, restore }) => {
+    const origins = [{ source: "human", actor: "owner", set_at: "2026-01-02" }];
+    await restore(sidecarJson({ license: { name: "MIT License" } }));
+    await restore(sidecarJson({ field_provenance: { license: 0 } }, [], { origins }));
+    const { license, provenance } = await readPackRecord(ctx, id);
+    assert.deepEqual([license, provenance.get("license")?.source], [null, "human"]);
   }));
 
 test("AC-S4 nobody but a person restores a sidecar", () =>

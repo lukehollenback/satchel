@@ -10,5 +10,8 @@ export function explainSize(
 ): string | null {
   const bytes = files.reduce((sum, { size }) => sum + size, 0);
   if (bytes <= maxBytes) return null;
-  return `This has ${formatSize(bytes)}, and an archive or folder may have at most ${formatSize(maxBytes)}. EXTRACT_MAX_BYTES raises the limit.`;
+  const [size, limit] = [formatSize(bytes), formatSize(maxBytes)];
+  // A little too much is often written like the limit itself.
+  const has = size === limit ? "This has" : `This has ${size},`;
+  return `${has} more than the limit of ${limit}. EXTRACT_MAX_BYTES raises it.`;
 }

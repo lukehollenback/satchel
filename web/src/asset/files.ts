@@ -3,7 +3,17 @@ import { isViewableModel } from "../words.ts";
 
 export type AssetFile = AssetDetailsView["files"][number];
 
-export const FILE_GONE = "The file is gone from the disk.";
+export const FILE_GONE = "The file is missing from the disk.";
+
+/** The folder that all of these files are in, with its slash, or an empty text. */
+export function sharedFolder(paths: readonly string[]): string {
+  const [first = "", ...others] = paths;
+  let folder = first.slice(0, first.lastIndexOf("/") + 1);
+  while (!others.every((path) => path.startsWith(folder))) {
+    folder = folder.slice(0, folder.lastIndexOf("/", folder.length - 2) + 1);
+  }
+  return folder;
+}
 
 type WithFiles = Pick<AssetDetailsView, "kind" | "files">;
 

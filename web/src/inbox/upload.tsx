@@ -224,7 +224,7 @@ interface HoldProblemProps {
 function HoldProblem({ hold, keepFocus }: HoldProblemProps) {
   return (
     <div role="alert">
-      <p className="bad">{describeHold(hold)}</p>
+      <p className="no">{describeHold(hold)}</p>
       <BarButton
         className="act"
         onClick={() => {
@@ -429,7 +429,7 @@ function NotAddedRow({ row, sendAgain }: NotAddedRowProps) {
   return (
     <li>
       <Name>{name}</Name>
-      <span className={isGood(state) ? "quiet" : "bad"}>{UNIT_LABELS[state]}</span>
+      <span className={isGood(state) ? "quiet" : "no"}>{UNIT_LABELS[state]}</span>
       {state === "unsure" && <p>It may have been added. Look under Recent Activity.</p>}
       {error !== null && state !== "there" && (
         <p>

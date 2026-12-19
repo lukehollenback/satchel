@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import { sql } from "kysely";
+
 import { actorLabel, auditStamp, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import { cleanText, isBlank } from "../rules/plain-text.ts";
@@ -174,6 +176,17 @@ export interface PackLicenseFindings {
 
 export const NO_LICENSE_FILES: PackLicenseFindings = { address: null, copy: null };
 
+/** Whether a person emptied the address of a license that has none. Their choice stays (AC-D6). */
+async function wasAddressRemoved({ db }: Context, licenseId: string): Promise<boolean> {
+  const { rows } = await sql`
+    SELECT 1 FROM events
+    WHERE entity_id = ${licenseId} AND entity = 'license' AND type = 'license.edited'
+      AND payload ->> '$.details.url' IS NOT NULL
+    LIMIT 1
+  `.execute(db);
+  return rows.length > 0;
+}
+
 /**
  * Fills what the license of a pack still misses from the pack's own files: an address, and a text
  * when it has no copy at all (AC-L14, AC-L24). A curated license takes nothing from a pack, because
@@ -191,7 +204,7 @@ export async function fillFromPack(
     .where("id", "=", licenseId)
     .executeTakeFirstOrThrow();
   if (license.is_curated === 1) return;
-  if (license.url === null && address !== null) {
+  if (license.url === null && address !== null && !(await wasAddressRemoved(ctx, licenseId))) {
     await ctx.db
       .updateTable("licenses")
       .set({ url: address, ...touchStamp(ctx) })

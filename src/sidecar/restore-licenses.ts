@@ -2,11 +2,12 @@ import { isDeepStrictEqual } from "node:util";
 import { sql } from "kysely";
 
 import { actorLabel, auditStamp, type Context, touchStamp } from "../context.ts";
+import { dropFormerName, keepFormerName } from "../query/former-names.ts";
 import { hashText } from "../query/license-copies.ts";
 import { findFreeCopyName } from "../query/license-local-copy.ts";
 import {
   detailsOf,
-  findLicenseByName,
+  findLicenseWithName,
   findNamedLicense,
   insertLicense,
   type LicenseState,
@@ -223,6 +224,11 @@ export class LicenseRestore {
         .set({ ...details, ...touchStamp(ctx) })
         .where("id", "=", license.id)
         .execute();
+      if (details.name) {
+        // Other sidecars can have either name (AC-D14).
+        await keepFormerName(ctx, "license", license.name, license.id);
+        await dropFormerName(ctx, "license", details.name);
+      }
     }
     for (const { key, to } of terms) {
       await ctx.db
@@ -250,8 +256,8 @@ export class LicenseRestore {
   /** Those that the sidecar gives in another way. An export gives all that there are. */
   async #changedDetails(license: LicenseRecord, given: SidecarLicense) {
     const { slug: _, ...wanted } = detailsOf(given);
-    const holder = await findLicenseByName(this.#ctx, wanted.name);
-    const isNameTaken = holder !== undefined && holder.id !== license.id;
+    const holder = await findLicenseWithName(this.#ctx, wanted.name, license.id);
+    const isNameTaken = holder !== undefined;
     return Object.fromEntries(
       LICENSE_DETAILS.flatMap((field) => {
         const value = wanted[field];
