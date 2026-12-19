@@ -838,9 +838,44 @@ test(
   },
 );
 
+for (const width of [320, 1440]) {
+  test(
+    `AC-U116 AC-U118 a late click on Cancel closes nothing below a long name at ${width} px`,
+    TEST_TIMEOUT,
+    async (t) => {
+      const { site, page } = await openInbox(t, {}, [CONFLICT]);
+      await page.setViewportSize({ width, height: 900 });
+      const long = `${"notes_of_a_forest_".repeat(11)}.txt`;
+      assert.ok(long.length > 200);
+      const folder = await makeFiles(site, { [long]: "n", "b.txt": "n" });
+      const gate = deferred();
+      t.after(gate.resolve);
+      await page.route("**/api/v1/session", async (route) => {
+        await gate.promise;
+        await route.continue();
+      });
+      await dropOn(page, [join(folder, long), join(folder, "b.txt")]);
+      await partOf(page, "Reading Files").waitFor();
+      const cancel = await boxOf(button(upload(page), "Cancel"));
+      const [x, y] = [cancel.x + cancel.width / 2, cancel.y + cancel.height / 2];
+      await page.mouse.move(x, y);
+      gate.resolve();
+      await told(page, "0 of 2 Added, 2 Refused").waitFor();
+      const close = await boxOf(button(upload(page), "Close"));
+      assert.ok(close.y + close.height <= cancel.y, "Close is above where Cancel was.");
+      await page.mouse.click(x, y);
+      await drawn(page);
+      await told(page, "0 of 2 Added, 2 Refused").waitFor();
+    },
+  );
+}
+
 test("AC-U116 a row keeps its place while another one is sent again", TEST_TIMEOUT, async (t) => {
-  const { site, page } = await openInbox(t, {}, [/500 \(Internal/]);
-  const error = { code: "internal", message: "It went wrong." };
+  const { site, page } = await openInbox(t, {}, [/500 \(Internal/, CONFLICT]);
+  // The reason takes several lines there, so it is higher than the button beside it.
+  await page.setViewportSize({ width: 320, height: 1400 });
+  const message = "It went wrong, and the reason for it takes some more lines on a phone.";
+  const error = { code: "internal", message };
   const fail = (route: Route) => route.fulfill({ status: 500, json: { error } });
   await page.route(FILE, fail);
   const names = ["a.zip", "b.zip", "c.zip", "d.zip"];
@@ -866,6 +901,13 @@ test("AC-U116 a row keeps its place while another one is sent again", TEST_TIMEO
   for (const name of [first, second]) await (await next(name)).route.continue();
   await told(page, "2 of 4 Added, 2 Failed").waitFor();
   assert.deepEqual(await places(), before, "Both were added.");
+
+  // Somebody else adds one of that name meanwhile.
+  const place = await boxOf(again(last));
+  await writeFile(join(downloadsOf(site), third), "of somebody else");
+  await again(third).click();
+  await told(page, "2 of 4 Added, 1 Already There, 1 Failed").waitFor();
+  assert.deepEqual(await boxOf(again(last)), place, "One is there already.");
 });
 
 test("AC-U118 one that is added after all leaves no empty row", TEST_TIMEOUT, async (t) => {
