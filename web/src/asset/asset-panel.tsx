@@ -15,7 +15,7 @@ import { AssetEdit, Unsaved, type UnsavedProps } from "./asset-edit.tsx";
 import { AssetFacts } from "./asset-facts.tsx";
 import { AssetFiles } from "./asset-files.tsx";
 import { AssetNotices } from "./asset-notices.tsx";
-import { AssetTitle } from "./asset-title.tsx";
+import { AssetPack, AssetTitle } from "./asset-title.tsx";
 import { Regroup, type RegroupForm } from "./regroup.tsx";
 import { type Regrouped, RegroupedNote } from "./regrouped.tsx";
 import { Stage } from "./stage.tsx";
@@ -127,9 +127,7 @@ function OpenAsset({ id, address, top, done, unsaved, onRegrouped }: OpenAssetPr
     >
       <div ref={top} className="asset-top">
         <div className="asset-title">
-          {asset.data !== undefined && (
-            <AssetTitle asset={asset.data} address={address} isEditing={isEditing} />
-          )}
+          {asset.data !== undefined && <AssetTitle asset={asset.data} isEditing={isEditing} />}
         </div>
         {asset.data !== undefined && !isEditing && form === null && (
           <button
@@ -146,6 +144,7 @@ function OpenAsset({ id, address, top, done, unsaved, onRegrouped }: OpenAssetPr
           <Glyph name="close" />
         </button>
       </div>
+      {asset.data !== undefined && <AssetPack asset={asset.data} address={address} />}
       {/* Always there, so that a screen reader says what comes into it. */}
       <div role="status">{done !== null && <RegroupedNote done={done} address={address} />}</div>
       {unsaved !== null && <Unsaved {...unsaved} />}
@@ -194,7 +193,8 @@ interface AssetDetailsProps {
 }
 
 function AssetDetails({ asset, form, onForm, onEdit, onRegrouped }: AssetDetailsProps) {
-  const { description, tags, license, hasOwnLicense } = asset;
+  const { description, tags, license, hasOwnLicense, notices } = asset;
+  const isAskedForLicense = notices.some(({ type }) => type === "choose-license");
   return (
     <>
       {/* What is chosen in a form would be lost with it. */}
@@ -207,7 +207,10 @@ function AssetDetails({ asset, form, onForm, onEdit, onRegrouped }: AssetDetails
       )}
       <TagList tags={tags} />
       <AssetFacts asset={asset} />
-      <LicenseCard license={license} isOwn={hasOwnLicense} />
+      {/* The notice says it already, and with what can be done about it. */}
+      {(license !== null || !isAskedForLicense) && (
+        <LicenseCard license={license} isOwn={hasOwnLicense} />
+      )}
       <AssetFiles files={asset.files} />
       <Regroup asset={asset} open={form} onOpen={onForm} onDone={onRegrouped} />
     </>

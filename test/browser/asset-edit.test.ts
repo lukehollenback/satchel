@@ -74,6 +74,8 @@ test("AC-U175 every field of an asset is edited by keyboard alone", TEST_TIMEOUT
     const panel = panelOf(page);
     const form = formIn(panel);
     await button(panel, "Edit").waitFor();
+    assert.equal(await panel.getByText("Status", { exact: true }).count(), 0);
+    assert.equal(await panel.getByText(/Reviewed|Ignored/).count(), 0);
     await tabTo(page, button(panel, "Edit"));
     await keyboard.press("Enter");
     const field = (label: string) => form.getByLabel(label, { exact: true });
@@ -361,7 +363,9 @@ test(
     const { page, panel, form } = await openPanel(site, "Gate");
     await panel.getByRole("list", { name: "Tags of the Pack" }).getByText("castle").waitFor();
     await button(panel, "Merge").click();
-    assert.equal(await button(panel, "Rename").count(), 0, "What is chosen there would be lost.");
+    for (const name of ["Accept", "Rename"]) {
+      assert.equal(await button(panel, name).count(), 0, "What is chosen there would be lost.");
+    }
     await button(panel, "Cancel").click();
     await button(panel, "Rename").click();
     const name = form.getByLabel("Name", { exact: true });
@@ -376,3 +380,43 @@ test(
     assert.equal(await panel.getByText("Name Not Checked").count(), 0);
   },
 );
+
+test("AC-U94 AC-U162 Accept keeps the name and sends it once", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addPack(ctx, "Castle", gateAndWall);
+  await recordProvenance(
+    withActor(ctx, { source: "agent", name: "indexer" }),
+    "asset",
+    [await assetNamed(ctx, "Gate")],
+    ["name"],
+  );
+  const { page, panel, id } = await openPanel(site, "Gate");
+  const saves = watchSaves(page);
+  await button(panel, "Accept").dblclick();
+  await panel.getByText("Name Not Checked").waitFor({ state: "detached" });
+  await panel.getByRole("status").getByText("The name was accepted.").waitFor();
+  assert.deepEqual(saves, [{ name: "Gate" }]);
+  const { name, isAgentNamed } = await getAsset(ctx, id);
+  assert.deepEqual([name, isAgentNamed], ["Gate", false]);
+});
+
+test("AC-U94 AC-D7 a name that changed meanwhile is not accepted", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addPack(ctx, "Castle", gateAndWall);
+  const agent = withActor(ctx, { source: "agent", name: "indexer" });
+  await recordProvenance(agent, "asset", [await assetNamed(ctx, "Gate")], ["name"]);
+  const { panel, id } = await openPanel(site, "Gate", { expected: [/409 \(Conflict\)/] });
+  await button(panel, "Accept").waitFor();
+  await ctx.db.updateTable("assets").set({ name: "Iron Gate" }).where("id", "=", id).execute();
+  await button(panel, "Accept").click();
+  await panel.getByRole("heading", { level: 1, name: "Iron Gate" }).waitFor();
+  await panel
+    .getByRole("status")
+    .getByText(/changed since the page was opened/)
+    .waitFor();
+  // The person has not seen this one before, so it waits for a decision of its own.
+  await panel.getByText("Name Not Checked").waitFor();
+  assert.equal((await getAsset(ctx, id)).isAgentNamed, true);
+});
