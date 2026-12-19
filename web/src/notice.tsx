@@ -34,7 +34,7 @@ export interface NoticeSubject {
 export interface NoticeProps {
   readonly type: NoticeType;
   /** Left out on the page of the subject itself (AC-U161). */
-  readonly subject?: NoticeSubject;
+  readonly subject?: NoticeSubject | undefined;
   /** A count, a short value or one sentence. */
   readonly fact?: ReactNode;
   /** Why the last action was refused. */

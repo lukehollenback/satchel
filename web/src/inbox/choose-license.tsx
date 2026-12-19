@@ -10,14 +10,16 @@ import type {
 import { sendJson } from "../api.ts";
 import { useFocusHandedOn } from "../hand-on-focus.ts";
 import { keepEnterFromChoices } from "../keep-enter.ts";
+import { Notice, type NoticeSubject } from "../notice.tsx";
 import { useRead } from "../queries.ts";
 import { formatCount } from "../words.ts";
 import { describeProblem, isConflict, readItem, refreshInbox, type Tell } from "./item-actions.tsx";
-import { ItemFrame, Name } from "./item-frame.tsx";
+import { Name } from "./item-frame.tsx";
 import {
   type ChooseItem,
   changeChoice,
   closeChoice,
+  idOfChoice,
   idsOf,
   type LicenseChoice,
   type LicenseName,
@@ -35,49 +37,47 @@ const ONLY_ADDED = "so the license was added and no pack got it";
 
 export interface ChooseLicenseProps {
   readonly item: ChooseItem;
+  /** The page that shows it. What is chosen on one is not chosen on another. */
+  readonly place: string;
+  /** The only pack for which the page chooses, or null for all of them. */
+  readonly onlyPackId: string | null;
+  readonly subject: NoticeSubject | undefined;
   readonly tell: Tell;
   /** What the person chose so far, or undefined while the form is closed. */
   readonly choice: LicenseChoice | undefined;
 }
 
-/** Packs of one vendor without a license. The choice opens in the item (AC-U37). */
-export function ChooseLicense({ item, tell, choice }: ChooseLicenseProps) {
+/** Packs of one vendor without a license. The choice opens in the notice (AC-U37). */
+export function ChooseLicense(props: ChooseLicenseProps) {
+  const { item, place, onlyPackId, subject, tell, choice } = props;
   const client = useQueryClient();
   const toggle = useRef<HTMLButtonElement>(null);
-  const { key, vendor, packs } = item;
-  const [only] = packs.length === 1 ? packs : [];
+  const id = idOfChoice(place, item.key);
+  const own =
+    onlyPackId === null
+      ? item
+      : { ...item, packs: item.packs.filter((pack) => pack.id === onlyPackId) };
   const isOpen = choice !== undefined;
   const isLocked = choice?.attempt?.isChanging === true;
 
   const open = (): void => {
     // Another page may have read the catalog long ago.
     void client.invalidateQueries({ queryKey: ["/licenses"] });
-    openChoice(item);
+    openChoice(place, own);
   };
   const cancel = (): void => {
     toggle.current?.focus();
-    closeChoice(key);
+    closeChoice(id);
   };
 
   return (
-    <ItemFrame
-      title={
-        only ? (
-          <>
-            Choose a license for <Name>{only.name}</Name>
-          </>
-        ) : (
-          <>
-            Choose a license for {formatCount(packs.length, "pack")}{" "}
-            {vendor === null ? (
-              "without a vendor"
-            ) : (
-              <>
-                by <Name>{vendor}</Name>
-              </>
-            )}
-          </>
-        )
+    <Notice
+      type={item.type}
+      subject={subject}
+      fact={
+        item.packs.length === 0
+          ? "None of these packs waits for a license any more."
+          : formatCount(item.packs.length, "Pack")
       }
       actions={
         <button
@@ -91,26 +91,22 @@ export function ChooseLicense({ item, tell, choice }: ChooseLicenseProps) {
           {isOpen ? "Cancel" : "Choose License"}
         </button>
       }
-      form={isOpen && <ChoiceForm item={item} tell={tell} choice={choice} toggle={toggle} />}
-    >
-      <p>
-        {packs.length === 0
-          ? "None of these packs waits for a license here any more."
-          : "No license was found. The one that you choose still has to be confirmed."}
-      </p>
-    </ItemFrame>
+      form={isOpen && <ChoiceForm id={id} item={own} tell={tell} choice={choice} toggle={toggle} />}
+    />
   );
 }
 
 interface ChoiceFormProps extends Pick<ChooseLicenseProps, "item" | "tell"> {
+  /** Under which the choice is kept. */
+  readonly id: string;
   readonly choice: LicenseChoice;
   /** What gets the focus when the form is closed with the focus in it. */
   readonly toggle: RefObject<HTMLButtonElement | null>;
 }
 
-function ChoiceForm({ item: { key, packs }, tell, choice, toggle }: ChoiceFormProps) {
+function ChoiceForm({ id, item: { key, packs }, tell, choice, toggle }: ChoiceFormProps) {
   const { selected, license: licenseId, name, url, added, attempt, problem } = choice;
-  const id = useId();
+  const fieldId = useId();
   const form = useRef<HTMLFormElement>(null);
   useFocusHandedOn(form, toggle);
   const client = useQueryClient();
@@ -121,7 +117,7 @@ function ChoiceForm({ item: { key, packs }, tell, choice, toggle }: ChoiceFormPr
   const chosen = packs.filter((pack) => selected.has(pack.id));
 
   const choose = (): Promise<void> =>
-    tryChoice(key, async ({ isCancelled, change }) => {
+    tryChoice(id, async ({ isCancelled, change }) => {
       tell(null);
       const packIds = chosen.map((pack) => pack.id);
       const isNew = licenseId === NEW_LICENSE;
@@ -154,12 +150,11 @@ function ChoiceForm({ item: { key, packs }, tell, choice, toggle }: ChoiceFormPr
         throw new Error(describeProblem(error as Error, ONLY_ADDED), { cause: error });
       }
       // Before the item leaves, so that the focus is on it and goes on from there.
-      closeChoice(key);
+      closeChoice(id);
       await refreshInbox(client);
       tell(
         <>
-          <Name>{license.name}</Name> was chosen for {formatCount(packIds.length, "pack")}. It still
-          has to be confirmed.
+          <Name>{license.name}</Name> was chosen for {formatCount(packIds.length, "pack")}.
         </>,
       );
     });
@@ -169,13 +164,13 @@ function ChoiceForm({ item: { key, packs }, tell, choice, toggle }: ChoiceFormPr
     const request: CreateLicenseRequest = { name, url: url || null };
     const created = await sendJson<Created>("POST", "/licenses", request);
     const license = { id: created.id, name };
-    changeChoice(key, { added: license, license: license.id });
+    changeChoice(id, { added: license, license: license.id });
     return license;
   };
 
   const select = (packId: string, isSelected: boolean): void => {
     const others = [...selected].filter((other) => other !== packId);
-    changeChoice(key, { selected: new Set(isSelected ? [...others, packId] : others) });
+    changeChoice(id, { selected: new Set(isSelected ? [...others, packId] : others) });
   };
   const submit = (event: SubmitEvent): void => {
     event.preventDefault();
@@ -191,9 +186,7 @@ function ChoiceForm({ item: { key, packs }, tell, choice, toggle }: ChoiceFormPr
           <button
             type="button"
             className="plain"
-            onClick={() =>
-              changeChoice(key, { selected: isAllSelected ? new Set() : idsOf(packs) })
-            }
+            onClick={() => changeChoice(id, { selected: isAllSelected ? new Set() : idsOf(packs) })}
           >
             {isAllSelected ? "Select None" : "Select All"}
           </button>
@@ -213,14 +206,14 @@ function ChoiceForm({ item: { key, packs }, tell, choice, toggle }: ChoiceFormPr
           ))}
         </ul>
       </fieldset>
-      <label htmlFor={`${id}license`}>License</label>
+      <label htmlFor={`${fieldId}license`}>License</label>
       <select
-        id={`${id}license`}
+        id={`${fieldId}license`}
         required
         value={licenseId}
-        onChange={(event) => changeChoice(key, { license: event.target.value })}
+        onChange={(event) => changeChoice(id, { license: event.target.value })}
       >
-        <option value="">Select a license</option>
+        <option value="">Select License</option>
         <option value={NEW_LICENSE}>New License</option>
         {licenses.map((license) => (
           <option key={license.id} value={license.id}>
@@ -230,20 +223,20 @@ function ChoiceForm({ item: { key, packs }, tell, choice, toggle }: ChoiceFormPr
       </select>
       {licenseId === NEW_LICENSE && (
         <>
-          <label htmlFor={`${id}name`}>Name</label>
+          <label htmlFor={`${fieldId}name`}>Name</label>
           <input
-            id={`${id}name`}
+            id={`${fieldId}name`}
             required
             maxLength={MAX_NAME}
             value={name}
-            onChange={(event) => changeChoice(key, { name: event.target.value })}
+            onChange={(event) => changeChoice(id, { name: event.target.value })}
           />
-          <label htmlFor={`${id}url`}>Address, if there is one</label>
+          <label htmlFor={`${fieldId}url`}>Address</label>
           <input
-            id={`${id}url`}
+            id={`${fieldId}url`}
             type="url"
             value={url}
-            onChange={(event) => changeChoice(key, { url: event.target.value })}
+            onChange={(event) => changeChoice(id, { url: event.target.value })}
           />
         </>
       )}
