@@ -20,6 +20,12 @@ const setting = (page: Page, name: string): Locator =>
     .locator("dl > div")
     .filter({ has: page.getByText(name, { exact: true }) });
 
+const noPassword = (page: Page): Locator =>
+  page
+    .getByRole("main")
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("heading", { name: "No Password Set" }) });
+
 /** Starts Satchel anew with other settings, as far as a page can tell. */
 async function answerWith(page: Page, change: (settings: Settings) => Settings): Promise<void> {
   await page.route(SETTINGS, async (route) => {
@@ -33,14 +39,11 @@ const withPassword = (settings: Settings): Settings => ({ ...settings, hasPasswo
 test("AC-A3 Settings lists each optional tool as missing", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const page = await site.open("/settings");
-  for (const [place, name] of ["7-Zip", "ffmpeg", "Blender"].entries()) {
+  for (const [place, name] of ["7-Zip", "FFmpeg", "Blender"].entries()) {
     const tool = setting(page, name);
     await tool.getByText("Missing", { exact: true }).waitFor();
     await tool.getByText(TOOLS[place] ?? "", { exact: true }).waitFor();
   }
-  await setting(page, "7-Zip")
-    .getByText(/7z and rar archives/)
-    .waitFor();
   assert.equal(await page.getByText("Found", { exact: true }).count(), 0);
 });
 
@@ -59,19 +62,16 @@ test("AC-U121 Settings says what is set", TEST_TIMEOUT, async (t) => {
   const downloads = join(site.root, "library", "downloads");
   await setting(page, "Downloads").getByText(downloads, { exact: true }).waitFor();
   await setting(page, "7-Zip").getByText("Found", { exact: true }).waitFor();
-  await setting(page, "ffmpeg").getByText("Missing", { exact: true }).waitFor();
-  await setting(page, "ffmpeg").getByText(`There is no program at ${absent}.`).waitFor();
-  // What is not used yet is no reason to install anything.
-  await setting(page, "ffmpeg")
-    .getByText(/does not use it yet/)
-    .waitFor();
+  await setting(page, "FFmpeg").getByText("Missing", { exact: true }).waitFor();
+  await setting(page, "FFmpeg").getByText(absent, { exact: true }).waitFor();
 
   const password = setting(page, "Password");
-  await password.getByText("No password is set").waitFor();
-  await password.getByText(/Anyone who can reach the port of Satchel can act as you/).waitFor();
+  await password.getByText("Off", { exact: true }).waitFor();
+  await noPassword(page).getByText("Anyone on the network can change the library.").waitFor();
   await password.getByText("UI_PASSWORD", { exact: true }).waitFor();
-  // Nothing can be changed here.
-  assert.equal(await page.getByRole("main").locator("button, input, select, textarea").count(), 0);
+  // Nothing but the theme can be changed here.
+  const controls = page.getByRole("main").locator("button, input, select, textarea");
+  assert.deepEqual(await controls.allTextContents(), ["System", "Light", "Dark"]);
 });
 
 test("AC-U121 Settings says that a password is set", TEST_TIMEOUT, async (t) => {
@@ -80,8 +80,9 @@ test("AC-U121 Settings says that a password is set", TEST_TIMEOUT, async (t) => 
   await page.getByLabel("Password").fill("correct horse");
   await page.getByRole("button", { name: "Log In" }).click();
   const password = setting(page, "Password");
-  await password.getByText("A password is set").waitFor();
-  assert.equal(await password.getByText(/Anyone who can reach/).count(), 0);
+  await password.getByText("On", { exact: true }).waitFor();
+  await password.getByRole("button", { name: "Log Out" }).waitFor();
+  assert.equal(await noPassword(page).count(), 0);
   assert.doesNotMatch(await page.content(), /correct horse/);
 });
 
@@ -89,7 +90,7 @@ test("AC-U122 Settings shows what Satchel was started with last", TEST_TIMEOUT, 
   const site = await openSite(t);
   const page = await site.open("/settings", { expected: [/ERR_INTERNET_DISCONNECTED/] });
   const password = setting(page, "Password");
-  await password.getByText("No password is set").waitFor();
+  await password.getByText("Off", { exact: true }).waitFor();
 
   // While the page is open, Satchel goes away and comes back.
   await page.context().setOffline(true);
@@ -98,14 +99,14 @@ test("AC-U122 Settings shows what Satchel was started with last", TEST_TIMEOUT, 
   await answerWith(page, withPassword);
   await page.context().setOffline(false);
   await page.clock.fastForward(POLL_MS);
-  await password.getByText("A password is set").waitFor();
+  await password.getByText("On", { exact: true }).waitFor();
 
   // While another page is open, nobody sees Satchel go.
   await page.getByRole("link", { name: "Licenses" }).click();
   await page.getByRole("heading", { level: 1, name: "Licenses" }).waitFor();
   await page.unroute(SETTINGS);
   await page.getByRole("link", { name: "Settings" }).click();
-  await password.getByText("No password is set").waitFor();
+  await password.getByText("Off", { exact: true }).waitFor();
 });
 
 test("AC-U122 a change of the library offers nothing on Settings", TEST_TIMEOUT, async (t) => {

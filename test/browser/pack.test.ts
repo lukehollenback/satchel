@@ -121,9 +121,9 @@ test("AC-U95 the page of a pack shows what is known about it", TEST_TIMEOUT, asy
   for (const text of ["Stone Works", "Version 2.1", "No License"]) {
     await main.getByText(text, { exact: true }).first().waitFor();
   }
-  const store = main.getByRole("link", { name: "Source" });
-  assert.equal(await store.getAttribute("href"), "https://store.example/castle");
-  assert.equal(await store.getAttribute("rel"), "noreferrer");
+  const source = main.getByRole("link", { name: "Source", exact: true });
+  assert.equal(await source.getAttribute("href"), "https://store.example/castle");
+  assert.equal(await source.getAttribute("rel"), "noreferrer");
   await assets(page).first().waitFor();
   assert.equal(await assets(page).count(), 1);
 
@@ -551,6 +551,10 @@ test(
         const page = await site.open(`/packs/${packId}`, { viewport });
         await page.getByRole("heading", { level: 1 }).first().waitFor();
         await page.getByText("About This Pack").click();
+        // Away from the bars, which lie over both ends of the page.
+        await page.evaluate(
+          `document.querySelector("[data-asset]").scrollIntoView({ block: "center" })`,
+        );
         await assets(page).first().click();
         await panelOf(page).getByRole("heading", { level: 1 }).waitFor();
         assert.equal(await page.locator("main img, aside img, b:has-text('bold')").count(), 0);

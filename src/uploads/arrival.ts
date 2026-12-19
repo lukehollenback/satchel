@@ -32,7 +32,7 @@ export interface WholeUpload {
 export class HalfAddedError extends Error {
   constructor(errors: readonly unknown[]) {
     super(
-      "The upload was only partly added to downloads, and could not be taken back. The next start of Satchel adds the rest.",
+      "The upload was only partly added to downloads. The next start of Satchel adds the rest.",
       { cause: new AggregateError(errors) },
     );
     this.name = "HalfAddedError";

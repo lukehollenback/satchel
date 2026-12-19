@@ -89,8 +89,7 @@ test("a sidecar that was applied by the import is not applied again", () =>
 
 test("AC-A12 a late sidecar that was started 3 times is refused, until it changes or a person asks", () =>
   withPack(async (lib) => {
-    const error =
-      "Applying the sidecar was interrupted 3 times and was not tried again. Use apply-sidecar.";
+    const error = "Applying the sidecar was interrupted 3 times.";
     await writeSidecar(lib, "pack.zip", sidecarJson({ name: "One" }));
     await scan(lib);
     await leaveKilled(lib, "apply-sidecar", 3);
@@ -120,7 +119,7 @@ test("AC-S12 a late sidecar is left for the next scan when the archive is anothe
     await runJobs(lib);
     const [job] = await jobStates(lib.ctx);
     assert.equal(job?.state, "failed");
-    assert.match(job?.error ?? "", /"pack\.zip" is gone or changed after it was scanned/);
+    assert.match(job?.error ?? "", /archive of the sidecar is gone or changed/);
     const archive = await only(lib);
     assert.deepEqual(
       [await packName(lib), archive.sidecar_sha256, archive.sidecar_error],
@@ -242,7 +241,7 @@ test("AC-S7 a late invalid sidecar fails with the reason, changes nothing, and i
     await scanAndImport(lib);
     const [job] = await jobStates(lib.ctx);
     assert.equal(job?.state, "failed");
-    assert.match(job?.error ?? "", /pack\.zip\.satchel\.json.*pack\.status → /);
+    assert.match(job?.error ?? "", /^The sidecar is not valid\. pack\.status → /);
     assert.match((await only(lib)).sidecar_error ?? "", /pack\.status → /);
     assert.equal((await only(lib)).state, "imported");
     assert.deepEqual(await dumpLibrary(lib.ctx), before);
@@ -409,7 +408,7 @@ test("AC-S14 a sidecar that another program never lets go is refused, and applie
     const waits = await importWhileWriting(lib, write, { beforeOpen });
     assert.equal(waits * SIDECAR_PAUSE_MS, 30_000);
     const { sidecar_error, report } = await only(lib);
-    const problem = '"pack.zip.satchel.json" was not applied. Another program is using it.';
+    const problem = "Another program is using the sidecar.";
     assert.equal(sidecar_error, problem);
     assert.deepEqual(JSON.parse(report ?? "").warnings, [problem]);
     assert.equal(await packName(lib), "Pack");

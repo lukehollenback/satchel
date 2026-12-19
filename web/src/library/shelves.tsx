@@ -22,7 +22,7 @@ import {
   topAfter,
   topOf,
 } from "./shelf-places.ts";
-import { endOfView, useView } from "./view.ts";
+import { spanInView, useView } from "./view.ts";
 
 /** More shelves are read when fewer than this many pixels are left below the view. */
 const AHEAD = 1500;
@@ -72,7 +72,8 @@ export function Shelves(props: ShelvesProps) {
   const placing = useMemo(
     () => ({
       anchorAt: (top: number) => {
-        const bottom = endOfView(list.current as HTMLElement, top);
+        const seen = spanInView(list.current as HTMLElement);
+        const bottom = top + seen.bottom - seen.top;
         return anchorAt(placed, { top, bottom }, latest.current);
       },
       topOf: (anchor: Anchor) => topOf(placed, anchor),

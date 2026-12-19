@@ -442,8 +442,7 @@ test("AC-U90 what is too large is told before anything of the drop is sent", asy
   const view = await look();
   assert.deepEqual(server.calls, ["open a.zip", "open fits/1"]);
   const problems = new Map(view.notAdded.map(({ name, error }) => [name, error?.message]));
-  const most =
-    "and an archive or folder may have at most 40 B. EXTRACT_MAX_BYTES raises the limit.";
+  const most = "more than the limit of 40 B. EXTRACT_MAX_BYTES raises it.";
   assert.deepEqual(Object.fromEntries(problems), {
     [`${large}.zip`]: `This has 45 B, ${most}`,
     big: `This has 57 B, ${most} The archives in it can be dropped on their own.`,

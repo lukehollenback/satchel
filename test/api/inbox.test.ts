@@ -233,9 +233,9 @@ test("AC-L10 a license that is given to a pack has its page read at once", async
   assert.equal(given.status, 204);
   assert.equal(api.wakes(), 1);
   // Other terms give a curated license a copy of its own, whose page waits to be read too.
-  const { revision } = await api.read(`/licenses/${licenseId}`, licenseDetailsSchema);
+  const { editRevision: revision } = await api.read(`/licenses/${licenseId}`, licenseDetailsSchema);
   const terms = { revision, terms: { attribution_required: { value: "yes" } } };
-  const edited = await api.post(`/licenses/${licenseId}/terms`, terms, "PATCH");
+  const edited = await api.post(`/licenses/${licenseId}`, terms, "PATCH");
   assert.equal(edited.status, 200, await edited.text());
   assert.equal(api.wakes(), 2);
 });
@@ -316,9 +316,9 @@ test("AC-L28 AC-U10 nothing waits for a page when none may be read", async (t) =
   assert.equal(given.status, 204);
   assert.deepEqual([await jobs(), await missing()], [[], ["MIT License"]], "A license is given.");
 
-  const { revision } = await api.read(`/licenses/${mit}`, licenseDetailsSchema);
+  const { editRevision: revision } = await api.read(`/licenses/${mit}`, licenseDetailsSchema);
   const terms = { revision, terms: { attribution_required: { value: "no" } } };
-  assert.equal((await api.post(`/licenses/${mit}/terms`, terms, "PATCH")).status, 200);
+  assert.equal((await api.post(`/licenses/${mit}`, terms, "PATCH")).status, 200);
   assert.deepEqual([await jobs(), await missing()], [[], ["MIT License (local copy)"]], "Terms.");
 
   const lib = { inDownloads: async (path: string) => join(api.config.downloadsDir, path) };

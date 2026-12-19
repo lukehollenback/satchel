@@ -4,15 +4,17 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
 import type { Address } from "../address.ts";
-import { go, Link, readCurrentAddress } from "../navigation.tsx";
+import { Glyph } from "../glyph.tsx";
+import { go, readCurrentAddress } from "../navigation.tsx";
 import { Loaded } from "../page.tsx";
 import { useRead } from "../queries.ts";
-import { formatLength, formatNumber, KIND_NAMES } from "../words.ts";
-import { AppliedLicense, LicenseTerms } from "./applied-license.tsx";
+import { Sheet } from "../sheet.tsx";
+import { LicenseCard } from "./applied-license.tsx";
+import { AssetFacts } from "./asset-facts.tsx";
 import { AssetFiles } from "./asset-files.tsx";
-import { CopyPath } from "./copy-path.tsx";
-import { soundOf } from "./files.ts";
-import { Regroup } from "./regroup.tsx";
+import { AssetNotices } from "./asset-notices.tsx";
+import { AssetTitle } from "./asset-title.tsx";
+import { Regroup, type RegroupForm } from "./regroup.tsx";
 import { type Regrouped, RegroupedNote } from "./regrouped.tsx";
 import { Stage } from "./stage.tsx";
 import { TagList } from "./tag-list.tsx";
@@ -28,49 +30,50 @@ interface Note {
   readonly isSeen: boolean;
 }
 
-/** The open asset, beside the library or a pack (spec §11, AC-U91). */
+/** The open asset, beside the library or a pack, or over it in a small window (spec §11, AC-U91). */
 export function AssetPanel({ address }: AssetPanelProps) {
-  const { asset: id, ...closed } = address;
-  const panel = useRef<HTMLElement>(null);
+  const id = address.asset;
+  const top = useRef<HTMLDivElement>(null);
   const [note, setNote] = useState<Note | null>(null);
   const isHere = note !== null && note.done.asset.id === id;
   // It is told once. Who comes back to the asset later does not need it again (AC-U99).
   if (isHere && !note.isSeen) setNote({ ...note, isSeen: true });
   if (note?.isSeen && !isHere) setNote(null);
-  useFocusWhenOpened(panel, id);
+  useFocusWhenOpened(top, id);
   const tell = (done: Regrouped): void => {
     setNote({ done, isSeen: false });
     const current = readCurrentAddress();
     // It can be another one by now, or none.
     if (current.asset !== done.asset.id && !done.goneIds.includes(current.asset ?? "")) return;
     go({ ...current, asset: done.asset.id }, { isReplacing: true });
-    focusTop(panel.current);
+    focusPanel(top.current);
   };
   if (id === undefined) return null;
   return (
-    <aside ref={panel} className="asset" aria-label="Asset" tabIndex={-1}>
-      <button type="button" className="plain close" onClick={() => go(closed)}>
-        Close
-      </button>
-      {/* Always there, so that a screen reader says what comes into it. */}
-      <div role="status">{isHere && <RegroupedNote done={note.done} address={address} />}</div>
-      <OpenAsset key={id} id={id} address={address} onRegrouped={tell} />
-    </aside>
+    <OpenAsset
+      id={id}
+      address={address}
+      top={top}
+      done={isHere ? note.done : null}
+      onRegrouped={tell}
+    />
   );
 }
 
 /** A reload opens the same asset and leaves the focus alone. Only a person moves it. */
-function useFocusWhenOpened(panel: RefObject<HTMLElement | null>, id: string | undefined): void {
+function useFocusWhenOpened(top: RefObject<HTMLElement | null>, id: string | undefined): void {
   const shown = useRef(id);
   useEffect(() => {
     if (shown.current === id) return;
     shown.current = id;
-    focusTop(panel.current);
-  }, [panel, id]);
+    focusPanel(top.current);
+  }, [top, id]);
 }
 
-function focusTop(panel: HTMLElement | null): void {
-  if (panel === null) return;
+/** Gives the focus to the panel that something is in, and shows its beginning. */
+function focusPanel(inside: HTMLElement | null): void {
+  const panel = inside?.closest<HTMLElement>(".asset");
+  if (!panel) return;
   panel.focus();
   panel.scrollTop = 0;
 }
@@ -78,63 +81,76 @@ function focusTop(panel: HTMLElement | null): void {
 interface OpenAssetProps {
   readonly id: string;
   readonly address: Address;
+  readonly top: RefObject<HTMLDivElement | null>;
+  readonly done: Regrouped | null;
   readonly onRegrouped: (done: Regrouped) => void;
 }
 
-function OpenAsset({ id, ...props }: OpenAssetProps) {
+function OpenAsset({ id, address, top, done, onRegrouped }: OpenAssetProps) {
   const asset = useRead<AssetDetailsView>(`/assets/${id}`);
-  return <Loaded query={asset}>{(details) => <AssetDetails {...props} asset={details} />}</Loaded>;
+  const [regrouping, setRegrouping] = useState<{ id: string; form: RegroupForm } | null>(null);
+  const form = regrouping?.id === id ? regrouping.form : null;
+  const close = (): void => {
+    const { asset: _, ...closed } = address;
+    go(closed);
+  };
+  return (
+    <Sheet
+      label="Asset"
+      className="asset"
+      // What was chosen and typed would be lost with it (AC-U145).
+      onClose={() => {
+        if (form === null) close();
+      }}
+    >
+      <div ref={top} className="asset-top">
+        <div className="asset-title">
+          {asset.data !== undefined && <AssetTitle asset={asset.data} address={address} />}
+        </div>
+        <button type="button" className="round" aria-label="Close" title="Close" onClick={close}>
+          <Glyph name="close" />
+        </button>
+      </div>
+      {/* Always there, so that a screen reader says what comes into it. */}
+      <div role="status">{done !== null && <RegroupedNote done={done} address={address} />}</div>
+      <Loaded query={asset}>
+        {(details) => (
+          <AssetDetails
+            key={id}
+            asset={details}
+            form={form}
+            onForm={(opened) => setRegrouping(opened && { id, form: opened })}
+            onRegrouped={onRegrouped}
+          />
+        )}
+      </Loaded>
+    </Sheet>
+  );
 }
 
-interface AssetDetailsProps extends Omit<OpenAssetProps, "id"> {
+interface AssetDetailsProps {
   readonly asset: AssetDetailsView;
+  readonly form: RegroupForm | null;
+  readonly onForm: (form: RegroupForm | null) => void;
+  readonly onRegrouped: (done: Regrouped) => void;
 }
 
-function AssetDetails({ asset, address, onRegrouped }: AssetDetailsProps) {
-  const { name, isAgentNamed, description, tags, path, license, hasOwnLicense, files } = asset;
+function AssetDetails({ asset, form, onForm, onRegrouped }: AssetDetailsProps) {
+  const { description, tags, license, hasOwnLicense } = asset;
   return (
     <>
-      <h1 dir="auto">{name}</h1>
-      {isAgentNamed && <p className="quiet">An agent chose this name, and nobody checked it.</p>}
-      <p className="quiet">{describeKind(asset)}</p>
+      <AssetNotices asset={asset} />
       <Stage asset={asset} />
       {description !== null && (
         <p className="prose" dir="auto">
           {description}
         </p>
       )}
-      {tags.length > 0 && <TagList tags={tags} />}
-      <CopyPath path={path} />
-      <section>
-        <h2>License</h2>
-        <AppliedLicense license={license} />
-        {hasOwnLicense && <p className="quiet">Only of this asset, not of its pack.</p>}
-        {license !== null && <LicenseTerms terms={license.terms} />}
-      </section>
-      <section>
-        <h2>Pack</h2>
-        <p>
-          <Link
-            to={{ page: "pack", id: asset.packId, asset: asset.id, filter: address.filter }}
-            dir="auto"
-          >
-            {asset.packName}
-          </Link>
-        </p>
-      </section>
-      <AssetFiles files={files} />
-      <Regroup asset={asset} onDone={onRegrouped} />
+      <TagList tags={tags} />
+      <AssetFacts asset={asset} />
+      <LicenseCard license={license} isOwn={hasOwnLicense} />
+      <AssetFiles files={asset.files} />
+      <Regroup asset={asset} open={form} onOpen={onForm} onDone={onRegrouped} />
     </>
   );
-}
-
-function describeKind(asset: AssetDetailsView): string {
-  const { kind, width, height } = asset;
-  const length = soundOf(asset)?.durationMs ?? null;
-  if (length !== null) return `${KIND_NAMES[kind]}, ${formatLength(length)} long`;
-  const size =
-    width === null || height === null
-      ? ""
-      : `, ${formatNumber(width)} × ${formatNumber(height)} pixels`;
-  return `${KIND_NAMES[kind]}${size}`;
 }

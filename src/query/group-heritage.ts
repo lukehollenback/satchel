@@ -39,6 +39,15 @@ export function ownLicense(asset: PackAsset): AppliedLicense | null {
   };
 }
 
+/**
+ * The license that applies to an asset. It is its own when set, otherwise that of its pack (spec
+ * §7), about which a person can have decided for the asset too.
+ */
+export function licenseOfAsset(asset: PackAsset, pack: AppliedLicense): AppliedLicense {
+  const isSettled = pack.isDecided || isDecided(asset, "license");
+  return ownLicense(asset) ?? { ...pack, isDecided: isSettled };
+}
+
 /** True when a person wrote or accepted the value of a field. */
 export function isDecided(asset: PackAsset, field: string): boolean {
   return asset.written.get(field)?.isDecided === true;
@@ -98,9 +107,16 @@ export async function carryLicense(
   existing: PackAsset | null,
   pack: { readonly id: string; readonly license: AppliedLicense },
 ): Promise<boolean> {
-  const licenseOf = (asset: PackAsset): AppliedLicense => ownLicense(asset) ?? pack.license;
+  const licenseOf = (asset: PackAsset): AppliedLicense => licenseOfAsset(asset, pack.license);
   const first = origins.find((origin) => ownLicense(origin) !== null);
-  if (!first?.licenseId) return false;
+  if (!first?.licenseId) {
+    // The files stay with the license of the pack when a person took one of them back to it.
+    const settled = origins.find((origin) => isDecided(origin, "license"));
+    if (settled && settled.id !== assetId) {
+      await copyProvenance(importer, { entity: "asset", id: settled.id }, assetId, "license");
+    }
+    return false;
+  }
   const states = new Set(origins.map((origin) => licenseOf(origin).state));
   const state = LICENSE_STATES.find((candidate) => states.has(candidate)) ?? "unknown";
   // A person's choice stays protected, also when the state it had is gone.
@@ -119,9 +135,10 @@ export async function carryLicense(
   ) {
     await setAssetLicense(importer, assetId, first.licenseId, state, copyId);
   }
-  const owner = ownLicense(source)
-    ? ({ entity: "asset", id: source.id } as const)
-    : ({ entity: "pack", id: pack.id } as const);
+  const owner =
+    ownLicense(source) || isDecided(source, "license")
+      ? ({ entity: "asset", id: source.id } as const)
+      : ({ entity: "pack", id: pack.id } as const);
   if (owner.id !== assetId) await copyProvenance(importer, owner, assetId, "license");
   if (state === "confirmed" || !confirmed) return false;
   // Only a person can confirm a license, so it was accepted even if the record does not say so.

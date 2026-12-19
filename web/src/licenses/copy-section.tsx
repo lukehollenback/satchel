@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { type RefObject, useState } from "react";
 
 import type { LicenseDetailsView } from "../../../src/api/contract.ts";
 import { sendJson } from "../api.ts";
+import { Glyph } from "../glyph.tsx";
 import { CopyMissing } from "../license-state.tsx";
 import { formatTime } from "../words.ts";
 import { AddCopy } from "./add-copy.tsx";
@@ -13,6 +14,7 @@ import { Problem } from "./problem.tsx";
 import { problemOf, useChange } from "./use-change.ts";
 
 type Copy = LicenseDetailsView["copies"][number];
+type Visit = NonNullable<LicenseDetailsView["lastVisit"]>;
 
 /** Which copy is shown. It holds until there is a newer one. */
 interface View {
@@ -37,11 +39,13 @@ interface Result {
 export interface CopySectionProps {
   readonly license: LicenseDetailsView;
   readonly draft: LicenseDraft;
+  /** Takes the field for a text while there is one, for who leads a person there. */
+  readonly field: RefObject<HTMLTextAreaElement | null>;
   readonly onSaved: (copyId: string) => void;
 }
 
 /** The text of the license, in the same two fields on every page (spec §7.1, AC-L17). */
-export function CopySection({ license, draft, onSaved }: CopySectionProps) {
+export function CopySection({ license, draft, field, onSaved }: CopySectionProps) {
   const { copies } = license;
   const newest = copies[0];
   const [view, setView] = useState(() => viewOf(newest, draft.known.copyIds));
@@ -66,106 +70,84 @@ export function CopySection({ license, draft, onSaved }: CopySectionProps) {
     setIsAdding(false);
     setResult({
       copyId,
-      text: isNew
-        ? "The copy is saved."
-        : "The newest copy has this text already, so nothing was added.",
+      text: isNew ? "Copy Saved" : "The newest copy has this text already.",
     });
   };
 
   return (
-    <section aria-labelledby="copy" tabIndex={-1}>
+    <section className="glass card copy-section" aria-labelledby="copy" tabIndex={-1}>
       <h2 id="copy">Copy</h2>
-      <dl className="fields">
-        <dt>Source</dt>
-        <dd>
-          <Source license={license} copy={copy} />
-        </dd>
-        <dt>Copy</dt>
-        <dd>
-          {copy === undefined ? (
-            <p>
-              <CopyMissing /> <span className="quiet">{adviceFor(license)}</span>
-            </p>
-          ) : (
-            <>
-              {copies.length > 1 && (
-                <label className="versions">
-                  Show the Copy of
-                  <select
-                    value={copy.id}
-                    onChange={(event) =>
-                      setView({ ...view, copyId: event.target.value, isCompared: false })
-                    }
-                  >
-                    {copies.map((each, place) => (
-                      <option key={each.id} value={each.id}>
-                        {formatTime(each.takenAt)}
-                        {place === 0 && " (the newest)"}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <CopyText copy={copy} />
-              <p className="quiet">{describeOrigin(copy)}.</p>
-              {typeof copy.text === "string" && typeof older?.text === "string" && (
-                <>
-                  <button
-                    type="button"
-                    className="plain"
-                    aria-expanded={view.isCompared}
-                    onClick={() => setView({ ...view, isCompared: !view.isCompared })}
-                  >
-                    {view.isCompared ? "Hide the Comparison" : "Compare With the Copy Before"}
-                  </button>
-                  {view.isCompared && (
-                    <Comparison
-                      before={older.text}
-                      after={copy.text}
-                      title={`What Changed Since ${formatTime(older.takenAt)}`}
-                    />
-                  )}
-                </>
-              )}
-            </>
-          )}
-          {isAddShown ? (
-            <AddCopy
-              licenseId={license.id}
-              draft={draft}
-              takesFocus={isAdding}
-              onStart={() => setResult(null)}
-              onSaved={saved}
-            />
-          ) : (
-            <p>
-              <button
-                type="button"
-                className="plain"
-                onClick={() => {
-                  setResult(null);
-                  setIsAdding(true);
-                }}
-              >
-                Add Another Text
-              </button>
-            </p>
-          )}
-          <p role="status" className="ok">
-            {isResultOld ? null : result?.text}
-          </p>
-          {license.url !== null && <Visits license={license} onCheck={() => setResult(null)} />}
-        </dd>
+      <dl className="rows">
+        <div className="kv">
+          <dt>Source</dt>
+          <dd>
+            <Source license={license} copy={copy} />
+          </dd>
+        </div>
+        <div className="kv">
+          <dt>Saved</dt>
+          <dd>
+            {copy === undefined ? (
+              <CopyMissing />
+            ) : (
+              <Versions
+                copies={copies}
+                shownId={copy.id}
+                onChoose={(copyId) => setView({ ...view, copyId, isCompared: false })}
+              />
+            )}
+          </dd>
+          {copy !== undefined && <dd className="end">{ORIGINS[copy.source]}</dd>}
+        </div>
+        {license.url !== null && <Visits license={license} onCheck={() => setResult(null)} />}
       </dl>
+      {copy !== undefined && <CopyText copy={copy} />}
+      <div className="copy-acts">
+        {typeof copy?.text === "string" && typeof older?.text === "string" && (
+          <button
+            type="button"
+            className="plain unfolds"
+            aria-expanded={view.isCompared}
+            onClick={() => setView({ ...view, isCompared: !view.isCompared })}
+          >
+            Compare with Previous
+          </button>
+        )}
+        {!isAddShown && (
+          <button
+            type="button"
+            className="plain"
+            onClick={() => {
+              setResult(null);
+              setIsAdding(true);
+            }}
+          >
+            Add Copy
+          </button>
+        )}
+        <p role="status" className="ok">
+          {isResultOld ? null : result?.text}
+        </p>
+      </div>
+      {view.isCompared && typeof copy?.text === "string" && typeof older?.text === "string" && (
+        <Comparison
+          before={older.text}
+          after={copy.text}
+          title={`Changes Since ${formatTime(older.takenAt)}`}
+        />
+      )}
+      {isAddShown && (
+        <AddCopy
+          licenseId={license.id}
+          draft={draft}
+          field={field}
+          takesFocus={isAdding}
+          onStart={() => setResult(null)}
+          onSaved={saved}
+        />
+      )}
     </section>
   );
-}
-
-function adviceFor({ url, isVisitPending }: LicenseDetailsView): string {
-  if (isVisitPending)
-    return "Satchel is about to read the page. You can also add the text yourself.";
-  if (url === null) return "Paste the text here, or choose a file that has it.";
-  return "Open the source, copy its text and paste it here.";
 }
 
 /** Where the text that is shown is from, or where one can be found when there is none. */
@@ -178,124 +160,125 @@ function Source({
 }) {
   const address = copy === undefined ? url : copy.url;
   const fileId = copy?.fileId ?? null;
+  // The address of the license is none of the text, which can be from anywhere (AC-U76).
   if (fileId === null && address === null) {
-    return <span className="quiet">{describeNoAddress(copy)}</span>;
+    return <span className="quiet">{copy === undefined ? "None" : ORIGINS[copy.source]}</span>;
   }
   const pack = uses.find(({ documents }) => documents.some((file) => file.fileId === fileId));
   const path = pack?.documents.find((file) => file.fileId === fileId)?.path;
   return (
     <>
       {fileId !== null && (
-        <p>
+        <span className="facts">
           <a href={fileAddress(fileId)} download dir="auto">
-            {path ?? "A file of a pack"}
+            {path ?? "Pack File"}
           </a>
           {pack !== undefined && (
-            <span className="quiet">
-              {" "}
-              in <bdi>{pack.name}</bdi>
+            <span className="chip">
+              <Glyph name="pack" />
+              <bdi>{pack.name}</bdi>
             </span>
           )}
-        </p>
+        </span>
       )}
       {address !== null && (
-        <p>
-          <a href={address} target="_blank" rel="noreferrer">
-            {address}
-          </a>
-        </p>
+        <a href={address} target="_blank" rel="noreferrer">
+          {address}
+        </a>
       )}
     </>
   );
 }
 
-/** The address of the license is none of the text, which can be from anywhere (AC-U76). */
-function describeNoAddress(copy: Copy | undefined): string {
-  switch (copy?.source) {
-    case undefined:
-      return "No address is known for this license.";
-    case "person":
-      return "Added by hand";
-    case "sidecar":
-      return "Came with a sidecar, without an address";
-    case "pack_file":
-      return "A file of a pack that is not there any more";
-    case "web_page":
-      return "A web page";
-  }
+/** How a copy came here. */
+const ORIGINS: Readonly<Record<Copy["source"], string>> = {
+  web_page: "Web Page",
+  pack_file: "Pack File",
+  person: "Added by Hand",
+  sidecar: "Sidecar",
+};
+
+interface VersionsProps {
+  readonly copies: readonly Copy[];
+  readonly shownId: string;
+  readonly onChoose: (copyId: string) => void;
+}
+
+/** When the text was taken. With several copies, each can be chosen by that. */
+function Versions({ copies, shownId, onChoose }: VersionsProps) {
+  const [newest, ...others] = copies;
+  if (others.length === 0) return newest && formatTime(newest.takenAt);
+  return (
+    <select aria-label="Copy" value={shownId} onChange={(event) => onChoose(event.target.value)}>
+      {copies.map((copy) => (
+        <option key={copy.id} value={copy.id}>
+          {formatTime(copy.takenAt)}
+          {copy === newest && " (Newest)"}
+        </option>
+      ))}
+    </select>
+  );
 }
 
 function CopyText({ copy: { text } }: { readonly copy: Copy }) {
-  if (text === null) {
-    return (
-      <p>
-        This copy is a file that Satchel cannot show as text. Save it from the source above to read
-        it.
-      </p>
-    );
-  }
+  // The file itself is the source above.
+  if (text === null) return <p className="copy-note">This copy is a file that holds no text.</p>;
   return <PlainText label="Copy" text={text} />;
 }
 
-function describeOrigin({ source, takenAt }: Copy): string {
-  const time = formatTime(takenAt);
-  switch (source) {
-    case "web_page":
-      return `Saved from the web page on ${time}`;
-    case "pack_file":
-      return `Saved from a file of a pack on ${time}`;
-    case "person":
-      return `Added by hand on ${time}`;
-    case "sidecar":
-      return `Came with a sidecar, which has it from ${time}`;
-  }
-}
+const OUTCOMES: Readonly<Record<Visit["outcome"], string>> = {
+  saved: "New Copy",
+  unchanged: "Same Text",
+  refused: "Refused",
+  failed: "Failed",
+};
 
 /** When the page at the address was last read, and what came of it (AC-L30, AC-U34). */
 function Visits({
-  license,
+  license: { id, isVisitPending, lastVisit },
   onCheck,
 }: {
   readonly license: LicenseDetailsView;
   readonly onCheck: () => void;
 }) {
-  const { id, isVisitPending, lastVisit } = license;
   const check = useChange({ send: () => sendJson("POST", `/licenses/${id}/check`, {}) });
   const isChecking = isVisitPending || check.isPending;
   return (
-    <div className="visits">
-      <button
-        type="button"
-        className="plain"
-        // A button that is disabled loses the focus, and it can be needed again.
-        aria-disabled={isChecking}
-        onClick={() => {
-          if (isChecking) return;
-          onCheck();
-          check.make(undefined);
-        }}
-      >
-        Check for Changes
-      </button>
-      <p role="status" className="quiet">
-        {isVisitPending ? "Checking…" : describeVisit(lastVisit)}
-      </p>
-      <Problem text={problemOf(check.error)} />
+    <div className="kv">
+      <dt>Last Check</dt>
+      <dd>
+        <div role="status" className="facts">
+          {isVisitPending ? "Checking…" : <LastVisit visit={lastVisit} />}
+        </div>
+        <Problem text={problemOf(check.error)} />
+      </dd>
+      <dd className="end">
+        <button
+          type="button"
+          className="plain"
+          // A button that is disabled loses the focus, and it can be needed again.
+          aria-disabled={isChecking}
+          onClick={() => {
+            if (isChecking) return;
+            onCheck();
+            check.make(undefined);
+          }}
+        >
+          Check for Changes
+        </button>
+      </dd>
     </div>
   );
 }
 
-function describeVisit(visit: LicenseDetailsView["lastVisit"]): string {
-  if (visit === null) return "The page was not checked yet.";
-  const start = `Last checked on ${formatTime(visit.at)}.`;
-  switch (visit.outcome) {
-    case "saved":
-      return `${start} A new copy was saved.`;
-    case "unchanged":
-      return `${start} The text is the same as that of the newest copy.`;
-    case "refused":
-      return `${start} The site refused. ${visit.reason ?? ""}`;
-    case "failed":
-      return `${start} That failed. ${visit.reason ?? ""}`;
-  }
+function LastVisit({ visit }: { readonly visit: Visit | null }) {
+  if (visit === null) return "Never";
+  const { at, outcome, reason } = visit;
+  return (
+    <>
+      <time dateTime={at}>{formatTime(at)}</time>
+      <strong>{OUTCOMES[outcome]}</strong>
+      {reason !== null && <span className="quiet">{reason}</span>}
+    </>
+  );
 }

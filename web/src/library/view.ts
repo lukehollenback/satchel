@@ -13,30 +13,27 @@ export interface View {
   readonly bottom: number;
 }
 
-/** How much of a page the bars at its top lie over. */
-const coveredIn = (main: HTMLElement): number =>
-  Number.parseFloat(getComputedStyle(main).scrollPaddingTop) || 0;
-
-/**
- * How far the view begins below the top of the element. Negative while that is not reached. The view
- * begins below the bars that lie over the page.
- */
-export function scrolledInto(element: HTMLElement): number {
-  const main = mainOf(element);
-  const top = main.getBoundingClientRect().top + coveredIn(main);
-  return top - element.getBoundingClientRect().top;
+/** The part of an element that a person can see, in pixels from its top. */
+export interface Span {
+  readonly top: number;
+  readonly bottom: number;
 }
 
-/** The end of a view that begins there. */
-export function endOfView(element: HTMLElement, top: number): number {
+/** Where the view of the page begins and ends in the element. It begins below the bars over the page. */
+export function spanInView(element: HTMLElement): Span {
   const main = mainOf(element);
-  return top + main.clientHeight - coveredIn(main);
+  const covered = Number.parseFloat(getComputedStyle(main).scrollPaddingTop) || 0;
+  const start = main.getBoundingClientRect().top - element.getBoundingClientRect().top;
+  return { top: start + covered, bottom: start + main.clientHeight };
 }
 
-/** Whether any of it is inside the view. */
+/** How far the view begins below the top of the element. Negative while that is not reached. */
+export const scrolledInto = (element: HTMLElement): number => spanInView(element).top;
+
+/** Whether any of it can be seen. */
 export function isSeen(element: HTMLElement): boolean {
-  const top = scrolledInto(element);
-  return top < element.offsetHeight && endOfView(element, top) > 0;
+  const { top, bottom } = spanInView(element);
+  return top < element.offsetHeight && bottom > 0;
 }
 
 /** Every page scrolls inside its `main`. */
@@ -53,8 +50,7 @@ export function windowOf(element: HTMLElement): HTMLElement {
 
 function readView(element: HTMLElement): View {
   const main = mainOf(element);
-  const top = scrolledInto(element);
-  const bottom = endOfView(element, top);
+  const { top, bottom } = spanInView(element);
   return {
     // What the page gave to the panel counts too, so that its coming and going changes nothing.
     width: element.clientWidth + windowOf(element).clientWidth - main.offsetWidth,

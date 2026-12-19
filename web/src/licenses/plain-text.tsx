@@ -11,10 +11,7 @@ export function PlainText({ label, text }: PlainTextProps) {
   return (
     <>
       {marked !== text && (
-        <p>
-          This text has characters that change its direction. They are written as codes, such as
-          [U+202E].
-        </p>
+        <p>Characters that turn the direction of text are shown as codes, such as [U+202E].</p>
       )}
       {/* It scrolls, so the keyboard has to reach it. */}
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: See above. */}

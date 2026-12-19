@@ -1,11 +1,11 @@
 import type { LicenseDetailsView } from "../../../src/api/contract.ts";
+import { cleanFields, fieldsOf, type LicenseFields } from "./license-fields.ts";
 import type { LicenseUse } from "./pack-choices.ts";
 import { cleanNote, type Term, type TermDrafts } from "./term-drafts.ts";
 
 /** A license as a person knows it. What differs from it is news to them (spec §11). */
 export interface KnownLicense {
-  readonly name: string;
-  readonly url: string | null;
+  readonly details: LicenseFields;
   readonly terms: readonly Term[];
   readonly copyIds: ReadonlySet<string>;
   readonly uses: readonly LicenseUse[];
@@ -18,14 +18,17 @@ export interface KnownLicense {
 export interface OwnChanges {
   /** The state that the page showed. */
   readonly shown: LicenseDetailsView;
+  readonly details: Partial<LicenseFields>;
   readonly terms: TermDrafts;
   readonly copyIds: readonly string[];
   /** The packs that they confirmed, as they were shown. */
   readonly uses: readonly LicenseUse[];
 }
 
-export function knownOf({ name, url, terms, copies, uses }: LicenseDetailsView): KnownLicense {
-  return { name, url, terms, copyIds: new Set(copies.map((copy) => copy.id)), uses };
+export function knownOf(license: LicenseDetailsView): KnownLicense {
+  const { terms, copies, uses } = license;
+  const copyIds = new Set(copies.map((copy) => copy.id));
+  return { details: fieldsOf(license), terms, copyIds, uses };
 }
 
 /** What a person knows after a change of their own. Of everything else they still know the old. */
@@ -33,6 +36,7 @@ export function withOwnChanges(known: KnownLicense, own: OwnChanges): KnownLicen
   const confirmedIds = new Set(own.uses.map((use) => use.packId));
   return {
     ...known,
+    details: { ...known.details, ...cleanFields(own.details) },
     terms: known.terms.map((term) => {
       const { value, note } = own.terms[term.key] ?? {};
       return {
@@ -65,5 +69,6 @@ export function inLocalCopy(
     const counterpart = local.copies[place + added];
     return counterpart !== undefined && known.copyIds.has(copy.id) ? [counterpart.id] : [];
   });
-  return { ...known, name: local.name, copyIds: new Set(copyIds) };
+  const details = { ...known.details, name: local.name };
+  return { ...known, details, copyIds: new Set(copyIds) };
 }

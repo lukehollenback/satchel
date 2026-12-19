@@ -1,21 +1,28 @@
 import { useCallback, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import type {
   Confirmed,
   ConfirmLicenseRequest,
   Created,
-  EditTermsRequest,
+  EditLicenseRequest,
   LicenseDetailsView,
 } from "../../../src/api/contract.ts";
-import { sendJson } from "../api.ts";
+import { ApiError, sendJson } from "../api.ts";
+import { beginSending, changedFields, refuse as refuseEdit } from "../edit-draft.ts";
+import { Glyph } from "../glyph.tsx";
+import { ItemNotices } from "../inbox/item-notice.tsx";
+import { keepEnterFromChoices } from "../keep-enter.ts";
 import { LicenseStateLabel } from "../license-state.tsx";
 import { go, readCurrentAddress } from "../navigation.tsx";
 import { formatCount } from "../words.ts";
 import { CopySection } from "./copy-section.tsx";
 import { changeDraft, moveDraft, useLicenseDraft } from "./draft-store.ts";
 import { LicenseBar } from "./license-bar.tsx";
-import { describeChanges, hasTermNews } from "./license-changes.ts";
+import { describeChanges, describeDetails, termNews } from "./license-changes.ts";
+import { LicenseDetails } from "./license-details.tsx";
 import {
+  changeDetails,
   choosePacks,
   dismissNews,
   keepChoices,
@@ -24,7 +31,10 @@ import {
   noteOwn,
   refuse,
   startConfirmation,
+  startEditing,
+  stopEditing,
 } from "./license-draft.ts";
+import { fieldsOf, type LicenseFields } from "./license-fields.ts";
 import { isChosen, type LicenseUse } from "./pack-choices.ts";
 import { describePacks, stateOf } from "./pack-counts.ts";
 import { PackList } from "./pack-list.tsx";
@@ -33,21 +43,26 @@ import { TermList } from "./term-list.tsx";
 import { problemOf, useChange } from "./use-change.ts";
 import { WhatChanged } from "./what-changed.tsx";
 
-interface TermsToSave {
-  readonly request: EditTermsRequest;
-  /** What they were made from. */
+interface Edit {
+  readonly request: EditLicenseRequest & { readonly details: Partial<LicenseFields> };
+  /** What its terms were made from. */
   readonly drafts: TermDrafts;
 }
 
 /** One license with all that a person decides about it (spec §11). */
 export function LicenseView({ license }: { readonly license: LicenseDetailsView }) {
-  const { id, name, url, uses, copies, packs } = license;
+  const { id, name, url, uses, packs } = license;
+  const state = stateOf(packs);
   const draft = useLicenseDraft(license);
-  const { known, decidedOn, confirming, choices, refusal, madeFrom } = draft;
+  const { known, decidedOn, confirming, choices, refusal, madeFrom, details } = draft;
+  const isEditing = details !== null;
   const [result, setResult] = useState<string | null>(null);
   const news = useRef<HTMLElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const copyField = useRef<HTMLTextAreaElement>(null);
 
-  const edits = listTermEdits(license.terms, draft.terms);
+  const newTerms = useMemo(() => termNews(known, license), [known, license]);
+  const hasEditNews = newTerms.size > 0 || describeDetails(known, license).length > 0;
   const changes = useMemo(() => describeChanges(known, license), [known, license]);
   const isUndecided = useMemo(
     () => decidedOn === null || describeChanges(decidedOn, license).length > 0,
@@ -60,7 +75,8 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
     if (isRead) changeDraft(id, (before) => learnOwn(before, license));
   };
   const onConflict = (message: string): void =>
-    changeDraft(id, (before) => refuse(before, message));
+    // That a name is taken is told at its field. This license did not change.
+    changeDraft(id, (before) => (before.details?.taken ? before : refuse(before, message)));
   /** What was said about the last thing goes when a person does the next one. */
   const clearResult = (): void => {
     setResult(null);
@@ -70,10 +86,20 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
   };
 
   const save = useChange({
-    send: ({ request }: TermsToSave) =>
-      sendJson<Created>("PATCH", `/licenses/${id}/terms`, request),
-    onSent: (saved, { drafts }) => {
-      changeDraft(id, (before) => noteOwn(before, license, { terms: drafts }));
+    send: async ({ request }: Edit) => {
+      changeDraft(id, (before) => changeDetails(before, beginSending));
+      try {
+        return await sendJson<Created>("PATCH", `/licenses/${id}`, request);
+      } catch (error) {
+        changeDraft(id, (before) =>
+          changeDetails(before, (typed) => refuseEdit(typed, error as Error)),
+        );
+        throw error;
+      }
+    },
+    onSent: (saved, { request, drafts }) => {
+      const own = { details: request.details, terms: drafts };
+      changeDraft(id, (before) => noteOwn(before, license, own));
       if (saved.id === id) return;
       moveDraft(license, saved.id);
       // Who opened another page in the meantime stays there (AC-U77).
@@ -84,7 +110,7 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
     },
     onRead: (_, __, isRead) => {
       learn(isRead);
-      setResult("The terms are saved.");
+      setResult("Saved");
     },
     onConflict,
   });
@@ -101,7 +127,7 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
     onFailed: (isRefused) => changeDraft(id, isRefused ? keepChoices : loseConfirmation),
     onRead: ({ confirmed }, _, isRead) => {
       learn(isRead);
-      setResult(`Confirmed for ${formatCount(confirmed, "pack")}.`);
+      setResult(`Confirmed for ${formatCount(confirmed, "Pack")}`);
     },
     onConflict,
   });
@@ -112,46 +138,125 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
     [id, license],
   );
 
+  const edit = (): void => {
+    clearResult();
+    flushSync(() => changeDraft(id, startEditing));
+    form.current?.querySelector("input")?.focus();
+  };
+  const cancel = (): void => {
+    clearResult();
+    save.reset();
+    changeDraft(id, stopEditing);
+  };
+  const isBusy = save.isPending || confirm.isPending || confirming !== null;
+  // It could go over something that the person did not read yet (AC-U70).
+  const isSaveHeld = refusal !== null || hasEditNews;
+  const saveEdits = (): void => {
+    if (details === null || isBusy || isSaveHeld) return;
+    const fields = changedFields(details, fieldsOf(license));
+    const terms = listTermEdits(license.terms, draft.terms);
+    // Nothing is written, so there is nothing to say either.
+    if (Object.keys(fields).length + Object.keys(terms).length === 0) {
+      cancel();
+      return;
+    }
+    clearResult();
+    confirm.reset();
+    save.make({
+      request: { revision: license.editRevision, details: fields, terms },
+      drafts: draft.terms,
+    });
+  };
+
+  // What is wrong with a field is told there too.
+  const isFieldRefused = save.error instanceof ApiError && save.error.fields !== undefined;
+  const isNameTaken = isEditing && details.taken !== null;
+  const saveProblem =
+    isFieldRefused || isNameTaken
+      ? "Nothing was saved. Change what is marked."
+      : problemOf(save.error);
+
   return (
     <>
-      <h1 dir="auto">{name}</h1>
-      <p className="facts">
-        <LicenseStateLabel state={stateOf(packs)} hasCopy={copies.length > 0} />
+      <div className="license-head">
+        <h1 dir="auto">{name}</h1>
+        {/* It keeps its room, so that a second click there does not meet the link. */}
+        <button type="button" className={isEditing ? "plain unused" : "plain"} onClick={edit}>
+          <Glyph name="edit" />
+          Edit
+        </button>
         {url !== null && (
-          <a href={url} target="_blank" rel="noreferrer">
-            Open the Original
+          <a className="plain" href={url} target="_blank" rel="noreferrer">
+            <Glyph name="external" />
+            Source
           </a>
         )}
-      </p>
-      <p className="quiet">
-        {describePacks(packs, uses.length === 1 ? " has this license" : " have this license")}.
+      </div>
+      <p className="facts">
+        {state !== null && <LicenseStateLabel state={state} hasCopy={null} />}
+        <span className="chip">
+          <Glyph name="pack" />
+          {describePacks(packs)}
+        </span>
       </p>
       {madeFrom !== null && (
-        <p className="ok">
-          The terms are saved. This is your own copy of <bdi>{madeFrom.name}</bdi>
-          {madeFrom.hadPacks && ", and the packs that had that license have this one now"}.
+        <p className="facts">
+          <strong>Local Copy</strong>
+          <span className="chip">
+            <Glyph name="license" />
+            <bdi>{madeFrom.name}</bdi>
+          </span>
+          {madeFrom.hadPacks && "The packs moved here."}
         </p>
       )}
+      <ItemNotices
+        items={license.notices}
+        on={{ type: "license", id, onAddCopy: () => copyField.current?.focus() }}
+      />
       <WhatChanged
         box={news}
         refusal={refusal}
         changes={changes}
         onDismiss={() => changeDraft(id, (before) => dismissNews(before, license))}
       />
-      <TermList
-        terms={license.terms}
-        drafts={draft.terms}
-        onEdit={(key, edit) => {
-          clearResult();
-          changeDraft(id, (before) => ({
-            ...before,
-            terms: { ...before.terms, [key]: { ...before.terms[key], ...edit } },
-          }));
+      <form
+        ref={form}
+        aria-label="License"
+        onSubmit={(event) => {
+          event.preventDefault();
+          saveEdits();
         }}
-      />
+        onKeyDown={keepEnterFromChoices}
+      >
+        <LicenseDetails
+          license={license}
+          draft={details}
+          onEdit={(change) => {
+            clearResult();
+            changeDraft(id, (before) => changeDetails(before, change));
+          }}
+        />
+        <TermList
+          terms={license.terms}
+          drafts={draft.terms}
+          news={newTerms}
+          refusals={details?.refusals ?? {}}
+          isEditing={isEditing}
+          onEdit={(key, edit) => {
+            clearResult();
+            changeDraft(id, (before) => ({
+              ...before,
+              terms: { ...before.terms, [key]: { ...before.terms[key], ...edit } },
+            }));
+          }}
+        />
+        {/* Enter in a field does what "Save" in the bar does. */}
+        {isEditing && <button type="submit" hidden />}
+      </form>
       <CopySection
         license={license}
         draft={draft}
+        field={copyField}
         onSaved={(copyId) =>
           changeDraft(id, (before) => noteOwn(before, license, { copyIds: [copyId] }))
         }
@@ -159,28 +264,19 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
       <PackList uses={uses} chosen={chosen} onChoose={onChoose} />
       <LicenseBar
         license={license}
-        editCount={Object.keys(edits).length}
+        isEditing={isEditing}
         chosenCount={chosen.length}
-        isBusy={save.isPending || confirm.isPending || confirming !== null}
+        isBusy={isBusy}
         isUnanswered={confirming !== null && !confirm.isPending}
-        isSaveHeld={refusal !== null || hasTermNews(known, license)}
+        isSaveHeld={isSaveHeld}
         hasNews={refusal !== null || changes.length > 0}
         isUndecided={isUndecided}
         result={result}
-        problem={problemOf(save.error) ?? problemOf(confirm.error)}
+        problem={saveProblem ?? problemOf(confirm.error)}
         onShowNews={() => news.current?.focus()}
-        onSave={() => {
-          clearResult();
-          confirm.reset();
-          save.make({
-            request: { revision: license.revision, terms: edits },
-            drafts: draft.terms,
-          });
-        }}
-        onDiscard={() => {
-          clearResult();
-          changeDraft(id, (before) => ({ ...before, terms: {} }));
-        }}
+        // The browser says first what a field cannot have.
+        onSave={() => form.current?.requestSubmit()}
+        onCancel={cancel}
         onConfirm={() => {
           clearResult();
           save.reset();
