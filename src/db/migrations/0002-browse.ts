@@ -48,6 +48,11 @@ const STATEMENTS: readonly string[] = [
   `ALTER TABLE license_evidence ADD COLUMN is_address_only INTEGER NOT NULL DEFAULT 0
     CHECK (is_address_only IN (0, 1))`,
 
+  // What speaks for the license of a pack is read for each page of it.
+  "CREATE INDEX license_evidence_pack_id ON license_evidence (pack_id)",
+  // A merge looks for the last change of one asset (AC-U143). There is an event for each change.
+  "CREATE INDEX events_entity_id ON events (entity_id, id)",
+
   // The packs of one license are looked up for its page and for each change to it.
   "CREATE INDEX assets_license_id ON assets (license_id, pack_id)",
 

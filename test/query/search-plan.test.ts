@@ -3,8 +3,11 @@ import { test } from "node:test";
 
 import { sql } from "kysely";
 
-import type { Context } from "../../src/context.ts";
+import { type Context, withActor } from "../../src/context.ts";
+import { mergeAssets } from "../../src/query/grouping-decisions.ts";
+import { listLicenseFiles } from "../../src/query/license-evidence.ts";
 import { listUses } from "../../src/query/license-uses.ts";
+import { listPackDocuments } from "../../src/query/pack-documents.ts";
 import {
   type AssetFilter,
   countFacets,
@@ -12,6 +15,7 @@ import {
   type SearchOptions,
   searchShelves,
 } from "../../src/query/search.ts";
+import { TEST_PERSON } from "../support/library.ts";
 import { recordStatements } from "../support/query-hook.ts";
 import { withThreePacks } from "../support/searchable-packs.ts";
 
@@ -92,4 +96,23 @@ test("the packs of one license are found without reading every asset", () =>
       steps.join("; "),
     );
     for (const step of steps) assert.doesNotMatch(step, LARGE);
+  }));
+
+test("the evidence of one pack and the last merge of one asset are found by an index", () =>
+  withThreePacks(async (ctx, packId) => {
+    const [target, gone] = ["target", "gone"].map((id) => ({ assetId: id, revision: "x" }));
+    assert.ok(target && gone);
+    const runs = {
+      documents: (hooked: Context) => listPackDocuments(hooked, [packId]),
+      evidence: (hooked: Context) => listLicenseFiles(hooked, packId),
+      // What a page asks for again after its answer was lost, or after somebody else merged it.
+      merge: (hooked: Context) =>
+        assert.rejects(mergeAssets(withActor(hooked, TEST_PERSON), { ...target, others: [gone] })),
+    };
+    for (const [name, run] of Object.entries(runs)) {
+      const statements = (await recordStatements(ctx, run)).filter((text) => /select/i.test(text));
+      const steps = await explain(ctx, statements);
+      assert.ok(steps.length > 0, name);
+      for (const step of steps) assert.doesNotMatch(step, /^SCAN/, name);
+    }
   }));
