@@ -211,11 +211,12 @@ test(
     await field(form, "Description").fill("Walls.");
     await field(form, "Add Tag").fill("one more");
     await button(form, "Save").click();
-    await form.locator('[aria-invalid="true"]').waitFor();
-    assert.equal(await field(form, "Source").getAttribute("aria-invalid"), "true");
-    await field(form, "Source").fill("https://example.com/castle");
-    await button(form, "Save").click();
+    // It hears of both at once (AC-D17).
     await form.getByRole("alert").getByText("Can have at most 100 tags.").waitFor();
+    for (const name of ["Source", "Add Tag"]) {
+      assert.equal(await field(form, name).getAttribute("aria-invalid"), "true", name);
+    }
+    await field(form, "Source").fill("https://example.com/castle");
     assert.equal(await field(form, "Description").inputValue(), "Walls.");
     assert.equal((await getPack(site.ctx, packId)).tags.length, 100);
 
