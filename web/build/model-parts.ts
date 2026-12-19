@@ -126,12 +126,24 @@ async function describeLicenses(): Promise<string> {
   const mit = (await readPackageFile("three/LICENSE")).toString("utf8");
   const [, permission] = /^Copyright.*$([\s\S]*)/m.exec(mit) ?? [];
   if (permission === undefined) throw new Error("The license of three has another form.");
+  // Three holds a copy of the code, but not of this text.
+  const zstandard = await readFile(new URL("zstandard-license.txt", import.meta.url), "utf8");
   return `What unpacks the models
 
 meshoptimizer, https://github.com/zeux/meshoptimizer
 The MIT License
 Copyright (C) 2016-2025, by Arseny Kapoulkine
 ${permission.trim()}
+
+ktx-parse, https://github.com/donmccurdy/KTX-Parse
+zstddec, https://github.com/donmccurdy/zstddec
+The MIT License
+Copyright (c) 2020 Don McCurdy
+${permission.trim()}
+
+zstddec holds a part of Zstandard, which has this license.
+
+${zstandard}
 
 Draco, https://github.com/google/draco
 Basis Universal, https://github.com/BinomialLLC/basis_universal

@@ -376,6 +376,9 @@ test("the license of everything that draws a model is in the build", async () =>
     "Draco",
     "Basis Universal",
     "meshoptimizer",
+    "ktx-parse",
+    "zstddec",
+    "Yann Collet, Facebook",
   ]) {
     assert.ok(text.includes(name), name);
   }
