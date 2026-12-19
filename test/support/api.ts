@@ -37,6 +37,8 @@ export interface TestApi {
   readonly config: Config;
   /** What was reported as unexpected. A test that ends with any fails. */
   readonly errors: unknown[];
+  /** The connection that only reads. It is closed before the folder is removed. */
+  readonly reading: Context;
   /** How often work was queued. */
   readonly wakes: () => number;
   /** How often something arrived in `downloads/`, which has to be scanned then. */
@@ -121,6 +123,7 @@ export async function openTestApi(
   return {
     app,
     ctx,
+    reading,
     config,
     errors,
     wakes: () => wakes,

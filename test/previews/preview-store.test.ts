@@ -6,7 +6,6 @@ import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import type { Context } from "../../src/context.ts";
-import { createContext, openDatabaseForReading } from "../../src/db/database.ts";
 import {
   CaptureOutdatedError,
   CaptureRefusedError,
@@ -30,7 +29,7 @@ import { makeFont } from "../support/fonts.ts";
 import { withFsHook } from "../support/fs-hook.ts";
 import { mergeShown, shownAsset, splitShown } from "../support/grouping.ts";
 import { filesUnder, scanAndImport } from "../support/importing.ts";
-import { openTestLibrary, TEST_PERSON } from "../support/library.ts";
+import { openTestLibrary } from "../support/library.ts";
 import { makeGlb, makeLyingPng, makePng, readPicture } from "../support/media.ts";
 import { withQueryHook } from "../support/query-hook.ts";
 
@@ -540,9 +539,6 @@ test("AC-U147 a split between two reads does not give a picture to other files",
     .where("kind", "=", "model")
     .executeTakeFirstOrThrow();
   const png = await makePng(30, 30, "red");
-  const readingDb = await openDatabaseForReading(join(lib.config.dataDir, "satchel.sqlite"));
-  assert.ok(readingDb);
-  t.after(() => readingDb.destroy());
   const open = (reading: Context, cacheDir: string) =>
     createPreviewStore(lib.ctx, {
       libraryRoot: lib.config.libraryRoot,
@@ -550,7 +546,6 @@ test("AC-U147 a split between two reads does not give a picture to other files",
       concurrency: 1,
       reading,
     });
-  const readingCtx = createContext(readingDb, TEST_PERSON);
   // The split comes after the first read, then after the second one, until there are no more.
   let splitAfter = 1;
   for (; ; splitAfter += 1) {
@@ -558,7 +553,7 @@ test("AC-U147 a split between two reads does not give a picture to other files",
     const shown = await shownAsset(lib.ctx, id);
     let reads = 0;
     let part: string | null = null;
-    const hooked = withQueryHook(readingCtx, {
+    const hooked = withQueryHook(lib.reading, {
       after: async () => {
         reads += 1;
         if (reads === splitAfter) part = await splitShown(lib.ctx, id, ["wall.png"]);
@@ -569,7 +564,11 @@ test("AC-U147 a split between two reads does not give a picture to other files",
       .catch((error: unknown) => {
         assert.ok(error instanceof CaptureOutdatedError, String(error));
       });
-    assert.equal(await open(readingCtx, cacheDir).wantsCapture(id), part !== null, `${splitAfter}`);
+    assert.equal(
+      await open(lib.reading, cacheDir).wantsCapture(id),
+      part !== null,
+      `${splitAfter}`,
+    );
     if (part === null) break;
     await mergeShown(lib.ctx, id, [part]);
   }
