@@ -25,6 +25,7 @@ import {
   changeDetails,
   choosePacks,
   dismissNews,
+  editTerm,
   keepChoices,
   learnOwn,
   loseConfirmation,
@@ -75,8 +76,7 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
     if (isRead) changeDraft(id, (before) => learnOwn(before, license));
   };
   const onConflict = (message: string): void =>
-    // That a name is taken is told at its field. This license did not change.
-    changeDraft(id, (before) => (before.details?.taken ? before : refuse(before, message)));
+    changeDraft(id, (before) => refuse(before, message));
   /** What was said about the last thing goes when a person does the next one. */
   const clearResult = (): void => {
     setResult(null);
@@ -168,29 +168,30 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
     });
   };
 
-  // What is wrong with a field is told there too.
-  const isFieldRefused = save.error instanceof ApiError && save.error.fields !== undefined;
-  const isNameTaken = isEditing && details.taken !== null;
-  const saveProblem =
-    isFieldRefused || isNameTaken
-      ? "Nothing was saved. Change what is marked."
-      : problemOf(save.error);
+  // What is wrong with a field is told there, until the person changes it.
+  const isMarked =
+    isEditing && (details.taken !== null || Object.keys(details.refusals).length > 0);
+  const isAboutFields = save.error instanceof ApiError && save.error.fields !== undefined;
+  const otherProblem = isAboutFields ? null : problemOf(save.error);
+  const saveProblem = isMarked ? "Nothing was saved. Change what is marked." : otherProblem;
 
   return (
     <>
       <div className="license-head">
         <h1 dir="auto">{name}</h1>
-        {/* It keeps its room, so that a second click there does not meet the link. */}
-        <button type="button" className={isEditing ? "plain unused" : "plain"} onClick={edit}>
-          <Glyph name="edit" />
-          Edit
-        </button>
-        {url !== null && (
-          <a className="plain" href={url} target="_blank" rel="noreferrer">
-            <Glyph name="external" />
-            Source
-          </a>
-        )}
+        <div className="license-links">
+          {/* It keeps its room, so that a second click there does not meet the link. */}
+          <button type="button" className={isEditing ? "plain unused" : "plain"} onClick={edit}>
+            <Glyph name="edit" />
+            Edit
+          </button>
+          {url !== null && (
+            <a className="plain" href={url} target="_blank" rel="noreferrer">
+              <Glyph name="external" />
+              Source
+            </a>
+          )}
+        </div>
       </div>
       <p className="facts">
         {state !== null && <LicenseStateLabel state={state} hasCopy={null} />}
@@ -244,10 +245,7 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
           isEditing={isEditing}
           onEdit={(key, edit) => {
             clearResult();
-            changeDraft(id, (before) => ({
-              ...before,
-              terms: { ...before.terms, [key]: { ...before.terms[key], ...edit } },
-            }));
+            changeDraft(id, (before) => editTerm(before, key, edit));
           }}
         />
         {/* Enter in a field does what "Save" in the bar does. */}
