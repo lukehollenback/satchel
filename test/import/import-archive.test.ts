@@ -1618,7 +1618,7 @@ test("AC-I40 a folder pack says which sidecars in it were not applied, and how t
     });
     await scanAndImport(lib);
     assert.deepEqual(await warningsOf(lib.ctx, "Assets"), [
-      'This folder is one pack, so 3 sidecars in it were not applied: "art/castle.satchel.json", "barn.zip.satchel.json", and "more/hill.zip.satchel.json". Put their archives and folders into downloads on their own to use them.',
+      'This folder is one pack, so 3 sidecars in it were not applied: "art/castle.satchel.json", "barn.zip.satchel.json", and "more/hill.zip.satchel.json". Put each archive or folder into downloads on its own, with its sidecar.',
     ]);
     const names = async () => (await packRows(lib.ctx)).map((pack) => pack.name);
     assert.deepEqual(await names(), ["Assets"]);

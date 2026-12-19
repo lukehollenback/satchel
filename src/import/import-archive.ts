@@ -321,7 +321,7 @@ async function runImport(run: ImportRun): Promise<string> {
       ...(await countPackAssets(tx, target.packId)),
       ...limitWarnings([
         ...keptFolders.map(keptFolderWarning),
-        ...(found?.sidecar === null ? [found.problem] : []),
+        ...(found?.sidecar === null ? [`${found.problem} It was not applied.`] : []),
         ...(unusedSidecars === null ? [] : [unusedSidecars]),
         ...extraction.warnings,
         ...warnings,

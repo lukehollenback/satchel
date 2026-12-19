@@ -3,7 +3,13 @@ import type { z } from "zod";
 import type { facetsQuerySchema } from "../../src/api/contract.ts";
 import { ID_PATTERN } from "../../src/rules/ids.ts";
 import { type Page, readPagePath, writePagePath } from "../../src/rules/page-paths.ts";
-import { KIND_LABELS, LICENSE_STATE_LABELS, STATUS_LABELS } from "./words.ts";
+import {
+  KIND_LABELS,
+  LICENSE_STATE_LABELS,
+  STATUS_LABELS,
+  SUBJECT_LABELS,
+  type SubjectKind,
+} from "./words.ts";
 
 export type { Page };
 
@@ -23,6 +29,8 @@ export interface Address {
   readonly id?: string;
   /** The asset that is open beside the library or a pack. */
   readonly asset?: string;
+  /** The kind of subject whose notices the Inbox shows. Without it, all of them. */
+  readonly about?: SubjectKind;
   /** Empty on every page but the library and a pack. */
   readonly filter: LibraryFilter;
 }
@@ -41,6 +49,10 @@ export const MAX_TAGS = 20;
 export function readAddress(url: URL): Address {
   const path = readPagePath(url.pathname);
   if (path === null) return { page: "library", filter: {} };
+  if (path.page === "inbox") {
+    const [about] = readChoices(url.searchParams, "about", SUBJECT_LABELS);
+    return { ...path, ...(about === undefined ? {} : { about }), filter: {} };
+  }
   if (path.page !== "library" && path.page !== "pack") return { ...path, filter: {} };
   const asset = readId(url.searchParams, "asset");
   return {
@@ -51,10 +63,11 @@ export function readAddress(url: URL): Address {
 }
 
 /** The shortest form, which `readAddress` reads back to the same. */
-export function writeAddress({ page, id, asset, filter }: Address): string {
+export function writeAddress({ page, id, asset, about, filter }: Address): string {
   const path = writePagePath(id === undefined ? { page } : { page, id });
   const params = filterParams(filter);
   if (asset !== undefined) params.append("asset", asset);
+  if (about !== undefined) params.append("about", about);
   return params.size === 0 ? path : `${path}?${params}`;
 }
 

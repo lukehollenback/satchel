@@ -244,11 +244,42 @@ test("AC-D17 AC-U177 what is refused is told at its field and stays", TEST_TIMEO
   await page.getByRole("alert").getByText(/http/).waitFor();
   assert.equal(await source.getAttribute("aria-invalid"), "true");
   await source.fill("");
+  assert.equal(await page.getByText("Change what is marked.").count(), 0, "Nothing is marked.");
   await button(page, "Save").click();
   await said(page, "Saved").waitFor();
   const { name: savedName, url } = await getLicense(ctx, id);
   assert.deepEqual([savedName, url], ["Harbor License", null]);
 });
+
+test(
+  "AC-U177 a taken name is no news, also when it is corrected at once",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    await addLicensed(site, "Castle", { "LICENSE.txt": TERMS });
+    const id = await licenseIdOf(site.ctx, "example-license");
+    const page = await site.open(`/licenses/${id}`, { expected: [CONFLICT] });
+    const name = page.getByLabel("Name", { exact: true });
+    await startEditing(page);
+    await name.fill("MIT License");
+    // The new state, which the page reads after the refusal, comes after the person typed on.
+    const held = Promise.withResolvers<void>();
+    const url = `**/api/v1/licenses/${id}`;
+    await page.route(url, async (route) => {
+      if (route.request().method() === "GET") await held.promise;
+      await route.continue();
+    });
+    await button(page, "Save").click();
+    await page.getByText("Nothing was saved. Change what is marked.").waitFor();
+    await name.fill("Harbor License");
+    held.resolve();
+    await waitUntilActive(button(page, "Save"));
+    assert.equal(await news(page).count(), 0);
+    await button(page, "Save").click();
+    await said(page, "Saved").waitFor();
+    assert.equal((await getLicense(site.ctx, id)).name, "Harbor License");
+  },
+);
 
 test("AC-U70 AC-U177 no detail is saved over unread news", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);

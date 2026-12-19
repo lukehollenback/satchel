@@ -410,7 +410,7 @@ test("AC-S14 a sidecar that another program never lets go is refused, and applie
     const { sidecar_error, report } = await only(lib);
     const problem = "Another program is using the sidecar.";
     assert.equal(sidecar_error, problem);
-    assert.deepEqual(JSON.parse(report ?? "").warnings, [problem]);
+    assert.deepEqual(JSON.parse(report ?? "").warnings, [`${problem} It was not applied.`]);
     assert.equal(await packName(lib), "Pack");
     await scanAndImport(lib);
     assert.equal((await only(lib)).sidecar_error, null);

@@ -25,6 +25,8 @@ const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 const CERTIFICATE_PROBLEM =
   /^(CERT_|ERR_TLS_CERT_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_(GET|VERIFY|DECRYPT|DECODE)_)/;
 const NOT_FOUND = "The site was not found.";
+/** What a name server says about a name that does not exist, or that has no address. */
+const UNKNOWN_NAME: ReadonlySet<unknown> = new Set(["ENOTFOUND", "ENODATA"]);
 const ONLY_HTTP = "The page seems to exist only over http.";
 /** The answers of a site that wants no programs, or that wants a person to sign in. */
 const REFUSALS: ReadonlySet<number> = new Set([401, 402, 403, 407, 429, 451]);
@@ -320,7 +322,15 @@ async function lookUp(
   try {
     addresses = await lookup(host, signal);
   } catch (cause) {
-    throw new PageFailedError(NOT_FOUND, { cause });
+    // The name servers are asked for both kinds of addresses, and each question can fail.
+    const errors: readonly unknown[] = cause instanceof AggregateError ? cause.errors : [cause];
+    const isUnknown = errors.every((error) =>
+      UNKNOWN_NAME.has((error as NodeJS.ErrnoException).code),
+    );
+    throw new PageFailedError(
+      isUnknown ? NOT_FOUND : "The name of the site could not be looked up.",
+      { cause },
+    );
   }
   if (addresses.length > 0) return addresses;
   throw new PageFailedError(NOT_FOUND);
