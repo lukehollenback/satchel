@@ -35,7 +35,8 @@ export const idOfTag = (client: QueryClient, name: string): string | undefined =
 /** The panel whose address changed last with the name or the id of what it shows, from and to. */
 let followed: readonly [from: string, to: string] | null = null;
 
-const keyOf = ({ kind, value }: Info): string => `${kind}:${value}`;
+/** As `keyOfPanel` says it for an address. */
+export const keyOfInfo = ({ kind, value }: Info): string => `${kind}:${value}`;
 
 /** Whether the second one is the first one under its new name, so the panel only goes on. */
 export const isSamePanel = (from: string | undefined, to: string | undefined): boolean =>
@@ -70,7 +71,7 @@ export function follow(group: Group, to: string | null): void {
     : to === null
       ? undefined
       : { ...group, value: to };
-  if (isShown && next !== undefined) followed = [keyOf(info), keyOf(next)];
+  if (isShown && next !== undefined) followed = [keyOfInfo(info), keyOfInfo(next)];
   const address: Address = {
     ...shown,
     ...(next === undefined ? {} : { info: next }),

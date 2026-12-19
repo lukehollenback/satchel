@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 
 import type { Info } from "../address.ts";
 import { Glyph } from "../glyph.tsx";
-import { keyOfInfo, useInfo } from "./shown-panel.ts";
+import { keyOfInfo } from "./group.ts";
+import { useInfo } from "./shown-panel.ts";
 
 export interface InfoButtonProps {
   readonly info: Info;

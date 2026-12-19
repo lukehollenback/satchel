@@ -5,7 +5,7 @@ import { type Address, type Info, inPanel, keyOfPanel, withPanel } from "../addr
 import { go, goBackTo, readCurrentAddress } from "../navigation.tsx";
 import { focusQuestion } from "../side-panel.tsx";
 import { discardEdit, useHasTyped } from "../use-edit.ts";
-import { idOfTag, isSamePanel } from "./group.ts";
+import { idOfTag, isSamePanel, keyOfInfo } from "./group.ts";
 import { purchaseIdOf } from "./purchase.tsx";
 
 /** The panel beside the library (spec §11, "The side panels"). */
@@ -80,6 +80,3 @@ export function useInfo(info: Info): {
     },
   };
 }
-
-/** As `keyOfPanel` says it for an address. */
-export const keyOfInfo = ({ kind, value }: Info): string => `${kind}:${value}`;
