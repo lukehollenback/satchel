@@ -2,7 +2,7 @@
 
 A self-hosted game asset library. People browse it in a web UI, agents use it over MCP, and license and AI-training terms are part of the data model.
 
-> **Status** → early development. Milestone 2 (browse and licenses) is done, and milestone 3 (policies and backup) comes next. The web UI shows the library and settles licenses, and there is no MCP endpoint yet.
+> **Status** → early development. Milestone 3 (policies and backup) is done, and milestone 4 (MCP) comes next. People can use the whole library in the web UI, and agents cannot connect yet.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/library-dark.webp">
@@ -31,6 +31,8 @@ Satchel imports game asset archives from a folder and keeps a catalog of them in
 - A policy says which license terms a project needs. The library and each pack show which assets it allows, and what it blocks is dimmed.
 - The purchase of a pack can be noted with it: the seller, the order, the seats and the license that was bought.
 - Packs, assets, collections, tags and licenses can be edited. What a person wrote is not replaced by a later import.
+- A person marks packs as reviewed, one by one or many at once.
+- The whole catalog can be exported as a sidecar beside each archive. Archives and sidecars together bring it back in another Satchel, where a person restores what they trust.
 - `satchel serve` has these pages and the HTTP API behind them. It listens only to its own computer until you change that, and can ask for a password.
 - It runs with Node or in a container.
 
@@ -38,8 +40,7 @@ Satchel imports game asset archives from a folder and keeps a catalog of them in
 
 ## What does not exist yet
 
-- An MCP endpoint.
-- Export of a library, and restoring one.
+- An MCP endpoint, so no agent can search the library or describe what is in it.
 
 ## Running it
 
