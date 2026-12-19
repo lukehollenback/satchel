@@ -1,11 +1,12 @@
 import { useRef, useState } from "react";
 
 import type { EditPolicyRequest, PolicyDetailsView } from "../../../src/api/contract.ts";
-import { sendJson } from "../api.ts";
+import { ApiError, isGone, sendJson } from "../api.ts";
 import { BarButton } from "../bar-button.tsx";
 import { EditButton } from "../edit-button.tsx";
 import { Glyph } from "../glyph.tsx";
 import { useFocusHandedOn } from "../hand-on-focus.ts";
+import { useKeptRow } from "../licenses/kept-row.ts";
 import { problemOf, useChange } from "../licenses/use-change.ts";
 import { go, Link, readCurrentAddress } from "../navigation.tsx";
 import { type Question, TwoPresses } from "../two-presses.tsx";
@@ -15,6 +16,17 @@ import { BlockedBy, describeAllowed } from "./policy-effect.tsx";
 import { PolicyForm } from "./policy-form.tsx";
 import { PolicyRules } from "./policy-rules.tsx";
 import { conditionsOf, fieldsOf, type PolicyFields } from "./rule-choices.ts";
+
+export const DELETED = "This policy was deleted.";
+
+/** Says that the policy is not there any more in words for a person, and not with its id. */
+async function sendTo<T>(sending: Promise<T>): Promise<T> {
+  try {
+    return await sending;
+  } catch (cause) {
+    throw isGone(cause) ? new ApiError(404, "not_found", DELETED, { cause }) : cause;
+  }
+}
 
 /** One policy with what it allows, to be read until a person presses "Edit" (spec §11). */
 export function PolicyView({ policy }: { readonly policy: PolicyDetailsView }) {
@@ -32,11 +44,12 @@ export function PolicyView({ policy }: { readonly policy: PolicyDetailsView }) {
         ...conditionsOf(fields),
         revision: shown,
       };
-      await sendJson("PUT", `/policies/${id}`, body);
+      await sendTo(sendJson("PUT", `/policies/${id}`, body));
       return { id };
     },
   });
-  useEditFocus(place, ".policy-page", id, edit.isOpen);
+  useKeptRow(place, edit.isOpen);
+  useEditFocus(place, ".policy-page", id, edit.isOpen, { keepsPlace: true });
   return (
     <>
       <div ref={place} className="license-head">
@@ -77,7 +90,7 @@ function MakeDefault({ id }: { readonly id: string }) {
   const place = useRef<HTMLSpanElement>(null);
   useFocusHandedOn(place);
   const change = useChange<void, void>({
-    send: () => sendJson("POST", `/policies/${id}/default`, {}),
+    send: () => sendTo(sendJson("POST", `/policies/${id}/default`, {})),
   });
   return (
     <span ref={place} className="make-default">
@@ -101,7 +114,14 @@ function EditedPolicy({ policy, edit, saved }: EditedPolicyProps) {
   const { id, name, revision, isDefault } = policy;
   const [question, setQuestion] = useState<Question>("none");
   const removal = useChange<void, void>({
-    send: () => sendJson("DELETE", `/policies/${id}?${new URLSearchParams({ revision })}`, {}),
+    send: async () => {
+      try {
+        await sendJson("DELETE", `/policies/${id}?${new URLSearchParams({ revision })}`, {});
+      } catch (error) {
+        // Somebody else was faster, and it is gone as the person wanted.
+        if (!isGone(error)) throw error;
+      }
+    },
     onSent: () => {
       const shown = readCurrentAddress();
       // Who opened another page in the meantime stays there (AC-U77).
@@ -121,17 +141,21 @@ function EditedPolicy({ policy, edit, saved }: EditedPolicyProps) {
       isBusy={removal.isPending}
       onCancel={edit.cancel}
     >
-      {!isDefault && (
-        <TwoPresses
-          ask="Delete Policy"
-          confirm={`Delete ${name}`}
-          isBusy={edit.isSaving || removal.isPending}
-          question={question}
-          onAsk={() => setQuestion("asked")}
-          onConfirm={() => removal.make()}
-          problem={removal.error?.message ?? null}
-        />
-      )}
+      <TwoPresses
+        // It can be the default by now, and then only the refusal is left.
+        isOffered={!isDefault}
+        ask="Delete Policy"
+        confirm={
+          <>
+            Delete <bdi>{name}</bdi>
+          </>
+        }
+        isBusy={edit.isSaving || removal.isPending}
+        question={question}
+        onAsk={() => setQuestion("asked")}
+        onConfirm={() => removal.make()}
+        problem={removal.error?.message ?? null}
+      />
     </PolicyForm>
   );
 }

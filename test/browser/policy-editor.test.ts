@@ -4,11 +4,18 @@ import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
 
 import type { Context } from "../../src/context.ts";
-import { createPolicy, editPolicy, getPolicy, listPolicies } from "../../src/query/policies.ts";
+import {
+  createPolicy,
+  deletePolicy,
+  editPolicy,
+  getPolicy,
+  listPolicies,
+  makeDefaultPolicy,
+} from "../../src/query/policies.ts";
 import { openSite } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
-import { plainAssets, tabTo, until, untilFocused } from "../support/library-page.ts";
-import { answer, button, heading, section } from "../support/license-page.ts";
+import { boxOf, drawn, plainAssets, tabTo, until, untilFocused } from "../support/library-page.ts";
+import { answer, button, heading, section, termAt } from "../support/license-page.ts";
 import { addPack } from "../support/searchable-packs.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -200,7 +207,8 @@ test("AC-U181 what was typed stays after a refusal", TEST_TIMEOUT, async (t) => 
   await nameOf(added).fill("mine");
   await answer(page, "AI Training", "No").check();
   await button(page, "Save Policy").click();
-  await added.getByRole("alert").getByText("Mine").waitFor();
+  await added.locator(".field-notes").getByRole("alert").getByText("Mine").waitFor();
+  assert.equal(await nameOf(added).getAttribute("aria-invalid"), "true");
   assert.equal(await nameOf(added).inputValue(), "mine");
   // A look at another page loses nothing.
   await page.getByRole("link", { name: "← Licenses" }).click();
@@ -249,4 +257,177 @@ test("AC-U193 a policy is added on a small window", TEST_TIMEOUT, async (t) => {
   await heading(page, "Prototype").waitFor();
   const { rules } = await policyNamed(site.ctx, "Prototype");
   assert.deepEqual(rules, { commercial_use: ["yes", "no"], project_limited: ["yes", "no"] });
+});
+
+/** Whether the bar with the buttons is over what has the focus, unless that is in the bar. */
+const coveredBy = (page: Page) =>
+  page.evaluate<string | null>(`(() => {
+    const one = document.activeElement;
+    const bar = document.querySelector(".form-acts");
+    if (bar.contains(one) || one === document.body) return null;
+    const { bottom } = (one.closest("label") ?? one).getBoundingClientRect();
+    const { top } = bar.getBoundingClientRect();
+    return bottom <= top + 1 ? null : one.outerHTML + " ends at " + bottom + " of " + top;
+  })()`);
+
+test("AC-U194 the bar of a policy covers no field with the focus", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPacks(site.ctx);
+  for (const viewport of [PHONE, { width: 320, height: 568 }]) {
+    const page = await site.open("/policies/new", { viewport, expected: [/409 \(Conflict\)/] });
+    const form = formOf(page, "New Policy");
+    await nameOf(form).fill(DEFAULT.toLowerCase());
+    // The bar is as high as it gets with a problem in it.
+    await button(page, "Save Policy").click();
+    await form.getByRole("alert").getByText(/./).first().waitFor();
+    await drawn(page);
+    for (const key of ["Shift+Tab", "Tab"]) {
+      for (let n = 0; n < 14; n += 1) {
+        await page.keyboard.press(key);
+        for (let frames = 0; frames < 2; frames += 1) await drawn(page);
+        assert.equal(await coveredBy(page), null, `${key} at ${viewport.width} px`);
+      }
+    }
+    await page.close();
+  }
+});
+
+test("AC-U193 a deletion that was refused is told in the form", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  const add = (name: string) => createPolicy(ctx, { name, rules: {}, allowUnconfirmed: false });
+  const expected = [/409 \(Conflict\)/, /404 \(Not Found\)/];
+  const id = await add("Mine");
+  const page = await site.open(`/policies/${id}`, { viewport: DESKTOP, expected });
+  const form = formOf(page, "Edit Policy");
+  await button(page, "Edit").click();
+  await button(page, "Delete Policy").press("Enter");
+  await untilFocused(button(page, "Delete Mine"), "the second question");
+  await makeDefaultPolicy(ctx, id);
+  await page.keyboard.press("Enter");
+  await button(page, /^Delete/).waitFor({ state: "detached" });
+  await page.locator(".facts").getByText("Default", { exact: true }).waitFor();
+  const told = form.getByRole("alert").getByText(/default/);
+  await told.waitFor();
+  await untilFocused(told, "why it was refused");
+
+  // Somebody else deletes one, as the person wants too.
+  const other = await add("Other");
+  await page.goto(`/policies/${other}`);
+  await button(page, "Edit").click();
+  await button(page, "Delete Policy").press("Enter");
+  await untilFocused(button(page, "Delete Other"), "the second question");
+  await deletePolicy(ctx, other, (await getPolicy(ctx, other)).revision);
+  await page.keyboard.press("Enter");
+  await heading(page, "Licenses").waitFor();
+});
+
+test("AC-U193 a policy that is gone cannot be saved, and says so", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  const id = await createPolicy(ctx, { name: "Mine", rules: {}, allowUnconfirmed: false });
+  const page = await site.open(`/policies/${id}`, {
+    viewport: DESKTOP,
+    expected: [/404 \(Not Found\)/],
+  });
+  const form = formOf(page, "Edit Policy");
+  await button(page, "Edit").click();
+  await answer(page, "AI Training", "No").check();
+  await deletePolicy(ctx, id, (await getPolicy(ctx, id)).revision);
+  await button(page, "Save Policy").click();
+  await form.getByRole("alert").getByText("This policy was deleted.").waitFor();
+  assert.equal(await answer(page, "AI Training", "No").isChecked(), true);
+  // The page learns it by itself too, and has the same words for it.
+  await page.clock.fastForward(5000);
+  for (let frames = 0; frames < 3; frames += 1) await drawn(page);
+  assert.equal(await answer(page, "AI Training", "No").isChecked(), true);
+  assert.equal(await page.getByText(id).count(), 0);
+});
+
+test("AC-U194 the rules of a policy stay when their fields go away", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  const id = await createPolicy(ctx, { name: "Mine", rules: {}, allowUnconfirmed: false });
+  // So small that the page is long enough without the fields too.
+  for (const viewport of [
+    { width: 1440, height: 360 },
+    { width: 390, height: 440 },
+    { width: 320, height: 400 },
+  ]) {
+    const page = await site.open(`/policies/${id}`, { viewport });
+    const form = formOf(page, "Edit Policy");
+    for (const [way, choice] of [
+      ["Save Policy", "Yes"],
+      ["Cancel", "No"],
+    ] as const) {
+      for (const offset of [0, 5, 10, 20, 35]) {
+        await button(page, "Edit").click();
+        // Another one each time, or there would be nothing to save.
+        const value = way === "Cancel" || offset % 2 === 0 ? choice : "Any";
+        await answer(page, "Changes", value).check();
+        await page.evaluate(`(() => {
+          document.querySelector("#term-modification").scrollIntoView();
+          document.querySelector("main").scrollTop += ${offset};
+        })()`);
+        for (let frames = 0; frames < 2; frames += 1) await drawn(page);
+        const before = await termAt(page);
+        await button(page, way).click();
+        await form.waitFor({ state: "detached" });
+        for (let frames = 0; frames < 3; frames += 1) await drawn(page);
+        const { y } = await termAt(page, before.id);
+        const told = `${way} at ${viewport.width} px and ${offset}: ${before.id} from ${before.y} to ${y}`;
+        assert.ok(Math.abs(y - before.y) <= 1, told);
+        assert.equal(
+          await page.evaluate("document.activeElement.matches('main, [data-edit]')"),
+          true,
+        );
+        // Back to the top, where "Edit" is.
+        await page.evaluate("document.querySelector('main').scrollTop = 0");
+      }
+    }
+    await page.close();
+  }
+});
+
+test("AC-U193 who goes on typing in a new policy loses nothing", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const page = await site.open("/policies/new", { viewport: DESKTOP });
+  const held = deferred();
+  const isSent = deferred();
+  await page.route(/\/api\/v1\/policies$/, async (route) => {
+    if (route.request().method() === "POST") {
+      isSent.resolve();
+      await held.promise;
+    }
+    await route.continue();
+  });
+  const name = nameOf(formOf(page, "New Policy"));
+  await untilFocused(name, "the name");
+  await page.keyboard.type("Prototype");
+  await page.keyboard.press("Enter");
+  await isSent.promise;
+  await page.keyboard.type(" for");
+  held.resolve();
+  // Each key goes to whatever has the focus at that moment.
+  for (const key of " the next game") await page.keyboard.type(key);
+  const edited = nameOf(formOf(page, "Edit Policy"));
+  await edited.waitFor();
+  await untilFocused(edited, "the name in the form of the saved policy");
+  await page.keyboard.type("!");
+  assert.equal(await edited.inputValue(), "Prototype for the next game!");
+  assert.equal((await policyNamed(site.ctx, "Prototype")).name, "Prototype");
+});
+
+test("AC-U193 a long name fits the question of its deletion", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const name = "W".repeat(150);
+  const id = await createPolicy(site.ctx, { name, rules: {}, allowUnconfirmed: false });
+  const page = await site.open(`/policies/${id}`, { viewport: { width: 320, height: 568 } });
+  await button(page, "Edit").click();
+  await button(page, "Delete Policy").click();
+  const sure = button(page, `Delete ${name}`);
+  await sure.waitFor();
+  const { x, width } = await boxOf(sure);
+  assert.ok(x >= 0 && x + width <= 320, `It ends at ${x + width} px.`);
+  assert.equal(await sure.locator("bdi").textContent(), name);
 });

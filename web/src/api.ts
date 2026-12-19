@@ -33,6 +33,10 @@ export class ApiError extends Error {
   }
 }
 
+/** Whether what was asked for is not there, or not any more. */
+export const isGone = (error: unknown): boolean =>
+  error instanceof ApiError && error.code === "not_found";
+
 /** Long enough for the slowest search, and it frees the connection of a server that hangs. */
 const READ_LIMIT_MS = 60_000;
 

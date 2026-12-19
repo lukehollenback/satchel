@@ -1,4 +1,11 @@
-import { type KeyboardEvent, type ReactNode, type SubmitEvent, useId, useRef } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  type SubmitEvent,
+  useId,
+  useRef,
+} from "react";
 
 import { Glyph } from "./glyph.tsx";
 import type { GlyphName } from "./glyphs.ts";
@@ -20,13 +27,15 @@ export interface EditFormProps {
   readonly saveLabel?: string;
   /** What is told beside the buttons all the time. */
   readonly status?: ReactNode;
+  /** What holds the buttons, for a page in which they stay in view. */
+  readonly bar?: RefObject<HTMLDivElement | null>;
   readonly onSave: () => void;
   readonly onCancel: () => void;
 }
 
 export function EditForm(props: EditFormProps) {
   const { label, children, problem, isSaving, onSave, onCancel } = props;
-  const { saveLabel = "Save", status } = props;
+  const { saveLabel = "Save", status, bar } = props;
   const submit = (event: SubmitEvent): void => {
     event.preventDefault();
     if (!isSaving) onSave();
@@ -34,7 +43,7 @@ export function EditForm(props: EditFormProps) {
   return (
     <form aria-label={label} onSubmit={submit} onKeyDown={keepEnterFromChoices}>
       {children}
-      <div className="form-acts">
+      <div ref={bar} className="form-acts">
         {status}
         {/* Always there, so that a screen reader says what appears in it. */}
         <p className="no" role="alert">

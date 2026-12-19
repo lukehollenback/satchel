@@ -137,6 +137,10 @@ export function useRead<T>(
   return keepsLast ? kept : query;
 }
 
+/** Reads what a page that is opened next will show. When that fails, the page reads it and says so. */
+export const readAhead = (client: QueryClient, path: string): Promise<void> =>
+  client.prefetchQuery(readingOf(path));
+
 /** Reads several addresses that have the same kind of answer, in their order. */
 export function useReadAll<T>(paths: readonly string[]): readonly UseQueryResult<T>[] {
   return useQueries({ queries: paths.map((path) => readingOf<T>(path)) });

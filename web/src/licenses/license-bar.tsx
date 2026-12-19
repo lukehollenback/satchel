@@ -1,8 +1,8 @@
 import { type RefObject, useId, useLayoutEffect, useRef } from "react";
 
 import type { LicenseDetailsView } from "../../../src/api/contract.ts";
-import { useRoom } from "../asset/room.ts";
 import { BarButton, type BarButtonProps } from "../bar-button.tsx";
+import { useBarRoom } from "../bar-room.ts";
 import { useFocusHandedOn } from "../hand-on-focus.ts";
 import { formatCount } from "../words.ts";
 import type { Waiting } from "./license-draft.ts";
@@ -53,7 +53,7 @@ export function LicenseBar(props: LicenseBarProps) {
     const isThere = bar.current?.checkVisibility() === true;
     (isThere ? bar.current : document.querySelector("main"))?.focus({ preventScroll: true });
   }, [isEditing, hadFocus]);
-  useRoomKept(bar);
+  useBarRoom(bar);
 
   const isNeeded = isEditing || canConfirm || hasNews;
   // While it waits for the result there can be nothing in it, but hidden it would lose the focus.
@@ -114,21 +114,6 @@ export function LicenseBar(props: LicenseBarProps) {
       </div>
     </section>
   );
-}
-
-/** Keeps as much room below the page as the bar takes, so that it never covers the focus. */
-function useRoomKept(bar: RefObject<HTMLElement | null>): void {
-  const height = useRoom(bar)?.height ?? 0;
-  useLayoutEffect(() => {
-    const main = bar.current?.closest("main");
-    main?.style.setProperty("--bar-room", `${height}px`);
-    const field = document.activeElement;
-    if (bar.current === null || !field?.matches("input, textarea")) return;
-    // It grew over the field in which the person types.
-    const [over, under] = [bar.current.getBoundingClientRect(), field.getBoundingClientRect()];
-    const isCovered = under.bottom > over.top && under.top < over.bottom;
-    if (isCovered) field.scrollIntoView({ block: "nearest" });
-  }, [bar, height]);
 }
 
 type BarText = "news" | "reason" | "problem";
