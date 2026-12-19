@@ -425,6 +425,30 @@ test("AC-U71 AC-U72 a curated license is known without the packs that its local 
   assert.ok(textsOf(left, curated).includes("Added Packs: A"));
 });
 
+test("AC-U72 an own copy is no news, also when it was read before its answer came", () => {
+  const before = license({ copies: [copy("old")], uses: [use("A")] });
+  const after = license({ copies: [copy("mine"), copy("old")], uses: [use("A")] });
+  const overtaken = settleDraft(firstDraft(before), after);
+  assert.deepEqual(textsOf(overtaken, after), ["Copy: New Copy"]);
+  // No other state is read after the answer, because nothing is another one.
+  const settled = settleDraft(noteOwn(overtaken, after, { copyIds: ["mine"] }), after);
+  assert.deepEqual(textsOf(settled, after), []);
+  assert.deepEqual(settled.decidedOn, settled.known, "It can be confirmed.");
+  assert.equal(settleDraft(settled, after), settled);
+  // Somebody else's copy stays news, and one that was not read yet waits for the next state.
+  const both = license({ copies: [copy("theirs"), copy("mine"), copy("old")] });
+  assert.deepEqual(
+    textsOf(settleDraft(noteOwn(firstDraft(before), both, { copyIds: ["mine"] }), both), both),
+    ["Copy: New Copy", "Removed Packs: A"],
+  );
+  const early = noteOwn(firstDraft(before), before, { copyIds: ["mine"] });
+  assert.deepEqual(textsOf(settleDraft(settleDraft(early, before), after), after), []);
+  // A save that was answered is learned only with the state that was read after it.
+  const saved = waitForRead(noteOwn(overtaken, after, { details: { version: "2.0" } }), 1);
+  const waiting = noteOwn(saved, after, { copyIds: ["mine"] });
+  assert.equal(settleDraft(waiting, after, 1), waiting);
+});
+
 test("AC-U71 a confirmation leaves a choice only when it was refused", () => {
   const shown = license({ uses: [use("A"), use("B")] });
   const sent = startConfirmation(firstDraft(shown), shown, [use("A")]);
