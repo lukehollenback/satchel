@@ -13,6 +13,8 @@ export interface Drafts<T> {
   /** Does nothing when there is no draft. The page of it may be gone by now. */
   readonly change: (id: string, change: (draft: T) => T) => void;
   readonly drop: (id: string) => void;
+  /** For what is another thing by now. A draft that is there already stays, and this one is dropped. */
+  readonly move: (id: string, to: string) => void;
 }
 
 export function createDrafts<T>(): Drafts<T> {
@@ -24,6 +26,9 @@ export function createDrafts<T>(): Drafts<T> {
   };
   const put = (id: string, draft: T): void => {
     if (drafts.get(id) !== draft) replace(new Map(drafts).set(id, draft));
+  };
+  const drop = (id: string): void => {
+    if (drafts.has(id)) replace(new Map([...drafts].filter(([other]) => other !== id)));
   };
   return {
     subscribe: (listener) => {
@@ -37,8 +42,13 @@ export function createDrafts<T>(): Drafts<T> {
       const draft = drafts.get(id);
       if (draft !== undefined) put(id, change(draft));
     },
-    drop: (id) => {
-      if (drafts.has(id)) replace(new Map([...drafts].filter(([other]) => other !== id)));
+    drop,
+    move: (id, to) => {
+      const draft = drafts.get(id);
+      if (draft === undefined || id === to) return;
+      // First the new one, so that no view closes in between.
+      if (!drafts.has(to)) put(to, draft);
+      drop(id);
     },
   };
 }

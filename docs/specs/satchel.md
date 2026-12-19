@@ -865,7 +865,8 @@ How the pages look and speak is in §11.4.
 
 - The heading of a collection or a tag, with its "Edit", is above the shelves when the library is filtered by it.
 - Fields offer what the library has: kinds, collections, vendors, styles, tags and licenses. Any other text can be typed where §3.1 allows a new one.
-- What was typed stays after a refusal, a login, a look at another page and "Show Changes", until "Save", "Cancel", a logout or a reload. A refusal names the field. When something else changed the same thing meanwhile, the page shows what it is now beside what was typed.
+- What was typed stays after a refusal, a login, a look at another page and "Show Changes", until "Save", "Cancel", a logout or a reload. A refusal names the field, and one of a field that nobody typed in is told at "Save". What was refused and is no longer in its field is told no more. When something else changed the same thing meanwhile, the page shows what it is now beside what was typed, and never the person's own save as such a change. A field that has its saved value again counts as not typed in and follows what is saved. A tag that was typed and not added counts as typed, and "Save" adds it.
+- "Save" can be pressed again when the answer is there and the page has read the new state. When what was edited has become something else, such as the collection that it was merged with, whatever was typed in the meantime goes along.
 - Escape does not close an asset that is being edited. Opening another asset asks first when something was typed.
 
 **Policies on the pages.**
