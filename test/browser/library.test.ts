@@ -1116,7 +1116,8 @@ test(
 
     await field.fill("Wood");
     await page.getByRole("button", { name: "Add Tag" }).click();
-    await page.waitForURL(/&tag=Wood$/);
+    // The library has it in another spelling, which the address has from then on (AC-U191).
+    await page.waitForURL(/&tag=wood$/);
     await page.getByRole("heading", { name: "Nothing Matches" }).waitFor();
   },
 );
