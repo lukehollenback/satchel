@@ -758,6 +758,8 @@ test("AC-U105 a cleared search starts at the top", TEST_TIMEOUT, async (t) => {
     await scrollAway();
     await search(page).fill(query);
     await status(page, found).waitFor();
+    // The list comes on its own, and one that was never shown leaves the place as it is.
+    await until(async () => !/^Pack (?!1$)/.test(await firstInView(page)), `the list for ${query}`);
     await page.getByRole("button", { name: "Clear Search and Filters" }).click();
     await page.waitForURL((url) => url.search === "");
     await until(async () => (await firstInView(page)) === "Pack 1", `the top after ${query}`);
