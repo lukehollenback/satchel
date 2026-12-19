@@ -18,6 +18,7 @@ import type { ChangedName, DropView, Hold, SendingRow, UnitRow, UploadView } fro
 import "./upload.css";
 
 const MAX_NAMES_TOLD = 5;
+const LIST = new Intl.ListFormat("en");
 const IMPORT_GOES_ON = "The import goes on by itself and shows under Recent Activity.";
 
 /** Takes what is dropped or chosen, and shows how it arrives (spec §11.3). */
@@ -148,12 +149,7 @@ function UploadPart({ view, focusAfter }: UploadPartProps) {
         <h3 id={id}>
           <Title view={view} />
         </h3>
-        {/* Each keeps its place when it is not there, so none appears where another one was. */}
-        <div className={canClose ? undefined : "unused"}>
-          <BarButton className="plain" onClick={() => uploads.forget(key)}>
-            Close
-          </BarButton>
-        </div>
+        {/* It keeps its place when it is not there, so no other button appears where it was. */}
         <div className={canCancel ? undefined : "unused"}>
           <BarButton className="plain" onClick={cancel}>
             Cancel
@@ -169,7 +165,16 @@ function UploadPart({ view, focusAfter }: UploadPartProps) {
           }}
         />
       )}
-      {view.kind === "empty" && <p>Only files can be uploaded, and the folder has none.</p>}
+      {isDrop && view.hold !== null && <HoldProblem hold={view.hold} keepFocus={keepFocus} />}
+      {/* Always there, so that a screen reader says what appears in it. */}
+      <div className="head">
+        <p role="status">{describeStatus(view)}</p>
+        {canClose && (
+          <BarButton className="plain" onClick={() => uploads.forget(key)}>
+            Close
+          </BarButton>
+        )}
+      </div>
       {isDrop && <Details view={view} keepFocus={keepFocus} />}
     </div>
   );
@@ -216,6 +221,28 @@ function Question({ onAnswer }: { readonly onAnswer: (isYes: boolean) => void })
   );
 }
 
+interface HoldProblemProps {
+  readonly hold: Hold;
+  readonly keepFocus: () => void;
+}
+
+function HoldProblem({ hold, keepFocus }: HoldProblemProps) {
+  return (
+    <div role="alert">
+      <p className="bad">{describeHold(hold)}</p>
+      <BarButton
+        className="act"
+        onClick={() => {
+          keepFocus();
+          uploads.goOn();
+        }}
+      >
+        Go On
+      </BarButton>
+    </div>
+  );
+}
+
 interface DetailsProps {
   readonly view: DropView;
   /** For a button that goes away when it is used. */
@@ -223,30 +250,9 @@ interface DetailsProps {
 }
 
 function Details({ view, keepFocus }: DetailsProps) {
-  const { phase, hold, emptyFolders, renamed, there, units } = view;
+  const { phase, emptyFolders, renamed, there, units } = view;
   return (
     <>
-      <div role="alert">
-        {hold !== null && (
-          <>
-            <p className="bad">{describeHold(hold)}</p>
-            <BarButton
-              className="act"
-              onClick={() => {
-                keepFocus();
-                uploads.goOn();
-              }}
-            >
-              Go On
-            </BarButton>
-          </>
-        )}
-      </div>
-      {/* Always there, so that a screen reader says what appears in it. */}
-      <p role="status">
-        {phase === "ended" && describeOutcome(view)}
-        {view.isRetrying && "There was no answer. The page tries again by itself."}
-      </p>
       {phase !== "ended" && <Progress view={view} />}
       {there.length > 0 && units.total > 1 && (
         <p className="quiet">
@@ -269,6 +275,13 @@ function Details({ view, keepFocus }: DetailsProps) {
       )}
     </>
   );
+}
+
+function describeStatus(view: UploadView): string | null {
+  if (view.kind === "reading") return null;
+  if (view.kind === "empty") return "Only files can be uploaded, and the folder has none.";
+  if (view.phase === "ended") return describeOutcome(view);
+  return view.isRetrying ? "There was no answer. The page tries again by itself." : null;
 }
 
 function describeHold({ kind, error }: Hold): string {
@@ -305,7 +318,7 @@ function describeOutcome({ units, isCancelled }: DropView): string {
   return [
     ...(isCancelled ? ["It was cancelled."] : []),
     count,
-    ...(others.length > 0 ? [`Of those, ${others.join(", ")}.`] : []),
+    ...(others.length > 0 ? [`Of those, ${LIST.format(others)}.`] : []),
     ...(added > 0 ? [IMPORT_GOES_ON] : []),
   ].join(" ");
 }
@@ -366,16 +379,19 @@ function NotAdded({ view, keepFocus }: DetailsProps) {
   if (notAdded.length === 0) return null;
   return (
     <div className="not-added">
-      <div className={canSendAll ? undefined : "unused"}>
-        <BarButton
-          className="plain"
-          onClick={() => {
-            keepFocus();
-            uploads.sendAgain(key);
-          }}
-        >
-          Send All Again
-        </BarButton>
+      <div className="head">
+        <p className="quiet">These were not added at first.</p>
+        {canSendAll && (
+          <BarButton
+            className="plain"
+            onClick={() => {
+              keepFocus();
+              uploads.sendAgain(key);
+            }}
+          >
+            Send All Again
+          </BarButton>
+        )}
       </div>
       <ul className="files" aria-label="Not Added">
         {notAdded.map((row) => (

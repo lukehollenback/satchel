@@ -32,18 +32,28 @@ export function BarButton(props: BarButtonProps) {
 
 const DOUBLE_CLICK_MS = 500;
 const SAME_PLACE_PX = 8;
-let last = { at: Number.NEGATIVE_INFINITY, x: 0, y: 0 };
+
+interface Click {
+  readonly button: EventTarget;
+  readonly at: number;
+  readonly x: number;
+  readonly y: number;
+}
+let last: Click | null = null;
 
 /**
- * Whether a click belongs to the one before it. That one may have been on another button, whose
- * place this one has now, or on the link that opened the page. Not every device counts its clicks,
- * so the time and the place tell it as well.
+ * Whether a click belongs to the one before it, which was meant for something else. That was the
+ * link that opened the page, or another button, whose place this one has now. Not every device
+ * counts its clicks, so the time and the place tell the second one.
  */
-function isSecondClick({ detail, timeStamp, clientX, clientY }: MouseEvent): boolean {
+function isSecondClick(event: MouseEvent): boolean {
+  const { detail, timeStamp, clientX, clientY, currentTarget } = event;
   // Enter and the space bar have no place, and no second click.
   if (detail === 0) return false;
-  const isSoon = timeStamp - last.at < DOUBLE_CLICK_MS;
-  const isSamePlace = Math.hypot(clientX - last.x, clientY - last.y) < SAME_PLACE_PX;
-  last = { at: timeStamp, x: clientX, y: clientY };
-  return detail > 1 || (isSoon && isSamePlace);
+  const before = last;
+  last = { button: currentTarget, at: timeStamp, x: clientX, y: clientY };
+  if (detail > 1) return true;
+  if (before === null || before.button === currentTarget) return false;
+  const isSamePlace = Math.hypot(clientX - before.x, clientY - before.y) < SAME_PLACE_PX;
+  return isSamePlace && timeStamp - before.at < DOUBLE_CLICK_MS;
 }

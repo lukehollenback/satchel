@@ -275,7 +275,7 @@ test("AC-U81 dropping the same again brings only what is missing", TEST_TIMEOUT,
   await dropOn(page, [...all, join(folder, "notes.txt")]);
   await told(
     page,
-    "2 of 6 were added, and 4 were not. Of those, 3 were there already, 1 was refused.",
+    "2 of 6 were added, and 4 were not. Of those, 3 were there already and 1 was refused.",
   ).waitFor();
   await upload(page).getByText("3 names were in downloads already: a.zip, b.zip, c.zip.").waitFor();
   const reason = '"notes.txt" is no archive, folder or sidecar, so it would not be imported.';
@@ -460,10 +460,13 @@ test("AC-U85 after a login the person goes on with what is missing", TEST_TIMEOU
     "big.zip": "x".repeat(30_000_000),
     "big.zip.satchel.json": "{}",
   });
-  const [later = ""] = await makeArchives(site, ["later.zip"]);
-  await dropOn(page, [join(folder, "big.zip.satchel.json"), join(folder, "big.zip"), later]);
+  await dropOn(page, [join(folder, "big.zip.satchel.json"), join(folder, "big.zip")]);
   const [sidecar, big] = [await next("big.zip.satchel.json"), await next("big.zip")];
   await sidecar.route.continue();
+  await upload(page)
+    .getByText(/^1 of 2 files arrived/)
+    .waitFor();
+  await dropOn(page, await makeArchives(site, ["later.zip"]));
   const small = await next("later.zip");
   await page.context().clearCookies();
   await big.route.continue();
@@ -478,7 +481,11 @@ test("AC-U85 after a login the person goes on with what is missing", TEST_TIMEOU
   await page.clock.fastForward(5 * MINUTE);
   assert.deepEqual(namesOf(changes.slice(before)), ["POST /login"], "Nothing goes on by itself.");
   await button(upload(page), "Go On").click();
-  await told(page, "All 2 were added.").waitFor();
+  for (const name of ["big.zip", "later.zip"]) {
+    await partOf(page, `Upload of ${name}`)
+      .getByText(/^It was added\./)
+      .waitFor();
+  }
   assert.deepEqual(namesOf(changes.slice(before)).sort(), [
     "POST /login",
     "POST /uploads/:id/commit",
@@ -566,13 +573,31 @@ test(
     const note = told(page, "There was no answer. The page tries again by itself.");
     await page.clock.fastForward(MINUTE);
     assert.equal(await note.count(), 0, "A minute is not long.");
-    const passed = await passUntil(page, 30 * SECOND, note);
-    assert.ok(passed <= 2 * MINUTE, `${passed} ms`);
+    await page.clock.fastForward(2 * MINUTE);
+    await note.waitFor();
     await page.clock.fastForward(2 * SECOND);
     await told(page, /^It was added\./).waitFor({ timeout: 30_000 });
     assert.deepEqual(await tree(downloadsOf(site)), { "Forest/big.dat": content });
   },
 );
+
+test("AC-U114 a proxy may take 15 minutes to pass on a file", TEST_TIMEOUT, async (t) => {
+  const { site, page, connection } = await openBadly(t);
+  // The browser could send all of it, and nothing of it comes out at the other end.
+  const silent = connection.goSilent(PUT_FILE, 0);
+  await dropOn(page, await makeArchives(site, ["a.zip"]));
+  await silent;
+  const row = rowOf(page, "Files", "a.zip");
+  await row.getByText(/^(\d+) bytes of \1 bytes$/).waitFor();
+  const note = told(page, "There was no answer. The page tries again by itself.");
+  await page.clock.fastForward(14 * MINUTE);
+  assert.equal(await note.count(), 0);
+  await page.clock.fastForward(2 * MINUTE);
+  await note.waitFor();
+  await page.clock.fastForward(2 * SECOND);
+  await told(page, /^It was added\./).waitFor();
+  assert.deepEqual(await visibleIn(site), ["a.zip"]);
+});
 
 test("AC-U120 a file whose answer was lost is not sent again", TEST_TIMEOUT, async (t) => {
   const { site, page, connection } = await openBadly(t);

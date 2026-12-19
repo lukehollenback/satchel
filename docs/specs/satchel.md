@@ -84,7 +84,7 @@ Every npm dependency is declared at an exact version and installed with `npm ci`
 | `SIGNING_SECRET` | generated on first run into `DATA_DIR` | HMAC key for download tokens and sessions, at least 32 characters |
 | `DOWNLOAD_TTL` | `15m` | Lifetime of a signed link |
 | `JOB_CONCURRENCY` | `2` | Background workers. Reading web pages has places of its own (§2) |
-| `EXTRACT_MAX_BYTES` | `20GiB` | Limit on the extracted size of one archive, and on the size of one upload (§11.3) |
+| `EXTRACT_MAX_BYTES` | `20GiB` | Limit on the extracted size of one archive, and on the size of one archive or folder that is uploaded (§11.3) |
 | `EXTRACT_MAX_FILES` | `200000` | Limit on the file count of one archive |
 | `FFMPEG_PATH`, `SEVENZIP_PATH`, `BLENDER_PATH` | unset | Optional tools |
 | `LICENSE_FETCH` | `true` | Whether Satchel may visit the address of a license to save a copy (§7.1) |

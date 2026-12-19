@@ -368,6 +368,20 @@ test("AC-U113 without an answer it tries again after longer and longer pauses", 
   assert.deepEqual([ended(view), view.isRetrying], [["ended", 1, { added: 1 }], false]);
 });
 
+test("AC-U113 the pauses are short again after any answer", async () => {
+  const { server, clock, drop } = open();
+  server.failWith = () => offline();
+  await drop(chosen(["a.zip", "b.zip"]));
+  await clock.pass(10 * MINUTE);
+  // Satchel is back, and only says no to one of them. Then it is gone again.
+  server.failWith = (what) => (what === "open b.zip" ? offline() : tooLarge());
+  const tries = server.count("open a.zip");
+  while (server.count("open a.zip") === tries) await clock.pass(SECOND);
+  const before = server.count("open b.zip");
+  await clock.pass(2 * SECOND);
+  assert.equal(server.count("open b.zip"), before + 1, "It does not wait for a minute.");
+});
+
 test("AC-U113 an interruption in the middle of many ends with all of them, once each", async () => {
   const { server, clock, drop, look } = open();
   const names = zips(40);
@@ -491,6 +505,20 @@ test("AC-U87 what the server does not have begins anew by itself, and not for ev
   assert.deepEqual([server.count("open a.zip"), server.count("open b.zip")], [3, 4]);
 });
 
+test("AC-U87 a folder that brings more each time may begin anew more often", async () => {
+  const { server, drop, look } = open();
+  // Each time the first file has arrived when the second one is told that the upload is gone.
+  let losses = 6;
+  server.failWith = (what) => {
+    if (what !== "send forest/b" || losses === 0) return null;
+    losses -= 1;
+    return gone();
+  };
+  await drop(chosen(["forest/a", "forest/b", "forest/c", "forest/d"]));
+  assert.deepEqual(ended(await look()), ["ended", 1, { added: 1 }]);
+  assert.equal(server.calls.filter((call) => call.startsWith("open")).length, 7);
+});
+
 test("AC-U87 a commit that was never done sends all of it again", async () => {
   const { server, drop, look } = open();
   let isLost = false;
@@ -556,6 +584,15 @@ test("AC-U115 five failures in a row stop it, and refusals between them count fo
   uploads.sendAgain(key);
   await settle();
   assert.deepEqual(ended(await look()), ["ended", 20, { added: 19, there: 1 }]);
+});
+
+test("AC-U115 what comes later does not wait when the last one that was held is gone", async () => {
+  const { server, drop, look, uploads } = open();
+  server.failWith = (what) => (what === "send a.zip" ? full() : null);
+  uploads.cancel(await drop(chosen(["a.zip"])));
+  await settle();
+  const later = await drop(chosen(["b.zip"]));
+  assert.deepEqual(ended(await look(later)), ["ended", 1, { added: 1 }]);
 });
 
 test("AC-U115 failures with a success in between do not stop it", async () => {

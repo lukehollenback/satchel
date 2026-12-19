@@ -25,6 +25,14 @@ Everything you want in the library goes into one folder, `downloads/`, inside yo
 - A loose file at the top of `downloads/`, such as a text file, is not imported. Satchel lists it so you can see it was left out.
 - `.7z` and `.rar` files need the 7-Zip program. The Docker image has it. With Node, set `SEVENZIP_PATH` to the official `7zz` program. The one that comes with Debian cannot read rar.
 
+### From the browser
+
+Drop archives, their sidecars or folders on the Inbox, or choose them with a button. Each archive or folder is uploaded on its own together with its sidecar, and is imported as soon as it is there. So one that is refused holds up no other.
+
+- **After an interruption** → leave the page open, and it goes on by itself. If you closed it, drop the same files again. What is in `downloads/` already is left out, and the page says how many that were.
+- **A collection in a folder** → open the folder and drop the archives in it, not the folder. A folder is uploaded as one piece, so all of it has to arrive before anything is imported, and it cannot be larger than `EXTRACT_MAX_BYTES`. A folder whose name is there already is not uploaded again, even if something in it is new.
+- **Behind a proxy** → it has to let requests through that are as large as your largest archive. Otherwise the page says that the connection broke off 5 times.
+
 ## What happens to your originals
 
 Nothing. They stay in `downloads/` with their own names, and Satchel never moves, renames or deletes them. An upload never replaces one of them either. Satchel unpacks a copy into its own folders, `<LIBRARY_ROOT>/<collection>/<pack>/`, and packs with no collection go under `unsorted/`. So a library takes about twice the space of its archives.
@@ -86,7 +94,7 @@ docker compose logs -f satchel
 
 The container is limited to 2 GB of memory, because 7-Zip can use a lot when it unpacks a big archive. If an archive needs more than that, the system ends Satchel. It starts again and carries on, and after 3 imports of an archive were cut off like this, that archive fails with the reason that it was interrupted 3 times, and the others go on. An archive that was being imported beside it can fail the same way. Raise the memory limit, or set `JOB_CONCURRENCY=1` to find out which one it is, and then use `retry`. The container has a stop time of 10 minutes, so a running import has time to finish when you stop it.
 
-While an archive is imported, Satchel works in the hidden folder `.satchel-tmp` of the library. It needs room there for the unpacked pack, and for an archive inside the archive as well. If an import is cut off, what it left there is removed when the archive is next imported. Files that a browser uploads wait there too, until all of them have arrived. Then they go to `downloads/` at once. If `downloads/` is a mount of its own, they are copied into a hidden folder in it first, named `.satchel-copy-` and an id, so it needs room for them as well. Leave such folders, and those named `.satchel-upload-`, alone. The next start finishes or removes what a crash left.
+While an archive is imported, Satchel works in the hidden folder `.satchel-tmp` of the library. It needs room there for the unpacked pack, and for an archive inside the archive as well. If an import is cut off, what it left there is removed when the archive is next imported. Files that a browser uploads wait there too, until the whole archive or folder has arrived with its sidecar. Then it goes to `downloads/` at once. If `downloads/` is a mount of its own, they are copied into a hidden folder in it first, named `.satchel-copy-` and an id, so it needs room for them as well. Leave such folders, and those named `.satchel-upload-`, alone. The next start finishes or removes what a crash left.
 
 ### Who can open it
 
