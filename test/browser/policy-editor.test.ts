@@ -337,8 +337,12 @@ test("AC-U193 a policy that is gone cannot be saved, and says so", TEST_TIMEOUT,
   await button(page, "Save Policy").click();
   await form.getByRole("alert").getByText("This policy was deleted.").waitFor();
   assert.equal(await answer(page, "AI Training", "No").isChecked(), true);
-  // The page learns it by itself too, and has the same words for it.
+  // The page reads it again too, and has the same words for it.
   await page.clock.fastForward(5000);
+  const path = `/api/v1/policies/${id}`;
+  const answered = page.waitForResponse((answer) => new URL(answer.url()).pathname === path);
+  await button(page, "Show Changes").click();
+  assert.equal((await answered).status(), 404);
   for (let frames = 0; frames < 3; frames += 1) await drawn(page);
   assert.equal(await answer(page, "AI Training", "No").isChecked(), true);
   assert.equal(await page.getByText(id).count(), 0);
