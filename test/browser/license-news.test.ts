@@ -6,7 +6,7 @@ import type { Page } from "playwright-core";
 import { assignLicense, getLicense, savePersonCopy } from "../../src/query/license-admin.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
-import { NO_PREVIEW } from "../support/library-page.ts";
+import { logOut, NO_PREVIEW } from "../support/library-page.ts";
 import { fakeReader } from "../support/license-copies.ts";
 import {
   addEvidence,
@@ -493,8 +493,7 @@ test("AC-U72 a logout clears what was known and chosen", TEST_TIMEOUT, async (t)
   await startEditing(page);
   await answer(page, "AI Training", "No").click();
   await editShown(site.ctx, id, { modification: { value: "no" } });
-  await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
-  await button(page, "Log Out").click();
+  await logOut(page);
   await logIn();
   await page.getByRole("navigation").getByRole("link", { name: "Licenses" }).click();
   await licenseRow(page, "Example License").click();

@@ -78,7 +78,7 @@ function ServerSettings({ settings }: { readonly settings: Settings }) {
         )}
         <dl className="rows">
           <Setting name="Password" variable="UI_PASSWORD">
-            {hasPassword ? "On" : "Off"}
+            <span>{hasPassword ? "On" : "Off"}</span>
             {hasPassword && <LogOut />}
           </Setting>
           <Setting name="Address" variable="PUBLIC_BASE_URL">
