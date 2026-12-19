@@ -7,6 +7,7 @@ import type { Locator, Page } from "playwright-core";
 
 import { withActor } from "../../src/context.ts";
 import { getAsset } from "../../src/query/asset-details.ts";
+import { recordFilePresence } from "../../src/query/assets.ts";
 import { recordProvenance } from "../../src/query/fields.ts";
 import { getFile } from "../../src/query/pack-files.ts";
 import { openSite, type Site } from "../support/browser.ts";
@@ -429,3 +430,53 @@ test("AC-U94 the path of a file begins below the folder of all", TEST_TIMEOUT, a
   const files = (await openAsset(page, "Gate")).locator(".file-list bdi");
   assert.deepEqual((await files.allInnerTexts()).sort(), ["old/shut.dat", "open.dat"]);
 });
+
+test(
+  "AC-U161 AC-U162 an asset shows its own notices first, as the Inbox has them",
+  TEST_TIMEOUT,
+  async (t) => {
+    // Real files, because a scan finds out about any that are not on the disk.
+    const picture = await makePng(16, 16);
+    const site = await openSite(t, {
+      archives: { "castle.zip": { "Gate.png": picture, "Wall.png": picture } },
+    });
+    const id = await assetNamed(site, "Gate");
+    const agent = withActor(site.ctx, { source: "agent", name: "indexer" });
+    await recordProvenance(agent, "asset", [id], ["name"]);
+    const { files, packId } = await getAsset(site.ctx, id);
+    const fileIds = files.map((file) => file.id);
+    const { path } = await getFile(site.ctx, fileIds[0] ?? "");
+    await recordFilePresence(site.ctx, packId, { gone: fileIds, returned: [] });
+    await rm(join(site.root, "library", path));
+
+    const inbox = await site.open("/inbox", { viewport: DESKTOP });
+    const inInbox = inbox.locator(".notice").filter({ hasText: "File Missing" });
+    await inInbox.getByRole("link", { name: "Gate" }).waitFor();
+    const page = await site.open(`/?asset=${id}`, {
+      viewport: DESKTOP,
+      expected: [NO_PREVIEW, /410 \(Gone\)/],
+    });
+    const notices = panelOf(page).getByRole("list", { name: "Notices" }).locator(".notice");
+    const missing = notices.filter({ hasText: "File Missing" });
+    await missing.waitFor();
+    const titles = await notices.getByRole("heading").allInnerTexts();
+    assert.deepEqual(titles.slice(0, 2).sort(), ["File Missing", "Name Not Checked"]);
+    assert.ok(titles.includes("No License"), "Those of its pack come after them.");
+    for (const part of [".tile", "h2", ".fact"]) {
+      assert.equal(
+        await missing.locator(part).innerHTML(),
+        await inInbox.locator(part).innerHTML(),
+        part,
+      );
+    }
+    // The person is there already.
+    assert.equal(await missing.getByRole("link").count(), 0);
+
+    await missing.getByRole("button", { name: "Dismiss" }).click();
+    await missing.waitFor({ state: "detached" });
+    await inbox.reload();
+    await inbox.getByRole("heading", { level: 1 }).waitFor();
+    await inbox.locator(".notice").first().waitFor();
+    assert.equal(await inInbox.count(), 0);
+  },
+);

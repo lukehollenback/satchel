@@ -139,8 +139,9 @@ export const createLicenseRequestSchema = z.strictObject({
   terms: termChangesSchema.optional(),
 });
 
-// What a person edits (spec §3.1). Only the fields that change are given. `revision` is the
-// `editRevision` of what was shown. A refusal of a field is told in `fields` of the error.
+// What a person edits (spec §3.1). Only the fields that change are given, and those that the person
+// accepts as they are. `revision` is the `editRevision` of what was shown. A refusal of a field is
+// told in `fields` of the error.
 
 /** A field that can be empty. An empty text is none, so both give null. */
 const clearable = (schema: typeof prose) => schema.transform((text) => text || null).nullable();

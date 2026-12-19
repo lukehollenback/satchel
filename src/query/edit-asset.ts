@@ -2,6 +2,7 @@ import { assertHuman, type Context } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import { type AssetForm, editRevisionOf, loadAssetForm } from "./edit-forms.ts";
 import {
+  acceptSame,
   areSameTags,
   assertNoProblems,
   assertSeen,
@@ -23,14 +24,14 @@ export interface AssetEdit {
   readonly assetId: string;
   /** The `editRevision` of the asset that was shown. */
   readonly revision: string;
-  /** Only what changes. */
+  /** Only what changes, and what the person accepts as it is. */
   readonly fields: { readonly [K in keyof AssetForm]?: AssetForm[K] | undefined };
 }
 
 const COLUMNS = { name: "name", kind: "kind", description: "description", style: "style" } as const;
 
 /**
- * Writes what a person changed about an asset, and nothing else (spec §3.1). It can queue a visit
+ * Writes what a person changed or accepted about an asset, and nothing else (spec §3.1). It can queue a visit
  * to the page of a license, so the caller must wake the runner afterwards.
  */
 export async function editAsset(
@@ -43,13 +44,14 @@ export async function editAsset(
     const { packId, form } = await loadAssetForm(tx, id);
     assertSeen(`The asset "${form.name}"`, editRevisionOf(form), revision);
     const changes = findChanges(form, fields, { tags: areSameTags });
-    if (changes.size === 0) return id;
     const { tags, licenseId, primaryFileId, isIgnored } = fields;
     assertNoProblems({
       ...(changes.has("licenseId") ? await checkLicense(tx, licenseId) : {}),
       ...(changes.has("primaryFileId") ? await checkMainFile(tx, id, primaryFileId) : {}),
     });
 
+    const accepted = await acceptSame(tx, "asset", id, fields, changes);
+    if (changes.size + accepted.length === 0) return id;
     const columns = pickColumns(changes, COLUMNS);
     if (Object.keys(columns).length > 0) await storeFields(tx, "asset", id, columns);
     if (changes.has("tags") && tags) await editTags(tx, "asset", id, tags);
@@ -68,12 +70,12 @@ export async function editAsset(
       await setAssetStatus(tx, [id], isIgnored ? "ignored" : "imported");
       await refreshPackStatus(tx, packId);
     }
-    await refreshAssetSearch(tx, packId, [id]);
+    if (changes.size > 0) await refreshAssetSearch(tx, packId, [id]);
     await tx.events.record(tx, {
       type: "asset.edited",
       entity: "asset",
       entityId: id,
-      payload: describeEdit(changes),
+      payload: describeEdit(changes, accepted),
     });
     return id;
   });

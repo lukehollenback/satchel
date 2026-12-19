@@ -63,6 +63,31 @@ export interface Edit<T> {
   ) => EditField<T[K]>;
 }
 
+export interface EditState {
+  readonly isOpen: boolean;
+  /** Whether something was typed and not saved. */
+  readonly hasTyped: boolean;
+  readonly open: () => void;
+  /** Takes away what was typed. Does nothing while it is being saved. */
+  readonly discard: () => void;
+}
+
+/** What is known of an edit without what is saved, for who has "Edit" and not the fields. */
+export function useEditState(id: string): EditState {
+  const store = draftsOf<Readonly<Record<string, unknown>>>();
+  const draft = useSyncExternalStore(store.subscribe, () => store.get(id));
+  return {
+    isOpen: draft !== undefined,
+    hasTyped: draft !== undefined && Object.keys(changedFields(draft, draft.before)).length > 0,
+    open: () => {
+      if (store.get(id) === undefined) store.put(id, emptyDraft());
+    },
+    discard: () => {
+      if (store.get(id)?.isSending !== true) store.drop(id);
+    },
+  };
+}
+
 /**
  * Edits the fields of one thing (spec §3.1 and §11, AC-U176, AC-U177). What was typed is kept outside
  * of the page until it is saved or cancelled.
@@ -70,8 +95,8 @@ export interface Edit<T> {
 export function useEdit<T extends object, R = unknown>(options: EditOptions<T, R>): Edit<T> {
   const { id, saved, revision, send, onSent } = options;
   const store = draftsOf<T>();
-  const stored = useSyncExternalStore(store.subscribe, () => store.get(id));
-  const draft = stored ?? emptyDraft<T>();
+  const { isOpen, open, discard } = useEditState(id);
+  const draft = useSyncExternalStore(store.subscribe, () => store.get(id)) ?? emptyDraft<T>();
   const changed = changedFields(draft, saved);
   const hasChanges = Object.keys(changed).length > 0;
 
@@ -96,18 +121,14 @@ export function useEdit<T extends object, R = unknown>(options: EditOptions<T, R
     },
   });
   return {
-    isOpen: stored !== undefined,
+    isOpen,
     hasChanges,
     isSaving: draft.isSending,
     // An answer that was lost, or somebody who saved the same, leaves nothing to tell.
     problem: hasChanges ? draft.problem : null,
     taken: draft.taken,
-    open: () => {
-      if (store.get(id) === undefined) store.put(id, emptyDraft());
-    },
-    cancel: () => {
-      if (store.get(id)?.isSending !== true) store.drop(id);
-    },
+    open,
+    cancel: discard,
     save: () => {
       if (store.get(id)?.isSending === true) return;
       if (hasChanges) make(changed);

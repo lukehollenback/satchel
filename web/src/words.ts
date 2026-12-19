@@ -1,4 +1,4 @@
-import type { AssetCardView, PackDetailsView } from "../../src/api/contract.ts";
+import type { AssetCardView, InboxItemView, PackDetailsView } from "../../src/api/contract.ts";
 
 export { formatCount, formatNumber, formatSize } from "../../src/format.ts";
 
@@ -8,6 +8,8 @@ export { formatCount, formatNumber, formatSize } from "../../src/format.ts";
 export type AssetKind = AssetCardView["kind"];
 export type LicenseState = AssetCardView["licenseState"];
 export type PackStatus = PackDetailsView["status"];
+/** What a notice can be about. */
+export type SubjectKind = InboxItemView["about"];
 type TermValue = NonNullable<PackDetailsView["license"]>["terms"][number]["value"];
 
 /** For headings and filters, in the order in which they are shown. */
@@ -64,6 +66,14 @@ export const STATUS_LABELS: Readonly<Record<PackStatus, string>> = {
   analyzed: "Analyzed",
   reviewed: "Reviewed",
   ignored: "Ignored",
+};
+
+/** In the order in which the Inbox offers them. Each has a glyph of the same name. */
+export const SUBJECT_LABELS: Readonly<Record<SubjectKind, string>> = {
+  license: "License",
+  pack: "Pack",
+  asset: "Asset",
+  archive: "Archive",
 };
 
 /** Silence is not permission, so it has words of its own (spec §7). */

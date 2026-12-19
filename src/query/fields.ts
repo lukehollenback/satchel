@@ -115,18 +115,42 @@ export async function acceptValues(
   assertHuman(ctx, "accept metadata");
   let accepted = 0;
   for (const chunk of inChunks(ids)) {
-    const { numUpdatedRows } = await ctx.db
-      .updateTable("provenance")
-      .set({ accepted_at: ctx.now().toISOString(), ...touchStamp(ctx) })
-      .where("entity", "=", entity)
-      .where("entity_id", "in", chunk)
-      .where("accepted_at", "is", null)
-      .where("source", "!=", "human")
+    const { numUpdatedRows } = await acceptOpen(ctx, entity, chunk)
       .where("field", "!=", "license")
       .executeTakeFirstOrThrow();
     accepted += Number(numUpdatedRows);
   }
   return accepted;
+}
+
+/**
+ * Marks those of these values as accepted that an agent or the importer gave, and returns their
+ * fields. It is a part of a change that records its own event, for which the caller has checked
+ * that a person acts.
+ */
+export async function acceptGiven(
+  ctx: Context,
+  entity: FieldEntity,
+  id: string,
+  fields: readonly string[],
+): Promise<readonly string[]> {
+  if (fields.length === 0) return [];
+  const rows = await acceptOpen(ctx, entity, [id])
+    .where("field", "in", fields)
+    .returning("field")
+    .execute();
+  return rows.map((row) => row.field);
+}
+
+/** Accepts the values of these entities that no person gave or accepted. */
+function acceptOpen(ctx: Context, entity: FieldEntity, ids: readonly string[]) {
+  return ctx.db
+    .updateTable("provenance")
+    .set({ accepted_at: ctx.now().toISOString(), ...touchStamp(ctx) })
+    .where("entity", "=", entity)
+    .where("entity_id", "in", ids)
+    .where("source", "!=", "human")
+    .where("accepted_at", "is", null);
 }
 
 /**

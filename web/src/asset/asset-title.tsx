@@ -9,10 +9,12 @@ import { soundOf } from "./files.ts";
 export interface AssetTitleProps {
   readonly asset: AssetDetailsView;
   readonly address: Address;
+  /** Whether the fields below take the place of the name. */
+  readonly isEditing: boolean;
 }
 
 /** What the asset is, and the pack that it belongs to (AC-U178). */
-export function AssetTitle({ asset, address: { filter } }: AssetTitleProps) {
+export function AssetTitle({ asset, address: { filter }, isEditing }: AssetTitleProps) {
   const { id, name, kind, packId, packName } = asset;
   const isSmall = useSmallWindow();
   const size = describeSize(asset);
@@ -20,7 +22,7 @@ export function AssetTitle({ asset, address: { filter } }: AssetTitleProps) {
   const open = isSmall ? {} : { asset: id };
   return (
     <>
-      <h1 dir="auto">{name}</h1>
+      {isEditing ? <h1>Edit Asset</h1> : <h1 dir="auto">{name}</h1>}
       <p className="asset-kind quiet">
         <Glyph name={kind} />
         <span>{KIND_NAMES[kind]}</span>
