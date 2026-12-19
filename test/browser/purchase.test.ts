@@ -8,7 +8,15 @@ import { savePackEntitlement } from "../../src/query/entitlements.ts";
 import { assignLicense } from "../../src/query/license-admin.ts";
 import { getPack } from "../../src/query/pack-details.ts";
 import { openSite } from "../support/browser.ts";
-import { NO_PREVIEW, tabTo, until, untilFocused } from "../support/library-page.ts";
+import {
+  drawn,
+  NO_PREVIEW,
+  scrollTo,
+  seen,
+  tabTo,
+  until,
+  untilFocused,
+} from "../support/library-page.ts";
 import { addPack, licenseIdOf, PAGES_ALLOWED, propose } from "../support/licenses.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -210,4 +218,74 @@ test("AC-U182 a removal that was refused is told in the form", TEST_TIMEOUT, asy
   await formOf(page).waitFor({ state: "detached" });
   await untilFocused(button(part, "Add Purchase"), "Add Purchase");
   assert.equal(await part.getByRole("alert").count(), 0);
+});
+
+test("AC-U182 what was typed stays when the purchase is gone", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  const removeElsewhere = async (packId: string): Promise<void> => {
+    const revision = (await entitlementOf(ctx, packId))?.revision ?? null;
+    await savePackEntitlement(ctx, { packId, revision, entitlement: null });
+  };
+  for (const isChangedFirst of [false, true]) {
+    const packId = await addPack(ctx, isChangedFirst ? "Forest" : "Castle");
+    await propose(ctx, packId, await licenseIdOf(ctx, "mit"));
+    await bought(ctx, packId, "Example Shop");
+    const page = await site.open(`/packs/${packId}`, {
+      viewport: DESKTOP,
+      expected: [NO_PREVIEW, /409 \(Conflict\)/],
+    });
+    const part = partOf(page);
+    const told = part.getByRole("alert").getByText("The purchase changed");
+    await page.getByText("About This Pack").click();
+    await button(part, "Edit").click();
+    const type = () => field(page, "Notes").fill("Paid by the team.");
+    if (!isChangedFirst) await type();
+    await button(part, "Remove Purchase").press("Enter");
+    await (isChangedFirst ? bought(ctx, packId, "Other Shop") : removeElsewhere(packId));
+    await page.keyboard.press("Enter");
+    await told.waitFor();
+    if (isChangedFirst) {
+      await untilFocused(button(part, "Remove Purchase"), "the first question");
+      // The page has the newer one by now, so the refusal is over.
+      await type();
+      await removeElsewhere(packId);
+      await page.clock.fastForward(5000);
+      await page.getByRole("button", { name: "Show Changes", exact: true }).click();
+    } else {
+      await untilFocused(told, "why it was refused");
+    }
+    await until(
+      async () => (await field(page, "Seller").inputValue()) === "",
+      "the page without a purchase",
+    );
+    assert.equal(await field(page, "Notes").inputValue(), "Paid by the team.");
+    await button(part, "Save").click();
+    await formOf(page).waitFor({ state: "detached" });
+    const saved = await entitlementOf(ctx, packId);
+    assert.deepEqual([saved?.store, saved?.notes], [null, "Paid by the team."]);
+    await page.close();
+  }
+});
+
+test("AC-U194 a removed purchase does not move the page", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  const names = Array.from({ length: 600 }, (_, n) => `Oak ${n}`);
+  const packId = await addPack(ctx, "Castle", names);
+  await propose(ctx, packId, await licenseIdOf(ctx, "mit"));
+  await bought(ctx, packId, "Example Shop");
+  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP, expected: [NO_PREVIEW] });
+  const part = partOf(page);
+  await page.getByText("About This Pack").click();
+  await button(part, "Edit").click();
+  await button(part, "Remove Purchase").press("Enter");
+  await untilFocused(button(part, "Remove Purchase of Castle"), "the second question");
+  await scrollTo(page, 2000);
+  const [first] = await seen(page, "whole");
+  await page.keyboard.press("Enter");
+  await formOf(page).waitFor({ state: "detached" });
+  await untilFocused(button(part, "Add Purchase"), "Add Purchase");
+  for (let frames = 0; frames < 3; frames += 1) await drawn(page);
+  assert.equal((await seen(page, "whole"))[0], first);
 });

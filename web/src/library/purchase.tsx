@@ -130,11 +130,18 @@ function PurchaseEdit({ pack, license }: PurchaseProps) {
     onRead: () => dropEdit(id),
     onFailed: () => setQuestion("refused"),
   });
-  // Somebody else was faster, and it is gone as the person wanted.
-  const isGone = question === "refused" && entitlement === null;
+  const { hasChanges } = edit;
+  const shown = entitlement?.revision ?? null;
+  const lastShown = useRef(shown);
   useEffect(() => {
-    if (isGone) dropEdit(id);
-  }, [isGone, id]);
+    if (lastShown.current === shown) return;
+    lastShown.current = shown;
+    // The refusal was about what is not there any more.
+    if (question !== "refused") return;
+    setQuestion("none");
+    // Somebody else was faster, and it is gone as the person wanted. What was typed stays.
+    if (shown === null && !hasChanges) dropEdit(id);
+  }, [shown, question, hasChanges, id]);
   const isBusy = edit.isSaving || removal.isPending;
   const { field } = edit;
   const nameOf = (licenseId: string): string =>
@@ -161,8 +168,10 @@ function PurchaseEdit({ pack, license }: PurchaseProps) {
       {entitlement !== null && entitlement.licenseId !== license.id && (
         <ChoiceRow label="License" choices={licenses} {...field("licenseId", nameOf)} />
       )}
-      {entitlement !== null && (
+      {/* Why it was refused is told also when nothing is left to remove. */}
+      {(entitlement !== null || removal.isPending || removal.error !== null) && (
         <TwoPresses
+          isOffered={entitlement !== null}
           ask="Remove Purchase"
           confirm={
             <>

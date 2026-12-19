@@ -43,7 +43,13 @@ export function TwoPresses({ isOffered = true, problem, ...buttons }: TwoPresses
       }}
     >
       {isOffered && <Buttons {...buttons} reason={reason} />}
-      <p ref={reason} className="no" role="alert" tabIndex={-1}>
+      {/* Without a refusal, nothing is told here that the keyboard could go on at. */}
+      <p
+        ref={buttons.question === "refused" ? reason : null}
+        className="no"
+        role="alert"
+        tabIndex={-1}
+      >
         {problem}
       </p>
     </div>
@@ -54,7 +60,7 @@ export function TwoPresses({ isOffered = true, problem, ...buttons }: TwoPresses
 function Buttons(props: ButtonProps & { readonly reason: RefObject<HTMLElement | null> }) {
   const { ask, confirm, isBusy, question, onAsk, onConfirm, reason } = props;
   const place = useRef<HTMLSpanElement>(null);
-  useFocusHandedOn(place, reason);
+  useFocusHandedOn(place, reason, true);
   return (
     <span ref={place}>
       {question === "asked" ? (
