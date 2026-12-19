@@ -325,7 +325,11 @@ test("AC-U119 a refused file that never ends is not read for ever", TEST_TIMEOUT
   socket.on("error", () => {});
   socket.write("a part");
   await waitFor(/^HTTP\/1\.1 404 /);
-  await once(socket, "close");
+  const closed = once(socket, "close");
+  // It goes on, because Node itself ends one that is silent.
+  const sending = setInterval(() => socket.write("a part"), 20);
+  t.after(() => clearInterval(sending));
+  await closed;
 });
 
 test("a body that is refused early does not keep the program running", TEST_TIMEOUT, async (t) => {

@@ -460,6 +460,31 @@ test("AC-U110 what is written when a file is sent again never mixes with it", as
   }
 });
 
+test("AC-U110 one that ends well after it was replaced does not count", TEST_TIMEOUT, async (t) => {
+  const lib = await openUploadLibrary(t);
+  const { id } = await lib.store.open(announce({ "a.zip": "archive a" }));
+  const [closing, gate] = [deferred(), deferred()];
+  let closed = 0;
+  const beforeClose = async (): Promise<void> => {
+    closed += 1;
+    if (closed > 1) return;
+    closing.resolve();
+    await gate.promise;
+  };
+  await withFsHook({ beforeClose }, async () => {
+    const first = Promise.allSettled([lib.store.receive(id, "a.zip", streamOf("archive a"))]);
+    // All of it is on the disk, and only then the new one comes.
+    await closing.promise;
+    const { body, end } = stalledBody("archive a");
+    const second = lib.store.receive(id, "a.zip", body);
+    gate.resolve();
+    await first;
+    assert.equal(await lib.store.check(id, "a.zip"), "arriving");
+    end();
+    await second;
+  });
+});
+
 test("AC-U120 the store says how a file ended", TEST_TIMEOUT, async (t) => {
   const lib = await openUploadLibrary(t);
   const { id } = await lib.store.open(announce({ "a.zip": "archive a", "b.zip": "b" }));

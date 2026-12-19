@@ -1,4 +1,4 @@
-import fs, { type FileHandle } from "node:fs/promises";
+import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 
 /** The calls that change the disk, which are the points where a crash leaves something behind. */
@@ -22,6 +22,8 @@ export interface FsHook {
   readonly after?: (call: FsCall, path: string) => Promise<void>;
   /** Opening a file changes nothing, so it is no step of its own. */
   readonly beforeOpen?: (path: string) => Promise<void>;
+  /** Before an open file is closed, when all of it was written. */
+  readonly beforeClose?: (path: string) => Promise<void>;
   /** After a folder was listed, and before the caller gets the list. */
   readonly afterList?: (path: string) => Promise<void>;
 }
@@ -51,13 +53,20 @@ export async function withFsHook<T>(hook: FsHook, work: () => Promise<T>): Promi
     await hook.afterList?.(String(args[0]));
     return entries;
   };
-  const handles: FileHandle[] = [];
+  const closing: (() => Promise<void>)[] = [];
   target.open = async (...args) => {
     await hook.beforeOpen?.(String(args[0]));
     const handle = await originals.open(...(args as Parameters<typeof fs.open>));
-    handles.push(handle);
+    const close = handle.close.bind(handle);
+    closing.push(close);
     const sync = hooked("sync", String(args[0]), handle.sync.bind(handle));
-    return Object.assign(handle, { sync });
+    return Object.assign(handle, {
+      sync,
+      close: async () => {
+        await hook.beforeClose?.(String(args[0]));
+        await close();
+      },
+    });
   };
   syncBuiltinESMExports();
   try {
@@ -66,6 +75,6 @@ export async function withFsHook<T>(hook: FsHook, work: () => Promise<T>): Promi
     Object.assign(fs, originals);
     syncBuiltinESMExports();
     // Closing one that is closed already does nothing.
-    await Promise.all(handles.map((handle) => handle.close()));
+    await Promise.all(closing.map((close) => close()));
   }
 }
