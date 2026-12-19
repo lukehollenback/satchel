@@ -3,16 +3,15 @@ import { test } from "node:test";
 
 import type { Locator, Page } from "playwright-core";
 
-import { type Context, withActor } from "../../src/context.ts";
+import { withActor } from "../../src/context.ts";
 import { getAsset } from "../../src/query/asset-details.ts";
-import { type AssetEdit, editAsset } from "../../src/query/edit-asset.ts";
 import { recordProvenance } from "../../src/query/fields.ts";
 import { ensureLicense } from "../../src/query/licenses.ts";
 import { refreshPackStatus } from "../../src/query/packs.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
+import { assetNamed, editAssetShown } from "../support/edits.ts";
 import { endSessionAt, panelOf, until } from "../support/library-page.ts";
-import { PAGES_ALLOWED } from "../support/licenses.ts";
 import { addPack } from "../support/searchable-packs.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -32,17 +31,6 @@ const button = (place: Locator, name: string): Locator =>
   place.getByRole("button", { name, exact: true });
 
 const formIn = (panel: Locator): Locator => panel.getByRole("form", { name: "Edit Asset" });
-
-async function assetNamed({ db }: Context, name: string): Promise<string> {
-  const query = db.selectFrom("assets").select("id").where("name", "=", name);
-  return (await query.executeTakeFirstOrThrow()).id;
-}
-
-/** Saves fields of an asset as another page does. */
-async function editElsewhere(ctx: Context, assetId: string, fields: AssetEdit["fields"]) {
-  const { editRevision: revision } = await getAsset(ctx, assetId);
-  await editAsset(ctx, { assetId, revision, fields }, PAGES_ALLOWED);
-}
 
 /** Opens the panel of an asset by its address. */
 async function openPanel(site: Site, name: string, options: Parameters<Site["open"]>[1] = {}) {
@@ -238,7 +226,7 @@ test("AC-U177 a change from somewhere else is shown and kept", TEST_TIMEOUT, asy
   await button(panel, "Edit").click();
   const name = form.getByLabel("Name", { exact: true });
   await name.fill("Old Gate");
-  await editElsewhere(ctx, id, { name: "Great Gate", style: "Vector" });
+  await editAssetShown(ctx, id, { name: "Great Gate", style: "Vector" });
   await button(form, "Save").click();
   await form.getByText("Now: Great Gate").waitFor();
   await form
@@ -250,7 +238,7 @@ test("AC-U177 a change from somewhere else is shown and kept", TEST_TIMEOUT, asy
   assert.equal(await form.getByLabel("Style", { exact: true }).inputValue(), "Vector");
   assert.equal((await getAsset(ctx, id)).name, "Great Gate");
 
-  await editElsewhere(ctx, id, { name: "Gate 3" });
+  await editAssetShown(ctx, id, { name: "Gate 3" });
   await page.clock.fastForward(5000);
   await page.getByRole("button", { name: "Show Changes" }).click();
   await form.getByText("Now: Gate 3").waitFor();
