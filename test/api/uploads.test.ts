@@ -8,6 +8,7 @@ import {
   errorSchema,
   type OpenedUploadView,
   openedUploadSchema,
+  uploadedFileSchema,
 } from "../../src/api/contract.ts";
 import { assertRefused, openTestApi, type TestApi } from "../support/api.ts";
 import { withFsHook } from "../support/fs-hook.ts";
@@ -65,12 +66,10 @@ test("files that are sent at once arrive with the commit and wake the scan", asy
   assert.equal((await api.post(`/uploads/${id}/commit`)).status, 204);
   assert.deepEqual(await tree(api.config.downloadsDir), files);
   assert.equal(api.arrivals(), 1);
-  for (const [path, method] of [
-    [`/uploads/${id}/commit`, "POST"],
-    [`/uploads/${id}`, "DELETE"],
-  ] as const) {
-    await assertRefused(await api.post(path, {}, method), 404, "not_found");
-  }
+  // The answer may have been lost, so it can be asked for again (AC-U111).
+  assert.equal((await api.post(`/uploads/${id}/commit`)).status, 204);
+  assert.equal(api.arrivals(), 1);
+  await assertRefused(await api.post(`/uploads/${id}`, {}, "DELETE"), 404, "not_found");
 });
 
 test("AC-U3 an upload that breaks off leaves nothing in downloads", async (t) => {
@@ -259,10 +258,44 @@ test("AC-U55 all files together have a limit", async (t) => {
   const api = await openTestApi(t, { env: { EXTRACT_MAX_BYTES: "10" } });
   const open = (...sizes: number[]) =>
     api.post("/uploads", { files: sizes.map((size, n) => ({ path: `${n}.zip`, size })) });
-  await assertRefused(await open(6, 5), 413, "too_large", /EXTRACT_MAX_BYTES/);
+  await assertRefused(await open(6, 5), 413, "too_large", /11 bytes.*10 bytes.*EXTRACT_MAX_BYTES/);
   await assertRefused(await open(Number.MAX_SAFE_INTEGER), 413, "too_large");
   assert.equal((await open(5, 5)).status, 201);
   for (const size of [-1, 1.5, 2 ** 60]) await assertRefused(await open(size), 400, "bad_request");
+});
+
+test("AC-U90 what is too large is told in GB, with what raises the limit", async (t) => {
+  const api = await openTestApi(t);
+  const files = [{ path: "cave-music.zip", size: 23 * 1024 ** 3 }];
+  const answer = await api.post("/uploads", { files });
+  const sentence =
+    /^This has 23 GB, and an archive or folder may have at most 20 GB\. EXTRACT_MAX_BYTES raises the limit\.$/;
+  await assertRefused(answer, 413, "too_large", sentence);
+});
+
+test("AC-U90 a file that the disk cannot hold is no full disk", async (t) => {
+  const api = await openTestApi(t);
+  const { id } = await openUpload(api, { "a.zip": "archive" });
+  const beforeOpen = async (): Promise<void> => {
+    throw fsError("EFBIG");
+  };
+  const answer = await withFsHook({ beforeOpen }, () => put(api, id, "a.zip", "archive"));
+  await assertRefused(answer, 413, "too_large", /disk/);
+});
+
+test("AC-U120 how a file ended can be asked for", async (t) => {
+  const api = await openTestApi(t);
+  const { id } = await openUpload(api, { "a.zip": "archive" });
+  const ask = (path: string) => api.send(`/uploads/${id}/files?path=${encodeURIComponent(path)}`);
+  const state = async () => uploadedFileSchema.parse(await (await ask("a.zip")).json()).state;
+  assert.equal(await state(), "missing");
+  await assertRefused(await put(api, id, "a.zip", "far too much"), 413, "too_large");
+  await assertRefused(await ask("a.zip"), 413, "too_large");
+  assert.equal((await put(api, id, "a.zip", "archive")).status, 204);
+  assert.equal(await state(), "here");
+  await assertRefused(await ask("b.zip"), 400, "bad_request");
+  const unknown = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+  await assertRefused(await api.send(`/uploads/${unknown}/files?path=a.zip`), 404, "not_found");
 });
 
 test("AC-U55 only a file of an upload may have more than 2 MiB", async (t) => {

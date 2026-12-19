@@ -14,6 +14,16 @@ export function normalizeRelPath(path: string): string {
   return result;
 }
 
+/** The name in `downloads/` that a file is in, or that it has itself. */
+export function topNameOf(path: string): string {
+  return normalizeRelPath(path).split("/", 1)[0] ?? "";
+}
+
+/** The archive or folder that a name belongs to, which is the name itself unless it is a sidecar. */
+export function packOf(name: string): string {
+  return name.endsWith(SIDECAR_SUFFIX) ? name.slice(0, -SIDECAR_SUFFIX.length) : name;
+}
+
 /** The folders that a stored path is in, from the outermost one. */
 export function foldersAbove(path: string): string[] {
   const segments = path.split("/").slice(0, -1);

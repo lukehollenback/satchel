@@ -1,7 +1,7 @@
 /** A value that cannot be stored, whoever gave it. The message says what is wrong with it. */
 export class InvalidInputError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = "InvalidInputError";
   }
 }

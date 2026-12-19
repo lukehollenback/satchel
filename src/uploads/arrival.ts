@@ -7,10 +7,10 @@ import { isIgnoredName } from "../import/discover.ts";
 import { flushFiles, flushFolders } from "../import/flush.ts";
 import { mapConcurrent } from "../import/map-concurrent.ts";
 import { pathExists, removeFolderInside } from "../library-files.ts";
-import { foldersAbove } from "../paths.ts";
+import { foldersAbove, packOf } from "../paths.ts";
 import { TEMP_FOLDER } from "../query/packs.ts";
 import { NamesRefusedError } from "./errors.ts";
-import { nameExists, packOf } from "./names.ts";
+import { nameExists } from "./names.ts";
 
 // How an upload gets from its own folder into `downloads/` (spec §11.3). The name of the hidden
 // folder is the only record of how far it got, so a kill can never leave the two in disagreement.

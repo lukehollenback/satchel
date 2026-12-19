@@ -6,6 +6,7 @@ import {
   noQuerySchema,
   type OpenedUploadView,
   openUploadRequestSchema,
+  type UploadedFileView,
   uploadFileQuerySchema,
 } from "../contract.ts";
 import { RequestFailure } from "../failures.ts";
@@ -43,6 +44,12 @@ export function addUploadRoutes(api: Hono, { uploads }: RouteOptions): void {
     const length = c.req.header("content-length");
     await uploads.receive(id, path, c.req.raw.body, length === undefined ? length : Number(length));
     return c.body(null, 204);
+  });
+
+  api.get("/uploads/:id/files", async (c) => {
+    const { path } = readQuery(c, uploadFileQuerySchema);
+    const state = await uploads.check(readId(c), path);
+    return c.json({ state } satisfies UploadedFileView);
   });
 
   api.post("/uploads/:id/commit", async (c) => {

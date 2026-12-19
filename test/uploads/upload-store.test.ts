@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
+import { InvalidInputError } from "../../src/query/errors.ts";
 import { finishUploads, HalfAddedError } from "../../src/uploads/arrival.ts";
 import {
   DiskFullError,
@@ -342,7 +344,7 @@ test("AC-U56 two uploads of one name at once give one of them", async (t) => {
 });
 
 test(
-  "AC-U56 a second commit and a late file are refused while a commit runs",
+  "AC-U111 a commit that is asked for again gives the same answer and adds nothing twice",
   TEST_TIMEOUT,
   async (t) => {
     const lib = await openUploadLibrary(t);
@@ -356,16 +358,46 @@ test(
     await withFsHook({ before }, async () => {
       const commit = lib.store.commit(upload);
       await reached.promise;
-      await assert.rejects(lib.store.commit(upload), UploadConflictError);
+      const again = lib.store.commit(upload);
       await assert.rejects(lib.store.receive(upload, "b.zip", streamOf("x")), UploadConflictError);
       await assert.rejects(lib.store.drop(upload), UploadConflictError);
       gate.resolve();
-      await commit;
+      await Promise.all([commit, again]);
     });
     assert.deepEqual(await lib.downloads(), PACKS);
-    await assert.rejects(lib.store.commit(upload), UploadNotFoundError);
+    // Also when somebody took a file out of the folder meanwhile.
+    await rm(join(lib.config.downloadsDir, "b.zip"));
+    await lib.store.commit(upload);
+    assert.deepEqual(Object.keys(await lib.downloads()).includes("b.zip"), false);
+    assert.equal(lib.arrivals(), 1);
   },
 );
+
+test("AC-U111 a commit that failed is tried anew, and gives those who wait the same error", async (t) => {
+  const lib = await openUploadLibrary(t);
+  const upload = await sendAll(lib.store, PACKS);
+  const asked = await withFsHook(failing("sync", "ENOSPC"), () =>
+    Promise.allSettled([lib.store.commit(upload), lib.store.commit(upload)]),
+  );
+  for (const result of asked) {
+    assert.ok(result.status === "rejected" && result.reason instanceof DiskFullError);
+  }
+  await lib.store.commit(upload);
+  assert.deepEqual(await lib.downloads(), PACKS);
+});
+
+test("AC-U111 the last 1,000 uploads that were added are known", TEST_TIMEOUT, async (t) => {
+  const lib = await openUploadLibrary(t);
+  const ids: string[] = [];
+  for (let n = 0; n < 1001; n += 1) {
+    const id = await sendAll(lib.store, { [`${n}.zip`]: "" });
+    await lib.store.commit(id);
+    ids.push(id);
+  }
+  const [oldest = "", second = ""] = ids;
+  await assert.rejects(lib.store.commit(oldest), UploadNotFoundError);
+  await lib.store.commit(second);
+});
 
 /** A body that has sent something and then waits. */
 function stalledBody(text: string): { body: ReadableStream<Uint8Array>; end: () => void } {
@@ -385,12 +417,82 @@ test("AC-U56 a commit during a running file is refused, and the file still arriv
   const { body, end } = stalledBody("archive a");
   const running = lib.store.receive(id, "a.zip", body);
   await assert.rejects(lib.store.commit(id), UploadConflictError);
-  await assert.rejects(lib.store.receive(id, "a.zip", streamOf("archive a")), UploadConflictError);
   end();
   await running;
   assert.deepEqual(await lib.downloads(), {});
   await lib.store.commit(id);
   assert.deepEqual(await lib.downloads(), { "a.zip": "archive a" });
+});
+
+test(
+  "AC-U110 a file that is sent again takes the place of the one that is arriving",
+  TEST_TIMEOUT,
+  async (t) => {
+    const lib = await openUploadLibrary(t);
+    const { id } = await lib.store.open(announce({ "a.zip": "archive a" }));
+    const send = (body: ReadableStream<Uint8Array>) => lib.store.receive(id, "a.zip", body);
+    const ended = [send(stalledBody("gone silent").body), send(stalledBody("arch").body)].map(
+      (running) => assert.rejects(running, UploadConflictError),
+    );
+    // The last one wins, however many there are.
+    await send(streamOf("arch", "ive a"));
+    await Promise.all(ended);
+    assert.equal(await lib.store.check(id, "a.zip"), "here");
+    await lib.store.commit(id);
+    assert.deepEqual(await lib.downloads(), { "a.zip": "archive a" });
+  },
+);
+
+test("AC-U110 what is written when a file is sent again never mixes with it", async (t) => {
+  const lib = await openUploadLibrary(t);
+  const old = "o".repeat(300_000);
+  const { id } = await lib.store.open(announce({ "a.zip": old }));
+  // Both write as fast as they can, and the first one is cut off at another point each time.
+  for (let turns = 0; turns < 20; turns += 1) {
+    const first = lib.store.receive(id, "a.zip", streamOf(...Array(30).fill("o".repeat(10_000))));
+    const settled = Promise.allSettled([first]);
+    for (let n = 0; n < turns; n += 1) await nextTurn();
+    await lib.store.receive(id, "a.zip", streamOf(...Array(30).fill("n".repeat(10_000))));
+    await settled;
+    const path = join(lib.config.libraryRoot, ".satchel-tmp", "uploads", id, "a.zip");
+    assert.equal(await readFile(path, "utf8"), "n".repeat(300_000));
+    assert.equal(await lib.store.check(id, "a.zip"), "here");
+  }
+});
+
+test("AC-U120 the store says how a file ended", TEST_TIMEOUT, async (t) => {
+  const lib = await openUploadLibrary(t);
+  const { id } = await lib.store.open(announce({ "a.zip": "archive a", "b.zip": "b" }));
+  const check = () => lib.store.check(id, "a.zip");
+  assert.equal(await check(), "missing");
+  await assert.rejects(lib.store.receive(id, "a.zip", streamOf("x"), 1), /Send it again/);
+  await assert.rejects(check(), /Only 1 of the 9 bytes/);
+
+  const full: FsHook = {
+    beforeOpen: async () => {
+      throw fsError("ENOSPC");
+    },
+  };
+  const failed = withFsHook(full, () => lib.store.receive(id, "a.zip", streamOf("archive a")));
+  await assert.rejects(failed, DiskFullError);
+  await assert.rejects(check(), DiskFullError);
+
+  const { body, end } = stalledBody("archive a");
+  const running = lib.store.receive(id, "a.zip", body);
+  assert.equal(await check(), "arriving");
+  end();
+  await running;
+  assert.equal(await check(), "here");
+
+  // A connection that breaks is no refusal, so the file is only missing.
+  const broken = new ReadableStream<Uint8Array>({
+    pull: (controller) => controller.error(new Error("reset")),
+  });
+  await assert.rejects(lib.store.receive(id, "a.zip", broken), /broke off/);
+  assert.equal(await check(), "missing");
+  await assert.rejects(lib.store.check(id, "c.zip"), InvalidInputError);
+  await lib.store.drop(id);
+  await assert.rejects(check(), UploadNotFoundError);
 });
 
 test("AC-U57 dropping an upload ends the file that is arriving", TEST_TIMEOUT, async (t) => {

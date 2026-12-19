@@ -46,13 +46,21 @@ export class UploadConflictError extends Error {
 }
 
 export class UploadTooLargeError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = "UploadTooLargeError";
   }
 }
 
-/** A disk has no room, or cannot hold a file this large. */
+/** The connection ended before all of a file was there, which says nothing about the file. */
+export class FileBrokeOffError extends InvalidInputError {
+  constructor(options: ErrorOptions) {
+    super("The file broke off before all of it arrived. Send it again.", options);
+    this.name = "FileBrokeOffError";
+  }
+}
+
+/** A disk has no room. */
 export class DiskFullError extends Error {
   constructor(message: string, options: ErrorOptions) {
     super(message, options);
@@ -67,9 +75,7 @@ export function explainDiskError(error: unknown): unknown {
     case "EDQUOT":
       return new DiskFullError("The disk is full, so this could not be stored.", { cause: error });
     case "EFBIG":
-      return new DiskFullError("The disk cannot hold a file this large.", {
-        cause: error,
-      });
+      return new UploadTooLargeError("The disk cannot hold a file this large.", { cause: error });
     case "ENAMETOOLONG":
       return new InvalidInputError("The path of a file is too long for the disk.");
     default:

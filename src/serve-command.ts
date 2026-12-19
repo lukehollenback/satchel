@@ -28,6 +28,8 @@ const PREVIEW_FOLDER = "previews";
 const GRACE_MS = 5000;
 /** How long a request may take to arrive, unless it is a file of an upload. */
 const ARRIVAL_MS = 60_000;
+/** How long the rest of a file is read after it was refused. Many gigabytes can be left of it. */
+const REST_MS = 5000;
 const LATE_ANSWER = "HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n";
 /**
  * Node has one limit for all requests, which would be too short for a large upload. So it only
@@ -46,6 +48,8 @@ export interface ServeOptions extends Omit<WatchOptions, "companion"> {
   readonly graceMs?: number;
   /** How long a request other than a file may take to arrive. */
   readonly arrivalMs?: number;
+  /** How long the rest of a file that was refused is read. */
+  readonly restMs?: number;
 }
 
 /**
@@ -62,7 +66,7 @@ export async function serveCommand(session: ServeSession, options: ServeOptions)
 function createServerCompanion(
   { ctx, reading, pages, config, line }: ServeSession,
   signingSecret: string,
-  { graceMs = GRACE_MS, arrivalMs = ARRIVAL_MS }: ServeOptions,
+  { graceMs = GRACE_MS, arrivalMs = ARRIVAL_MS, restMs = REST_MS }: ServeOptions,
 ): Companion {
   const say = (text: string): void => line(toPrintable(text));
   const reportError = (request: string, error: unknown): void => {
@@ -98,9 +102,9 @@ function createServerCompanion(
     (request, env) => {
       const bindings = env as HttpBindings;
       const { pathname } = new URL(request.url);
-      if (!isFileOfUpload({ method: request.method, path: pathname })) {
-        limitArrival(bindings, arrivalMs);
-      }
+      const isFile = isFileOfUpload({ method: request.method, path: pathname });
+      if (!isFile) limitArrival(bindings, arrivalMs);
+      throwRestAway(bindings, isFile ? restMs : null);
       const answer = Promise.resolve(app.fetch(request, bindings));
       answering.add(answer);
       const forget = (): void => void answering.delete(answer);
@@ -108,6 +112,8 @@ function createServerCompanion(
       return answer;
     },
     {
+      // It would close the connection after half a second, whatever is left (`throwRestAway`).
+      autoCleanupIncoming: false,
       // The app answers its own errors, so only what never reached it comes here.
       errorHandler: (error) => {
         if (error instanceof RequestError) return answerMalformed();
@@ -166,6 +172,23 @@ function limitArrival({ incoming, outgoing }: HttpBindings, arrivalMs: number): 
   // A request whose body was refused early may never say that it closed, and nothing waits for it.
   timer.unref();
   incoming.once("close", () => clearTimeout(timer));
+}
+
+/**
+ * Reads what is left of a body once it was answered, and keeps nothing of it. A connection that is
+ * closed with unread data in it is reset, and then the answer can be lost on its way (AC-U119).
+ * `limitMs` is null when something else ends a request that takes too long.
+ */
+function throwRestAway({ incoming, outgoing }: HttpBindings, limitMs: number | null): void {
+  outgoing.once("finish", () => {
+    if (incoming.readableEnded || incoming.destroyed) return;
+    // Nobody reads the stream that these fill.
+    incoming.removeAllListeners("data");
+    incoming.resume();
+    if (limitMs === null) return;
+    const timer = globalThis.setTimeout(() => incoming.socket.destroySoon(), limitMs).unref();
+    incoming.once("close", () => clearTimeout(timer));
+  });
 }
 
 /** Says where the server is, and who can use it. */

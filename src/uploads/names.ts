@@ -8,7 +8,9 @@ import {
   ARCHIVE_EXTENSIONS,
   foldersAbove,
   normalizeRelPath,
+  packOf,
   SIDECAR_SUFFIX,
+  topNameOf,
   toSafeRelPath,
 } from "../paths.ts";
 import type { RefusedName } from "./errors.ts";
@@ -45,16 +47,6 @@ export function planNames(announced: readonly AnnouncedFile[]): NamePlan {
     else refused.push(problem);
   }
   return { files, refused };
-}
-
-/** The name in `downloads/` that a file is in, or that it has itself. */
-export function topNameOf(path: string): string {
-  return normalizeRelPath(path).split("/", 1)[0] ?? "";
-}
-
-/** The archive or folder that a name belongs to, which is the name itself unless it is a sidecar. */
-export function packOf(name: string): string {
-  return name.endsWith(SIDECAR_SUFFIX) ? name.slice(0, -SIDECAR_SUFFIX.length) : name;
 }
 
 export function nameExists(path: string): RefusedName {

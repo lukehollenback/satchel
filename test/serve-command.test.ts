@@ -3,10 +3,10 @@ import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { EventEmitter, once } from "node:events";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { type ClientRequest, type IncomingMessage, request, type Server } from "node:http";
-import { type AddressInfo, connect, createServer } from "node:net";
+import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { json, text } from "node:stream/consumers";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { sql } from "kysely";
@@ -258,6 +258,74 @@ test("AC-U58 only a file may take long to arrive", TEST_TIMEOUT, async (t) => {
   response.resume();
   assert.equal(response.statusCode, 204);
   assert.equal(output.matching(/^Request failed/).length, 0, "It is no fault of Satchel.");
+});
+
+/** Sends a request over a connection of its own, of which the test decides every byte. */
+async function startBody(
+  t: TestContext,
+  address: string,
+  [method, path, type]: readonly [string, string, string],
+  length: number,
+): Promise<{ readonly socket: Socket; readonly waitFor: (said: RegExp) => Promise<void> }> {
+  const { hostname, port } = new URL(address);
+  const socket = connect(Number(port), hostname);
+  t.after(() => void socket.destroy());
+  let heard = "";
+  socket.setEncoding("latin1").on("data", (data) => {
+    heard += data;
+  });
+  await once(socket, "connect");
+  const site = "Host: localhost\r\nSec-Fetch-Site: same-origin";
+  const body = `Content-Type: ${type}\r\nContent-Length: ${length}`;
+  socket.write(`${method} /api/v1${path} HTTP/1.1\r\n${site}\r\n${body}\r\n\r\n`);
+  const waitFor = async (said: RegExp): Promise<void> => {
+    while (!said.test(heard)) await once(socket, "data");
+    heard = "";
+  };
+  return { socket, waitFor };
+}
+
+const NO_UPLOAD = "/uploads/01ARZ3NDEKTSV4RRFFQ69G5FAV/files?path=a.zip";
+const EARLY = [
+  [["POST", "/uploads", "application/json"], 413],
+  [["PUT", NO_UPLOAD, "application/octet-stream"], 404],
+] as const;
+
+test(
+  "AC-U119 the rest of a refused body is read and not kept, and its connection goes on",
+  TEST_TIMEOUT,
+  async (t) => {
+    const { output } = await startServing(t);
+    const address = await addressOf(output);
+    const part = Buffer.alloc(1024 * 1024);
+    const parts = 300;
+    for (const [request, status] of EARLY) {
+      const { socket, waitFor } = await startBody(t, address, request, parts * part.length);
+      socket.write(part);
+      await waitFor(new RegExp(`^HTTP/1\\.1 ${status} `));
+      let most = 0;
+      const before = process.memoryUsage().arrayBuffers;
+      for (let sent = 1; sent < parts; sent += 1) {
+        if (!socket.write(part)) await once(socket, "drain");
+        most = Math.max(most, process.memoryUsage().arrayBuffers - before);
+      }
+      assert.ok(most < (parts / 2) * part.length, `${most} bytes were kept.`);
+      // Nothing of the body is left in the connection, so closing it would lose no answer.
+      socket.write("GET /api/v1/session HTTP/1.1\r\nHost: localhost\r\n\r\n");
+      await waitFor(/^HTTP\/1\.1 200 /);
+    }
+  },
+);
+
+test("AC-U119 a refused file that never ends is not read for ever", TEST_TIMEOUT, async (t) => {
+  const { output } = await startServing(t, {}, { restMs: 300 });
+  const [[request]] = [EARLY[1]];
+  const { socket, waitFor } = await startBody(t, await addressOf(output), request, 2 ** 40);
+  // The system tells of a connection that was closed in one way or the other.
+  socket.on("error", () => {});
+  socket.write("a part");
+  await waitFor(/^HTTP\/1\.1 404 /);
+  await once(socket, "close");
 });
 
 test("a body that is refused early does not keep the program running", TEST_TIMEOUT, async (t) => {

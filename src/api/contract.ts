@@ -274,6 +274,12 @@ export const openedUploadSchema = z.strictObject({
 });
 export type OpenedUploadView = z.infer<typeof openedUploadSchema>;
 
+/** How a file of an upload ended. One that was refused is answered with that error (AC-U120). */
+export const uploadedFileSchema = z.strictObject({
+  state: z.enum(["missing", "arriving", "here"]),
+});
+export type UploadedFileView = z.infer<typeof uploadedFileSchema>;
+
 const pageOf = <T extends z.ZodType>(item: T) =>
   z.strictObject({
     items: z.array(item).readonly(),

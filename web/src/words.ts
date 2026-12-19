@@ -1,5 +1,7 @@
 import type { AssetCardView, PackDetailsView } from "../../src/api/contract.ts";
 
+export { formatCount, formatNumber, formatSize } from "../../src/format.ts";
+
 // What people read. Each list has every value of the contract, or the types do not check.
 
 export type AssetKind = AssetCardView["kind"];
@@ -70,33 +72,10 @@ export const TERM_VALUE_LABELS: Readonly<Record<TermValue, string>> = {
   unknown: "Not stated",
 };
 
-const NUMBERS = new Intl.NumberFormat("en");
-const SIZES = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
-const UNITS = ["KB", "MB", "GB"] as const;
 /** Without a language it takes that of the browser, where the order of a date differs (AC-U79). */
 const TIMES = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /** A moment in the time and the language of the person who reads it. */
 export function formatTime(iso: string): string {
   return TIMES.format(new Date(iso));
-}
-
-export function formatNumber(value: number): string {
-  return NUMBERS.format(value);
-}
-
-/** "1 asset" or "1,382 assets". The noun is in the singular and takes an s. */
-export function formatCount(count: number, noun: string): string {
-  return `${formatNumber(count)} ${noun}${count === 1 ? "" : "s"}`;
-}
-
-export function formatSize(bytes: number): string {
-  if (bytes < 1024) return formatCount(bytes, "byte");
-  let [size, unit] = [bytes / 1024, 0];
-  // What would be written as 1,024 is one of the next unit.
-  while (Math.round(size * 10) >= 10_240 && unit < UNITS.length - 1) {
-    size /= 1024;
-    unit += 1;
-  }
-  return `${SIZES.format(size)} ${UNITS[unit]}`;
 }

@@ -2,7 +2,9 @@ import { mkdir, open, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import type { Config } from "../config.ts";
+import { formatCount, formatSize } from "../format.ts";
 import { removeFolderInside } from "../library-files.ts";
+import { topNameOf } from "../paths.ts";
 import { InvalidInputError } from "../query/errors.ts";
 import {
   bringBack,
@@ -15,17 +17,20 @@ import {
 } from "./arrival.ts";
 import {
   explainDiskError,
+  FileBrokeOffError,
   NamesRefusedError,
   type RefusedName,
   UploadConflictError,
   UploadNotFoundError,
   UploadTooLargeError,
 } from "./errors.ts";
-import { type AnnouncedFile, nameExists, type PlannedFile, planNames, topNameOf } from "./names.ts";
+import { type AnnouncedFile, nameExists, type PlannedFile, planNames } from "./names.ts";
 
 /** An upload that gets nothing for this long is dropped. */
 const IDLE_MS = 60 * 60 * 1000;
 const MAX_OPEN_UPLOADS = 50;
+/** So many that were added are known, for those whose answer to the commit was lost (AC-U111). */
+const MAX_ADDED_KNOWN = 1000;
 
 export interface UploadStoreOptions {
   readonly config: Config;
@@ -43,8 +48,21 @@ export interface OpenedUpload {
   readonly renamed: readonly Pick<PlannedFile, "path" | "storedAs">[];
 }
 
+export type FileState = "missing" | "arriving" | "here";
+
 interface UploadFile extends PlannedFile {
-  state: "missing" | "arriving" | "here";
+  state: FileState;
+  /** The request that sends it, and the last one when several do. */
+  arrival: Arrival | null;
+  /** Why it was refused when it was sent last. */
+  refusal: unknown;
+}
+
+/** A request with a file that is running. */
+interface Arrival {
+  readonly stop: AbortController;
+  /** Resolves when its file is closed, whatever came of it. */
+  readonly over: Promise<void>;
 }
 
 interface Upload {
@@ -54,10 +72,11 @@ interface Upload {
   readonly files: ReadonlyMap<string, UploadFile>;
   /** The names that it gets in `downloads/`, with the first part of an announced path for each. */
   readonly names: ReadonlyMap<string, string>;
-  /** Aborted when the upload is dropped. */
-  readonly dropped: AbortController;
-  readonly arriving: Set<Promise<void>>;
-  isCommitting: boolean;
+  /** Requests that send a file of it, also those that were replaced and are ending. */
+  readonly arriving: Set<Arrival>;
+  isDropped: boolean;
+  /** Runs while it is added. */
+  commit: Promise<void> | null;
   timer: NodeJS.Timeout | null;
 }
 
@@ -68,6 +87,8 @@ interface Upload {
 export class UploadStore {
   readonly #options: UploadStoreOptions;
   readonly #uploads = new Map<string, Upload>();
+  /** Ids of uploads that were added, from the oldest one. */
+  readonly #added = new Set<string>();
   /** Folders of dropped uploads that are being removed. */
   readonly #removing = new Set<Promise<void>>();
   /** Names are checked and given by one commit at a time, so no two can take the same one. */
@@ -83,7 +104,7 @@ export class UploadStore {
     const bytes = announced.reduce((sum, file) => sum + file.size, 0);
     if (bytes > config.extractMaxBytes) {
       throw new UploadTooLargeError(
-        `The upload has ${bytes} bytes, which is more than the limit of ${config.extractMaxBytes}. EXTRACT_MAX_BYTES raises it.`,
+        `This has ${formatSize(bytes)}, and an archive or folder may have at most ${formatSize(config.extractMaxBytes)}. EXTRACT_MAX_BYTES raises the limit.`,
       );
     }
     const { files, refused } = planNames(announced);
@@ -102,11 +123,16 @@ export class UploadStore {
     const upload: Upload = {
       id,
       folder: join(uploadsFolderOf(config), id),
-      files: new Map(files.map((file) => [file.path, { ...file, state: "missing" }])),
+      files: new Map(
+        files.map((file) => [
+          file.path,
+          { ...file, state: "missing", arrival: null, refusal: null },
+        ]),
+      ),
       names,
-      dropped: new AbortController(),
       arriving: new Set(),
-      isCommitting: false,
+      isDropped: false,
+      commit: null,
       timer: null,
     };
     this.#uploads.set(id, upload);
@@ -123,7 +149,8 @@ export class UploadStore {
 
   /**
    * Takes one file. `length` is what the request says about its body, if it does. A file that does
-   * not arrive whole leaves nothing, and can be sent again.
+   * not arrive whole leaves nothing, and can be sent again. One that is still arriving is ended
+   * first, because its connection may be gone without anybody having told so (AC-U110).
    */
   async receive(
     id: string,
@@ -132,38 +159,76 @@ export class UploadStore {
     length?: number,
   ): Promise<void> {
     const upload = this.#find(id);
-    const file = upload.files.get(path);
-    if (file === undefined) throw new InvalidInputError("The upload has no file with this path.");
-    if (upload.isCommitting) throw new UploadConflictError("The upload is being added already.");
-    if (file.state === "arriving") throw new UploadConflictError("The file is arriving already.");
-    if (length !== undefined) checkSize(file, length);
+    const file = findFile(upload, path);
+    assertNotAdding(upload);
+    file.refusal = null;
+    try {
+      if (length !== undefined) checkSize(file, length);
+    } catch (error) {
+      file.refusal = error;
+      throw error;
+    }
+    const before = file.arrival;
+    before?.stop.abort();
+    const stop = new AbortController();
+    const arriving = (async () => {
+      // Two that write the same file would leave a mixture of both.
+      await before?.over;
+      stop.signal.throwIfAborted();
+      await this.#write(upload, file, body, stop.signal);
+    })();
+    const arrival: Arrival = { stop, over: arriving.catch(() => {}) };
+    file.arrival = arrival;
     file.state = "arriving";
-    const arriving = this.#write(upload, file, body);
-    // Only for those who wait until it is over, whatever came of it.
-    const over = arriving.catch(() => {});
-    upload.arriving.add(over);
+    upload.arriving.add(arrival);
+    const isReplaced = (): boolean => file.arrival !== arrival;
     try {
       await arriving;
+      if (isReplaced()) throw new Error("A newer request sends this file.");
       file.state = "here";
-    } catch (error) {
+    } catch (cause) {
+      if (upload.isDropped) throw new UploadNotFoundError();
+      if (isReplaced()) throw new UploadConflictError("This file was sent again meanwhile.");
+      const error = explainDiskError(cause);
       file.state = "missing";
-      throw upload.dropped.signal.aborted ? new UploadNotFoundError() : explainDiskError(error);
+      if (!(error instanceof FileBrokeOffError)) file.refusal = error;
+      throw error;
     } finally {
-      upload.arriving.delete(over);
+      if (!isReplaced()) file.arrival = null;
+      upload.arriving.delete(arrival);
       this.#waitForMore(upload);
     }
   }
 
-  /** Adds everything to `downloads/`, or nothing. After a failure the upload is open as before. */
+  /**
+   * How a file ended, for those who did not get the answer (AC-U120). It throws why the file was
+   * refused, as `receive` did.
+   */
+  async check(id: string, path: string): Promise<FileState> {
+    const { state, refusal } = findFile(this.#find(id), path);
+    if (state === "missing" && refusal !== null) throw refusal;
+    return state;
+  }
+
+  /**
+   * Adds everything to `downloads/`, or nothing. After a failure the upload is open as before. It
+   * can be asked for again, and then gives the same answer and adds nothing twice (AC-U111).
+   */
   async commit(id: string): Promise<void> {
+    if (this.#added.has(id)) return;
     const upload = this.#find(id);
-    if (upload.isCommitting) throw new UploadConflictError("The upload is being added already.");
+    upload.commit ??= this.#commit(upload).finally(() => {
+      upload.commit = null;
+    });
+    await upload.commit;
+  }
+
+  async #commit(upload: Upload): Promise<void> {
     const missing = [...upload.files.values()].filter((file) => file.state !== "here").length;
     if (missing > 0) {
       const what = missing === 1 ? "1 file" : `${missing} files`;
       throw new UploadConflictError(`The upload still waits for ${what}.`);
     }
-    upload.isCommitting = true;
     stopTimer(upload);
     try {
       await this.#add(upload);
@@ -172,17 +237,25 @@ export class UploadStore {
         await this.#forget(upload);
         throw error;
       }
-      upload.isCommitting = false;
-      this.#waitForMore(upload);
+      this.#startTime(upload);
       throw explainDiskError(error);
     }
+    this.#rememberAdded(upload.id);
     this.#options.onArrived();
     await this.#forget(upload);
   }
 
+  #rememberAdded(id: string): void {
+    this.#added.add(id);
+    for (const oldest of this.#added) {
+      if (this.#added.size <= MAX_ADDED_KNOWN) return;
+      this.#added.delete(oldest);
+    }
+  }
+
   async drop(id: string): Promise<void> {
     const upload = this.#find(id);
-    if (upload.isCommitting) throw new UploadConflictError("The upload is being added already.");
+    assertNotAdding(upload);
     await this.#forget(upload);
   }
 
@@ -198,10 +271,13 @@ export class UploadStore {
     return upload;
   }
 
-  /** Starts the time again after which the upload is dropped. */
+  /** Starts the time again after which the upload is dropped, unless it is being added. */
   #waitForMore(upload: Upload): void {
+    if (upload.commit === null && !upload.isDropped) this.#startTime(upload);
+  }
+
+  #startTime(upload: Upload): void {
     stopTimer(upload);
-    if (upload.dropped.signal.aborted || upload.isCommitting) return;
     upload.timer = setTimeout(() => void this.#forget(upload), IDLE_MS).unref();
   }
 
@@ -210,9 +286,10 @@ export class UploadStore {
     const { config, onProblem } = this.#options;
     this.#uploads.delete(upload.id);
     stopTimer(upload);
-    upload.dropped.abort();
+    upload.isDropped = true;
+    for (const { stop } of upload.arriving) stop.abort();
     const removing = (async () => {
-      await Promise.all(upload.arriving);
+      await Promise.all([...upload.arriving].map(({ over }) => over));
       try {
         await removeFolderInside(uploadsFolderOf(config), upload.folder);
       } catch (error) {
@@ -227,13 +304,14 @@ export class UploadStore {
     upload: Upload,
     file: UploadFile,
     body: ReadableStream<Uint8Array> | null,
+    signal: AbortSignal,
   ): Promise<void> {
     const target = join(upload.folder, file.storedAs);
     await mkdir(dirname(target), { recursive: true });
     const handle = await open(target, "w");
     try {
       let size = 0;
-      for await (const chunk of readChunks(body, upload.dropped.signal)) {
+      for await (const chunk of readChunks(body, signal)) {
         size += chunk.length;
         if (size > file.size) checkSize(file, size);
         await handle.writeFile(chunk);
@@ -302,6 +380,16 @@ function refuse(names: readonly RefusedName[]): void {
   if (first !== undefined) throw new NamesRefusedError([first, ...others]);
 }
 
+function findFile(upload: Upload, path: string): UploadFile {
+  const file = upload.files.get(path);
+  if (file === undefined) throw new InvalidInputError("The upload has no file with this path.");
+  return file;
+}
+
+function assertNotAdding(upload: Upload): void {
+  if (upload.commit !== null) throw new UploadConflictError("The upload is being added already.");
+}
+
 function stopTimer(upload: Upload): void {
   if (upload.timer !== null) clearTimeout(upload.timer);
   upload.timer = null;
@@ -309,7 +397,9 @@ function stopTimer(upload: Upload): void {
 
 function checkSize({ size }: UploadFile, arrived: number): void {
   if (arrived > size) {
-    throw new UploadTooLargeError(`The file has more than the ${size} bytes that were announced.`);
+    throw new UploadTooLargeError(
+      `The file has more than the ${formatCount(size, "byte")} that were announced.`,
+    );
   }
   if (arrived < size) {
     throw new InvalidInputError(
@@ -337,8 +427,8 @@ async function* readChunks(
       let next: Awaited<ReturnType<typeof reader.read>>;
       try {
         next = await reader.read();
-      } catch {
-        throw new InvalidInputError("The file broke off before all of it arrived. Send it again.");
+      } catch (cause) {
+        throw new FileBrokeOffError({ cause });
       }
       if (next.done) return;
       yield next.value;

@@ -101,15 +101,16 @@ test("an unknown id is 404 and a malformed one is 400", async (t) => {
   };
   for (const { method, path } of routes) {
     const ask = (id: string) => {
+      const isUpload = path.includes("/uploads/");
       const full = path
         .replace("/api/v1", "")
         .replace(":id", id)
         .replace(/:path.*/, "a.png");
-      if (method === "GET") return api.send(full);
+      const asked = isUpload && path.endsWith("/files") ? `${full}?path=a.zip` : full;
+      if (method === "GET") return api.send(asked);
       if (method !== "PUT") return api.post(full, body(path), method);
-      const isUpload = path.includes("/uploads/");
       const headers = { "content-type": isUpload ? "application/octet-stream" : "image/png" };
-      return api.send(isUpload ? `${full}?path=a.zip` : full, { method, headers, body: "png" });
+      return api.send(asked, { method, headers, body: "png" });
     };
     await assertRefused(await ask(UNKNOWN_ID), 404, "not_found");
     await assertRefused(await ask("nonsense"), 400, "bad_request", /id/);
