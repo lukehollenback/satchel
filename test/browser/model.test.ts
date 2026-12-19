@@ -373,6 +373,53 @@ test(
   },
 );
 
+test(
+  "AC-U140 without its graphics context the page asks for a reload, and draws again with it",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t, {
+      archives: {
+        "shapes.zip": { "Red.glb": plainModel(), "Sky.glb": basisModel([0, 0, 255]) },
+      },
+    });
+    const page = await site.open("about:blank", { viewport: DESKTOP, expected: [NO_PREVIEW] });
+    const sent = notePictures(page);
+    // Notes the context of the viewer, which the page has only one of.
+    await page.addInitScript(`{
+      const { getContext } = HTMLCanvasElement.prototype;
+      HTMLCanvasElement.prototype.getContext = function (type, ...others) {
+        const context = getContext.call(this, type, ...others);
+        if (this.id === "webgl-canvas" && context !== null) {
+          window.graphics = { context, loss: context.getExtension("WEBGL_lose_context") };
+        }
+        return context;
+      };
+    }`);
+    await page.goto("/");
+    const kept = page.waitForResponse((response) => response.request().method() === "PUT");
+    const panel = await openModel(page, "Red");
+    await waitForColor(panel.locator("model-viewer"), [255, 0, 0]);
+    assert.equal((await kept).status(), 204);
+
+    await page.evaluate("window.graphics.loss.loseContext()");
+    await panel.getByText("The browser stopped drawing the model. Open it again.").waitFor();
+    for (const name of ["Sky", "Red"]) {
+      const stage = (await openModel(page, name)).locator(".stage");
+      await stage.getByText(/has stopped drawing models\. Reload the page/).waitFor();
+      await stage.getByText("Model", { exact: true }).waitFor();
+    }
+    assert.equal(sent.length, 1, "No picture is sent of a model that was not drawn.");
+
+    await page.evaluate("window.graphics.loss.restoreContext()");
+    await until(
+      async () => !(await page.evaluate<boolean>("window.graphics.context.isContextLost()")),
+      "the graphics context to be back",
+    );
+    await waitForColor((await openModel(page, "Sky")).locator("model-viewer"), [0, 0, 255]);
+    await waitForColor((await openModel(page, "Red")).locator("model-viewer"), [255, 0, 0]);
+  },
+);
+
 test("AC-U141 a model that claims far too much is told at once", TEST_TIMEOUT, async (t) => {
   const huge = (count: number) =>
     makeGlb({
