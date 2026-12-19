@@ -154,7 +154,6 @@ class Drop {
   readonly emptyFolders: number;
   /** Units that were not added, in that order. They stay in it when they are sent again. */
   listed: readonly UnitUpload[] = [];
-  there: readonly string[] = [];
   renamed: readonly ChangedName[] = [];
   hasSent = false;
   isCancelled = false;
@@ -532,7 +531,6 @@ class UploadLine implements Uploads {
       drop.hasSent = true;
       this.#failuresInARow = 0;
     }
-    if (state === "there") drop.there = [...drop.there, unit.name];
     if (isNotAdded(unit) && !drop.listed.includes(unit)) drop.listed = [...drop.listed, unit];
     if (state !== "failed" || error === null) return;
     this.#failuresInARow += 1;
@@ -576,11 +574,14 @@ class UploadLine implements Uploads {
     const files = { arrived: 0, total: 0 };
     const bytes = { sent: 0, total: 0 };
     const sending: SendingRow[] = [];
+    const there: string[] = [];
     let isActive = false;
     for (const unit of drop.units) {
       const { state } = unit;
       if (isEnd(state)) units[state] += 1;
       else if (state !== "waiting") isActive = true;
+      // The answers come in any order, and this is the one of the drop.
+      if (state === "there") there.push(unit.name);
       if (unit.isFinished && state !== "added") continue;
       files.arrived += unit.arrived.files;
       files.total += unit.unit.files.length;
@@ -623,7 +624,7 @@ class UploadLine implements Uploads {
       })),
       moreNotAdded: drop.listed.slice(MAX_LISTED).filter(isNotAdded).length,
       canSendAll: !drop.isCancelled && drop.listed.filter(canSend).length > 1,
-      there: drop.there,
+      there,
       isFolderThere: drop.units.some(({ state, unit }) => state === "there" && isFolder(unit)),
       renamed: drop.renamed,
       leavesFolders: drop.leavesFolders,

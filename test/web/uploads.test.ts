@@ -314,6 +314,16 @@ test("AC-U81 what is there already is counted, and only the rest is sent", async
   );
 });
 
+test("AC-U81 what is there already is named in the order of the drop", async () => {
+  const { server, drop, look } = open();
+  server.failWith = (what) => refusedNames("exists", ...what.split(" ").slice(1));
+  server.held.add("open");
+  await drop(chosen(["Forest/a.dat", "cave.zip"]));
+  await server.take("open cave.zip").answer();
+  await server.take("open Forest/a.dat").answer();
+  assert.deepEqual((await look()).there, ["Forest", "cave.zip"]);
+});
+
 test("AC-U81 only what is there as a whole counts as there already", async () => {
   const { server, drop, look } = open();
   server.failWith = (what) => {
