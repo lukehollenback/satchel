@@ -980,6 +980,7 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U150** Enter on a checkbox or a radio button in the forms for a split, a merge and "Choose License" does nothing. In a text field and on the button it sends the form, apart from the search for an asset.
 - **AC-U151** What is typed while "Save Copy" is under way stays in the field, with its address. The fields are emptied only when they still hold what was sent.
 - **AC-U152** "Choose License" is still open after a look at another page, with what was typed and which packs were left out, until the person closes it, it is done, or a logout or reload. What is being sent meanwhile is neither sent twice nor cancelled by it, and a failure is told when the person comes back.
+- **AC-U153** The button that closes the filters on a small screen says "Show 1 Asset" for one asset.
 
 ### 11.3 Uploads
 
