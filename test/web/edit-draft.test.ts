@@ -153,6 +153,20 @@ test("AC-U177 a refusal is told where a person can see it", () => {
   assert.equal(refused.problem, "Is not there.");
 });
 
+test("AC-U177 AC-U191 a name that is taken says nothing about one that was typed since", () => {
+  const draft = beginSending(typed({ name: "Nature" }));
+  const sent = changedFields(draft, SHOWN);
+  const taken = { id: "1", name: "Nature" };
+  const error = new ApiError(409, "conflict", "It has this name.", { taken });
+  assert.deepEqual(refuse(draft, error, sent).taken, taken);
+  for (const name of ["Wild", SHOWN.name]) {
+    const refused = refuse(typed({ name }, SHOWN, draft), error, sent);
+    assert.deepEqual([refused.taken, refused.problem, refused.isSending], [null, null, false]);
+  }
+  // Another field changes nothing of it.
+  assert.deepEqual(refuse(typed({ style: "x" }, SHOWN, draft), error, sent).taken, taken);
+});
+
 test("AC-U177 a choice that is gone is forgotten", () => {
   const draft = typed({ name: "Wall", style: "x" });
   const settled = settle(draft, SHOWN, ["style"]);

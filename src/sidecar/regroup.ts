@@ -238,8 +238,6 @@ async function continueAsset(
   const isChosenHere = isChosen && shown && memberPaths(draft).includes(shown.path);
   if (!isChosenHere && shown?.id !== main.id) {
     await setPrimaryFile(importer, existing.id, main.id);
-  }
-  if (isChosen && !isChosenHere) {
     await dropProvenance(importer, "asset", existing.id, "primary_file");
   }
   if (isSameAsset(placement, contents)) return;

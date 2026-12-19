@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { getAsset } from "../../src/query/asset-details.ts";
 import { insertPackContents, type NewAsset } from "../../src/query/assets.ts";
-import { acceptFields, writeFields } from "../../src/query/fields.ts";
+import { acceptFields, recordProvenance, writeFields } from "../../src/query/fields.ts";
 import { foretellSplit, mergeAssets, splitAsset } from "../../src/query/grouping-decisions.ts";
 import { setAssetLicense, setPackLicense } from "../../src/query/licenses.ts";
 import { createStagedPack } from "../../src/query/packs.ts";
@@ -14,6 +14,7 @@ import { refreshPackSearch } from "../../src/query/search-index.ts";
 import { replaceTags } from "../../src/query/tags.ts";
 import { writeZip, type ZipEntries } from "../support/archives.ts";
 import { dumpLibrary } from "../support/dump.ts";
+import { editAssetShown, originsOf } from "../support/edits.ts";
 import { mergeShown, shownAsset, splitShown } from "../support/grouping.ts";
 import {
   assetRows,
@@ -150,6 +151,20 @@ test("AC-I32 a split of all files or none, and a merge of what cannot be one ass
     await assert.rejects(mergeAssets(ctx, { ...shown, others: [shown] }), /with itself/);
     await assert.rejects(mergeShown(ctx, id, [oak, fir]), /same pack/);
     assert.deepEqual([await dumpLibrary(ctx), await eventsOf(ctx)], before);
+  }));
+
+test("AC-D19 a main file that a merge chose cannot be accepted", async () =>
+  withPack(await images(...walk(0, 1, 2)), async ({ ctx }) => {
+    const { "Pack Walk": id = "" } = await idsByName(ctx);
+    const first = await splitShown(ctx, id, walk(0));
+    // As a sidecar that names the main file leaves it.
+    await recordProvenance(withActor(ctx, IMPORTER), "asset", [id], ["primary_file"]);
+    await mergeShown(ctx, id, [first]);
+    const main = (await getAsset(ctx, id)).files.find((file) => file.isPrimary);
+    assert.equal(main?.path, "Walk_00.png");
+    assert.equal((await originsOf(ctx, id)).primary_file, undefined);
+    await editAssetShown(ctx, id, { primaryFileId: main?.id ?? "" });
+    assert.equal((await originsOf(ctx, id)).primary_file, undefined);
   }));
 
 test("AC-I33 only a person splits and merges, and only what the page showed", async () =>

@@ -88,6 +88,12 @@ export function filterParams(filter: LibraryFilter): URLSearchParams {
   return params;
 }
 
+/** The filter with these tags. With one tag, all and any are the same. */
+export function withTags(filter: LibraryFilter, tag: readonly string[]): LibraryFilter {
+  const { tagMode, ...others } = filter;
+  return { ...others, ...(tagMode !== undefined && tag.length > 1 ? { tagMode } : {}), tag };
+}
+
 function readFilter(params: URLSearchParams): LibraryFilter {
   const query = params.get("query")?.slice(0, MAX_QUERY);
   const kind = readChoices(params, "kind", KIND_LABELS);

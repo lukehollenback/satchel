@@ -1,5 +1,5 @@
 import { type Context, IMPORTER } from "../context.ts";
-import { type AppliedLicense, licenseOfAsset } from "../query/group-heritage.ts";
+import { type AppliedLicense, isDecided, licenseOfAsset } from "../query/group-heritage.ts";
 import {
   listPackAssets,
   listPackFiles,
@@ -99,6 +99,7 @@ export async function listWrittenValues(
         ? []
         : [{ field, isDecided: origin.isDecided }];
     }),
+    ...(isDecided(asset, "tags") ? [{ field: "tags", isDecided: true }] : []),
     ...(tags.get(asset.id) ?? [])
       .filter((source) => source !== IMPORTER.source)
       .map((source) => ({ field: "tags", isDecided: source === "human" })),

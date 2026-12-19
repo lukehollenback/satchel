@@ -7,12 +7,49 @@ import {
   useRef,
 } from "react";
 
-import { mainOf, scrolledInto } from "./view.ts";
+import { firstAbove, isSeen, mainOf, observePage, placeInPage, scrolledInto } from "./view.ts";
 
 // How a list that is longer than the view keeps its place, whatever changes in it (AC-U26, AC-U95).
 
 /** What a person can scroll with. */
 const SCROLLING_INPUTS = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
+
+/** What is above a list and can be edited there. */
+const EDITED = ":is(.pack-head, .group-head)";
+
+/** What stays where it is when something above it opens or closes. */
+interface Held {
+  readonly thing: Element;
+  readonly place: number;
+  readonly scrollTop: number;
+}
+
+/**
+ * What a person looks at: the first thing in view that is above the list, or else the list. It is the
+ * list too when they went on from an open form, because other things change with the form when it
+ * closes. Nothing at the very top, where what is new is to be seen.
+ */
+function heldNow(list: HTMLElement): Held | null {
+  const main = mainOf(list);
+  const { scrollTop } = main;
+  if (scrollTop <= 0) return null;
+  const form = main.querySelector(`${EDITED} form`);
+  const hasLeftForm = form !== null && !isSeen(form);
+  const thing = hasLeftForm ? list : (firstAbove(list) ?? list);
+  return { thing, place: placeInPage(thing), scrollTop };
+}
+
+/** Whether the page was scrolled so that what is held stays in its place. */
+function keepHeld(held: Held | null): boolean {
+  if (held === null || !held.thing.isConnected) return false;
+  const moved = placeInPage(held.thing) - held.place;
+  if (Math.abs(moved) < 1) return false;
+  const main = mainOf(held.thing);
+  // At the end of a page that got shorter, the browser has scrolled already.
+  const isAtEnd = main.scrollTop >= main.scrollHeight - main.clientHeight - 1;
+  main.scrollTop = (isAtEnd ? held.scrollTop : main.scrollTop) + moved;
+  return true;
+}
 
 /** Where everything in a list is. `A` names a place that stays the same when the list changes. */
 export interface Placing<A> {
@@ -62,6 +99,7 @@ export function useKeptPlace<A>(options: KeptPlaceOptions<A>): () => void {
   /** Where the view was put. Until a person moves it, small shifts must not add up. */
   const putAt = useRef<number | null>(null);
   const note = useRef<() => void>(() => undefined);
+  const held = useRef<Held | null>(null);
 
   useLayoutEffect(() => {
     const element = list.current;
@@ -79,6 +117,7 @@ export function useKeptPlace<A>(options: KeptPlaceOptions<A>): () => void {
       look();
     }
     putAt.current = scrolledInto(element);
+    held.current = heldNow(element);
   }, [list, placing, width, hasMore, look]);
 
   useLayoutEffect(() => {
@@ -96,6 +135,9 @@ export function useKeptPlace<A>(options: KeptPlaceOptions<A>): () => void {
     const follow = (): void => {
       // The browser itself moves when a shorter list takes the place of the last one.
       if (isSeeking.current && !hasActed) return;
+      // A scroll is told before another size is, so what is above the list can have changed already.
+      if (keepHeld(held.current)) look();
+      held.current = heldNow(element);
       const top = scrolledInto(element);
       // It rounds where it was told to go, also some time later.
       if (putAt.current !== null && Math.abs(top - putAt.current) < 1) return;
@@ -107,12 +149,12 @@ export function useKeptPlace<A>(options: KeptPlaceOptions<A>): () => void {
     note.current = follow;
     onMove(anchor.current);
     main.addEventListener("scroll", follow, { passive: true, signal });
-    // What is above the list can open and close.
+    // What is above the list can open and close, also by itself when an answer comes.
     const sizes = new ResizeObserver(follow);
-    if (element.parentElement !== null) sizes.observe(element.parentElement);
+    observePage(element, sizes);
     signal.addEventListener("abort", () => sizes.disconnect());
     return () => listening.abort();
-  }, [list, placing, onMove]);
+  }, [list, placing, onMove, look]);
 
   const lastPreferred = useRef(preferred);
   useLayoutEffect(() => {

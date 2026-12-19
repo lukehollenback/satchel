@@ -17,6 +17,8 @@ import { THEME_LABELS } from "./words.ts";
 
 type Tool = Settings["tools"][number];
 
+const THEME_GLYPHS = { light: "sun", dark: "moon" } as const;
+
 /** How Satchel was started, and what belongs to this browser (spec §11). */
 export function SettingsPage() {
   const settings = useRead<Settings>("/settings", undefined, { isOfServer: true });
@@ -102,6 +104,7 @@ function ThemeChoices() {
           aria-pressed={theme === chosen}
           onClick={() => chooseTheme(theme)}
         >
+          {theme !== "system" && <Glyph name={THEME_GLYPHS[theme]} />}
           {THEME_LABELS[theme]}
         </button>
       ))}
@@ -139,8 +142,8 @@ function LogOut() {
 function ToolState({ tool: { path, isFound } }: { readonly tool: Tool }) {
   return (
     <>
-      <span className={isFound ? "state ok" : "state warn"}>
-        <Glyph name={isFound ? "yes" : "no"} />
+      <span className={isFound ? "state" : "state warn"}>
+        {!isFound && <Glyph name="action" />}
         {isFound ? "Found" : "Missing"}
       </span>
       {path !== null && <bdi className="quiet">{path}</bdi>}

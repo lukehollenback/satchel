@@ -23,6 +23,7 @@ import {
   type PackLicenseFindings,
 } from "../query/license-copies.ts";
 import { enqueueNewLicenseCopies, type PageReading } from "../query/license-copy-jobs.ts";
+import { isLocalCopyOf } from "../query/license-local-copy.ts";
 import {
   ensureLicense,
   listLicenseNames,
@@ -255,6 +256,7 @@ class LicenseShelf {
   readonly #conflicts = new Set<string>();
   readonly #warnings = new Set<string>();
   readonly #names = new Map<string, string>();
+  readonly #copies = new Map<string, boolean>();
 
   constructor({ licenses }: Sidecar) {
     this.#details = licenses;
@@ -274,6 +276,19 @@ class LicenseShelf {
     for (const conflict of conflicts) this.#conflicts.add(conflict);
     for (const warning of warnings) this.#warnings.add(warning);
     return licenseId;
+  }
+
+  /**
+   * The license that this means for something that has `presentId`. The local copy of a curated
+   * license stays, because the sidecar cannot know that a person edited it (spec §6.4).
+   */
+  async idFor(ctx: Context, license: SidecarLicense, presentId: string | null): Promise<string> {
+    const wantedId = await this.idOf(ctx, license);
+    if (presentId === null || presentId === wantedId) return wantedId;
+    const key = `${presentId} ${wantedId}`;
+    const isCopy = this.#copies.get(key) ?? (await isLocalCopyOf(ctx, presentId, wantedId));
+    this.#copies.set(key, isCopy);
+    return isCopy ? presentId : wantedId;
   }
 
   /** The name that the license has in the library, which can be another one than in the sidecar. */
@@ -380,7 +395,7 @@ async function describePack(
   const current = await getPackLicensing(ctx, packId);
   let { licenseId } = current;
   if (pack.license) {
-    const wantedId = await licenses.idOf(ctx, pack.license);
+    const wantedId = await licenses.idFor(ctx, pack.license, licenseId);
     const { url } = licenses.describe(pack.license);
     if (url) await setSidecarEvidence(ctx, packId, url);
     if (current.licenseState !== "confirmed" && !current.isLicenseDecided) {
@@ -397,9 +412,8 @@ async function describePack(
   }
   if (pack.entitlement && Object.values(pack.entitlement).some(Boolean)) {
     const { license } = pack.entitlement;
-    const boughtId = license
-      ? await licenses.idOf(ctx, license)
-      : pack.license && (await licenses.idOf(ctx, pack.license));
+    const bought = license ?? pack.license;
+    const boughtId = bought && (await licenses.idFor(ctx, bought, licenseId));
     if (!boughtId || (!license && licenseId !== boughtId)) {
       warnings.push("The entitlement was left out, because the pack does not have its license.");
     } else if (current.entitlementId === null || current.hasImportedEntitlement) {
@@ -466,7 +480,7 @@ async function describeAssets(
       tags.push(...tagsOf(authors, asset.id, entry.asset));
     }
     if (isSetAside) continue;
-    if (isDecided(asset, "status") && !isTakenBack(asset, entry?.asset.status ?? pack.status)) {
+    if (isDecided(asset, "status") && !isRaise(asset, entry?.asset.status ?? pack.status)) {
       continue;
     }
     if (entry?.asset.status) {
@@ -481,9 +495,12 @@ async function describeAssets(
   return warnings;
 }
 
-/** What a person took back is new again. Others may work on it, but not set it aside once more. */
-function isTakenBack(asset: PackAsset, wanted: Status | null | undefined): boolean {
-  return asset.status === "imported" && wanted !== "ignored";
+/**
+ * What a person took back, or accepted as it was, is not set aside by others. They may still work
+ * on it, which raises its status.
+ */
+function isRaise(asset: PackAsset, wanted: Status | null | undefined): boolean {
+  return asset.status !== "ignored" && wanted !== "ignored";
 }
 
 async function describeAsset(
@@ -497,8 +514,10 @@ async function describeAsset(
   // The main file is a part of what a person decided about the files (AC-S16), or it was chosen by
   // itself (spec §3.1).
   const isSettled = current.isGroupedByPerson || isDecided(current, "primary_file");
-  if (primaryFile && !primaryFile.isPrimary && !isSettled) {
-    await setPrimaryFile(authors.usual.ctx, current.id, primaryFile.id);
+  if (primaryFile && !isSettled) {
+    const { ctx, origin } = authors.of(asset, "primary_file");
+    if (!primaryFile.isPrimary) await setPrimaryFile(ctx, current.id, primaryFile.id);
+    await recordProvenance(ctx, "asset", [current.id], ["primary_file"], origin);
   }
 }
 
@@ -591,7 +610,7 @@ class EntryLicensing {
     const isHeld = isHeldByPerson(applied);
     const source = this.#findSource(paths, own);
     const { ctx, origin } = this.#authors.of(source?.entry.asset, "license");
-    const wantedId = source && (await this.#licenses.idOf(ctx, source.license));
+    const wantedId = source && (await this.#licenses.idFor(ctx, source.license, applied.id));
     const id = isHeld || wantedId === undefined ? applied.id : wantedId;
     if (this.#claimsAt.size > 0) {
       const result: FileLicense = { id, isHeld, assetPaths: paths };
@@ -603,8 +622,7 @@ class EntryLicensing {
     }
 
     if (!own?.asset.license) return [];
-    const ownId = await this.#licenses.idOf(ctx, own.asset.license);
-    if (ownId === id) return [];
+    if ((await this.#licenses.idFor(ctx, own.asset.license, id)) === id) return [];
     if (!source || isHeld) {
       return [
         `The asset of "${entryLabel(own)}" keeps its license, because a person chose or confirmed it.`,
@@ -644,7 +662,7 @@ class EntryLicensing {
     for (const file of entry.files) {
       const result = this.#resultAt.get(file);
       if (!result) throw new Error(`The license of "${file}" was not settled.`);
-      if (result.id === id) continue;
+      if ((await this.#licenses.idFor(ctx, license, result.id)) === result.id) continue;
       const isMixed = !result.assetPaths.every((path) => members.has(path));
       const reason = result.isHeld ? "decided" : isMixed ? "mixed" : "earlier";
       const files = missed.get(reason);

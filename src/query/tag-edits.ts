@@ -2,11 +2,12 @@ import { sql } from "kysely";
 
 import { type ActorSource, assertHuman, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
+import { formatCount } from "../format.ts";
 import { foldName } from "../rules/words.ts";
 import { inChunks } from "./chunks.ts";
 import type { NamedGroup, Renaming } from "./collections.ts";
 import { assertSeen } from "./edits.ts";
-import { NameTakenError, NotFoundError } from "./errors.ts";
+import { EditConflictError, NameTakenError, NotFoundError } from "./errors.ts";
 import { dropFormerName, keepFormerName, passFormerNames } from "./former-names.ts";
 import { revisionOf } from "./revision.ts";
 import { refreshAssetSearch } from "./search-index.ts";
@@ -51,10 +52,19 @@ async function isUsed(ctx: Context, { ids }: TagGroup): Promise<boolean> {
   return rows.length > 0;
 }
 
-/** The tag with a name, without regard to case and spacing. */
+/** The tag with a name, without regard to case and spacing, or else the one that had it before. */
 export async function getTagNamed(ctx: Context, name: string): Promise<NamedGroup> {
   const key = foldName(name);
-  const group = (await findGroups(ctx)).find((candidate) => foldName(candidate.name) === key);
+  const groups = await findGroups(ctx);
+  const former = await ctx.db
+    .selectFrom("former_names")
+    .select("target_id")
+    .where("entity", "=", "tag")
+    .where("name_key", "=", key)
+    .executeTakeFirst();
+  const group =
+    groups.find((candidate) => foldName(candidate.name) === key) ??
+    groups.find(({ ids }) => ids.includes(former?.target_id ?? ""));
   if (!group || !(await isUsed(ctx, group))) throw new NotFoundError("tag", name);
   const { rows } = await sql<{ count: number }>`
     SELECT count(*) AS count FROM (
@@ -92,11 +102,14 @@ export async function renameTag(
     );
     const target = holder && (await isUsed(tx, holder)) ? holder : null;
     if (target && !merge) throw new NameTakenError("tag", name, target);
-    // A name that nothing has any more is free.
-    if (holder && !target) await removeTagRows(tx, holder.ids);
+    const keptId = target?.id ?? tag.id;
+    if (holder && !target) {
+      // A name that nothing has any more is free, and what led to it leads to this tag now.
+      await removeTagRows(tx, holder.ids);
+      await passFormerNames(tx, "tag", holder.ids, keptId);
+    }
 
     const reached = await listReached(tx, tag.ids);
-    const keptId = target?.id ?? tag.id;
     const goneIds = tag.ids.filter((id) => id !== keptId);
     if (goneIds.length > 0) {
       await moveUses(tx, "pack", goneIds, keptId);
@@ -129,15 +142,24 @@ export async function renameTag(
   });
 }
 
-/** Takes a tag away from every pack and asset that has it. No sidecar brings it back (AC-D14). */
+/**
+ * Takes a tag away from every pack and asset that has it. No sidecar brings it back (AC-D14), so
+ * it is refused when `count` is not the number of assets that have it now (AC-D22).
+ */
 export async function removeTag(
   ctx: Context,
-  { id, revision }: Pick<Renaming, "id" | "revision">,
+  { id, revision, count }: Pick<Renaming, "id" | "revision"> & { readonly count: number },
 ): Promise<void> {
   assertHuman(ctx, "remove a tag");
   await inTransaction(ctx, async (tx) => {
     const tag = await loadGroup(tx, id);
     assertSeen(`The tag "${tag.name}"`, tag.revision, revision);
+    const present = await countAny(tx, tag.ids);
+    if (present !== count) {
+      throw new EditConflictError(
+        `The tag "${tag.name}" is on ${formatCount(present, "asset")} now and not on ${count}, so it was not removed. Look at it again.`,
+      );
+    }
     const reached = await listReached(tx, tag.ids);
     for (const table of ["pack_tags", "asset_tags"] as const) {
       for (;;) {

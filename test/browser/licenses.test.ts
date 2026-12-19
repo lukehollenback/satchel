@@ -130,7 +130,11 @@ test("AC-L16 AC-U31 terms are shown in words and saved together", TEST_TIMEOUT, 
   await waitUntilActive(confirm);
   await startEditing(page);
   assert.equal(await terms.getByRole("radiogroup").count(), 10);
-  assert.ok(await confirm.isDisabled(), "It waits while the license is edited.");
+  assert.equal(
+    await button(page, /^Confirm/).count(),
+    0,
+    "Nothing is confirmed while it is edited.",
+  );
   await assertChecked(answer(page, "Commercial Use", "Yes"), true, "Yes");
   // The keyboard changes an answer as it does in any group.
   await answer(page, "AI Training", "Not Stated").focus();

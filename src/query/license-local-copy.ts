@@ -53,6 +53,24 @@ export async function moveToLocalCopy(
   return localId;
 }
 
+/**
+ * Whether a license is the local copy that a person's edit made of a curated one. A sidecar that
+ * names the curated one means the copy where that is already (spec §6.4).
+ */
+export async function isLocalCopyOf(
+  { db }: Context,
+  id: string,
+  curatedId: string,
+): Promise<boolean> {
+  const { rows } = await sql`
+    SELECT 1 FROM events
+    WHERE entity_id = ${id} AND entity = 'license' AND type = 'license.edited'
+      AND payload ->> '$.copiedFrom' = ${curatedId}
+    LIMIT 1
+  `.execute(db);
+  return rows.length > 0;
+}
+
 /** The name of the next local copy of a curated license. */
 export async function findFreeCopyName(ctx: Context, name: string): Promise<string> {
   // Nobody types this name, so it must not take an old one from the license that had it.

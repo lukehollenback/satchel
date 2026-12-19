@@ -20,7 +20,7 @@ export interface Span {
 }
 
 /** Where the view of the page begins and ends in the element. It begins below the bars over the page. */
-export function spanInView(element: HTMLElement): Span {
+export function spanInView(element: Element): Span {
   const main = mainOf(element);
   const covered = Number.parseFloat(getComputedStyle(main).scrollPaddingTop) || 0;
   const start = main.getBoundingClientRect().top - element.getBoundingClientRect().top;
@@ -28,19 +28,51 @@ export function spanInView(element: HTMLElement): Span {
 }
 
 /** How far the view begins below the top of the element. Negative while that is not reached. */
-export const scrolledInto = (element: HTMLElement): number => spanInView(element).top;
+export const scrolledInto = (element: Element): number => spanInView(element).top;
+
+/**
+ * How far it is below the top of what is scrolled, wherever the view is. Without what the bars
+ * cover, because the page makes room for a line in the header, which comes and goes.
+ */
+export const placeInPage = (element: Element): number =>
+  mainOf(element).scrollTop - scrolledInto(element);
+
+/** The first thing above the list that can be seen, without the bars, which stay in view. */
+export function firstAbove(list: HTMLElement): Element | null {
+  const main = mainOf(list);
+  const top = list.getBoundingClientRect().top + scrolledInto(list);
+  for (const part of main.children) {
+    if (part.contains(list)) break;
+    if (part.getBoundingClientRect().bottom <= top) continue;
+    if (getComputedStyle(part).position !== "static") continue;
+    for (const thing of part.querySelectorAll("*")) {
+      if (thing.childElementCount > 0) continue;
+      const { height, bottom } = thing.getBoundingClientRect();
+      if (height > 0 && bottom > top) return thing;
+    }
+  }
+  return null;
+}
 
 /** Whether any of it can be seen. */
-export function isSeen(element: HTMLElement): boolean {
+export function isSeen(element: Element): boolean {
   const { top, bottom } = spanInView(element);
-  return top < element.offsetHeight && bottom > 0;
+  return top < element.getBoundingClientRect().height && bottom > 0;
 }
 
 /** Every page scrolls inside its `main`. */
-export function mainOf(element: HTMLElement): HTMLElement {
+export function mainOf(element: Element): HTMLElement {
   const main = element.closest("main");
   if (main === null) throw new Error("Only what is in a page can be scrolled to.");
   return main;
+}
+
+/**
+ * Everything in the page, so that the list learns of it when something above it opens or closes. The
+ * list itself can keep its size then, and only have another place.
+ */
+export function observePage(element: HTMLElement, sizes: ResizeObserver): void {
+  for (const part of mainOf(element).children) sizes.observe(part);
 }
 
 /** What holds the page and the panel of an asset beside it. */
@@ -85,8 +117,7 @@ export function useView(ref: RefObject<HTMLElement | null>): {
     const sizes = new ResizeObserver(look);
     sizes.observe(element);
     sizes.observe(main);
-    // What is above it in there can open and close.
-    if (element.parentElement !== null) sizes.observe(element.parentElement);
+    observePage(element, sizes);
     main.addEventListener("scroll", look, { passive: true });
     return () => {
       sizes.disconnect();

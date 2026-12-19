@@ -6,6 +6,7 @@ import type { GlyphName } from "./glyphs.ts";
 import { useActivity } from "./live.ts";
 import { Logo } from "./logo.tsx";
 import { go, Link, readCurrentAddress } from "./navigation.tsx";
+import { useRoomForKeys } from "./room-for-keys.ts";
 import { useSmallWindow } from "./small-window.ts";
 import { TopBarPlace } from "./top-bar.tsx";
 import { formatNumber } from "./words.ts";
@@ -36,6 +37,7 @@ export function Header({ address }: { readonly address: Address }) {
   const [isSearching, setIsSearching] = useState(false);
   const isSmall = useSmallWindow();
   const tabs = useRef<HTMLElement>(null);
+  const field = useRef<HTMLInputElement>(null);
   /** The keyboard was in the search when it closed, and goes on in the bar once that is back. */
   const goesOn = useRef(false);
   const search = useSearch(address);
@@ -62,7 +64,13 @@ export function Header({ address }: { readonly address: Address }) {
     if (!currentTarget.contains(relatedTarget)) setIsSearching(false);
   };
   const press = (event: KeyboardEvent): void => {
-    if (event.key !== "Escape" || !isOpen) return;
+    // A key that only ends the choice of a letter, in Japanese for example, is not for the search.
+    if (!isOpen || event.nativeEvent.isComposing) return;
+    if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+      // The keyboard of a phone goes away with the focus, and what was found can be seen.
+      document.querySelector("main")?.focus({ preventScroll: true });
+    }
+    if (event.key !== "Escape") return;
     event.preventDefault();
     close({ hasKeyboard: true });
   };
@@ -107,6 +115,7 @@ export function Header({ address }: { readonly address: Address }) {
         <label>
           <Glyph name="search" size={isSmall ? 24 : 12} />
           <input
+            ref={field}
             type="search"
             placeholder="Search"
             aria-label={address.page === "pack" ? "Search Pack" : "Search Library"}
@@ -115,6 +124,21 @@ export function Header({ address }: { readonly address: Address }) {
             onChange={({ target }) => search.type(target.value)}
           />
         </label>
+        {!isSmall && search.text !== "" && (
+          <button
+            type="button"
+            className="round"
+            aria-label="Clear Search"
+            title="Clear Search"
+            onClick={() => {
+              // It goes away with the text, and a person goes on with other words.
+              field.current?.focus();
+              search.clear();
+            }}
+          >
+            <Glyph name="close" size={24} />
+          </button>
+        )}
       </search>
       <TopBarPlace />
     </header>
@@ -175,26 +199,4 @@ function useSearch(address: Address) {
       if (readCurrentAddress().filter.query !== undefined) search("");
     },
   };
-}
-
-/** The keyboard of a phone lies over the bottom of the page, so what is there moves up by as much. */
-function useRoomForKeys(): void {
-  useEffect(() => {
-    const view = window.visualViewport;
-    if (view === null) return;
-    const { style } = document.documentElement;
-    const make = (): void => {
-      // A page that a person enlarged has a smaller view too, and no keyboard.
-      const covered = view.scale > 1 ? 0 : innerHeight - view.height - view.offsetTop;
-      style.setProperty("--keys", `${Math.max(0, Math.round(covered))}px`);
-    };
-    make();
-    view.addEventListener("resize", make);
-    view.addEventListener("scroll", make);
-    return () => {
-      view.removeEventListener("resize", make);
-      view.removeEventListener("scroll", make);
-      style.removeProperty("--keys");
-    };
-  }, []);
 }

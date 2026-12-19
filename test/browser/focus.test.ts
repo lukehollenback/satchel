@@ -304,7 +304,11 @@ test("AC-U130 the last tag that can be added keeps the keyboard there", TEST_TIM
   const site = await openSite(t);
   await addPack(site.ctx, "Castle", plainAssets(3));
   const tags = Array.from({ length: 19 }, (_, n) => `tag=t${n}`).join("&");
-  const page = await site.open(`/?${tags}`, { viewport: DESKTOP });
+  const page = await site.open(`/?${tags}`, {
+    viewport: DESKTOP,
+    // Nothing has these tags, so the page asks whether one of them got another name.
+    expected: [/404 \(Not Found\)/],
+  });
   const field = page.getByRole("combobox", { name: "Tag" });
   await field.fill("last");
   await field.press("Enter");

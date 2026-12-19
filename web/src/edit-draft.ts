@@ -176,11 +176,13 @@ export function refuse<T>(
   const isThere = (field: string) => field in sent && isSame(typed[field], sent[field]);
   // `problemOf` leaves a conflict to the page, which is this form.
   const whole = fields === undefined ? (problemOf(error) ?? error.message) : others.join(" ");
+  // That a name is taken says nothing about another one.
+  const isOtherName = taken !== undefined && !isSame(typed.name, sent.name);
   return {
     ...draft,
     isSending: false,
     refusals: Object.fromEntries(refused.filter(([field]) => isThere(field))),
-    problem: whole || null,
-    taken: taken ?? null,
+    problem: isOtherName ? null : whole || null,
+    taken: isOtherName ? null : (taken ?? null),
   };
 }

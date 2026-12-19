@@ -6,11 +6,12 @@ import {
   areSameTags,
   assertNoProblems,
   assertSeen,
+  checkTags,
   describeEdit,
   findChanges,
   pickColumns,
 } from "./edits.ts";
-import { recordProvenance, storeFields } from "./fields.ts";
+import { dropProvenance, recordProvenance, storeFields } from "./fields.ts";
 import { assertImported } from "./license-admin.ts";
 import { enqueueNewLicenseCopies, type PageReading } from "./license-copy-jobs.ts";
 import { listLicenseNames, setAssetLicense } from "./licenses.ts";
@@ -31,8 +32,8 @@ export interface AssetEdit {
 const COLUMNS = { name: "name", kind: "kind", description: "description", style: "style" } as const;
 
 /**
- * Writes what a person changed or accepted about an asset, and nothing else (spec §3.1). It can queue a visit
- * to the page of a license, so the caller must wake the runner afterwards.
+ * Writes what a person changed or accepted about an asset, and nothing else (spec §3.1). It can
+ * queue a visit to the page of a license, so the caller must wake the runner afterwards.
  */
 export async function editAsset(
   ctx: Context,
@@ -45,10 +46,7 @@ export async function editAsset(
     assertSeen(`The asset "${form.name}"`, editRevisionOf(form), revision);
     const changes = findChanges(form, fields, { tags: areSameTags });
     const { tags, licenseId, primaryFileId, isIgnored } = fields;
-    assertNoProblems({
-      ...(changes.has("licenseId") ? await checkLicense(tx, licenseId) : {}),
-      ...(changes.has("primaryFileId") ? await checkMainFile(tx, id, primaryFileId) : {}),
-    });
+    assertNoProblems(await findProblems(tx, id, { form, fields }));
 
     const accepted = await acceptSame(tx, "asset", id, fields, changes);
     if (changes.size + accepted.length === 0) return id;
@@ -68,7 +66,9 @@ export async function editAsset(
     }
     if (changes.has("isIgnored")) {
       await setAssetStatus(tx, [id], isIgnored ? "ignored" : "imported");
-      await refreshPackStatus(tx, packId);
+      const packStatus = await refreshPackStatus(tx, packId);
+      // It is not set aside as a whole any more, so sidecars may say something about it again.
+      if (packStatus !== "ignored") await dropProvenance(tx, "pack", packId, "status");
     }
     if (changes.size > 0) await refreshAssetSearch(tx, packId, [id]);
     await tx.events.record(tx, {
@@ -79,6 +79,30 @@ export async function editAsset(
     });
     return id;
   });
+}
+
+/** What is wrong with these values of an asset as it is now, by the name of the field (AC-D17). */
+export async function checkAssetFields(
+  ctx: Context,
+  assetId: string,
+  fields: AssetEdit["fields"],
+): Promise<Readonly<Record<string, string>>> {
+  const { form } = await loadAssetForm(ctx, assetId);
+  return findProblems(ctx, assetId, { form, fields });
+}
+
+async function findProblems(
+  ctx: Context,
+  assetId: string,
+  { form, fields }: { readonly form: AssetForm; readonly fields: AssetEdit["fields"] },
+): Promise<Readonly<Record<string, string>>> {
+  const changes = findChanges(form, fields);
+  const { tags, licenseId, primaryFileId } = fields;
+  return {
+    ...checkTags(tags, form.tags),
+    ...(changes.has("licenseId") ? await checkLicense(ctx, licenseId) : {}),
+    ...(changes.has("primaryFileId") ? await checkMainFile(ctx, assetId, primaryFileId) : {}),
+  };
 }
 
 /** What is wrong with a license that an asset or a pack should get, by the name of the field. */

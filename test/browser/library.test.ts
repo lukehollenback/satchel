@@ -6,6 +6,7 @@ import type { Locator, Page, Request } from "playwright-core";
 import { writeFields } from "../../src/query/fields.ts";
 import { refreshPackSearch } from "../../src/query/search-index.ts";
 import { openSite, type Site } from "../support/browser.ts";
+import { editPackShown } from "../support/edits.ts";
 import {
   attributesOf,
   cellsIn,
@@ -309,7 +310,7 @@ test("AC-U27 clearing search and filters shows all again", TEST_TIMEOUT, async (
   assert.equal(await search(page).inputValue(), "");
 });
 
-test("AC-U153 AC-U170 AC-U171 the filters are a sheet on a phone", TEST_TIMEOUT, async (t) => {
+test("AC-U170 AC-U171 the filters are a sheet on a phone", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const gems = plain(4, "Gem").map((asset) => ({ ...asset, kind: "icon" as const }));
   await addPack(site.ctx, "Castle", [...plain(1), ...gems]);
@@ -352,6 +353,113 @@ test("AC-U153 AC-U170 AC-U171 the filters are a sheet on a phone", TEST_TIMEOUT,
   await sheet.waitFor();
   await page.mouse.click(PHONE.width / 2, 5);
   await isClosed();
+});
+
+test(
+  "AC-U170 AC-U171 the sheet of the filters after a failed count and a large window",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    await addPack(site.ctx, "Castle", plain(3));
+    const page = await site.open("/", { viewport: PHONE, expected: [/500 \(Internal/] });
+    const sheet = page.getByRole("dialog", { name: "Filters" });
+    const opener = page.getByRole("banner").getByRole("button", { name: /^Filters/ });
+    await opener.click();
+    await sheet.getByRole("button", { name: "Show 3 Assets" }).waitFor();
+    const error = { error: { code: "internal", message: "Something went wrong." } };
+    await page.route(/\/facets\?.*kind=sprite/, (route) =>
+      route.fulfill({ status: 500, json: error }),
+    );
+    await sheet.getByRole("button", { name: /^Sprites/ }).click();
+    await sheet.getByRole("button", { name: "Show Assets", exact: true }).waitFor();
+
+    await page.setViewportSize(DESKTOP);
+    await page.getByRole("complementary", { name: "Filters" }).waitFor();
+    await page.setViewportSize(PHONE);
+    await opener.waitFor();
+    await drawn(page);
+    assert.equal(await sheet.count(), 0, "Nobody asked for it.");
+  },
+);
+
+test("AC-U27 AC-U130 a choice that is given up keeps the focus", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const song = { name: "Song", kind: "audio_music", paths: ["song.ogg"], tags: ["loud"] } as const;
+  await addPack(site.ctx, "Castle", [...plain(3), song]);
+  const page = await site.open("/?kind=sprite&tag=loud");
+  const choice = (name: string) =>
+    page.getByRole("complementary", { name: "Filters" }).getByRole("button", { name });
+  await choice("Sprites 0").focus();
+  await page.keyboard.press("Enter");
+  await waitForPacks(page, ["Castle"]);
+  await choice("Music 1").waitFor();
+  await drawn(page);
+  assert.equal(await choice("Sprites 0").getAttribute("aria-pressed"), "false");
+  assert.ok(await hasFocus(choice("Sprites 0")));
+  await page.keyboard.press("Enter");
+  await drawn(page);
+  assert.equal(new URL(page.url()).search, "?tag=loud", "It leads nowhere.");
+});
+
+test("AC-U16 a collection without assets can be taken away", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", plain(3), { collection: "Buildings" });
+  const { id } = await site.ctx.db.selectFrom("collections").select("id").executeTakeFirstOrThrow();
+  await editPackShown(site.ctx, packId, { collection: null });
+  for (const viewport of [PHONE, DESKTOP]) {
+    const page = await site.open(`/?collectionId=${id}&kind=sprite`, {
+      viewport,
+      expected: [/404 \(Not Found\)/],
+    });
+    await page.getByRole("heading", { name: "Nothing Matches" }).waitFor();
+    if (viewport === PHONE) await page.getByRole("button", { name: "Filters, 2 Set" }).click();
+    await page
+      .getByRole("group", { name: "Collection" })
+      .getByRole("button", { name: "No Assets Remove" })
+      .click();
+    await page.waitForURL(/\/\?kind=sprite$/);
+    if (viewport === PHONE) await page.keyboard.press("Escape");
+    await waitForPacks(page, ["Castle"]);
+    await page.close();
+  }
+});
+
+test("AC-U25 AC-U169 the line above the shelves has room for its text", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPacks(site, 12);
+  const error = { error: { code: "internal", message: "Something went wrong." } };
+  for (const isFailed of [false, true]) {
+    const page = await site.open("about:blank", {
+      viewport: { width: 320, height: 568 },
+      expected: [/500 \(Internal/],
+    });
+    if (isFailed) {
+      await page.route(/\/facets\?/, (route) => route.fulfill({ status: 500, json: error }));
+    }
+    await page.goto("/?query=stone");
+    const bar = page.locator(".bar");
+    await (isFailed
+      ? page.getByRole("button", { name: "Count Again" }).waitFor()
+      : status(page, "36 Assets in 12 Packs").waitFor());
+    for (const scale of [1, 2]) {
+      await page.evaluate(`for (const part of document.querySelectorAll(".bar, .bar *"))
+        part.style.fontSize = "${13 * scale}px"`);
+      await drawn(page);
+      const [line, text] = [await boxOf(bar), await boxOf(bar.getByRole("status"))];
+      const told = `at ${scale * 100} %${isFailed ? " after a failed count" : ""}`;
+      assert.ok(text.y >= line.y && text.y + text.height <= line.y + line.height, `Inside ${told}`);
+      await page.getByRole("main").focus();
+      // Above the view, and near enough to be in the page.
+      await scrollTo(page, 450);
+      await drawn(page);
+      const name = shelfOf(page, "Pack 2").getByRole("link", { name: "Pack 2" });
+      await name.focus();
+      const { y } = await boxOf(name);
+      const { y: top, height } = await boxOf(bar);
+      assert.ok(y >= top + height, `The name at ${y} is below ${top + height} ${told}`);
+    }
+    await page.close();
+  }
 });
 
 test("AC-U169 all that is pressed in the library fits a finger", TEST_TIMEOUT, async (t) => {

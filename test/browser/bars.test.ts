@@ -6,7 +6,7 @@ import type { Locator, Page } from "playwright-core";
 import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
 import { GLYPHS } from "../../web/src/glyphs.ts";
 import { openSite } from "../support/browser.ts";
-import { boxOf, NO_PREVIEW, untilFocused, waitForPacks } from "../support/library-page.ts";
+import { boxOf, NO_PREVIEW, until, untilFocused, waitForPacks } from "../support/library-page.ts";
 import { addEvidence } from "../support/license-page.ts";
 import { addPack } from "../support/searchable-packs.ts";
 
@@ -22,6 +22,7 @@ const FINGER = 40;
 const tabs = (page: Page) => page.getByRole("navigation", { name: "Main" });
 const search = (page: Page) => page.getByRole("searchbox");
 const closeSearch = (page: Page) => page.getByRole("button", { name: "Close Search" });
+const clearSearch = (page: Page) => page.getByRole("button", { name: "Clear Search", exact: true });
 const plain = (name: string) => [{ name, paths: [`${name}.dat`] }];
 
 async function assertInside(page: Page, place: Locator, what: string): Promise<void> {
@@ -42,7 +43,7 @@ test("AC-U169 the pages and the search are at the bottom for a hand", TEST_TIMEO
       await assertInside(page, link, `${name} ${where}`);
       const { y, height } = await boxOf(link);
       assert.ok(y > viewport.height - 90, `${name} is at the bottom ${where}.`);
-      if (viewport !== SIDEWAYS) assert.ok(height >= FINGER, `${name} is ${height} high ${where}.`);
+      assert.ok(height >= FINGER, `${name} is ${height} high ${where}.`);
     }
     await assertInside(page, search(page), `The search ${where}`);
     const filters = page.getByRole("button", { name: "Filters", exact: true });
@@ -104,7 +105,9 @@ test("AC-U169 AC-U174 the search opens in place of the pages", TEST_TIMEOUT, asy
   await closeSearch(page).waitFor();
   await tabs(page).waitFor({ state: "hidden" });
   await page.getByPlaceholder("Search").fill("wall");
-  assert.ok((await boxOf(search(page))).width > small.width * 2, "There is room for the words.");
+  // It grows over a moment.
+  const isWide = async () => (await boxOf(search(page))).width > small.width * 2;
+  await until(isWide, "room for the words");
   await waitForPacks(page, ["Castle"]);
   await page.waitForURL("**/?query=wall");
 
@@ -115,6 +118,109 @@ test("AC-U169 AC-U174 the search opens in place of the pages", TEST_TIMEOUT, asy
   await waitForPacks(page, ["Castle", "Forest"]);
   await tabs(page).waitFor();
   await page.waitForURL((url) => url.search === "");
+});
+
+test("AC-U174 Escape and Enter in the search do only what is meant", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", plain("Wall"));
+  await addPack(site.ctx, "Forest", plain("Pine"));
+  const page = await site.open("/", { viewport: PHONE, expected: [NO_PREVIEW] });
+  await waitForPacks(page, ["Castle", "Forest"]);
+  await search(page).click();
+  await page.getByPlaceholder("Search").fill("wall");
+  // This one only ends the choice of a letter, in Japanese for example.
+  await search(page).dispatchEvent("keydown", { key: "Escape", isComposing: true });
+  assert.ok(await closeSearch(page).isVisible());
+  assert.equal(await search(page).inputValue(), "wall");
+  // The keyboard of a phone goes away with the focus, and what was found is seen.
+  await search(page).press("Enter");
+  await page.locator("main:focus").waitFor();
+  await waitForPacks(page, ["Castle"]);
+  assert.equal(await search(page).inputValue(), "wall");
+});
+
+test("AC-U174 the search has one cross of our own in every window", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", plain("Wall"));
+  await addPack(site.ctx, "Forest", plain("Pine"));
+  for (const viewport of [DESKTOP, PHONE]) {
+    const where = `At ${viewport.width} px.`;
+    const page = await site.open("/", { viewport, expected: [NO_PREVIEW] });
+    await waitForPacks(page, ["Castle", "Forest"]);
+    const crosses = page.locator("search").getByRole("button");
+    assert.equal(await crosses.count(), 0, where);
+    await search(page).click();
+    await page.getByPlaceholder("Search").fill("wall");
+    await waitForPacks(page, ["Castle"]);
+    const cross = viewport === PHONE ? closeSearch(page) : clearSearch(page);
+    await cross.waitFor();
+    assert.equal(await crosses.count(), 1, where);
+    // The end of the field, where a browser has its own, only takes the focus.
+    const { x, y, width, height } = await boxOf(search(page));
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.click(x + width - 6, y + height / 2);
+    assert.equal(await search(page).inputValue(), "wall", where);
+
+    await cross.click();
+    await waitForPacks(page, ["Castle", "Forest"]);
+    assert.equal(await search(page).inputValue(), "", where);
+    await cross.waitFor({ state: "detached" });
+    if (viewport === DESKTOP) await untilFocused(search(page), "the search, for other words");
+    await page.close();
+  }
+});
+
+/** The texts on `--raised` that no panel lies below, also what gets it from the pointer. */
+const RAISED_ON_GROUND = `(() => {
+  const rulesOf = (rules) => [...rules].flatMap((rule) =>
+    rule instanceof CSSMediaRule
+      ? matchMedia(rule.conditionText).matches ? rulesOf(rule.cssRules) : []
+      : rule instanceof CSSStyleRule && rule.style.getPropertyValue("background") === "var(--raised)"
+        ? [rule.selectorText.replaceAll(":hover", "")]
+        : []);
+  const selectors = [...document.styleSheets].flatMap((sheet) => rulesOf(sheet.cssRules));
+  const hasGround = (one) => [null, "::before"].some((part) => {
+    const { backgroundColor, backgroundImage, content } = getComputedStyle(one, part);
+    if (part !== null && content === "none") return false;
+    return backgroundColor !== "rgba(0, 0, 0, 0)" || backgroundImage !== "none";
+  });
+  const isOnPanel = (one) => {
+    for (let up = one.parentElement; up !== null && !up.matches("main, #root"); up = up.parentElement) {
+      if (hasGround(up)) return true;
+    }
+    return false;
+  };
+  const found = selectors.flatMap((one) => [...document.querySelectorAll(one)]);
+  return {
+    count: found.length,
+    onGround: found.filter((one) => one.textContent !== "" && !isOnPanel(one))
+      .map((one) => one.className + ": " + one.textContent),
+  };
+})()`;
+
+test("AC-U120 no text stands on a raised part right on the ground", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const license = await addEvidence(site);
+  const asset = await site.ctx.db
+    .selectFrom("assets")
+    .select(["id", "pack_id"])
+    .executeTakeFirstOrThrow();
+  const pack = `/packs/${asset.pack_id}`;
+  const paths = ["/", pack, `${pack}?asset=${asset.id}`, "/inbox", "/licenses"];
+  for (const viewport of [DESKTOP, PHONE]) {
+    const page = await site.open("/", { viewport, expected: [NO_PREVIEW] });
+    let count = 0;
+    for (const path of [...paths, `/licenses/${license}`, "/settings", "/icons"]) {
+      await page.goto(path, { waitUntil: "networkidle" });
+      await page.getByRole("heading", { level: 1 }).first().waitFor({ state: "attached" });
+      type Found = { readonly count: number; readonly onGround: readonly string[] };
+      const found = await page.evaluate<Found>(RAISED_ON_GROUND);
+      assert.deepEqual(found.onGround, [], `${path} at ${viewport.width} px.`);
+      count += found.count;
+    }
+    assert.ok(count > 0, "Something is raised.");
+    await page.close();
+  }
 });
 
 test("AC-U174 the bars work with the keyboard alone", TEST_TIMEOUT, async (t) => {

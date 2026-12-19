@@ -3,8 +3,8 @@ import { z } from "zod";
 import { ID_PATTERN } from "../rules/ids.ts";
 import { ASSET_KINDS } from "../rules/kinds.ts";
 import { LICENSE_TERMS } from "../rules/license-terms.ts";
-import { cleanText } from "../rules/plain-text.ts";
-import { label, line, MAX_LABEL, MAX_PROSE, prose, tagList } from "../rules/value-fields.ts";
+import { cleanText, isBlank } from "../rules/plain-text.ts";
+import { label, MAX_LABEL, MAX_PROSE, optionalLine, prose } from "../rules/value-fields.ts";
 import { webAddressSchema } from "../rules/web-address.ts";
 
 // What the API takes and gives (spec §2.4 and §11). The web page uses these types too, so nothing
@@ -51,7 +51,8 @@ const lineSchema = z
   .min(1, "Is required.")
   .max(MAX_LABEL)
   .regex(/^[^\p{Cc}\u2028\u2029]*$/u, "Expected one line without control characters.")
-  .refine((text) => text.isWellFormed(), "Expected valid text.");
+  .refine((text) => text.isWellFormed(), "Expected valid text.")
+  .refine((text) => !isBlank(text), "Is required.");
 
 /** In the address of a request every value is a list, because a name can be there more than once. */
 const once = <T extends z.ZodType>(schema: T) =>
@@ -142,7 +143,7 @@ export const createLicenseRequestSchema = z.strictObject({
 
 /** A field that can be empty. An empty text is none, so both give null. */
 const clearable = (schema: typeof prose) => schema.transform((text) => text || null).nullable();
-const clearableLine = clearable(line(MAX_LABEL));
+const clearableLine = clearable(optionalLine);
 const clearableAddress = z
   .string()
   .trim()
@@ -158,8 +159,8 @@ export const editAssetRequestSchema = z.strictObject({
       kind: z.enum(ASSET_KINDS, "Choose one of the kinds."),
       description: clearable(prose),
       style: clearableLine,
-      /** All tags of its own, without those of its pack. */
-      tags: tagList,
+      /** All tags of its own, without those of its pack. How many it can have depends on those. */
+      tags: z.array(label),
       /** Null for that of the pack. */
       licenseId: idSchema.nullable(),
       primaryFileId: idSchema,
@@ -178,7 +179,7 @@ export const editPackRequestSchema = z.strictObject({
       description: clearable(prose),
       sourceUrl: clearableAddress,
       version: clearableLine,
-      tags: tagList,
+      tags: z.array(label),
       licenseId: idSchema.nullable(),
       isIgnored: z.boolean(),
     })
@@ -206,7 +207,16 @@ export const editLicenseRequestSchema = z.strictObject({
     .optional(),
   terms: termChangesSchema.optional(),
 });
-export const removeTagQuerySchema = z.strictObject({ revision: once(revisionSchema) });
+export const removeTagQuerySchema = z.strictObject({
+  revision: once(revisionSchema),
+  /** The `assets` of the tag that were shown. Another number by now is a 409. */
+  count: once(
+    z
+      .string()
+      .regex(/^\d{1,9}$/, "Expected a whole number.")
+      .transform(Number),
+  ),
+});
 export const tagNamedQuerySchema = z.strictObject({ name: once(z.string().min(1).max(MAX_LABEL)) });
 export const suggestionsQuerySchema = z.strictObject({
   field: once(z.enum(["vendor", "style", "collection"])),

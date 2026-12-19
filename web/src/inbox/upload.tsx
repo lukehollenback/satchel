@@ -447,7 +447,7 @@ function NotAddedRow({ row, isOnly, keepsPlace, sendAgain }: NotAddedRowProps) {
   const { name, state } = row;
   const isMore = hasMore(row);
   // What it said and had before it was sent again. Unseen, that keeps the height of the row.
-  const [before, setBefore] = useState(row);
+  const [before, setBefore] = useState(isMore ? row : null);
   if (isMore && before !== row) setBefore(row);
   const more = isMore ? row : keepsPlace ? before : null;
   const unused = isMore ? undefined : "unused";
@@ -460,9 +460,7 @@ function NotAddedRow({ row, isOnly, keepsPlace, sendAgain }: NotAddedRowProps) {
         </>
       )}
       {state === "unsure" && <p>It may have been added. Look under Recent Activity.</p>}
-      {more !== null && more.error !== null && state !== "there" && (
-        <p className={unused}>{more.error.message}</p>
-      )}
+      {more !== null && more.error !== null && <p className={unused}>{more.error.message}</p>}
       {more?.canSend && (
         <div className={unused}>
           <BarButton className="plain" onClick={sendAgain}>

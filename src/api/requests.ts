@@ -25,25 +25,41 @@ export async function readBody<T extends z.ZodType>(
   return check(schema, await readJson(c));
 }
 
-/** The body of an edit. What is wrong with its fields is told for each of them (AC-D17). */
+type FieldProblems = Readonly<Record<string, string>>;
+
+/**
+ * The body of an edit. What is wrong with its fields is told for each of them (AC-D17). Some can
+ * only be judged by what is stored. `findMore` does that for the valid ones when others are not,
+ * so that a person hears of all of them at once.
+ */
 export async function readEdit<T extends z.ZodType>(
   c: RequestContext,
   schema: T,
+  findMore?: (edit: z.output<T>) => Promise<FieldProblems>,
 ): Promise<z.output<T>> {
   const body = await readJson(c);
   const result = schema.safeParse(body);
   const problems = result.success ? null : findFieldProblems(result.error.issues);
-  if (problems) throw new FieldsRefusedError(problems);
+  if (problems) {
+    const rest = findMore ? schema.safeParse(withoutFields(body, problems)) : null;
+    const more = findMore && rest?.success ? await findMore(rest.data) : {};
+    throw new FieldsRefusedError({ ...more, ...problems });
+  }
   return check(schema, body);
+}
+
+/** An edit without these of its `fields`. */
+function withoutFields(body: unknown, problems: FieldProblems): unknown {
+  const edit = body as { readonly fields?: object };
+  const fields = Object.entries(edit.fields ?? {}).filter(([field]) => !(field in problems));
+  return { ...edit, fields: Object.fromEntries(fields) };
 }
 
 /** The parts of an edit that have fields. A collection and a tag only have a name. */
 const FORM_PARTS: ReadonlySet<unknown> = new Set(["fields", "details", "terms"]);
 
 /** The first problem of each field, or null when something else is wrong, such as an unknown one. */
-function findFieldProblems(
-  issues: readonly z.core.$ZodIssue[],
-): Readonly<Record<string, string>> | null {
+function findFieldProblems(issues: readonly z.core.$ZodIssue[]): FieldProblems | null {
   const problems: Record<string, string> = {};
   for (const { path, message } of issues) {
     const field = FORM_PARTS.has(path[0]) ? path[1] : path[0];

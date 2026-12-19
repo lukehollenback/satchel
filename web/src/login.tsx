@@ -5,6 +5,7 @@ import type { LoginRequest } from "../../src/api/contract.ts";
 import { sendJson } from "./api.ts";
 import { useConnection } from "./live.ts";
 import { Logo } from "./logo.tsx";
+import { openLogin } from "./modals.ts";
 
 /** Opens over the page, which stays as it is below, and cannot be closed without logging in. */
 export function Login() {
@@ -18,7 +19,7 @@ export function Login() {
   });
 
   useEffect(() => {
-    if (isNeeded && !dialog.current?.open) dialog.current?.showModal();
+    if (isNeeded && dialog.current?.open === false) openLogin(dialog.current);
     if (isNeeded || !dialog.current?.open) return;
     // Closing it this way gives the focus back to where the person was typing (AC-U18).
     dialog.current.close();

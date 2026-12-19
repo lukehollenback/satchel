@@ -7,7 +7,7 @@ import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { json, text } from "node:stream/consumers";
 import { type TestContext, test } from "node:test";
-import { setImmediate as nextTurn } from "node:timers/promises";
+import { setImmediate as nextTurn, setTimeout as wait } from "node:timers/promises";
 
 import { sql } from "kysely";
 
@@ -18,7 +18,8 @@ import {
   shelvesSchema,
 } from "../src/api/contract.ts";
 import { runCli } from "../src/cli.ts";
-import { createContext, openDatabase } from "../src/db/database.ts";
+import { createContext, inTransaction, openDatabase } from "../src/db/database.ts";
+import { getPack } from "../src/query/pack-details.ts";
 import { describeAddress, type ServeOptions } from "../src/serve-command.ts";
 import type { FolderWatcher } from "../src/watcher.ts";
 import { writeZip } from "./support/archives.ts";
@@ -263,6 +264,41 @@ test("AC-U58 only a file may take long to arrive", TEST_TIMEOUT, async (t) => {
   assert.equal(response.statusCode, 204);
   assert.equal(output.matching(/^Request failed/).length, 0, "It is no fault of Satchel.");
 });
+
+test(
+  "AC-D12 no limit of the server ends an edit that waits for another one",
+  TEST_TIMEOUT,
+  async (t) => {
+    const arrivalMs = 1000;
+    const { ctx, output } = await startServing(t, {}, { arrivalMs });
+    const packId = await addPack(ctx, "Forest", [{ name: "Oak" }]);
+    const { editRevision: revision } = await getPack(ctx, packId);
+    const address = await addressOf(output);
+    const [held, isHeld] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    t.after(() => held.resolve());
+    const change = inTransaction(ctx, async () => {
+      isHeld.resolve();
+      await held.promise;
+    });
+    await isHeld.promise;
+    let isAnswered = false;
+    const edit = fetch(`${address}/api/v1/packs/${packId}`, {
+      method: "PATCH",
+      headers: JSON_TYPE,
+      body: JSON.stringify({ revision, fields: { name: "Wood" } }),
+    }).finally(() => {
+      isAnswered = true;
+    });
+    await wait(arrivalMs * 1.5);
+    assert.equal(isAnswered, false);
+    // Whoever only reads does not wait.
+    assert.equal((await fetch(`${address}/api/v1/packs/${packId}`)).status, 200);
+    held.resolve();
+    assert.equal((await edit).status, 200);
+    await change;
+    assert.equal((await getPack(ctx, packId)).name, "Wood");
+  },
+);
 
 /** Waits for the end of a connection, which the system may tell as an error. `once` would reject. */
 function closeOf(socket: Socket): Promise<void> {

@@ -1,8 +1,8 @@
 import type { Hono } from "hono";
 
 import { getCollection, renameCollection } from "../../query/collections.ts";
-import { editAsset } from "../../query/edit-asset.ts";
-import { editPack } from "../../query/edit-pack.ts";
+import { checkAssetFields, editAsset } from "../../query/edit-asset.ts";
+import { checkPackFields, editPack } from "../../query/edit-pack.ts";
 import { suggestValues } from "../../query/suggestions.ts";
 import { getTagNamed, removeTag, renameTag } from "../../query/tag-edits.ts";
 import type { RouteOptions } from "../app.ts";
@@ -27,7 +27,9 @@ export function addEditRoutes(
 ): void {
   api.patch("/assets/:id", async (c) => {
     const assetId = readId(c);
-    const edit = await readEdit(c, editAssetRequestSchema);
+    const edit = await readEdit(c, editAssetRequestSchema, ({ fields }) =>
+      checkAssetFields(reading, assetId, fields),
+    );
     const id = await editAsset(writing, { assetId, ...edit }, config);
     onQueued();
     return c.json({ id } satisfies Created);
@@ -35,7 +37,9 @@ export function addEditRoutes(
 
   api.patch("/packs/:id", async (c) => {
     const packId = readId(c);
-    const edit = await readEdit(c, editPackRequestSchema);
+    const edit = await readEdit(c, editPackRequestSchema, ({ fields }) =>
+      checkPackFields(reading, packId, fields),
+    );
     const id = await editPack(writing, { packId, ...edit }, config);
     onQueued();
     return c.json({ id } satisfies Created);

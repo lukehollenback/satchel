@@ -30,7 +30,7 @@ async function renameEverything(ctx: Context): Promise<void> {
   const forrest = await getTagNamed(ctx, "forrest");
   await renameTag(ctx, { id: forrest.id, revision: forrest.revision, name: "forest" });
   const junk = await getTagNamed(ctx, "junk");
-  await removeTag(ctx, { id: junk.id, revision: junk.revision });
+  await removeTag(ctx, { id: junk.id, revision: junk.revision, count: junk.assets });
   await editDetailsShown(ctx, await licenseIdOf(ctx, "house-license"), { name: "House Rules" });
 }
 
