@@ -7,6 +7,7 @@ import {
   facetsSchema,
   licenseDetailsSchema,
   namedGroupSchema,
+  namedSuggestionsSchema,
   packDetailsSchema,
   packGroupSchema,
   suggestionsSchema,
@@ -201,6 +202,10 @@ test("AC-D10 AC-D17 collections and tags are renamed, merged and removed", async
 
   const { items } = await api.read("/suggestions?field=collection&query=dry", suggestionsSchema);
   assert.deepEqual(items, [{ name: "Dry Lands", count: 2 }]);
+  const packs = await api.read("/suggestions?field=pack&query=for", namedSuggestionsSchema);
+  assert.deepEqual(packs.items, [{ id: one, name: "Forest", count: 1 }]);
+  const licenses = await api.read("/suggestions?field=license", namedSuggestionsSchema);
+  assert.deepEqual(licenses.items, []);
   for (const query of ["", "?field=kind", "?field=vendor&field=style"]) {
     await assertRefused(await api.send(`/suggestions${query}`), 400, "bad_request");
   }

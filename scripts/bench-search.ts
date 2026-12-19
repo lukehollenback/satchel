@@ -16,6 +16,7 @@ import {
   MAX_RANKED,
   searchShelves,
 } from "../src/query/search.ts";
+import { suggestNamed } from "../src/query/suggestions.ts";
 
 const LIMIT_MS = 500;
 /** Leaves room for a slower moment of the machine. */
@@ -165,6 +166,19 @@ try {
       ],
     );
   }
+  // The most frequent ones, and the largest packs, whose ids a count of its own goes by (AC-Q19).
+  const { vendors, licenses } = await countFacets(ctx, {});
+  const idsOf = (rows: Facets["vendors"]) => rows.slice(0, 3).map((row) => row.value);
+  const [vendorIds, licenseIds] = [idsOf(vendors), idsOf(licenses)];
+  const packIds = (await suggestNamed(ctx, "pack")).map((pack) => pack.id);
+  cases.push(
+    ["three vendors", { vendorIds }],
+    ["three vendors and licenses", { vendorIds, licenseIds }],
+    ["three vendors, broadest ranked", { vendorIds, query: broad }],
+    ["three licenses, one letter", { licenseIds, query: common.slice(0, 1) }],
+    ["20 packs", { packIds }],
+    ["20 packs, one letter", { packIds, query: common.slice(0, 1) }],
+  );
   console.log(`First page of ${SHELVES.limit} shelves with facets, ${ROUNDS} rounds each.`);
   for (const [label, filter] of cases) {
     const { ms, facets } = await measure(ctx, filter);

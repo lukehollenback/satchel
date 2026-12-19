@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { requestRestore } from "../../src/backup/restore.ts";
 import type { Context } from "../../src/context.ts";
 import { listInbox } from "../../src/query/inbox.ts";
-import { getPackGroup, renamePackGroup } from "../../src/query/pack-groups.ts";
+import { getPackGroup, PACK_GROUP_TABLES, renamePackGroup } from "../../src/query/pack-groups.ts";
 import { readPackRecord } from "../../src/query/pack-record.ts";
 import { getTagNamed, removeTag, renameTag } from "../../src/query/tag-edits.ts";
 import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
@@ -16,11 +16,20 @@ import { licenseIdOf, propose } from "../support/licenses.ts";
 import { makePng } from "../support/media.ts";
 import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
-/** Gives the collection, the tags and the license of the sidecars other names, or none. */
+/** Gives the collection, the vendor, the tags and the license of the sidecars other names, or none. */
 async function renameEverything(ctx: Context): Promise<void> {
-  const row = await ctx.db.selectFrom("collections").select("id").executeTakeFirstOrThrow();
-  const { id, revision } = await getPackGroup(ctx, "collection", row.id);
-  await renamePackGroup(ctx, "collection", { id, revision, name: "Tilesets" });
+  for (const [kind, name] of [
+    ["collection", "Tilesets"],
+    ["vendor", "Red Rock"],
+  ] as const) {
+    const groups = ctx.db.selectFrom(PACK_GROUP_TABLES[kind]).select("id");
+    const { id, revision } = await getPackGroup(
+      ctx,
+      kind,
+      (await groups.executeTakeFirstOrThrow()).id,
+    );
+    await renamePackGroup(ctx, kind, { id, revision, name });
+  }
   const forrest = await getTagNamed(ctx, "forrest");
   await renameTag(ctx, { id: forrest.id, revision: forrest.revision, name: "forest" });
   const junk = await getTagNamed(ctx, "junk");
@@ -144,7 +153,7 @@ test("AC-S34 a restore takes names that a person changed as an import does, and 
     terms: { commercial_use: { value: "yes" } },
   };
   const sidecar = sidecarJson(
-    { collection: "Tiles", tags: ["forrest", "junk"], license },
+    { collection: "Tiles", vendor: "Blue Sky", tags: ["forrest", "junk"], license },
     [{ files: ["b.dat"], tags: ["junk"] }],
     { provenance: { source: "human", actor: "owner" } },
   );
@@ -159,11 +168,11 @@ test("AC-S34 a restore takes names that a person changed as an import does, and 
       const { ctx } = lib;
       await renameEverything(ctx);
       const former = await readFormer(ctx);
-      assert.equal(former.length, 4);
+      assert.equal(former.length, 5);
       await scanAndImport(lib);
       for (const id of [forest, cave]) {
         const foretold = await foretell(lib, id);
-        const names = ["license", "collection", "name", "tags"];
+        const names = ["license", "collection", "vendor", "name", "tags"];
         const found = foretold.changes.filter(
           ({ subject, field, isRecord }) =>
             names.includes(field) && subject.about !== "asset" && !isRecord,
@@ -172,11 +181,11 @@ test("AC-S34 a restore takes names that a person changed as an import does, and 
         await restoreShown(lib, foretold);
       }
       const { db } = ctx;
-      const namesOf = async (table: "collections" | "tags") =>
+      const namesOf = async (table: "collections" | "vendors" | "tags") =>
         (await db.selectFrom(table).select("name").execute()).map((row) => row.name);
       assert.deepEqual(
-        [await namesOf("collections"), await namesOf("tags")],
-        [["Tilesets"], ["forest"]],
+        [await namesOf("collections"), await namesOf("vendors"), await namesOf("tags")],
+        [["Tilesets"], ["Red Rock"], ["forest"]],
       );
       const licenses = await db
         .selectFrom("licenses")

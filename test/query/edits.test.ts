@@ -10,7 +10,12 @@ import { recordProvenance, writeFields } from "../../src/query/fields.ts";
 import { assignLicense, LicenseConflictError } from "../../src/query/license-admin.ts";
 import { editLicense } from "../../src/query/license-edit.ts";
 import { getPack } from "../../src/query/pack-details.ts";
-import { getPackGroup, renamePackGroup } from "../../src/query/pack-groups.ts";
+import {
+  getPackGroup,
+  PACK_GROUP_KINDS,
+  PACK_GROUP_TABLES,
+  renamePackGroup,
+} from "../../src/query/pack-groups.ts";
 import { createStagedPack, refreshPackStatus } from "../../src/query/packs.ts";
 import { setAssetStatus } from "../../src/query/regroup.ts";
 import { getTagNamed, removeTag, renameTag } from "../../src/query/tag-edits.ts";
@@ -123,7 +128,7 @@ test("AC-D6 AC-D8 AC-D11 an edit of a pack writes all of its fields at once", ()
     );
     assert.deepEqual([pack.version, pack.tags.map((tag) => tag.name)], ["2.1", ["moss"]]);
     assert.deepEqual([pack.license?.id, pack.license?.state], [mit, "proposed"]);
-    for (const word of ["deep", "outdoors", "moss"]) {
+    for (const word of ["deep", "outdoors", "example studio", "moss"]) {
       assert.deepEqual(await namesFound(ctx, word), ["Oak", "Pine"], word);
     }
     for (const word of ["forest", "nature", "green"]) {
@@ -227,10 +232,12 @@ test("AC-D7 AC-D17 an edit with fields that are not valid names them all and wri
 
 test("AC-D11 nobody but a person can edit", () =>
   withContext(async (ctx) => {
-    const packId = await addPack(ctx, "Forest", TREES, { collection: "Nature" });
+    const from = { collection: "Nature", vendor: "Blue Sky" };
+    const packId = await addPack(ctx, "Forest", TREES, from);
     const assetId = await assetNamed(ctx, "Oak");
     const tag = await getTagNamed(ctx, "leaf");
-    const collectionId = (await getPack(ctx, packId)).collection?.id ?? "";
+    const pack = await getPack(ctx, packId);
+    const [collectionId = "", vendorId = ""] = [pack.collection?.id, pack.vendor?.id];
     const licenseId = await licenseIdOf(ctx, "mit");
     const before = await contentOf(ctx);
     for (const actor of [{ source: "agent", name: "indexer" } as const, IMPORTER]) {
@@ -242,6 +249,7 @@ test("AC-D11 nobody but a person can edit", () =>
         editPack(other, { packId, revision, fields: { name } }, PAGES_ALLOWED),
         editLicense(other, { licenseId, revision, details: { name } }, PAGES_ALLOWED),
         renamePackGroup(other, "collection", { id: collectionId, revision, name }),
+        renamePackGroup(other, "vendor", { id: vendorId, revision, name }),
         renameTag(other, { id: tag.id, revision, name }),
         removeTag(other, { id: tag.id, revision, count: 1 }),
       ];
@@ -325,21 +333,23 @@ test("AC-D16 a pack comes back with what was set aside with it", () =>
     assert.deepEqual(await namesFound(ctx, "papers"), ["Read Me"]);
   }));
 
-test("AC-D13 a collection is gone with its last pack", () =>
-  withContext(async (ctx) => {
-    const one = await addPack(ctx, "Forest", TREES, { collection: "Nature" });
-    const two = await addPack(ctx, "Desert", [{ name: "Cactus" }], { collection: "Nature" });
-    const { id = "" } = (await getPack(ctx, one)).collection ?? {};
-    const folders = () => ctx.db.selectFrom("packs").select("root_path").orderBy("id").execute();
-    const before = await folders();
-    await editPackShown(ctx, one, { collection: null });
-    assert.equal((await getPackGroup(ctx, "collection", id)).packs, 1);
-    await editPackShown(ctx, two, { collection: "Dry Lands" });
-    await assert.rejects(getPackGroup(ctx, "collection", id), NotFoundError);
-    const names = await ctx.db.selectFrom("collections").select("name").execute();
-    assert.deepEqual(names, [{ name: "Dry Lands" }]);
-    assert.deepEqual(await folders(), before);
-  }));
+for (const kind of PACK_GROUP_KINDS) {
+  test(`AC-D13 a ${kind} is gone with its last pack`, () =>
+    withContext(async (ctx) => {
+      const one = await addPack(ctx, "Forest", TREES, { [kind]: "Nature" });
+      const two = await addPack(ctx, "Desert", [{ name: "Cactus" }], { [kind]: "Nature" });
+      const { id = "" } = (await getPack(ctx, one))[kind] ?? {};
+      const folders = () => ctx.db.selectFrom("packs").select("root_path").orderBy("id").execute();
+      const before = await folders();
+      await editPackShown(ctx, one, { [kind]: null });
+      assert.equal((await getPackGroup(ctx, kind, id)).packs, 1);
+      await editPackShown(ctx, two, { [kind]: "Dry Lands" });
+      await assert.rejects(getPackGroup(ctx, kind, id), NotFoundError);
+      const names = await ctx.db.selectFrom(PACK_GROUP_TABLES[kind]).select("name").execute();
+      assert.deepEqual(names, [{ name: "Dry Lands" }]);
+      assert.deepEqual(await folders(), before);
+    }));
+}
 
 test("AC-D19 a field with its present value is accepted, and nothing else changes", () =>
   withContext(async (ctx) => {

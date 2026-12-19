@@ -294,13 +294,14 @@ function judgeMatch(
 const isChosen = ({ policy }: AssetFilter, outcome: PolicyOutcome | null): boolean =>
   policy?.result === undefined || policy.result === outcome;
 
-export type LicenseCount = Pick<MatchGroup, "licenseId" | "licenseState" | "count">;
+export type AssetCount = Pick<MatchGroup, "packId" | "licenseId" | "licenseState" | "count">;
 
 /**
- * How many assets have which license in which state, without ignored ones. It is the count that the
- * library shows without any filter, so no policy needs another one (AC-L32).
+ * How many assets are in which pack and have which license in which state, without ignored ones. It
+ * is the count that the library shows without any filter, so neither a policy nor a suggestion
+ * needs another one (AC-L32).
  */
-export function countAssetsByLicense(ctx: Context): Promise<readonly LicenseCount[]> {
+export function countAssets(ctx: Context): Promise<readonly AssetCount[]> {
   return countMatches(ctx, { filter: {}, match: null, isRanked: false, policy: null });
 }
 

@@ -243,8 +243,11 @@ export const removeTagQuerySchema = z.strictObject({
 });
 export const tagNamedQuerySchema = z.strictObject({ name: once(z.string().min(1).max(MAX_LABEL)) });
 export const suggestionsQuerySchema = z.strictObject({
-  field: once(z.enum(["vendor", "style", "collection"])),
-  /** The beginning, as far as it is typed. Without it, the most used of all. */
+  field: once(z.enum(["vendor", "style", "collection", "pack", "license"])),
+  /**
+   * The beginning, as far as it is typed. For a pack and a license it can be that of any word.
+   * Without it, the most used of all.
+   */
   query: once(z.string().max(MAX_LABEL)).optional(),
 });
 
@@ -555,6 +558,12 @@ export type TagsView = z.infer<typeof tagsSchema>;
 /** Counts packs for a vendor and a collection, and assets for a style. */
 export const suggestionsSchema = tagsSchema;
 export type Suggestions = z.infer<typeof suggestionsSchema>;
+
+/** For a pack and a license. Counts the assets that a filter by the id finds. */
+export const namedSuggestionsSchema = z.strictObject({
+  items: z.array(namedSchema.extend({ count })).readonly(),
+});
+export type NamedSuggestions = z.infer<typeof namedSuggestionsSchema>;
 
 /** A collection, a vendor or a tag, with what a change of it reaches. */
 export const namedGroupSchema = z.strictObject({

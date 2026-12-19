@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  beginsAtWord,
   naturalSortKey,
   searchWords,
   searchWordsOfPaths,
@@ -43,6 +44,16 @@ test("the paths of many frames give each word once", () => {
     searchWordsOfPaths(["Hero/Walk_1.png", "Hero/Walk_2.png"]),
     "hero walk 1 png walk1 2 walk2",
   );
+});
+
+test("a name is found from the beginning of any of its words, however it separates them", () => {
+  for (const typed of ["", "stone", "WALL", "wall 02", "wall02", "stonewall", "stone-w", "02 p"]) {
+    assert.ok(beginsAtWord("Big stone_wall 02 Pack", typed), typed);
+  }
+  for (const typed of ["tone", "wall stone", "stone wall 3", "packs"]) {
+    assert.ok(!beginsAtWord("Big stone_wall 02 Pack", typed), typed);
+  }
+  assert.ok(beginsAtWord("!!!", ""));
 });
 
 test("a natural sort key puts 2 before 12 and ignores case and leading zeros", () => {

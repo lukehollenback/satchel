@@ -136,6 +136,7 @@ async function addPack(
     );
     await describeAssets(tx, packId);
     await assignPackGroup(tx, "collection", packId, `Collection ${index % 12}`);
+    await assignPackGroup(tx, "vendor", packId, `Vendor ${index % 40}`);
     await replaceTags(tx, "pack", [
       { id: packId, tags: [tag(), tag()], source: "importer", confidence: null },
     ]);
