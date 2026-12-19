@@ -16,7 +16,7 @@ import { type Beside, classOfLibrary, useBeside } from "./beside.ts";
 import { useCellSize } from "./cell-size.ts";
 import { Filters } from "./filters.tsx";
 import { useLibraryKeys } from "./keys.ts";
-import { ListBar, NothingMatches } from "./list-bar.tsx";
+import { countsOf, ListBar, NothingMatches } from "./list-bar.tsx";
 import type { CellAnchor } from "./pack-cells.ts";
 import { PackGrid } from "./pack-grid.tsx";
 import { PackHead } from "./pack-head.tsx";
@@ -30,6 +30,14 @@ export interface PackPageProps {
 
 /** Where a person was in each list, for when they come back (AC-U26). */
 const lastPlaces = new Map<string, CellAnchor | null>();
+
+/**
+ * What narrows the assets of one pack. All of them are in its collection, which is only in the
+ * address for the way back to the library, and the pack can have another one by now.
+ */
+function filterOfAssets({ filter: { collectionId: _, ...filter } }: Address): LibraryFilter {
+  return filter;
+}
 
 function useAssets(id: string, filter: LibraryFilter) {
   const params = filterParams(filter);
@@ -47,7 +55,7 @@ export function PackPage({ id, address }: PackPageProps) {
   const pack = useRead<PackDetailsView>(`/packs/${id}`);
   const all = useRead<FacetsView>("/facets", new URLSearchParams({ packId: id }));
   // Asked for here and not where they are shown, so that they do not wait for the pack.
-  const assets = useAssets(id, address.filter);
+  const assets = useAssets(id, filterOfAssets(address));
   useLibraryKeys(address);
   const beside = useBeside(address.asset);
   const back = (
@@ -95,13 +103,18 @@ interface OpenPackProps {
 }
 
 function OpenPack({ pack, back, address, all, assets, beside }: OpenPackProps) {
-  const { filter } = address;
+  const filter = filterOfAssets(address);
+  const { collectionId } = address.filter;
   const params = filterParams(filter);
   const isFiltered = params.size > 0;
   params.set("packId", pack.id);
   const found = useRead<FacetsView>("/facets", params, { keepsLast: true });
   const [size, setSize] = useCellSize();
-  const change = (next: LibraryFilter): void => go({ ...address, filter: next });
+  const change = (next: LibraryFilter): void =>
+    go({
+      ...address,
+      filter: { ...next, ...(collectionId === undefined ? {} : { collectionId }) },
+    });
   const clear = (): void => {
     change({});
     // The button is gone now, so the keyboard goes on at the start of the page.
@@ -114,7 +127,7 @@ function OpenPack({ pack, back, address, all, assets, beside }: OpenPackProps) {
       <Filters
         filter={filter}
         all={{ ...all, collections: [] }}
-        found={found.data ?? null}
+        found={countsOf(found)}
         onChange={change}
       />
       <PackHead pack={pack} back={back} />

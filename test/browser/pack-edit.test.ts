@@ -11,7 +11,15 @@ import { getTagNamed, renameTag } from "../../src/query/tag-edits.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { editPackShown } from "../support/edits.ts";
-import { drawn, plainAssets, untilFocused, waitForPacks } from "../support/library-page.ts";
+import {
+  boxOf,
+  drawn,
+  plainAssets,
+  seen,
+  until,
+  untilFocused,
+  waitForPacks,
+} from "../support/library-page.ts";
 import { addPack } from "../support/searchable-packs.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -183,6 +191,153 @@ test("AC-U177 what was typed about a pack survives a refusal", TEST_TIMEOUT, asy
   assert.equal((await getPack(site.ctx, packId)).vendor, "Stone Works");
 });
 
+test(
+  "AC-U177 the page of a pack says what is refused, and keeps the rest",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    // As many as a pack can have (AC-D20).
+    const tags = Array.from({ length: 100 }, (_, n) => `tag ${n}`);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(2), { tags });
+    const page = await site.open(`/packs/${packId}`, {
+      viewport: DESKTOP,
+      expected: [/400 \(Bad Request\)/, /409 \(Conflict\)/],
+    });
+    const head = headOf(page);
+    const form = head.getByRole("form");
+    await button(head, "Edit").click();
+    // The browser takes both, and the server does not.
+    await field(form, "Source").fill("ftp://example.com/castle");
+    await field(form, "Description").fill("Walls.");
+    await field(form, "Add Tag").fill("one more");
+    await button(form, "Save").click();
+    await form.locator('[aria-invalid="true"]').waitFor();
+    assert.equal(await field(form, "Source").getAttribute("aria-invalid"), "true");
+    await field(form, "Source").fill("https://example.com/castle");
+    await button(form, "Save").click();
+    await form.getByRole("alert").getByText("Can have at most 100 tags.").waitFor();
+    assert.equal(await field(form, "Description").inputValue(), "Walls.");
+    assert.equal((await getPack(site.ctx, packId)).tags.length, 100);
+
+    // It changes while the person is on another page with a tag that is typed and not added.
+    await button(form, "Remove one more").click();
+    await button(form, "Remove tag 7").click();
+    await field(form, "Add Tag").fill("half");
+    await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
+    await page.getByRole("heading", { level: 1, name: "Settings" }).waitFor();
+    await editPackShown(site.ctx, packId, { description: "Towers.", vendor: "Stone Works" });
+    await page.goBack();
+    assert.equal(await field(form, "Add Tag").inputValue(), "half");
+    await button(form, "Save").click();
+    await form.getByText("Now: Towers.").waitFor();
+    assert.equal(await field(form, "Vendor").inputValue(), "Stone Works");
+    await button(form, "Save").click();
+    await form.waitFor({ state: "detached" });
+    const pack = await getPack(site.ctx, packId);
+    assert.deepEqual(
+      [pack.description, pack.vendor, pack.sourceUrl],
+      ["Walls.", "Stone Works", "https://example.com/castle"],
+    );
+    assert.deepEqual(
+      pack.tags.map((tag) => tag.name).sort(),
+      [...tags.filter((name) => name !== "tag 7"), "half"].sort(),
+    );
+  },
+);
+
+test("AC-U95 a pack that gets another collection keeps its assets", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", plainAssets(3), { collection: "Buildings" });
+  await addPack(site.ctx, "Forest", plainAssets(2), { collection: "Buildings" });
+  const { collection } = await getPack(site.ctx, packId);
+  const page = await site.open(`/?collectionId=${collection?.id}`, { viewport: DESKTOP });
+  await page.getByRole("link", { name: "Castle" }).click();
+  const head = headOf(page);
+  await button(head, "Edit").click();
+  await field(head.getByRole("form"), "Collection").fill("Houses");
+  await button(head.getByRole("form"), "Save").click();
+  await head.getByRole("form").waitFor({ state: "detached" });
+  await page.getByRole("status").filter({ hasText: "3 Assets" }).waitFor();
+  assert.equal(await page.locator("[data-asset]").count(), 3);
+  assert.equal(await button(page.getByRole("main"), "Clear Search and Filters").count(), 0);
+  await page.getByRole("link", { name: "← Library" }).click();
+  await waitForPacks(page, ["Forest"]);
+  await page.close();
+
+  const phone = await site.open(`/packs/${packId}?collectionId=${collection?.id}`, {
+    viewport: PHONE,
+  });
+  await button(phone.getByRole("banner"), "Filters").waitFor();
+});
+
+/** The first cell that can be seen whole, and how far below the top of the window it is. */
+async function placeOf(page: Page): Promise<{ readonly id: string; readonly y: number }> {
+  const id = (await seen(page, "whole"))[0] ?? assert.fail("There are cells in view.");
+  return { id, y: (await boxOf(page.locator(`[data-asset="${id}"]`))).y };
+}
+
+/** Scrolls by a script, and waits until the page has heard of it and shows the cells there. */
+async function scrollTo(page: Page, top: number): Promise<void> {
+  await until(async () => {
+    await page.evaluate(`document.querySelector("main").scrollTop = ${top}`);
+    await drawn(page);
+    await drawn(page);
+    return page.evaluate<boolean>(`document.querySelector("main").scrollTop === ${top}`);
+  }, `the scroll to ${top}`);
+  await until(async () => (await seen(page)).length > 5, "the cells there");
+}
+
+test(
+  "AC-U95 AC-U130 who went on in the list stays there when the form above it closes",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(900), { collection: "Rocks" });
+    const { collection } = await getPack(site.ctx, packId);
+    for (let n = 1; n <= 12; n += 1) {
+      await addPack(site.ctx, `Pack ${n}`, plainAssets(60), { collection: "Rocks" });
+    }
+    for (const [path, around, viewport] of [
+      [`/packs/${packId}`, ".pack-head", DESKTOP],
+      [`/packs/${packId}`, ".pack-head", PHONE],
+      [`/?collectionId=${collection?.id}`, ".group-head", DESKTOP],
+    ] as const) {
+      for (const way of ["Save", "Save, then a cell", "Cancel"]) {
+        const page = await site.open(path, { viewport });
+        const head = page.locator(around);
+        const form = head.getByRole("form");
+        await button(head, "Edit").click();
+        await field(form, "Name").fill(`${viewport.width} ${around} ${way}`);
+        const held = deferred();
+        await page.route(/\/api\/v1\/(packs|collections)\/[^/]+$/, async (route) => {
+          if (route.request().method() === "PATCH") await held.promise;
+          await route.continue();
+        });
+        if (way === "Cancel") await button(form, "Cancel").focus();
+        else await button(form, "Save").click();
+        await scrollTo(page, 1500);
+        if (way === "Save, then a cell") {
+          const id = (await seen(page, "whole"))[0];
+          await page.locator(`[data-asset="${id}"]`).focus();
+          await drawn(page);
+        }
+        const before = await placeOf(page);
+        if (way === "Cancel") await page.keyboard.press("Enter");
+        held.resolve();
+        await form.waitFor({ state: "detached" });
+        await drawn(page);
+        await drawn(page);
+        if (way !== "Save, then a cell") await untilFocused(button(head, "Edit"), "Edit again");
+        const { id, y } = await placeOf(page);
+        const told = `${path} at ${viewport.width} px, ${way}: from ${before.y} to ${y}`;
+        // The browser scrolls by whole pixels.
+        assert.ok(id === before.id && Math.abs(y - before.y) <= 1, told);
+        await page.close();
+      }
+    }
+  },
+);
+
 test("AC-D16 AC-U175 a pack is set aside and taken back on its page", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const packId = await addPack(site.ctx, "Castle", plainAssets(2));
@@ -255,6 +410,12 @@ test("AC-U191 a tag is renamed, merged and removed above the packs", TEST_TIMEOU
   const form = page.getByRole("form", { name: "Edit Tag" });
   await groupOf(page, "stone").waitFor();
   await button(groupOf(page, "old"), "Edit").click();
+  // The server makes a space of the tab, and the address has the name as it is stored.
+  await field(form, "Name").fill(" very\told ");
+  await button(form, "Save").click();
+  await page.waitForURL(/\?tag=very\+old&tag=stone$/);
+  await form.waitFor({ state: "detached" });
+  await button(groupOf(page, "very old"), "Edit").click();
   await field(form, "Name").fill("ancient");
   await button(form, "Save").click();
   await page.waitForURL(/\?tag=ancient&tag=stone$/);
@@ -363,9 +524,18 @@ test(
         if (route.request().method() === "PATCH") await isTyped;
         await route.continue();
       });
+      const { promise: isSeen, resolve: readOn } = deferred();
+      await page.route(/\/api\/v1\/facets/, async (route) => {
+        await isSeen;
+        await route.continue();
+      });
       await merge.click();
       await name.fill(typed);
       goOn();
+      // The form is that of the other one now, and the new state is still being read.
+      await page.waitForURL((url) => url.search !== new URL(path, url).search);
+      await untilFocused(name, "the name of what is left");
+      readOn();
       await groupOf(page, other).waitFor();
       await waitForPacks(page, ["Castle", "Forest"]);
       assert.equal(await name.inputValue(), typed);

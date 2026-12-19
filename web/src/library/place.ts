@@ -7,7 +7,7 @@ import {
   useRef,
 } from "react";
 
-import { mainOf, scrolledInto } from "./view.ts";
+import { mainOf, observePage, scrolledInto } from "./view.ts";
 
 // How a list that is longer than the view keeps its place, whatever changes in it (AC-U26, AC-U95).
 
@@ -63,7 +63,7 @@ export function useKeptPlace<A>(options: KeptPlaceOptions<A>): () => void {
   const putAt = useRef<number | null>(null);
   const note = useRef<() => void>(() => undefined);
 
-  useLayoutEffect(() => {
+  const putBack = useCallback(() => {
     const element = list.current;
     if (element === null || width === 0) return;
     const { current } = anchor;
@@ -80,6 +80,7 @@ export function useKeptPlace<A>(options: KeptPlaceOptions<A>): () => void {
     }
     putAt.current = scrolledInto(element);
   }, [list, placing, width, hasMore, look]);
+  useLayoutEffect(putBack, [putBack]);
 
   useLayoutEffect(() => {
     const element = list.current;
@@ -107,12 +108,16 @@ export function useKeptPlace<A>(options: KeptPlaceOptions<A>): () => void {
     note.current = follow;
     onMove(anchor.current);
     main.addEventListener("scroll", follow, { passive: true, signal });
-    // What is above the list can open and close.
-    const sizes = new ResizeObserver(follow);
-    if (element.parentElement !== null) sizes.observe(element.parentElement);
-    signal.addEventListener("abort", () => sizes.disconnect());
     return () => listening.abort();
   }, [list, placing, onMove]);
+
+  useLayoutEffect(() => {
+    if (list.current === null) return;
+    // What is above the list can open and close, also by itself when an answer comes.
+    const sizes = new ResizeObserver(putBack);
+    observePage(list.current, sizes);
+    return () => sizes.disconnect();
+  }, [list, putBack]);
 
   const lastPreferred = useRef(preferred);
   useLayoutEffect(() => {

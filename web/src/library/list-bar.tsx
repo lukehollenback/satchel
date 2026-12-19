@@ -1,11 +1,12 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 
 import type { FacetsView } from "../../../src/api/contract.ts";
 import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
 import { isToldAbove } from "../page.tsx";
 import { MAX_SIZE, MIN_SIZE } from "./shelf-places.ts";
+import { mainOf } from "./view.ts";
 
 const CLEAR = "Clear Search and Filters";
 
@@ -20,11 +21,27 @@ export interface ListBarProps {
   readonly onSize: (size: number) => void;
 }
 
+/** What matches, or null while that is not known, also when it could not be counted again. */
+export const countsOf = ({ data, isError }: UseQueryResult<FacetsView>): FacetsView | null =>
+  isError ? null : (data ?? null);
+
 /** The line above the cells, which stays in view. */
 export function ListBar({ found, children, onClear, size, onSize }: ListBarProps) {
   const isUncounted = found.isError && !isToldAbove(found.error);
+  const bar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const line = bar.current;
+    if (line === null) return;
+    const style = mainOf(line).style;
+    // It has a second line in a small window or with large text. What is scrolled to is below it.
+    const sizes = new ResizeObserver(() => {
+      style.setProperty("--line-height", `${line.offsetHeight}px`);
+    });
+    sizes.observe(line);
+    return () => sizes.disconnect();
+  }, []);
   return (
-    <div className="bar">
+    <div ref={bar} className={isUncounted ? "bar uncounted" : "bar"}>
       {/* Always there, so that a screen reader says what changes in it. */}
       <p role="status">
         {isUncounted && "The number of matches could not be read."}

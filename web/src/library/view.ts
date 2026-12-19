@@ -43,6 +43,14 @@ export function mainOf(element: HTMLElement): HTMLElement {
   return main;
 }
 
+/**
+ * Everything in the page, so that the list learns of it when something above it opens or closes. The
+ * list itself can keep its size then, and only have another place.
+ */
+export function observePage(element: HTMLElement, sizes: ResizeObserver): void {
+  for (const part of mainOf(element).children) sizes.observe(part);
+}
+
 /** What holds the page and the panel of an asset beside it. */
 export function windowOf(element: HTMLElement): HTMLElement {
   return mainOf(element).parentElement as HTMLElement;
@@ -85,8 +93,7 @@ export function useView(ref: RefObject<HTMLElement | null>): {
     const sizes = new ResizeObserver(look);
     sizes.observe(element);
     sizes.observe(main);
-    // What is above it in there can open and close.
-    if (element.parentElement !== null) sizes.observe(element.parentElement);
+    observePage(element, sizes);
     main.addEventListener("scroll", look, { passive: true });
     return () => {
       sizes.disconnect();

@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { Created, NamedGroup } from "../../../src/api/contract.ts";
 import { MAX_LABEL } from "../../../src/rules/value-fields.ts";
@@ -81,6 +81,7 @@ function GroupHead({ group }: { readonly group: Group }) {
     if (group.kind === "tag" && data !== undefined && data.name !== group.name) goOn(data);
   });
   const place = useRef<HTMLElement>(null);
+  const hadFocus = useRef(false);
   const { isOpen, open } = useEditState(data?.id ?? "");
   useFocusHandedOn(place);
   useEditFocus(place, ".group-head", "", isOpen);
@@ -95,7 +96,7 @@ function GroupHead({ group }: { readonly group: Group }) {
             </bdi>
           </h2>
           {isOpen ? (
-            <GroupEdit key={data.id} group={group} saved={data} />
+            <GroupEdit key={data.id} group={group} saved={data} hadFocus={hadFocus} />
           ) : (
             <EditButton onClick={open} />
           )}
@@ -108,10 +109,21 @@ function GroupHead({ group }: { readonly group: Group }) {
 interface GroupEditProps {
   readonly group: Group;
   readonly saved: NamedGroup;
+  /** Whether the last form had the focus. After a merge, the form of what is left takes its place. */
+  readonly hadFocus: RefObject<boolean>;
 }
 
 /** The name of a collection or a tag, with a merge when something else has it (AC-D10). */
-function GroupEdit({ group, saved }: GroupEditProps) {
+function GroupEdit({ group, saved, hadFocus }: GroupEditProps) {
+  const card = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const { current } = card;
+    if (hadFocus.current) current?.querySelector("input")?.focus({ preventScroll: true });
+    hadFocus.current = false;
+    return () => {
+      hadFocus.current = current?.contains(document.activeElement) ?? false;
+    };
+  }, [hadFocus]);
   const goOn = useFollow(group);
   const { id, name, revision } = saved;
   const { kind } = group;
@@ -152,7 +164,7 @@ function GroupEdit({ group, saved }: GroupEditProps) {
   // Each of them makes another tag of it, so one waits for the other.
   const isBusy = edit.isSaving || removal.isPending;
   return (
-    <div className="glass card edit-card">
+    <div ref={card} className="glass card edit-card">
       <EditForm
         label={kind === "tag" ? "Edit Tag" : "Edit Collection"}
         problem={edit.problem}

@@ -177,7 +177,7 @@ export function refuse<T>(
   // `problemOf` leaves a conflict to the page, which is this form.
   const whole = fields === undefined ? (problemOf(error) ?? error.message) : others.join(" ");
   // That a name is taken says nothing about another one.
-  const isOtherName = taken !== undefined && !isSame(typed["name"], sent["name"]);
+  const isOtherName = taken !== undefined && !isSame(typed.name, sent.name);
   return {
     ...draft,
     isSending: false,
