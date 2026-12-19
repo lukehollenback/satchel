@@ -12,6 +12,8 @@ import { listLicenseFiles } from "../query/license-evidence.ts";
 import {
   enqueueSidecar,
   markSidecarApplied,
+  markSidecarExported,
+  markSidecarJudged,
   markSidecarRefused,
   noteSidecar,
   reportSidecar,
@@ -19,6 +21,8 @@ import {
 import { applySidecar } from "../sidecar/apply.ts";
 import { type Sidecar, SidecarError } from "../sidecar/schema.ts";
 import { openSidecar, readSidecarFile, type SidecarFile } from "../sidecar/sidecar-file.ts";
+import { claimsAuthority } from "../sidecar/trust.ts";
+import { inTurns } from "../turns.ts";
 import { isStillRecorded } from "./snapshot.ts";
 
 /**
@@ -28,8 +32,10 @@ import { isStillRecorded } from "./snapshot.ts";
  * - `apply` queues the first sidecar of an imported pack.
  * - `list` shows a person that an applied sidecar changed, and again when it changes once more.
  * - `clear` drops what was listed, because the sidecar is gone or is the applied one again.
+ * - `settle` takes the one that an export wrote right before it was killed for the applied one.
+ * - `judge` finds out what one claims that an older version of Satchel applied (spec §6.4).
  */
-export type SidecarAction = "release" | "apply" | "list" | "clear";
+export type SidecarAction = "release" | "apply" | "list" | "clear" | "settle" | "judge";
 
 const INTERRUPTED = `Applying the sidecar was interrupted ${MAX_JOB_STARTS} times.`;
 
@@ -45,6 +51,10 @@ export function chooseSidecarAction(
   }
   // An import that is still to come looks for the sidecar itself.
   if (row.state !== "imported") return null;
+  if (fingerprint !== null && fingerprint === row.sidecar_writing) return "settle";
+  if (fingerprint !== null && fingerprint === row.sidecar_sha256) {
+    if (row.sidecar_trust === "unknown") return "judge";
+  }
   if (fingerprint === null || fingerprint === row.sidecar_sha256) {
     const isNoted =
       row.sidecar_path === sidecarPath && row.sidecar_pending === 0 && row.sidecar_refused === null;
@@ -70,13 +80,38 @@ export async function takeSidecarAction(
   },
   action: SidecarAction,
 ): Promise<boolean> {
+  // An export can have written the sidecar since the action was chosen. Each one that is on the disk
+  // was announced before, so this look cannot miss it.
+  const row = await getImportTarget(ctx, archive.id);
+  if (chooseSidecarAction(row, archive.sidecarPath, archive.fingerprint) !== action) return false;
   if (action === "release") return releaseForSidecar(ctx, config, archive.id, archive.path);
-  if (action === "apply") await enqueueSidecar(ctx, archive.id);
-  else {
+  if (action === "judge")
+    await judgeSidecar(ctx, config, archive.id, archive.path, archive.fingerprint);
+  else if (action === "apply") await enqueueSidecar(ctx, archive.id);
+  else if (action === "settle") {
+    const { sidecarPath: path, fingerprint } = archive;
+    if (path !== null && fingerprint !== null) {
+      await markSidecarExported(ctx, archive.id, { path, fingerprint });
+    }
+  } else {
     const listed = action === "list" ? archive.fingerprint : null;
     await noteSidecar(ctx, archive.id, archive.sidecarPath, listed);
   }
   return false;
+}
+
+/** Writes down whether an applied sidecar claims what only a person can say. */
+async function judgeSidecar(
+  ctx: Context,
+  config: Config,
+  archiveId: string,
+  archivePath: string,
+  fingerprint: string | null,
+): Promise<void> {
+  const file = await readSidecarFile(config.downloadsDir, archivePath);
+  // Another one by now is looked at by the next scan.
+  if (file === null || file.fingerprint !== fingerprint) return;
+  await markSidecarJudged(ctx, archiveId, file, (await findsClaims(file)) ? "lost" : "none");
 }
 
 async function releaseForSidecar(
@@ -118,6 +153,10 @@ export async function applyLateSidecar(
   if (target.state !== "imported") return "unchanged";
   const file = await readSidecarFile(config.downloadsDir, target.path);
   if (file === null) throw new SidecarError(`"${target.path}" has no sidecar beside it.`);
+  if (file.fingerprint === target.sidecar_writing) {
+    await markSidecarExported(importer, archiveId, file);
+    return "unchanged";
+  }
   if (file.fingerprint === target.sidecar_sha256) {
     if (target.sidecar_pending === 1) await noteSidecar(importer, archiveId, file.path, null);
     return "unchanged";
@@ -142,14 +181,25 @@ export async function applyLateSidecar(
       archiveId,
       await applySidecar(tx, archiveId, sidecar, config, licenseFiles),
     );
-    await markSidecarApplied(tx, archiveId, file);
+    const hasClaims = await inTurns(claimsAuthority(sidecar));
+    await markSidecarApplied(tx, archiveId, file, hasClaims ? "lost" : "none");
   });
   return "applied";
 }
 
+/** One that this version cannot read may claim anything, so a person has to look at it. */
+async function findsClaims(file: SidecarFile): Promise<boolean> {
+  try {
+    return await inTurns(claimsAuthority(await openSidecar(file)));
+  } catch (error) {
+    if (error instanceof SidecarError) return true;
+    throw error;
+  }
+}
+
 async function openOrRefuse(ctx: Context, archiveId: string, file: SidecarFile): Promise<Sidecar> {
   try {
-    return openSidecar(file);
+    return await openSidecar(file);
   } catch (error) {
     if (error instanceof SidecarError) {
       await markSidecarRefused(ctx, archiveId, file, error.message);

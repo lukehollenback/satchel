@@ -7,9 +7,11 @@ import { parseArgs } from "node:util";
 
 import { readBuiltPages } from "./api/pages.ts";
 import { removeSevenZipLeftovers } from "./archive/seven-zip-folder.ts";
+import { createBackupHandlers } from "./backup/jobs.ts";
 import {
   cutShort,
   describeContents,
+  describeExport,
   describeHeld,
   describeMissingCopy,
   listUnder,
@@ -42,6 +44,7 @@ import { type JobHandler, JobRunner } from "./jobs/job-runner.ts";
 import { createLicenseCopyHandler, PAGES_ASIDE } from "./licenses/copy-job.ts";
 import { createPageReader, type PageReader } from "./licenses/read-page.ts";
 import { toPrintable } from "./printable.ts";
+import { countWaitingJobs } from "./query/activity.ts";
 import { IMPORT_JOB, listArchives, retryFailedArchive } from "./query/archives.ts";
 import {
   countWaitingCopies,
@@ -50,6 +53,7 @@ import {
   listMissingCopies,
 } from "./query/license-copy-jobs.ts";
 import { TEMP_FOLDER } from "./query/packs.ts";
+import { readExport, requestExport } from "./query/sidecar-exports.ts";
 import { APPLY_SIDECAR_JOB, requestSidecar } from "./query/sidecars.ts";
 import { serveCommand } from "./serve-command.ts";
 import type { SidecarReport } from "./sidecar/apply.ts";
@@ -78,6 +82,7 @@ const USAGE = `Usage: satchel <command>
   retry <id…>               Try failed archives again.
   retry --all               Try every failed archive again.
   apply-sidecar <id…>       Apply the changed sidecars of imported archives.
+  export                    Write the sidecar of every pack beside its archive, as a backup.
 `;
 
 type Write = (text: string) => void;
@@ -187,6 +192,7 @@ function parseCommand(argv: readonly string[]): Command | null {
   }
   if (name === "serve" && rest.length === 0) return openAndServe;
   if (name === "import" && rest.length === 0) return changing(importCommand);
+  if (name === "export" && rest.length === 0) return changing(exportCommand);
   if (name === "watch" && rest.length === 0) {
     return changing((session) => watchCommand(session, { settleMs: SETTLE_MS }));
   }
@@ -274,11 +280,34 @@ async function applySidecarCommand(session: Session, ids: readonly string[]): Pr
   return runJobs(session);
 }
 
+/** Work that was waiting already is done and told too, because it shares the queue (spec §6.5). */
+async function exportCommand(session: Session): Promise<number> {
+  const { ctx, line } = session;
+  const waiting = await countWaitingJobs(ctx);
+  await requestExport(ctx);
+  const code = await runJobs(session, { isQuiet: waiting === 0 });
+  const done = await readExport(ctx);
+  if (done === null) throw new Error("The export is not in the database.");
+  line(describeExport(done));
+  listUnder(
+    line,
+    "Left out",
+    cutShort(
+      done.leftOut.map((pack) => `${pack.packName} → ${pack.reason}`),
+      done.leftOut.length,
+      "",
+      done.leftOut.length + done.moreLeftOut,
+    ),
+  );
+  return done.leftOut.length > 0 ? 1 : code;
+}
+
 /**
  * Runs the queue until it is empty and reports on the archives this run handled. Then it waits some
- * time for the pages of licenses. One that refuses, fails or is late is no error (AC-L25).
+ * time for the pages of licenses. One that refuses, fails or is late is no error (AC-L25). `isQuiet`
+ * says nothing about archives and their licenses.
  */
-async function runJobs(session: Session): Promise<number> {
+async function runJobs(session: Session, { isQuiet = false } = {}): Promise<number> {
   const { ctx, config, line, readPage } = session;
   const handled: HandledArchives = {
     [IMPORT_JOB]: new Map(),
@@ -294,6 +323,7 @@ async function runJobs(session: Session): Promise<number> {
     concurrency: config.jobConcurrency,
     handlers: {
       ...recordingHandlers(createImportHandlers(ctx, config), handled),
+      ...createBackupHandlers(ctx, config),
       [LICENSE_COPY_JOB]: async (payload, start) => {
         try {
           await copyLicense(payload, start);
@@ -314,7 +344,7 @@ async function runJobs(session: Session): Promise<number> {
   try {
     await runner.start();
     await runner.idle({ exceptAside: true });
-    await reportJobs(session, handled);
+    if (!isQuiet) await reportJobs(session, handled);
     await waitForPages(session, runner);
   } catch (error) {
     // The fatal error was reported above. Anything else is a bug and must not pass as one.
@@ -326,7 +356,7 @@ async function runJobs(session: Session): Promise<number> {
   if (isFatal) return 1;
   if (readPage !== null) await reportLatePages(session);
   listUnder(line, "License texts that could not be saved", [...copyErrors]);
-  await reportMissingCopies(session);
+  if (!isQuiet) await reportMissingCopies(session);
   const errors = [...handled[IMPORT_JOB].values(), ...handled[APPLY_SIDECAR_JOB].values()];
   return copyErrors.size === 0 && errors.every((error) => error === null) ? 0 : 1;
 }

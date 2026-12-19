@@ -146,6 +146,7 @@ If the port is taken, Satchel says so and stops without importing anything. Choo
 | `held ignore <id…>` | Leaves held archives out. |
 | `retry <id…>` | Tries failed archives again. `retry --all` tries every one of them. |
 | `apply-sidecar <id…>` | Applies a sidecar that changed after its pack was imported. |
+| `export` | Writes the sidecar of every pack beside its archive, see [Backing up](#backing-up). Ends with exit code 1 when a pack was left out, and says why. |
 
 In the examples, `satchel <command>` stands for `node src/cli.ts <command>` with Node, and for `docker compose run --rm satchel <command>` with Docker.
 
@@ -173,7 +174,7 @@ If another tool has described your packs, it can write a sidecar for each one. A
 - Copy the sidecars in before the archives, or together with them, and the packs are imported with their data already in place. A pack with a collection in its sidecar is unpacked into that collection's folder.
 - A sidecar that arrives later is applied to the pack the first time. After that, if the sidecar changes, Satchel lists it, and you apply the change with `apply-sidecar`.
 - A sidecar that cannot be used is listed with the reason, and is tried again after you change it.
-- A sidecar cannot give itself a person's approval. A license it calls confirmed is kept as proposed, until you confirm it.
+- A sidecar cannot give itself a person's approval. A license it calls confirmed is kept as proposed, until you confirm it. For a sidecar that Satchel exported for you, see [Backing up](#backing-up).
 
 How to write one → [the spec, section 6](specs/satchel.md), and the [JSON Schema](sidecar.schema.json), which an editor can use to check your file as you write.
 
@@ -251,4 +252,14 @@ On Linux, a very large folder pack can run into the limit of watched folders, wi
 2. Copy the whole `DATA_DIR` folder, which holds the database and its side files, and the whole library folder, including `downloads/`.
 3. Start Satchel again.
 
-Do not copy the database while Satchel runs, because the copy can be missing the latest changes, and it can be broken. Keep the `DATA_DIR` copy and the library copy from the same moment, and restore them together. Export of a library as sidecars is planned and does not exist yet.
+Do not copy the database while Satchel runs, because the copy can be missing the latest changes, and it can be broken. Keep the `DATA_DIR` copy and the library copy from the same moment, and restore them together.
+
+### Sidecars as a second backup
+
+An export writes what you and your agents added to a pack into its sidecar, beside the archive in `downloads/`. So a copy of `downloads/` is enough to set up the library again. Stop Satchel and run `satchel export`, or use "Export Sidecars" in Settings while it runs.
+
+- **What it holds** → names, descriptions, tags, groups, reviews, licenses with their terms, texts and confirmations, what you bought, and who wrote each value when. Policies, projects and dismissed notices are only in the database, so keep copying `DATA_DIR` too.
+- **What it leaves alone** → a sidecar that changed and was not applied, that cannot be used, or that claims something only you can say. The export names each pack that it left out, with the reason.
+- **What it keeps** → when it replaces a sidecar that you or another tool wrote, the old file stays beside it as `forest-tiles.zip.satchel.original.json`, and another one later as `forest-tiles.zip.satchel.original-2.json`. Satchel never reads or changes these files. Delete them when you do not need them.
+
+To restore, copy the archives with their sidecars into the `downloads/` of an empty library and let them import. A normal import trusts no sidecar with your word, so reviews and confirmations are not there yet. The Inbox shows "Sidecar Not Trusted" for those packs. Select them, look at what would change, which terms would be confirmed and what fits no file, and restore them. Only restore sidecars that you wrote yourself, because a restore takes over confirmations, and it replaces newer edits.

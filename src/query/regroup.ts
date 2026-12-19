@@ -72,11 +72,18 @@ async function readFiles(
       });
     }
   }
-  return files.sort(
-    (a, b) =>
-      (a.frameIndex ?? 0) - (b.frameIndex ?? 0) ||
-      Number(b.isPrimary) - Number(a.isPrimary) ||
-      compareText(a.path, b.path),
+  return files.sort(inAssetOrder);
+}
+
+/** By frame, the main file first, then path. */
+export function inAssetOrder(
+  a: Pick<PackFile, "path" | "frameIndex" | "isPrimary">,
+  b: Pick<PackFile, "path" | "frameIndex" | "isPrimary">,
+): number {
+  return (
+    (a.frameIndex ?? 0) - (b.frameIndex ?? 0) ||
+    Number(b.isPrimary) - Number(a.isPrimary) ||
+    compareText(a.path, b.path)
   );
 }
 
@@ -229,7 +236,7 @@ export async function setPrimaryFile(ctx: Context, assetId: string, fileId: stri
  * Nobody was told of the files that are gone from ignored assets. So they count as gone anew when
  * these stop being ignored, or an older dismissal would hide them (AC-U186).
  */
-async function renewLosses(ctx: Context, assetIds: readonly string[]): Promise<void> {
+export async function renewLosses(ctx: Context, assetIds: readonly string[]): Promise<void> {
   const ignored = ctx.db
     .selectFrom("assets")
     .select("id")

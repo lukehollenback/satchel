@@ -14,6 +14,7 @@ import { browseMigration } from "./migrations/0002-browse.ts";
 import { noticesMigration } from "./migrations/0003-notices.ts";
 import { editingMigration } from "./migrations/0004-editing.ts";
 import { policiesMigration } from "./migrations/0005-policies.ts";
+import { backupMigration } from "./migrations/0006-backup.ts";
 import type { DatabaseSchema } from "./schema.ts";
 import { seedDatabase } from "./seeds.ts";
 
@@ -30,6 +31,7 @@ const MIGRATIONS = {
   "0003-notices": noticesMigration,
   "0004-editing": editingMigration,
   "0005-policies": policiesMigration,
+  "0006-backup": backupMigration,
 };
 
 export interface OpenOptions {
@@ -159,6 +161,29 @@ export async function inTransaction<T>(
     return work(ctx);
   }
   return ctx.db.transaction().execute((transaction) => work({ ...ctx, db: transaction }));
+}
+
+/** Takes back the transaction of `rehearse`. */
+class Rehearsed extends Error {}
+
+/**
+ * Runs `work` in a transaction that is always taken back, and gives what it found (spec §6.4).
+ * Nothing that it writes is ever seen by others. Its events are not recorded either, so that it
+ * does not matter what an event would cause.
+ */
+export async function rehearse<T>(ctx: Context, work: (ctx: Context) => Promise<T>): Promise<T> {
+  if (ctx.db.isTransaction) throw new Error("A rehearsal cannot be a part of a transaction.");
+  const results: T[] = [];
+  try {
+    await ctx.db.transaction().execute(async (transaction) => {
+      const events = { record: async (): Promise<void> => {} };
+      results.push(await work({ ...ctx, db: transaction, events }));
+      throw new Rehearsed();
+    });
+  } catch (error) {
+    if (!(error instanceof Rehearsed)) throw error;
+  }
+  return results[0] as T;
 }
 
 /**

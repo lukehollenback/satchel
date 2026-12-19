@@ -5,7 +5,7 @@ import type { AssetKind } from "../rules/kinds.ts";
 import { sortNaturally } from "../rules/search-words.ts";
 import { parseKeptFolders } from "./archives.ts";
 import { inChunks } from "./chunks.ts";
-import { licenseCopyItemKey } from "./inbox-dismissals.ts";
+import { LOST_CLAIMS_KEY, licenseCopyItemKey } from "./inbox-dismissals.ts";
 import { type LicenseSummary, listLicenses } from "./license-admin.ts";
 import { LICENSE_COPY_KEY } from "./license-copy-jobs.ts";
 import { listUses, type StoredUse } from "./license-uses.ts";
@@ -95,6 +95,10 @@ export type InboxItem = InboxItemBase &
         readonly paths: number | null;
       }
     | {
+        readonly type: "sidecar-claims";
+        readonly packs: readonly { readonly id: string; readonly name: string }[];
+      }
+    | {
         readonly type: "file-missing";
         readonly packId: string;
         readonly files: number;
@@ -134,6 +138,7 @@ export async function listAllNotices(ctx: Context): Promise<readonly Notice[]> {
     ...(await findPossibleUpdates(ctx)),
     ...(await findFailedImports(ctx)),
     ...(await findSidecarProblems(ctx)),
+    ...(await findLostClaims(ctx)),
     ...(await findMissingFiles(ctx)),
     ...(await findPacksToReview(ctx)),
   ];
@@ -397,7 +402,6 @@ async function findSidecarProblems({ db }: Context): Promise<readonly Notice[]> 
       "sidecar_noted_at",
       "sidecar_refused",
       "sidecar_error",
-      "sidecar_sha256",
       // A sidecar can name very many paths, so only a few of them leave the database.
       (eb) => countReported(eb.ref("report"), "unmatchedPaths").as("unmatchedCount"),
       (eb) => firstReported(eb.ref("report"), "unmatchedPaths").as("unmatched"),
@@ -442,7 +446,8 @@ async function findSidecarProblems({ db }: Context): Promise<readonly Notice[]> 
       namePaths("These paths could mean several files", ambiguous),
     ].filter((text) => text !== null);
     if (detail.length === 0) return [];
-    return [item("unmatched", detail.join(" "), row.sidecar_sha256, [unmatched, ambiguous])];
+    // An export changes the content, and that is no news. Applying a sidecar again is.
+    return [item("unmatched", detail.join(" "), null, [unmatched, ambiguous])];
   });
 }
 
@@ -469,6 +474,41 @@ function namePaths(title: string, [count, first]: Mismatch): string | null {
   const more = count - names.length;
   return `${title}: ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
 }
+
+/**
+ * Packs whose applied sidecar claims what only a person can say (AC-S22). One that waits, was
+ * refused or is gone cannot be restored, and has a notice of its own when somebody can help it.
+ */
+async function findLostClaims({ db }: Context): Promise<readonly Notice[]> {
+  const rows = await db
+    .selectFrom("archives")
+    .innerJoin("packs", "packs.id", "archives.pack_id")
+    .select(["packs.id", "packs.name", "sidecar_claims_at as claimedAt"])
+    .where("archives.state", "=", "imported")
+    .where("sidecar_claims_at", "is not", null)
+    .where("sidecar_path", "is not", null)
+    .where("sidecar_pending", "=", 0)
+    .where("sidecar_refused", "is", null)
+    .execute();
+  if (rows.length === 0) return [];
+  const packs = sortNaturally(rows, (row) => row.name).map(nameOf);
+  return [
+    {
+      item: {
+        type: "sidecar-claims",
+        key: LOST_CLAIMS_KEY,
+        fingerprint: newestOf(rows.map((row) => row.claimedAt ?? "")),
+        ...aboutPacks(packs),
+        canDismiss: true,
+        packs,
+      },
+      packIds: packs.map((pack) => pack.id),
+      licenseId: null,
+    },
+  ];
+}
+
+const newestOf = (times: readonly string[]): string => [...times].sort().at(-1) ?? "";
 
 /**
  * Packs with files that are gone, apart from those of ignored assets (AC-U186). One index holds
@@ -552,11 +592,7 @@ async function findPacksToReview({ db }: Context): Promise<readonly Notice[]> {
       item: {
         type: "ready-for-review",
         key: "ready-for-review",
-        fingerprint:
-          rows
-            .map((row) => row.readyAt)
-            .sort()
-            .at(-1) ?? first.readyAt,
+        fingerprint: newestOf(rows.map((row) => row.readyAt)),
         ...aboutPacks(packs),
         canDismiss: true,
         packs: packs.map((pack) => ({ ...nameOf(pack), revision: String(pack.revision) })),

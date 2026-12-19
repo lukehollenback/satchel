@@ -1,5 +1,3 @@
-import { setImmediate } from "node:timers/promises";
-
 import {
   CompiledQuery,
   type DatabaseConnection,
@@ -12,6 +10,8 @@ import {
   SqliteDriver,
   type TransactionSettings,
 } from "kysely";
+
+import { Turns } from "../turns.ts";
 
 /**
  * Kysely's SQLite dialect, except that every transaction takes the write lock when it begins unless
@@ -55,9 +55,6 @@ class TransactionalDdlAdapter extends SqliteAdapter {
   }
 }
 
-/** How long statements may follow each other before other work of the process gets its turn. */
-const MAX_TURN_MS = 10;
-
 /**
  * A connection that lets the event loop go on between statements. SQLite runs them on the main
  * thread and has nothing to wait for, so the thousands of one import would otherwise follow each
@@ -66,17 +63,14 @@ const MAX_TURN_MS = 10;
  */
 class GivingWay implements DatabaseConnection {
   readonly #connection: DatabaseConnection;
-  #turnBegan = 0;
+  readonly #turns = new Turns();
 
   constructor(connection: DatabaseConnection) {
     this.#connection = connection;
   }
 
   async executeQuery<R>(query: CompiledQuery): Promise<QueryResult<R>> {
-    if (performance.now() - this.#turnBegan > MAX_TURN_MS) {
-      await setImmediate();
-      this.#turnBegan = performance.now();
-    }
+    await this.#turns.pass();
     return this.#connection.executeQuery<R>(query);
   }
 

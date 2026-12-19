@@ -34,21 +34,22 @@ export async function replaceTags(
     ctx.actor.source === "human" ? new Set() : await findDecided(ctx, entity, ids, "tags");
   const assignments = wanted.filter(({ id }) => !decided.has(id));
   if (assignments.length === 0) return;
-  const tagIds = await ensureTags(
+  const idOf = await ensureTags(
     ctx,
     assignments.flatMap((assignment) => assignment.tags),
   );
   const stamp = auditStamp(ctx);
-  const rows = assignments.flatMap(({ id, tags, source, confidence }) =>
-    [...new Set(tags.flatMap((tag) => tagIds.get(foldName(tag)) ?? []))].map((tagId) => ({
+  const rows = assignments.flatMap(({ id, tags, source, confidence }) => {
+    const own = new Set(tags.map(idOf).filter((tagId) => tagId !== null));
+    return [...own].map((tagId) => ({
       id: ctx.newId(),
       entityId: id,
       tag_id: tagId,
       source,
       confidence,
       ...stamp,
-    })),
-  );
+    }));
+  });
   // One that is given again as it was stays, so it is no change of the pack (AC-R8).
   const keyOf = (row: TagUse) =>
     JSON.stringify([row.entityId, row.tag_id, row.source, row.confidence]);
@@ -149,16 +150,16 @@ export async function editTags(
   await removeTagRows(ctx, entity, removed);
   const present = new Set(rows.map((row) => foldName(row.name)));
   const added = names.filter((name) => !present.has(foldName(name)));
-  const tagIds = await ensureTags(ctx, added);
+  const idOf = await ensureTags(ctx, added);
   const stamp = auditStamp(ctx);
   const { source } = ctx.actor;
   await insertTagRows(
     ctx,
     entity,
     added.flatMap((name) => {
-      const tagId = tagIds.get(foldName(name));
+      const tagId = idOf(name);
       const row = { id: ctx.newId(), entityId: id, source, confidence: null, ...stamp };
-      return tagId === undefined ? [] : [{ ...row, tag_id: tagId }];
+      return tagId === null ? [] : [{ ...row, tag_id: tagId }];
     }),
   );
   await recordProvenance(ctx, entity, [id], ["tags"]);
@@ -190,13 +191,13 @@ export async function acceptTags(
 }
 
 /**
- * The ids of all tags by folded name, after adding the ones that the vocabulary lacks. One that a
- * person removed is not added again by anybody else, so it has no id here (AC-D14).
+ * Gives the id of each of these tags by its name, after adding those that the vocabulary lacks. One
+ * that a person removed is not added again by anybody else, so it has no id here (AC-D14).
  */
-async function ensureTags(
+export async function ensureTags(
   ctx: Context,
   names: readonly string[],
-): Promise<ReadonlyMap<string, string>> {
+): Promise<(name: string) => string | null> {
   const rows = await ctx.db.selectFrom("tags").select(["id", "name"]).orderBy("id").execute();
   // The oldest tag wins when two differ only in case, spacing or category.
   const ids = new Map(rows.reverse().map((row) => [foldName(row.name), row.id]));
@@ -222,7 +223,7 @@ async function ensureTags(
       .execute();
   }
   for (const { name } of added) await dropFormerName(ctx, "tag", name);
-  return ids;
+  return (name) => ids.get(foldName(name)) ?? null;
 }
 
 export interface TagSuggestion {

@@ -2,6 +2,8 @@ import { type Selectable, sql } from "kysely";
 
 import { type Context, touchStamp } from "../context.ts";
 import type { LicensesTable } from "../db/schema.ts";
+import { foldName } from "../rules/words.ts";
+import { readFormerNames } from "./former-names.ts";
 import { duplicateDismissal, licenseCopyItemKey } from "./inbox-dismissals.ts";
 import { duplicateCopies } from "./license-copies.ts";
 import { duplicateLastVisit } from "./license-copy-jobs.ts";
@@ -76,9 +78,13 @@ export async function isLocalCopyOf(
   return rows.length > 0;
 }
 
-async function findFreeCopyName(ctx: Context, name: string): Promise<string> {
+/** The name of the next local copy of a curated license. */
+export async function findFreeCopyName(ctx: Context, name: string): Promise<string> {
+  // Nobody types this name, so it must not take an old one from the license that had it.
+  const former = await readFormerNames(ctx, "license");
   for (let number = 1; ; number += 1) {
     const candidate = `${name} (local copy${number === 1 ? "" : ` ${number}`})`;
+    if (former.has(foldName(candidate))) continue;
     if (!(await findLicenseWithName(ctx, candidate))) return candidate;
   }
 }

@@ -1,6 +1,7 @@
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 
+import { type BackupOptions, createBackupHandlers } from "../../src/backup/jobs.ts";
 import type { Config } from "../../src/config.ts";
 import type { Context } from "../../src/context.ts";
 import { createImportHandlers } from "../../src/import/import-archive.ts";
@@ -76,11 +77,13 @@ export function scan({ ctx, config }: Importing, settleMs = 0): Promise<ScanResu
 export async function runJobs(
   { ctx, config }: Importing,
   readPage: PageReader | null = null,
+  backup: BackupOptions = {},
 ): Promise<void> {
   const runner = new JobRunner({
     ctx,
     handlers: {
       ...createImportHandlers(ctx, { ...config, licenseFetch: readPage !== null }, NO_PAUSE),
+      ...createBackupHandlers(ctx, config, backup),
       [LICENSE_COPY_JOB]: createLicenseCopyHandler(ctx, readPage),
     },
     aside: PAGES_ASIDE,

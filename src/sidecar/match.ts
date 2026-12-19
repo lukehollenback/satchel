@@ -216,6 +216,24 @@ export interface FileFacts {
 
 const NO_FACTS: FileFacts = { licenseAt: () => null, groupByPersonAt: () => null };
 
+/** The entries of a sidecar that name any file of the pack, in their order. */
+export function findEntries(
+  { assets = [] }: Pick<Sidecar, "assets">,
+  filePaths: readonly string[],
+): PathMatch & { readonly entries: readonly MatchedEntry[] } {
+  const listed = assets ?? [];
+  const { matched, unmatched, ambiguous } = matchSidecarPaths(
+    listed.flatMap((asset) => asset.files),
+    filePaths,
+  );
+  const entries = listed.flatMap((asset): MatchedEntry[] => {
+    const files = [...new Set(asset.files.flatMap((path) => matched.get(path) ?? []))];
+    const primary = matched.get(asset.primary_file ?? "") ?? null;
+    return files.length === 0 ? [] : [{ asset, files, primary }];
+  });
+  return { entries, matched, unmatched, ambiguous };
+}
+
 /**
  * Sorts the entries of a sidecar into groups and descriptions, by the files they really have. An
  * entry that is refused or kept out claims nothing, so other entries can still use its files.
@@ -225,16 +243,7 @@ export function matchEntries(
   filePaths: readonly string[],
   { licenseAt, groupByPersonAt }: FileFacts = NO_FACTS,
 ): MatchedSidecar {
-  const assets = sidecar.assets ?? [];
-  const { matched, unmatched, ambiguous } = matchSidecarPaths(
-    assets.flatMap((asset) => asset.files),
-    filePaths,
-  );
-  const entries = assets.flatMap((asset): MatchedEntry[] => {
-    const files = [...new Set(asset.files.flatMap((path) => matched.get(path) ?? []))];
-    const primary = matched.get(asset.primary_file ?? "") ?? null;
-    return files.length === 0 ? [] : [{ asset, files, primary }];
-  });
+  const { entries, unmatched, ambiguous } = findEntries(sidecar, filePaths);
 
   const kept: MatchedEntry[] = [];
   const refused: MatchedEntry[] = [];

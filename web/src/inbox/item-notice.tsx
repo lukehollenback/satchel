@@ -125,6 +125,8 @@ function ItemNotice({ item, on, place, tell, isHeld, choice }: ItemNoticeProps) 
       return <FailedImport {...props} item={item} />;
     case "sidecar":
       return <SidecarProblem {...props} item={item} isHeld={isHeld} />;
+    case "sidecar-claims":
+      return <SidecarClaims {...props} item={item} />;
     case "file-missing":
       return <FileMissing {...props} item={item} />;
     case "ready-for-review":
@@ -345,6 +347,19 @@ function SidecarProblem({ item, on, tell, isHeld }: SidecarProblemProps) {
           </details>
         )
       }
+    />
+  );
+}
+
+function SidecarClaims({ item, on, tell }: NoticeOf<"sidecar-claims">) {
+  const actions = useItemActions(item, "The notice", tell);
+  return (
+    <Notice
+      type={item.type}
+      subject={subjectOf(item, on)}
+      fact={formatCount(item.packs.length, "Pack")}
+      problem={actions.problem}
+      actions={<ActionButton label="Dismiss" actions={actions} action={dismissal(item)} />}
     />
   );
 }

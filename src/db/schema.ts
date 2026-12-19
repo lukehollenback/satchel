@@ -71,12 +71,30 @@ export interface ArchivesTable extends Audited {
   /** The fingerprint of the last sidecar that could not be used, so it is not tried again. */
   sidecar_refused: string | null;
   sidecar_error: string | null;
+  /** What is known about the claims of the applied sidecar. Null when none was applied. */
+  sidecar_trust: SidecarTrust | null;
+  /** When they were lowered, because only a person can say them. */
+  sidecar_claims_at: string | null;
+  /** The sha256 of the sidecar that an export is putting there. Null when none is on its way. */
+  sidecar_writing: string | null;
+  /** Where in `downloads/` an export last made a file that a kill can leave behind, as on disk. */
+  sidecar_hidden: string | null;
+  /** The fingerprint of the sidecar that this file was to replace. Null when there was none. */
+  sidecar_replaced: string | null;
   pack_id: string | null;
   possible_update_of: string | null;
   /** How many files a held archive has, and how many of them the pack has too. Null otherwise. */
   held_files: number | null;
   held_same_files: number | null;
 }
+
+/**
+ * Whether a person has seen what a sidecar claims (spec §6.4). An older version that applied it did
+ * not write that down, so it is `unknown`. It claimed nothing in vain with `none`, something that
+ * was lowered with `lost`, and a person restored it with `settled`. An export wrote the content of a
+ * `written` one, so nothing is in it that a person wrote into the file.
+ */
+export type SidecarTrust = "unknown" | "none" | "lost" | "settled" | "written";
 
 /** Files in `downloads/` that were read once and hold what an archive at another path holds. */
 export interface ArchiveCopiesTable extends Audited {
@@ -269,6 +287,27 @@ export interface InboxDismissalsTable extends Audited {
   fingerprint: string;
 }
 
+/** The running or last export of sidecars. There is at most one row. */
+export interface SidecarExportsTable extends Audited {
+  id: string;
+  started_at: string;
+  finished_at: string | null;
+  /** How often it gave way to other work. The job with another number has nothing to do. */
+  part: number;
+}
+
+/** The packs of that export. */
+export interface SidecarExportPacksTable extends Audited {
+  id: string;
+  pack_id: string;
+  /** Null while the pack waits. */
+  outcome: string | null;
+  /** Why it was left out. */
+  reason: string | null;
+  /** 1 when a sidecar that no export wrote was replaced and kept (spec §6.5). */
+  kept_original: number;
+}
+
 export interface PreviewFailuresTable extends Audited {
   id: string;
   content_key: string;
@@ -356,6 +395,8 @@ export interface DatabaseSchema {
   former_names: FormerNamesTable;
   inbox_dismissals: InboxDismissalsTable;
   preview_failures: PreviewFailuresTable;
+  sidecar_exports: SidecarExportsTable;
+  sidecar_export_packs: SidecarExportPacksTable;
   asset_search: AssetSearchTable;
   assets_fts: AssetsFtsTable;
   events: EventsTable;

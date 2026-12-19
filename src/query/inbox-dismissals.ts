@@ -1,5 +1,8 @@
 import { auditStamp, type Context } from "../context.ts";
 
+/** The key of the Inbox item about sidecars that were not trusted. */
+export const LOST_CLAIMS_KEY = "sidecar-claims";
+
 /** The key of the Inbox item that asks for the text of a license. */
 export function licenseCopyItemKey(licenseId: string): string {
   return `license-copy:${licenseId}`;

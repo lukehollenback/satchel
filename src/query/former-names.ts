@@ -6,12 +6,22 @@ import { foldName } from "../rules/words.ts";
 
 export type NamedEntity = "collection" | "tag" | "license";
 
-/** Nothing for a person, who means what they say. The target is null for a tag that was removed. */
+/** Nothing for a person, who means what they say. */
 export async function listFormerNames(
   ctx: Context,
   entity: NamedEntity,
 ): Promise<ReadonlyMap<string, string | null>> {
-  if (ctx.actor.source === "human") return new Map();
+  return ctx.actor.source === "human" ? new Map() : readFormerNames(ctx, entity);
+}
+
+/**
+ * All former names by their `foldName`, with what has another name now, or null for a tag that was
+ * removed. It is for names that a person did not type, such as those of a sidecar.
+ */
+export async function readFormerNames(
+  ctx: Context,
+  entity: NamedEntity,
+): Promise<ReadonlyMap<string, string | null>> {
   const rows = await ctx.db
     .selectFrom("former_names")
     .select(["name_key", "target_id"])

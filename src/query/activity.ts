@@ -3,6 +3,7 @@ import { sql } from "kysely";
 import type { Context } from "../context.ts";
 import { type ArchiveState, IMPORT_JOB } from "./archives.ts";
 import { PREVIEW_FAILED } from "./previews.ts";
+import { RESTORE_JOB } from "./sidecars.ts";
 
 const MAX_WARNINGS_SHOWN = 20;
 
@@ -116,4 +117,32 @@ export async function listRecentImports(
       warningCount: warnings.length + (report?.omittedWarnings ?? 0),
     };
   });
+}
+
+/** A pack that was not restored from its sidecar, although a person asked for it (spec §6.4). */
+export interface FailedRestore {
+  readonly packId: string;
+  readonly packName: string;
+  readonly failedAt: string;
+  readonly error: string;
+}
+
+/** The packs whose last restore failed, the newest first. */
+export async function listFailedRestores(
+  { db }: Context,
+  limit: number,
+): Promise<readonly FailedRestore[]> {
+  // With max() SQLite takes the other columns from the same row.
+  const { rows } = await sql<FailedRestore>`
+    SELECT packs.id AS "packId", packs.name AS "packName", ended.at AS "failedAt", ended.error
+    FROM (
+      SELECT payload ->> '$.packId' AS pack_id, max(id) AS id, state, error, updated_at AS at
+      FROM jobs WHERE type = ${RESTORE_JOB} AND state IN ('done', 'failed')
+      GROUP BY dedupe_key
+    ) AS ended
+    JOIN packs ON packs.id = ended.pack_id
+    WHERE ended.state = 'failed'
+    ORDER BY ended.id DESC LIMIT ${limit}
+  `.execute(db);
+  return rows;
 }

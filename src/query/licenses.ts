@@ -10,7 +10,11 @@ import {
 } from "../rules/license-terms.ts";
 import { isBlank } from "../rules/plain-text.ts";
 import { foldName } from "../rules/words.ts";
-import type { SidecarEntitlement, SidecarLicense } from "../sidecar/schema.ts";
+import type {
+  SidecarEntitlement,
+  SidecarLicense,
+  SidecarLicenseDetails,
+} from "../sidecar/schema.ts";
 import { dropFormerName, findByFormerName } from "./former-names.ts";
 import { addLicenseCopy, hasLicenseText, listNewestCopyIds } from "./license-copies.ts";
 import { findFreeSlug } from "./slugs.ts";
@@ -28,11 +32,10 @@ export interface LicenseMatch {
  */
 export async function ensureLicense(ctx: Context, license: SidecarLicense): Promise<LicenseMatch> {
   return inTransaction(ctx, async (tx) => {
-    const bySlug = await findLicense(tx, "slug", license.slug);
-    const existing = bySlug ?? (await findLicenseByName(tx, license.name));
+    const existing = await findNamedLicense(tx, license);
     if (!existing) {
-      const { name, slug, url } = license;
-      const licenseId = await insertLicense(tx, { name, slug, url }, termsOf(license));
+      const { name } = license;
+      const licenseId = await insertLicense(tx, detailsOf(license), termsOf(license));
       const warnings = await takeCopies(tx, { id: licenseId, name }, license);
       return { licenseId, conflicts: [], warnings };
     }
@@ -40,7 +43,7 @@ export async function ensureLicense(ctx: Context, license: SidecarLicense): Prom
       licenseId: existing.id,
       conflicts: await findConflicts(tx, existing, license),
       warnings: [
-        ...(bySlug ? await findNameMismatch(tx, bySlug, license) : []),
+        ...(await findNameMismatch(tx, existing, license)),
         ...(await takeCopies(tx, existing, license)),
       ],
     };
@@ -57,7 +60,10 @@ async function takeCopies(
   { id: licenseId, name }: Pick<LicenseRow, "id" | "name">,
   license: SidecarLicense,
 ): Promise<readonly string[]> {
-  const copies = (license.copies ?? []).filter((copy) => !isBlank(copy.text));
+  // One without a text is a file of some pack, and an import finds those in the packs themselves.
+  const copies = (license.copies ?? []).flatMap(({ text, ...copy }) =>
+    text == null || isBlank(text) ? [] : [{ ...copy, text }],
+  );
   if (copies.length === 0) return [];
   if (await canTakeCopies(ctx, licenseId)) {
     for (const { text, url, taken_at: takenAt } of copies) {
@@ -80,6 +86,14 @@ async function canTakeCopies(ctx: Context, licenseId: string): Promise<boolean> 
     .where("id", "=", licenseId)
     .executeTakeFirstOrThrow();
   return is_curated === 0 && (await listNewestCopyIds(ctx, licenseId)).size === 0;
+}
+
+/** The license that a sidecar means, by slug or else by name (spec §6.4). */
+export async function findNamedLicense(
+  ctx: Context,
+  { slug, name }: Pick<SidecarLicense, "slug" | "name">,
+): Promise<LicenseRow | undefined> {
+  return (await findLicense(ctx, "slug", slug)) ?? (await findLicenseByName(ctx, name));
 }
 
 /**
@@ -180,7 +194,20 @@ export interface TermStatement {
 
 export type TermStatements = Readonly<Partial<Record<LicenseTermKey, TermStatement>>>;
 
-function termsOf({ terms }: SidecarLicense): TermStatements {
+/** The details of a license as they are stored. What is empty or absent is null. */
+export function detailsOf(license: SidecarLicenseDetails) {
+  return {
+    name: license.name,
+    slug: license.slug ?? null,
+    version: license.version || null,
+    publisher: license.publisher || null,
+    spdx_id: license.spdx_id || null,
+    url: license.url || null,
+    credit_text: license.credit_text || null,
+  };
+}
+
+export function termsOf({ terms }: SidecarLicenseDetails): TermStatements {
   return Object.fromEntries(
     LICENSE_TERMS.flatMap(({ key }) => {
       const term = terms?.[key];

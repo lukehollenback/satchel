@@ -176,7 +176,7 @@ test("an archive is matched with the sidecar beside it", async () => {
   ]);
 });
 
-test("hidden entries, partial downloads and system files are ignored", async () => {
+test("AC-S38 hidden entries, partial downloads, system files and originals are ignored", async () => {
   const result = await discover([
     ".hidden.zip",
     ".cache/a.zip",
@@ -184,7 +184,9 @@ test("hidden entries, partial downloads and system files are ignored", async () 
     "b.zip.crdownload",
     "c.TMP",
     "Thumbs.db",
+    "e.zip.satchel.original.json",
     "bundle/.DS_Store",
+    "bundle/ok.zip.satchel.original-12.json",
     "bundle/desktop.ini",
     "bundle/__MACOSX/x.png",
     "bundle/d.zip.part",

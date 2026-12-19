@@ -37,6 +37,17 @@ const ARCHIVE_STATES = ["queued", "held", "imported", "ignored", "failed"] as co
 const COPY_SOURCES = ["pack_file", "web_page", "person", "sidecar"] as const;
 const VISIT_OUTCOMES = ["saved", "unchanged", "refused", "failed"] as const;
 const EVIDENCE = ["same", "mentioned", "different", "none"] as const;
+const LEFT_OUT_REASONS = [
+  "no_file",
+  "several_files",
+  "other_entry",
+  "mixed_licenses",
+  "same_group",
+  "license_twice",
+  "confirmation",
+  "other_license",
+  "unnamed_license",
+] as const;
 const TERM_VALUES = ["yes", "no", "unknown"] as const;
 
 export const idSchema = z.string().regex(ID_PATTERN, "Expected an id of 26 letters and digits.");
@@ -693,6 +704,12 @@ const inboxItemSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     ...inboxItemFields,
+    /** Their sidecars claim what only a person can say. A restore can keep that (spec §6.4). */
+    type: z.literal("sidecar-claims"),
+    packs: z.array(z.strictObject({ id: idSchema, name: text })).readonly(),
+  }),
+  z.strictObject({
+    ...inboxItemFields,
     type: z.literal("file-missing"),
     packId: idSchema,
     /** How many files are gone, and of how many assets. Without those of ignored assets. */
@@ -1020,6 +1037,10 @@ export const activitySchema = z.strictObject({
       }),
     )
     .readonly(),
+  /** Packs whose last restore failed, at most 50, the newest first. */
+  failedRestores: z
+    .array(z.strictObject({ packId: idSchema, packName: text, failedAt: time, error: text }))
+    .readonly(),
 });
 export type Activity = z.infer<typeof activitySchema>;
 
@@ -1042,3 +1063,144 @@ export const settingsSchema = z.strictObject({
     .readonly(),
 });
 export type Settings = z.infer<typeof settingsSchema>;
+
+/** It names each license of the pack, of which there can be a hundred. */
+const MAX_RESTORE_REVISION = 50_000;
+
+/** How many packs one request can restore, so that a person can look at what would change. */
+export const MAX_RESTORED_PACKS = 20;
+
+const differentPacks = <T>(idOf: (pack: T) => string) =>
+  [
+    (packs: readonly T[]) => new Set(packs.map(idOf)).size === packs.length,
+    "Expected each pack once.",
+  ] as const;
+
+export const foretellRestoreRequestSchema = z.strictObject({
+  packIds: z
+    .array(idSchema)
+    .min(1)
+    .max(MAX_RESTORED_PACKS)
+    .refine(...differentPacks((id: string) => id))
+    .readonly(),
+});
+export type ForetellRestoreRequest = z.infer<typeof foretellRestoreRequestSchema>;
+
+/** What a trusted restore would change (spec §6.4). */
+export const foretoldRestoresSchema = z.strictObject({
+  packs: z
+    .array(
+      z.strictObject({
+        packId: idSchema,
+        packName: text,
+        /** Both go back with the request. They are null when there is a problem. */
+        sidecar: maybeText,
+        revision: maybeText,
+        /** At most 200, with what a person decided before everything else. */
+        changes: z
+          .array(
+            z.strictObject({
+              subject: z.strictObject({
+                about: z.enum(["pack", "asset", "license"]),
+                /** Null for something new, and for several assets. */
+                id: idSchema.nullable(),
+                name: maybeText,
+                /** How many assets have the same change. */
+                count,
+              }),
+              /**
+               * The name that it has in a sidecar. A term is a change of the license itself, or of
+               * the pack and its assets when those get another license.
+               */
+              field: text,
+              /** Never the same two. For a list, what goes away and what is added. */
+              from: maybeText,
+              to: maybeText,
+              isPersonal: z.boolean(),
+              /** The value stays, and the texts are who wrote it. */
+              isRecord: z.boolean(),
+            }),
+          )
+          .readonly(),
+        moreChanges: count,
+        /** How many changes replace what a person decided, also of those that are not listed. */
+        personal: count,
+        /** Other packs with a license that would change. */
+        otherPacks: count,
+        /** Every license that would become confirmed here, with all of its terms. */
+        confirmed: z
+          .array(
+            z.strictObject({
+              /** Null for a license that the restore makes. */
+              id: idSchema.nullable(),
+              name: text,
+              terms: z.array(termSchema).readonly(),
+            }),
+          )
+          .readonly(),
+        /**
+         * What the sidecar says in vain, at most 200. `path` is the first one of an entry, or the
+         * name of a license for the last four reasons.
+         */
+        leftOut: z
+          .array(z.strictObject({ path: text, reason: z.enum(LEFT_OUT_REASONS) }))
+          .readonly(),
+        moreLeftOut: count,
+        /** The sidecar was made for an archive with other content. */
+        isOtherArchive: z.boolean(),
+        /** Why the pack cannot be restored. */
+        problem: maybeText,
+      }),
+    )
+    .readonly(),
+});
+export type ForetoldRestores = z.infer<typeof foretoldRestoresSchema>;
+
+export const restoreRequestSchema = z.strictObject({
+  packs: z
+    .array(
+      z.strictObject({
+        packId: idSchema,
+        sidecar: z.string().min(1).max(100),
+        revision: z.string().min(1).max(MAX_RESTORE_REVISION),
+      }),
+    )
+    .min(1)
+    .max(MAX_RESTORED_PACKS)
+    .refine(...differentPacks((pack: { readonly packId: string }) => pack.packId))
+    .readonly(),
+});
+export type RestoreRequest = z.infer<typeof restoreRequestSchema>;
+
+/** The packs that are not what was shown any more are left as they are. */
+export const restoresSchema = z.strictObject({
+  queued: count,
+  changed: z.array(z.strictObject({ packId: idSchema, packName: text })).readonly(),
+});
+export type Restores = z.infer<typeof restoresSchema>;
+
+/** Asks for the sidecars of these packs, or of all packs (spec §6.5). */
+export const exportRequestSchema = z.strictObject({
+  packIds: z.array(idSchema).min(1).max(MAX_PACKS).readonly().optional(),
+});
+export type ExportRequest = z.infer<typeof exportRequestSchema>;
+
+/** The running or last export, or null when there was none. */
+export const sidecarExportSchema = z
+  .strictObject({
+    startedAt: time,
+    /** Null while it runs. */
+    finishedAt: time.nullable(),
+    /** How many packs it is done with, whatever became of them. */
+    done: count,
+    total: count,
+    written: count,
+    /** Those whose sidecar said the same already. */
+    unchanged: count,
+    /** Sidecars that no export wrote, which were replaced and stay beside the new ones. */
+    originals: count,
+    leftOut: z.array(z.strictObject({ packId: idSchema, packName: text, reason: text })).readonly(),
+    moreLeftOut: count,
+  })
+  .nullable();
+export type SidecarExportView = z.infer<typeof sidecarExportSchema>;
