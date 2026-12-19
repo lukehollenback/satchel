@@ -389,11 +389,13 @@ test("AC-U111 a commit that failed is tried anew, and gives those who wait the s
 test("AC-U111 the last 1,000 uploads that were added are known", TEST_TIMEOUT, async (t) => {
   const lib = await openUploadLibrary(t);
   const ids: string[] = [];
-  for (let n = 0; n < 1001; n += 1) {
-    const id = await sendAll(lib.store, { [`${n}.zip`]: "" });
-    await lib.store.commit(id);
-    ids.push(id);
-  }
+  await withFsHook({ skipsFlush: true }, async () => {
+    for (let n = 0; n < 1001; n += 1) {
+      const id = await sendAll(lib.store, { [`${n}.zip`]: "" });
+      await lib.store.commit(id);
+      ids.push(id);
+    }
+  });
   const [oldest = "", second = ""] = ids;
   await assert.rejects(lib.store.commit(oldest), UploadNotFoundError);
   await lib.store.commit(second);

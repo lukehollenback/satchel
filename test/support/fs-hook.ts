@@ -26,6 +26,8 @@ export interface FsHook {
   readonly beforeClose?: (path: string) => Promise<void>;
   /** After a folder was listed, and before the caller gets the list. */
   readonly afterList?: (path: string) => Promise<void>;
+  /** Waits for no flush, for a test that takes very many steps and is not about a crash. */
+  readonly skipsFlush?: boolean;
 }
 
 /**
@@ -59,7 +61,8 @@ export async function withFsHook<T>(hook: FsHook, work: () => Promise<T>): Promi
     const handle = await originals.open(...(args as Parameters<typeof fs.open>));
     const close = handle.close.bind(handle);
     closing.push(close);
-    const sync = hooked("sync", String(args[0]), handle.sync.bind(handle));
+    const flush = hook.skipsFlush ? async () => {} : handle.sync.bind(handle);
+    const sync = hooked("sync", String(args[0]), flush);
     return Object.assign(handle, {
       sync,
       close: async () => {
