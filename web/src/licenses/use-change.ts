@@ -9,7 +9,7 @@ export interface ChangeSteps<TInput, TResult> {
   /** Comes before the page reads the new state. */
   readonly onSent?: (result: TResult, input: TInput) => void;
   /** Comes when the new state was read and is on the page, or could not be read. */
-  readonly onRead?: (result: TResult, input: TInput, isRead: boolean) => void;
+  readonly onRead?: (result: TResult, input: TInput) => void;
   /**
    * Comes at once when it failed. `isRefused` says that the server answered, so nothing was done.
    * Without an answer, nobody knows.
@@ -41,25 +41,23 @@ export function useChange<TInput, TResult>({
   const client = useQueryClient();
   // Known at once, while the next render is still to come.
   const isSending = useRef(false);
-  const refresh = async (): Promise<boolean> => {
+  const refresh = async (): Promise<void> => {
     try {
       await refreshAfterChange(client);
       // What was read goes to the page through the same queue, so it is there after this.
       await new Promise<void>((done) => notifyManager.schedule(done));
-      return true;
     } catch (error) {
       // The change itself was answered. That the server is gone now is told for the whole page,
       // which offers the new state once it is back.
       if (!(error instanceof ApiError)) throw error;
-      return false;
     }
   };
   const { mutate, isPending, error, reset } = useMutation({
     mutationFn: send,
     onSuccess: async (result, input) => {
       onSent?.(result, input);
-      const isRead = await refresh();
-      onRead?.(result, input, isRead);
+      await refresh();
+      onRead?.(result, input);
     },
     onError: async (error, input) => {
       onFailed?.(isRefusal(error), error, input);
