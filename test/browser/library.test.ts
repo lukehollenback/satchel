@@ -249,7 +249,7 @@ test("an unconfirmed license is marked on the shelf and on each cell", TEST_TIME
   assert.deepEqual(asked.corners, [true, true]);
   const bare = await look("Bare");
   assert.equal(bare.line, "No License");
-  assert.deepEqual([bare.cells, bare.corners], [["Stone 0, no license found"], [true]]);
+  assert.deepEqual([bare.cells, bare.corners], [["Stone 0, no license"], [true]]);
   const clear = await look("Clear");
   assert.match(clear.line, /^Confirmed\s+Copy Missing$/);
   assert.deepEqual(clear.cells, [
@@ -397,7 +397,7 @@ test("AC-U29 a hostile name is text and stays inside its box", TEST_TIMEOUT, asy
         assert.ok(box.x >= outer.x - 1 && box.x + box.width <= outer.x + outer.width + 1);
         assert.ok(box.y >= outer.y - 1 && box.y + box.height <= outer.y + outer.height + 1);
       }
-      assert.equal(await cellsIn(shelf).getAttribute("aria-label"), `${name}, no license found`);
+      assert.equal(await cellsIn(shelf).getAttribute("aria-label"), `${name}, no license`);
     }
     const main = 'document.querySelector("main")';
     assert.ok(await page.evaluate(`${main}.scrollWidth <= ${main}.clientWidth`));

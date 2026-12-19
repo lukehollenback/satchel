@@ -125,3 +125,9 @@ export async function passUntil(page: Page, stepMs: number, found: Locator): Pro
     await new Promise((done) => setTimeout(done, 50));
   }
 }
+
+/** Ends the session as a person does, from any page. */
+export async function logOut(page: Page): Promise<void> {
+  await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Log Out" }).click();
+}

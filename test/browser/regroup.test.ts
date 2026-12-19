@@ -274,7 +274,7 @@ test("AC-U142 a split says what the asset that stays is called", TEST_TIMEOUT, a
   const renamed = form.getByText("gate is called Wall afterwards, because its main file leaves.");
   await form.getByRole("checkbox", { name: "wall-low.dat" }).check();
   await form.getByText("1 file goes into the new asset, and 2 files stay in gate.").waitFor();
-  await form.getByText("The kind of gate is Other file afterwards.").waitFor();
+  await form.getByText("The kind of gate is Other afterwards.").waitFor();
   assert.equal(await renamed.count(), 0);
   await form.getByRole("checkbox", { name: "gate.dat" }).check();
   await renamed.waitFor();
@@ -302,7 +302,7 @@ test("AC-U142 a split says what the asset that stays is called", TEST_TIMEOUT, a
   const told = panel.getByRole("status");
   await told.getByText("2 files were split off into Old Gate.").waitFor();
   await told.getByText("The asset that stays is called Wall now, and was gate before.").waitFor();
-  await told.getByText("Its kind is Other file now.").waitFor();
+  await told.getByText("Its kind is Other now.").waitFor();
   await panel.getByRole("heading", { level: 1, name: "Wall" }).waitFor();
 });
 

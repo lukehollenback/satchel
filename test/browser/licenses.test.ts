@@ -5,6 +5,7 @@ import { PageRefusedError } from "../../src/licenses/read-page.ts";
 import { assignLicense, getLicense, savePersonCopy } from "../../src/query/license-admin.ts";
 import { openSite } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
+import { attributesOf } from "../support/library-page.ts";
 import { fakeReader } from "../support/license-copies.ts";
 import {
   ADDRESS,
@@ -66,15 +67,10 @@ test(
     await open.getByText("2 packs, 1 of them confirmed").waitFor();
     await open.getByText("Not Confirmed").waitFor();
     await open.getByText("Copy Missing").waitFor();
-    assert.deepEqual(await open.getByRole("term").allTextContents(), [
-      "Commercial Use",
-      "Attribution Required",
-      "AI Training",
-    ]);
-    assert.deepEqual(await open.getByRole("definition").allTextContents(), [
-      "Yes",
-      "Yes",
-      "Not Stated",
+    assert.deepEqual(await attributesOf(open.locator(".marks").getByRole("img"), "aria-label"), [
+      "Commercial Use: Yes",
+      "Attribution Required: Yes",
+      "AI Training: Not Stated",
     ]);
     await row("CC0 1.0").getByText("1 pack", { exact: true }).waitFor();
     await row("CC0 1.0").getByText("Confirmed", { exact: true }).waitFor();

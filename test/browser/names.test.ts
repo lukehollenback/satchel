@@ -67,7 +67,7 @@ const LOOSE_PICTURES = `[...document.querySelectorAll("canvas, audio, model-view
 
 async function assertNamed(page: BrowserPage, where: string): Promise<void> {
   const tree = await page.locator("body").ariaSnapshot();
-  assert.match(tree, /- (button|textbox) /, `${where} has controls.`);
+  assert.match(tree, /- (button|link|textbox) /, `${where} has controls.`);
   assert.deepEqual(withoutName(tree), [], `${where} has something without a name.`);
   assert.equal(await page.evaluate(LOOSE_PICTURES), 0, `${where} has a picture without a name.`);
 }
