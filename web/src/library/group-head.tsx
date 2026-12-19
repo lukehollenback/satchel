@@ -73,7 +73,11 @@ interface GroupHeadProps {
 }
 
 function GroupHead({ group, isFound }: GroupHeadProps) {
-  const { data } = useRead<NamedGroup>(...readingOf(group), { isNeeded: isFound });
+  const reading = readingOf(group);
+  // After a change of the name it is known before the filter has found anything. Without a use, it
+  // would be forgotten when the page reads the new state, and the heading would go with the focus.
+  const isKnown = useQueryClient().getQueryData(keyOfRead(...reading)) !== undefined;
+  const { data } = useRead<NamedGroup>(...reading, { isNeeded: isFound || isKnown });
   const place = useRef<HTMLElement>(null);
   const { isOpen, open } = useEditState(data?.id ?? "");
   useFocusHandedOn(place);

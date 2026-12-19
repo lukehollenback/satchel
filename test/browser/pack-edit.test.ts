@@ -9,7 +9,7 @@ import { refreshPackStatus } from "../../src/query/packs.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { editPackShown } from "../support/edits.ts";
-import { plainAssets, untilFocused, waitForPacks } from "../support/library-page.ts";
+import { drawn, plainAssets, untilFocused, waitForPacks } from "../support/library-page.ts";
 import { addPack } from "../support/searchable-packs.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -287,6 +287,47 @@ test("AC-U191 a tag is renamed, merged and removed above the packs", TEST_TIMEOU
   await waitForPacks(page, ["Castle", "Forest"]);
   await untilFocused(page.getByRole("main"), "the page");
 });
+
+test(
+  "AC-U130 AC-U191 the keyboard goes on at Edit, whichever answer comes last",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    for (const [name, late, early] of [
+      ["ancient", "/tags/named", "/shelves"],
+      ["antique", "/facets", "/activity"],
+      ["aged", "/activity", "/shelves"],
+    ] as const) {
+      await addPack(site.ctx, `Castle ${name}`, plainAssets(2), { tags: [`old ${name}`] });
+      const page = await site.open(`/?tag=old+${name}`, { viewport: DESKTOP });
+      const form = page.getByRole("form", { name: "Edit Tag" });
+      await button(page.locator(".group-head"), "Edit").click();
+      await field(form, "Name").fill(name);
+      let isSaved = false;
+      const answered = page.waitForResponse((answer) => {
+        isSaved ||= answer.request().method() === "PATCH";
+        return isSaved && new URL(answer.url()).pathname.endsWith(early);
+      });
+      const held = deferred();
+      await page.route(
+        (url) => url.pathname.endsWith(late),
+        async (route) => {
+          await held.promise;
+          await route.continue();
+        },
+      );
+      await button(form, "Save").click();
+      await answered;
+      // The page has done what it does with that answer.
+      await drawn(page);
+      await drawn(page);
+      held.resolve();
+      await form.waitFor({ state: "detached" });
+      await untilFocused(button(groupOf(page, name), "Edit"), `Edit again, with ${late} last`);
+      await page.close();
+    }
+  },
+);
 
 test(
   "AC-U177 AC-U191 what is typed during a merge goes along to what is left",
