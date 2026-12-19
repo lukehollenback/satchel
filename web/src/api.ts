@@ -86,6 +86,12 @@ export function sendJson<T = void>(
   return limitMs === undefined ? send(signal) : withLimit(limitMs, signal, send);
 }
 
+/** Sends a PNG. */
+export function sendPicture(path: string, picture: Blob): Promise<void> {
+  const headers = { "Content-Type": "image/png" };
+  return request(path, { method: "PUT", headers, body: picture }, acceptJson<void>);
+}
+
 interface SendOptions {
   /** Aborted when the page no longer wants the answer. */
   readonly signal?: AbortSignal;

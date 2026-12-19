@@ -1,0 +1,669 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { Page, Request } from "playwright-core";
+
+import { ensureLicense } from "../../src/query/licenses.ts";
+import { refreshPackStatus } from "../../src/query/packs.ts";
+import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
+import { openSite, type Site } from "../support/browser.ts";
+import { mergeShown } from "../support/grouping.ts";
+import {
+  boxOf,
+  cellsIn,
+  focusedCell,
+  NO_PREVIEW,
+  panelOf,
+  plainAssets,
+  until,
+} from "../support/library-page.ts";
+import { confirmShown, editShown, insertCopy, propose } from "../support/licenses.ts";
+import { makePng } from "../support/media.ts";
+import { addPack } from "../support/searchable-packs.ts";
+
+const TEST_TIMEOUT = { timeout: 60_000 };
+const DESKTOP = { width: 1400, height: 900 };
+const PHONE = { width: 390, height: 844 };
+const MARGIN = 400;
+
+const status = (page: Page, text: string) =>
+  page.getByRole("main").getByRole("status").filter({ hasText: text });
+/**
+ * Waits until the browser has drawn what was done last, and has told the page of a scroll. The clock
+ * of the tests replaces `requestAnimationFrame` by a timer, and this is called in a real frame.
+ */
+const drawn = (page: Page) =>
+  page.evaluate(`new Promise((done) => new ResizeObserver((_, observer) => {
+    observer.disconnect();
+    done();
+  }).observe(document.body))`);
+
+/**
+ * Scrolls by a script, which no person can do. The page is told only with the next frame, and a part
+ * of the list that arrives before puts the last place back. Then it scrolls again.
+ */
+async function scrollTo(page: Page, top: number): Promise<void> {
+  await until(async () => {
+    await page.evaluate(`document.querySelector("main").scrollTop = ${top}`);
+    await drawn(page);
+    return page.evaluate<boolean>(`(({ scrollTop, scrollHeight, clientHeight }) =>
+      Math.abs(scrollTop - Math.min(${top}, scrollHeight - clientHeight)) < 1
+    )(document.querySelector("main"))`);
+  }, `the scroll to ${top}`);
+}
+const assets = (page: Page) => cellsIn(page.getByRole("list", { name: /^Assets of / }));
+
+/** The assets that a person can see a part of, or all of, in the order of the page. */
+const seen = (page: Page, how: "part" | "whole" = "part") =>
+  page.evaluate<readonly string[]>(`(() => {
+    const view = document.querySelector("main").getBoundingClientRect();
+    // It stays over the first cells. Before the pack is there, it is not either.
+    const bar = document.querySelector(".bar")?.getBoundingClientRect().bottom ?? Infinity;
+    return [...document.querySelectorAll("[data-asset]")]
+      .filter((cell) => {
+        const { top, bottom } = cell.getBoundingClientRect();
+        return ${how === "part" ? "bottom > bar && top < view.bottom" : "top >= bar && bottom <= view.bottom"};
+      })
+      .map((cell) => cell.dataset.asset);
+  })()`);
+
+/** Opens the page of a pack, with what waits until every part that the page asks for is there. */
+async function openPack(site: Site, packId: string) {
+  const page = await site.open("about:blank", { viewport: DESKTOP });
+  let asked = 0;
+  const running = new Set<Request>();
+  const end = (request: Request): void => void running.delete(request);
+  page.on("requestfinished", end).on("requestfailed", end);
+  page.on("request", (request) => {
+    if (!new URL(request.url()).pathname.endsWith("/assets")) return;
+    asked += 1;
+    running.add(request);
+  });
+  const untilRead = () =>
+    until(async () => {
+      const before = asked;
+      // The page asks for the next part only when it has drawn this one.
+      await drawn(page);
+      await drawn(page);
+      return running.size === 0 && asked === before && (await assets(page).count()) > 0;
+    }, "all parts that are asked for");
+  await page.goto(`/packs/${packId}`);
+  return { page, untilRead, countAsked: () => asked };
+}
+
+/** Waits until a scroll has shown other cells than this one. Before they are drawn, there is none. */
+const untilGoneFrom = (page: Page, id: string) =>
+  until(async () => {
+    const shown = await seen(page);
+    return shown.length > 20 && !shown.includes(id);
+  }, "the cells there");
+
+async function describePack(site: Site, packId: string, values: Record<string, string>) {
+  await site.ctx.db.updateTable("packs").set(values).where("id", "=", packId).execute();
+}
+
+test("AC-U95 the page of a pack shows what is known about it", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t, {
+    archives: {
+      "castle.zip": {
+        "Walls/Wall.png": await makePng(16, 16),
+        "License.txt": "Use it as you like.",
+        "readme.html": "<h1>Read me</h1><script>document.title = 'opened'</script>",
+      },
+    },
+  });
+  const { id } = await site.ctx.db.selectFrom("packs").select("id").executeTakeFirstOrThrow();
+  await describePack(site, id, {
+    name: "Castle Walls",
+    vendor: "Stone Works",
+    version: "2.1",
+    source_url: "https://store.example/castle",
+    description: "Walls for a castle.",
+  });
+  const page = await site.open(`/packs/${id}`, { viewport: DESKTOP });
+  const main = page.getByRole("main");
+  await page.getByRole("heading", { level: 1, name: "Castle Walls" }).waitFor();
+  for (const text of ["Stone Works", "Version 2.1", "No license found"]) {
+    await main.getByText(text, { exact: true }).first().waitFor();
+  }
+  const store = main.getByRole("link", { name: "Open the Store Page" });
+  assert.equal(await store.getAttribute("href"), "https://store.example/castle");
+  assert.equal(await store.getAttribute("rel"), "noreferrer");
+  await assets(page).first().waitFor();
+  assert.equal(await assets(page).count(), 1);
+
+  await main.getByText("About This Pack").click();
+  await main.getByText("Walls for a castle.").waitFor();
+  await main.getByText("castle.zip").waitFor();
+  await main.getByText("License.txt").waitFor();
+  await page.getByRole("link", { name: "Back to Library" }).click();
+  await page.waitForURL((url) => url.pathname === "/");
+});
+
+test(
+  "AC-L16 every term is shown as Yes, No or Not stated with its note",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(1));
+    const { licenseId: curatedId } = await ensureLicense(site.ctx, { name: "MIT License" });
+    // The catalog keeps its own one, and the person gets a copy with these terms.
+    const licenseId = await editShown(site.ctx, curatedId, {
+      commercial_use: { value: "yes", note: "See <b>section 1</b>." },
+      ai_training: { value: "no", note: "Not for AI." },
+      resale_as_asset: { value: "unknown", note: null },
+    });
+    await propose(site.ctx, packId, licenseId);
+    await refreshPackStatus(site.ctx, packId);
+    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    const check = async (place: ReturnType<typeof panelOf>) => {
+      const terms = place.locator(".all-terms > div");
+      await terms.first().waitFor();
+      const shown = new Map(
+        (await terms.allInnerTexts()).map((text) => {
+          const [label = "", ...rest] = text.split("\n").filter((line) => line.trim() !== "");
+          return [label, rest.join(" ").trim()] as const;
+        }),
+      );
+      assert.deepEqual([...shown.keys()].sort(), LICENSE_TERMS.map(({ label }) => label).sort());
+      assert.equal(shown.get("Allows Commercial Use"), "Yes See <b>section 1</b>.");
+      assert.equal(shown.get("Allows AI Training"), "No Not for AI.");
+      assert.equal(shown.get("Allows Resale as Assets"), "Not stated");
+      for (const value of shown.values()) assert.match(value, /^(Yes|No|Not stated)/);
+      // Never confirmed here, only on the page of the license.
+      await place.getByText("Not confirmed", { exact: true }).first().waitFor();
+      await place.getByText("Copy missing", { exact: true }).first().waitFor();
+      assert.equal(await place.getByRole("button", { name: /Confirm/ }).count(), 0);
+      const link = place.getByRole("link", { name: /^MIT License/ }).first();
+      assert.equal(await link.getAttribute("href"), `/licenses/${licenseId}`);
+    };
+    await page.getByText("About This Pack").click();
+    await check(page.locator(".pack-head"));
+    await assets(page).first().click();
+    await check(panelOf(page));
+
+    await insertCopy(site.ctx, licenseId, { text: "MIT", takenAt: "2026-12-18T00:00:00.000Z" });
+    await confirmShown(site.ctx, licenseId, [packId]);
+    await page.reload();
+    await panelOf(page).getByText("Confirmed", { exact: true }).waitFor();
+    assert.equal(await page.getByText("Copy missing").count(), 0);
+  },
+);
+
+test(
+  "AC-U92 an HTML file of a pack is text or a download and never a page",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t, {
+      archives: {
+        "castle.zip": {
+          "Wall.png": await makePng(16, 16),
+          "License.html": "<script>document.title = 'opened'</script>",
+          "Readme.txt": "Hello.",
+        },
+        "drawn.zip": {
+          "Gate.svg":
+            '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><script/></svg>',
+        },
+      },
+    });
+    const packs = await site.ctx.db.selectFrom("packs").select(["id", "name"]).execute();
+    const idOf = (name: string) => packs.find((pack) => pack.name.toLowerCase() === name)?.id;
+    const page = await site.open(`/packs/${idOf("castle")}`);
+    const tabs: string[] = [];
+    page.context().on("page", (tab) => tabs.push(tab.url()));
+    await page.getByText("About This Pack").click();
+    await page.getByRole("button", { name: "License.html" }).click();
+    await page
+      .getByRole("document")
+      .getByText("<script>document.title = 'opened'</script>")
+      .waitFor();
+    const saved = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Save File" }).click();
+    assert.equal((await saved).suggestedFilename(), "License.html");
+    assert.doesNotMatch(await page.title(), /opened/);
+    await page.goto(`/packs/${idOf("drawn")}`);
+    await assets(page).first().click();
+    const coming = page.waitForEvent("download");
+    await panelOf(page).getByRole("link", { name: "Download Gate.svg" }).click();
+    assert.equal((await coming).suggestedFilename(), "Gate.svg");
+    assert.deepEqual(tabs, []);
+    assert.match(page.url(), /\/packs\//);
+  },
+);
+
+test(
+  "AC-U95 the assets are read 200 at a time, and only those near the view are in the page",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
+    const page = await site.open("about:blank", { viewport: DESKTOP });
+    const asked: URL[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.endsWith("/assets")) asked.push(url);
+    });
+    await page.goto(`/packs/${packId}`);
+    await assets(page).first().waitFor();
+    assert.ok(asked.length < 5, "The rest is read when a person comes near the end.");
+    assert.ok(asked.every((url) => url.searchParams.get("limit") === "200"));
+    const reached = new Set<string>();
+    let top = 0;
+    for (let tries = 0; reached.size < 1000; tries += 1) {
+      assert.ok(tries < 100, `The end is reached, after ${reached.size}.`);
+      await scrollTo(page, top);
+      await until(async () => {
+        const [isFull, isNear] = await page.evaluate<[boolean, boolean]>(`(() => {
+        const main = document.querySelector("main");
+        const { top, bottom } = main.getBoundingClientRect();
+        const boxes = [...document.querySelectorAll("[data-asset]")].map((cell) => cell.getBoundingClientRect());
+        const isAtEnd = main.scrollTop + main.clientHeight >= main.scrollHeight - 1;
+        return [
+          isAtEnd || boxes.some((box) => box.bottom >= bottom),
+          boxes.every((box) => box.top < bottom + ${MARGIN} && box.bottom > top - ${MARGIN}),
+        ];
+      })()`);
+        return isFull && isNear;
+      }, `the assets at ${top}`);
+      for (const id of await seen(page)) reached.add(id);
+      // It can be less far than asked for, while the next part is under way.
+      top = 500 + (await page.evaluate<number>('document.querySelector("main").scrollTop'));
+    }
+    assert.equal(asked.length, 5);
+  },
+);
+
+test(
+  "the search and the filters narrow the pack and stay in the address",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const gems = plainAssets(4, "Gem").map((asset) => ({ ...asset, kind: "icon" as const }));
+    const packId = await addPack(site.ctx, "Castle", [...plainAssets(6), ...gems]);
+    await addPack(site.ctx, "Other", [{ name: "Horn", paths: ["horn.dat"], kind: "audio_sfx" }]);
+    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    await status(page, "10 assets").waitFor();
+    const choice = (name: string) =>
+      page.getByRole("complementary", { name: "Filters" }).getByRole("button", { name });
+    await choice("Icons 4").click();
+    await status(page, "4 assets").waitFor();
+    // What no asset of the pack is cannot be chosen.
+    assert.equal(await choice("Sounds").count(), 0);
+    await until(async () => (await assets(page).count()) === 4, "the icons");
+    await page.getByRole("searchbox", { name: "Search this pack" }).fill("gem 2");
+    await status(page, "1 asset").waitFor();
+    await page.waitForURL(new RegExp(`/packs/${packId}\\?query=gem\\+2&kind=icon$`));
+    await page.reload();
+    await status(page, "1 asset").waitFor();
+    await page.getByRole("searchbox").fill("nothing at all");
+    await page.getByRole("heading", { name: "Nothing Matches" }).waitFor();
+    await page.getByRole("button", { name: "Clear Search and Filters" }).click();
+    await status(page, "10 assets").waitFor();
+    assert.equal(new URL(page.url()).search, "");
+  },
+);
+
+test(
+  "AC-U25 the arrow keys reach the assets of a pack that are not in the page yet",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(600));
+    const page = await site.open(`/packs/${packId}`, { viewport: PHONE });
+    await assets(page).first().focus();
+    const first = await focusedCell(page);
+    for (let n = 0; n < 40; n += 1) {
+      await page.keyboard.press("ArrowDown");
+      const box = await boxOf(page.locator("[data-asset]:focus"));
+      assert.ok(box.y >= 0 && box.y + box.height <= PHONE.height, `step ${n}`);
+    }
+    assert.notEqual(await focusedCell(page), first);
+    // The focus stays where it was while the list is scrolled far away from it.
+    const last = await focusedCell(page);
+    await scrollTo(page, 0);
+    await until(async () => (await seen(page)).includes(first ?? ""), "the start");
+    assert.equal(await focusedCell(page), last);
+  },
+);
+
+test(
+  "AC-U95 the asset at the top stays in view when the cells change their size",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
+    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    await assets(page).first().waitFor();
+    await scrollTo(page, 2500);
+    await until(async () => (await seen(page)).length > 20, "the cells there");
+    const [top = assert.fail()] = await seen(page, "whole");
+    const size = page.getByRole("slider", { name: "Size" });
+    for (const value of ["132", "52", "100"]) {
+      await size.fill(value);
+      await until(async () => (await seen(page)).includes(top), `the asset at size ${value}`);
+    }
+    // A window of another width too.
+    await page.setViewportSize({ width: 1000, height: 700 });
+    await until(async () => (await seen(page)).includes(top), "the asset in a small window");
+  },
+);
+
+test(
+  "AC-U95 many small changes of the size do not add up to another place",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
+    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    await assets(page).first().waitFor();
+    await scrollTo(page, 2500);
+    await until(async () => (await seen(page)).length > 20, "the cells there");
+    const [top = assert.fail()] = await seen(page, "whole");
+    const cell = page.locator(`[data-asset="${top}"]`);
+    const before = await boxOf(cell);
+    const size = page.getByRole("slider", { name: "Size" });
+    for (const key of ["ArrowRight", "ArrowLeft"]) {
+      for (let step = 0; step < 20; step += 1) await size.press(key);
+      await until(async () => (await seen(page)).includes(top), `the asset after ${key}`);
+    }
+    await until(async () => Math.abs((await boxOf(cell)).y - before.y) < 3, "the same height");
+  },
+);
+
+test(
+  "AC-U25 AC-U95 the keyboard in the bar and the filters moves no list",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
+    for (let n = 0; n < 12; n += 1) await addPack(site.ctx, `Pack ${n}`, plainAssets(60));
+    for (const path of ["/", `/packs/${packId}`]) {
+      const page = await site.open(path, { viewport: DESKTOP });
+      const place = () => page.evaluate<number>('document.querySelector("main").scrollTop');
+      const slider = page.getByRole("slider", { name: "Size" });
+      await until(async () => (await seen(page)).length > 20, "the cells");
+      // The first part alone can be too short for that.
+      await until(async () => {
+        await scrollTo(page, 1200);
+        return (await place()) === 1200;
+      }, "a list that is long enough");
+      await drawn(page);
+      await slider.focus();
+      assert.equal(await place(), 1200, `The slider on ${path} moves nothing.`);
+      // In a pack, what is known about it comes before the bar, and has to come into view.
+      const keys = path === "/" ? ["Shift+Tab", "Shift+Tab", "Shift+Tab", "Tab", "Tab", "Tab"] : [];
+      for (const key of keys) {
+        await page.keyboard.press(key);
+        await drawn(page);
+        assert.equal(await place(), 1200, `${key} on ${path} moves nothing.`);
+      }
+      assert.equal(await page.evaluate("document.activeElement.type"), "range");
+
+      const last = (await seen(page, "whole")).at(-1) ?? assert.fail();
+      await page.evaluate(`{
+      const cell = document.querySelector('[data-asset="${last}"]');
+      (cell.matches("a") ? cell : cell.querySelector("a")).focus();
+    }`);
+      for (let n = 0; n < 12; n += 1) {
+        await page.keyboard.press("ArrowUp");
+        await until(async () => {
+          const id = await focusedCell(page);
+          return id !== null && (await seen(page, "whole")).includes(id);
+        }, `a focus that can be seen on ${path}`);
+      }
+      if (path !== "/") {
+        const before = await place();
+        await page.keyboard.press("Shift+Tab");
+        await drawn(page);
+        assert.equal(await page.evaluate("document.activeElement.type"), "range");
+        assert.equal(await place(), before, "The way back to the bar moves nothing.");
+      }
+      await page.close();
+    }
+  },
+);
+
+test("AC-U26 back leads to the place in a pack that a person left", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
+  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  await until(async () => (await seen(page)).length > 20, "the cells");
+  const [first = assert.fail()] = await seen(page);
+  await scrollTo(page, 2500);
+  await untilGoneFrom(page, first);
+  const [top = assert.fail()] = await seen(page);
+  const height = (await boxOf(page.locator(`[data-asset="${top}"]`))).y;
+  await page.getByRole("link", { name: "Licenses" }).click();
+  await page.getByRole("heading", { level: 1, name: "Licenses" }).waitFor();
+  await page.goBack();
+  await until(async () => (await seen(page)).includes(top), "the asset at the top");
+  const back = (await boxOf(page.locator(`[data-asset="${top}"]`))).y;
+  assert.ok(Math.abs(back - height) < 3);
+
+  // A search and a link start at the top.
+  await page.getByRole("searchbox").fill("stone");
+  await page.waitForURL("**/*query=stone");
+  await until(async () => (await seen(page)).includes(first), "the start of the search");
+  await scrollTo(page, 2500);
+  await untilGoneFrom(page, first);
+  await page.getByRole("link", { name: "Back to Library" }).click();
+  await page.getByRole("link", { name: "Castle", exact: true }).click();
+  await until(async () => (await seen(page)).includes(first), "the start of the pack");
+});
+
+test(
+  "AC-U26 back leads to the same place in a pack that has to be read again",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
+    const { page, untilRead } = await openPack(site, packId);
+    await until(async () => (await seen(page)).length > 20, "the cells");
+    const [first = assert.fail()] = await seen(page);
+    // Further than the first part, and than what is read ahead of its end.
+    for (const top of [2000, 4000, 5500]) {
+      await scrollTo(page, top);
+      await untilGoneFrom(page, first);
+      await untilRead();
+    }
+    const [top = assert.fail()] = await seen(page, "whole");
+    const cell = page.locator(`[data-asset="${top}"]`);
+    const before = await boxOf(cell);
+    await page.getByRole("link", { name: "Licenses" }).click();
+    await page.getByRole("heading", { level: 1, name: "Licenses" }).waitFor();
+    // Another change of the library, after which nothing that was read before is used.
+    await addPack(site.ctx, "Forest", plainAssets(1, "Tree"));
+    await page.clock.fastForward(5000);
+    await page.getByRole("button", { name: "Show Changes" }).click();
+    await page.getByRole("button", { name: "Show Changes" }).waitFor({ state: "detached" });
+    await page.goBack();
+    await until(async () => (await seen(page)).includes(top), "the asset at the top");
+    await until(async () => Math.abs((await boxOf(cell)).y - before.y) < 3, "the same height");
+  },
+);
+
+test(
+  "AC-U102 Show Changes keeps the place in a pack, also when the asset there is gone",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
+    const { page, untilRead, countAsked } = await openPack(site, packId);
+    await assets(page).first().waitFor();
+    await scrollTo(page, 1500);
+    await until(async () => (await seen(page)).length > 20, "the cells there");
+    // More may be read ahead, and then the number of parts is known.
+    await untilRead();
+    const shown = await seen(page);
+    const [stays = assert.fail(), last = assert.fail()] = [shown.at(40), shown.at(-1)];
+    const cell = page.locator(`[data-asset="${stays}"]`);
+    const before = await boxOf(cell);
+    const asked = countAsked();
+    // Everything from the first rows that are in view, whichever of them held the place.
+    await mergeShown(site.ctx, last, shown.slice(0, 30));
+    await page.clock.fastForward(5000);
+    await page.getByRole("button", { name: "Show Changes" }).click();
+    await page.locator(`[data-asset="${shown[0]}"]`).waitFor({ state: "detached" });
+    await until(async () => (await seen(page)).includes(stays), "those after it");
+    const after = await boxOf(cell);
+    assert.ok(after.y <= before.y && before.y - after.y < 400, "The next one took its place.");
+    await untilRead();
+    const parts = countAsked() - asked;
+    assert.ok(parts <= 5, `No more is read for that than was there, and not ${parts} parts.`);
+  },
+);
+
+test(
+  "AC-U95 an asset that is opened stays in view while the list makes room",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
+    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    await assets(page).first().waitFor();
+    await scrollTo(page, 2500);
+    await until(async () => (await seen(page)).length > 20, "the cells there");
+    const shown = await seen(page);
+    const id = shown.at(-30) ?? assert.fail();
+    const cell = page.locator(`[data-asset="${id}"]`);
+    const before = await boxOf(cell);
+    await cell.click();
+    await panelOf(page).getByRole("heading", { level: 1 }).waitFor();
+    await until(async () => Math.abs((await boxOf(cell)).y - before.y) < 3, "the same height");
+    await page.keyboard.press("Escape");
+    await panelOf(page).waitFor({ state: "detached" });
+    await until(async () => (await seen(page)).includes(id), "the asset after closing");
+    assert.equal(await focusedCell(page), id);
+  },
+);
+
+test(
+  "AC-U29 a hostile name is text and stays inside its box on the page of a pack",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    for (const name of [
+      "W".repeat(300),
+      '<img src=x onerror="document.title=1"><b>bold</b>',
+      `${"קסם עתיק ".repeat(30)}!`,
+    ]) {
+      const packId = await addPack(site.ctx, name, [
+        { name, paths: [`${name.replaceAll("/", "")}.dat`] },
+      ]);
+      await describePack(site, packId, { vendor: name, description: name, version: name });
+      for (const viewport of [DESKTOP, PHONE]) {
+        const page = await site.open(`/packs/${packId}`, { viewport });
+        await page.getByRole("heading", { level: 1 }).first().waitFor();
+        await page.getByText("About This Pack").click();
+        await assets(page).first().click();
+        await panelOf(page).getByRole("heading", { level: 1 }).waitFor();
+        assert.equal(await page.locator("main img, aside img, b:has-text('bold')").count(), 0);
+        for (const place of ["main", ".asset"]) {
+          const element = `document.querySelector("${place}")`;
+          assert.ok(await page.evaluate(`${element}.scrollWidth <= ${element}.clientWidth`), place);
+        }
+        await page.close();
+      }
+    }
+  },
+);
+
+test(
+  "AC-U25 AC-U95 the cell that the arrows reach stays in view when the list changes at once",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
+    const { page, untilRead } = await openPack(site, packId);
+    await until(async () => (await seen(page)).length > 20, "the cells");
+    await untilRead();
+    // At the very top there is no place to go back to.
+    await scrollTo(page, 600);
+    await drawn(page);
+    await untilRead();
+    const last = (await seen(page, "whole")).at(-1) ?? assert.fail();
+    // All in one task, so the browser has not told the scroll yet when the cells change their size.
+    await page.evaluate(`{
+      const cell = document.querySelector('[data-asset="${last}"]');
+      (cell.matches("a") ? cell : cell.querySelector("a")).focus({ preventScroll: true });
+      for (let n = 0; n < 8; n += 1)
+        document.activeElement.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+        );
+      const slider = document.querySelector("input[type=range]");
+      const { set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+      set.call(slider, "92");
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+    }`);
+    await drawn(page);
+    await drawn(page);
+    const id = (await focusedCell(page)) ?? assert.fail();
+    assert.notEqual(id, last);
+    assert.ok((await seen(page, "whole")).includes(id), "What has the focus can be seen whole.");
+  },
+);
+
+test(
+  "AC-U101 the focus stays on an asset of a pack that is scrolled away",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
+    const { page, untilRead } = await openPack(site, packId);
+    await until(async () => (await seen(page)).length > 20, "the cells");
+    const [first = assert.fail(), second = assert.fail(), third = assert.fail()] = await seen(page);
+    await page.evaluate(`{
+    const cell = document.querySelector('[data-asset="${first}"]');
+    (cell.matches("a") ? cell : cell.querySelector("a")).focus();
+  }`);
+    // A part that arrives in the moment of a scroll by a script would put the last place back.
+    await untilRead();
+    for (const top of [1500, 3000]) {
+      await scrollTo(page, top);
+      await untilGoneFrom(page, first);
+      await untilRead();
+      assert.equal(await focusedCell(page), first);
+    }
+    assert.equal(await page.locator(`[data-asset="${third}"]`).count(), 0, "Others are not kept.");
+    await page.keyboard.press("ArrowRight");
+    await until(async () => (await focusedCell(page)) === second, "the next one");
+    await until(async () => (await seen(page)).includes(second), "a view of it");
+  },
+);
+
+test(
+  "AC-U105 a search without an answer keeps the assets of a pack, and a failed count is told",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const all = [...plainAssets(3, "Wall"), ...plainAssets(4, "Pine")];
+    const packId = await addPack(site.ctx, "Castle", all);
+    const page = await site.open(`/packs/${packId}`, { expected: [/Failed to load resource/] });
+    const untilCells = (count: number) =>
+      until(async () => (await assets(page).count()) === count, `${count} cells`);
+    await untilCells(7);
+    const error = { error: { code: "internal", message: "Something went wrong." } };
+    await page.route(/\/(facets|assets)\?.*query=pine/, (route) =>
+      route.fulfill({ status: 500, json: error }),
+    );
+    await page.getByRole("searchbox").fill("pine");
+    await status(page, "The number of matches could not be read.").waitFor();
+    await page.getByRole("alert").getByText("Something went wrong.").waitFor();
+    assert.equal(await assets(page).count(), 7);
+    await page.unrouteAll();
+    await page.getByRole("button", { name: "Count Again" }).click();
+    await status(page, "4 assets").waitFor();
+    await page.getByRole("button", { name: "Try Again" }).click();
+    await untilCells(4);
+  },
+);
+
+test("a pack that is gone says so", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const page = await site.open("/packs/01ARZ3NDEKTSV4RRFFQ69G5FAV", {
+    expected: [/404 \(Not Found\)/, NO_PREVIEW],
+  });
+  await page.getByRole("main").getByRole("alert").waitFor();
+  await page.getByRole("link", { name: "Back to Library" }).waitFor();
+});

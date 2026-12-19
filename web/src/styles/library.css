@@ -5,8 +5,14 @@
   grid-template: auto minmax(0, 1fr) / 232px minmax(0, 1fr);
   overflow: hidden auto;
   overflow-anchor: none;
-  /* What is scrolled to is not below the line, and has the name of its shelf above it. */
-  scroll-padding: 110px 0 20px;
+}
+
+/*
+ * What is scrolled to is not below the bar, and has the name of its shelf above it. This is no
+ * padding of the page, or the browser would scroll to reach the bar itself (AC-U25).
+ */
+.library > :not(.bar, .filters) :is(a, button, summary, [tabindex]) {
+  scroll-margin-block: 110px 20px;
 }
 
 .nothing {

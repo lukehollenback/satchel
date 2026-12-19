@@ -7,9 +7,21 @@ import { isAnimatedWebp, WEBP_HEADER_BYTES } from "./webp.ts";
 
 export type PreviewSize = 256 | 1024;
 
+export interface Size {
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface LoadedPreview {
   readonly blob: Blob;
   readonly isAnimated: boolean;
+}
+
+/** Nothing of the asset can be shown as a picture, which stays so. */
+export interface MissingPreview {
+  readonly blob: null;
+  /** A sentence for a person. */
+  readonly reason: string;
 }
 
 /** A browser has 6 connections to a server. Some stay free, so that a search need not wait. */
@@ -18,18 +30,18 @@ const slots = new Slots(4);
 /** A drawing may take 30 seconds. After this the place goes to the next preview (AC-U104). */
 const LIMIT_MS = 45_000;
 
-/** Null when the file cannot be shown, which stays so. Every other failure is an `ApiError`. */
+/** Every failure that can pass is an `ApiError`. */
 export function readPreview(
   id: string,
   size: PreviewSize,
   signal: AbortSignal,
   limitMs = LIMIT_MS,
-): Promise<LoadedPreview | null> {
+): Promise<LoadedPreview | MissingPreview> {
   const address = `/api/v1/assets/${id}/preview?size=${size}`;
   return slots.run(signal, () => withLimit(limitMs, signal, (limited) => load(address, limited)));
 }
 
-async function load(address: string, signal: AbortSignal): Promise<LoadedPreview | null> {
+async function load(address: string, signal: AbortSignal): Promise<LoadedPreview | MissingPreview> {
   const turn = connection.startRequest();
   let response: Response;
   try {
@@ -50,7 +62,7 @@ async function load(address: string, signal: AbortSignal): Promise<LoadedPreview
     throw new ApiError(0, "offline", "Satchel cannot be reached.", { cause });
   }
   const { code, message } = await readFailure(response);
-  if (code === "no_preview") return null;
+  if (code === "no_preview") return { blob: null, reason: message };
   if (code === "login_required") {
     connection.needsLogin(turn);
     // It was refused for a session that a login has replaced in the meantime (AC-U46).

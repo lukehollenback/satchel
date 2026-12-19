@@ -13,6 +13,7 @@ Satchel imports game asset archives from a folder and keeps a catalog of them in
 - A possible newer version of a pack is held for you to decide.
 - A sidecar (`<archive>.satchel.json`) carries a pack's metadata, and can arrive with its archive or later.
 - The web UI shows a shelf of real previews for each pack, with search and filters, in a light and a dark theme.
+- Each pack has a page with all of its assets. An asset opens beside the list, with its picture, sound, font or 3D model, its license and its files. One asset can be split into two, and several can be merged.
 - Its Inbox has everything that needs a person: licenses to confirm, possible updates and failed imports. Archives and folders can be uploaded there.
 - Each license has a page with what it allows, saved copies of its text and the packs that have it, and one person confirms it for all of them.
 - `satchel serve` has these pages and the HTTP API behind them. It listens only to its own computer until you change that, and can ask for a password.
@@ -22,7 +23,6 @@ Satchel imports game asset archives from a folder and keeps a catalog of them in
 
 ## What does not exist yet
 
-- The page of a pack with all of its assets, and the view of a single asset.
 - Policies that hide what your project may not use.
 - An MCP endpoint.
 - Export of a library, and restoring one.

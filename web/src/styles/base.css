@@ -251,6 +251,11 @@ main:focus {
   background: var(--raised);
 }
 
+/* Beside an open asset, the page has a second column. */
+#root > :is(.header, .notices) {
+  grid-column: 1 / -1;
+}
+
 .notices:has(p:not(:empty)) {
   padding-block: 7px;
   border-bottom: 1px solid var(--line);

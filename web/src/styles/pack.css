@@ -1,0 +1,36 @@
+/* What is known about a pack, between the filters and its assets. */
+.library:has(> .pack-head) {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.library:has(> .pack-head) > .filters {
+  grid-row: 1 / 4;
+}
+
+.pack-head {
+  min-width: 0;
+  padding: 18px 20px 4px;
+  overflow-wrap: anywhere;
+}
+
+.pack-head .facts > * {
+  min-width: 0;
+}
+
+.pack-head summary {
+  width: fit-content;
+  margin-top: 4px;
+  color: var(--act);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.about-pack {
+  max-width: 720px;
+  padding-bottom: 14px;
+}
+
+.about-pack h2 {
+  margin: 18px 0 4px;
+  font-size: 15px;
+}

@@ -9,11 +9,16 @@ import type { Page } from "../../src/rules/page-paths.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { dropOn } from "../support/drop-files.ts";
-import { cellsIn, NO_PREVIEW } from "../support/library-page.ts";
+import { makeFont } from "../support/fonts.ts";
+import { cellsIn, NO_PREVIEW, panelOf } from "../support/library-page.ts";
 import { addEvidence, packIdOf } from "../support/license-page.ts";
-import { makePng } from "../support/media.ts";
+import { makePng, makeWav } from "../support/media.ts";
+import { plainModel } from "../support/models.ts";
+import { addPack } from "../support/searchable-packs.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
+/** A browser without a graphics card draws a model slowly. */
+const MODEL_TIMEOUT = { timeout: 120_000 };
 const PASSWORD = "correct horse";
 
 interface View {
@@ -26,7 +31,7 @@ interface View {
 /** Every page. The types do not check while one is missing, and a new one is one more line. */
 const VIEWS: Readonly<Record<Page, View>> = {
   library: { path: () => "/", ready: "Show All" },
-  pack: { path: ({ pack }) => `/packs/${pack}`, ready: "Castle" },
+  pack: { path: ({ pack }) => `/packs/${pack}`, ready: "About This Pack" },
   inbox: { path: () => "/inbox", ready: "Example License" },
   licenses: { path: () => "/licenses", ready: "Example License" },
   license: { path: ({ license }) => `/licenses/${license}`, ready: "The Same License File" },
@@ -51,15 +56,19 @@ function withoutName(tree: string): readonly string[] {
   });
 }
 
-/** Canvases are in no tree, so each has to be inside of something that has a name. */
-const LOOSE_CANVASES = `[...document.querySelectorAll("canvas")].filter(
-  (canvas) => canvas.closest("[aria-label], [aria-hidden=true]") === null).length`;
+/**
+ * Canvases, players and models are in no tree, so each has a name or is inside of something that has
+ * one. The name of a whole area, such as the panel of an asset, does not say what the picture is.
+ */
+const LOOSE_PICTURES = `[...document.querySelectorAll("canvas, audio, model-viewer")].filter(
+  (each) => !each.alt && each.closest(
+    "[aria-label]:not(aside, nav, section, main, form, ul), [aria-hidden=true]") === null).length`;
 
 async function assertNamed(page: BrowserPage, where: string): Promise<void> {
   const tree = await page.locator("body").ariaSnapshot();
   assert.match(tree, /- (button|textbox) /, `${where} has controls.`);
   assert.deepEqual(withoutName(tree), [], `${where} has something without a name.`);
-  assert.equal(await page.evaluate(LOOSE_CANVASES), 0, `${where} has a picture without a name.`);
+  assert.equal(await page.evaluate(LOOSE_PICTURES), 0, `${where} has a picture without a name.`);
 }
 
 async function openFull(
@@ -139,6 +148,67 @@ test("AC-U2 an upload has names", TEST_TIMEOUT, async (t) => {
   go.resolve();
   await upload.getByText(/^1 of 2 was added, and 1 was not\./).waitFor();
   await assertNamed(page, "An upload with a refusal");
+});
+
+test("AC-U2 what opens on the page of a pack has names", MODEL_TIMEOUT, async (t) => {
+  const site = await openSite(t, {
+    archives: {
+      "castle.zip": {
+        "Wall.png": await makePng(16, 16),
+        "walk_00.png": await makePng(16, 16, "#ff0000"),
+        "walk_01.png": await makePng(16, 16, "#00ff00"),
+        "walk_02.png": await makePng(16, 16, "#0000ff"),
+        "walk_03.png": await makePng(16, 16, "#ffff00"),
+        "Slam.wav": makeWav(1),
+        "Runes.ttf": makeFont("triangle", ["A", "z"]),
+        "Square.glb": plainModel(),
+        "readme.txt": "Have fun.",
+      },
+    },
+  });
+  const { id } = await site.ctx.db.selectFrom("packs").select("id").executeTakeFirstOrThrow();
+  const page = await site.open(`/packs/${id}`, { expected: [NO_PREVIEW] });
+  await page.getByText("About This Pack").click();
+  await page.getByRole("button", { name: "readme.txt" }).click();
+  await page.getByRole("document").waitFor();
+  await assertNamed(page, "The page of a pack with a readme");
+  // What each of them is shown with, once it is there.
+  for (const [name, shown] of [
+    ["Wall", ".stage img"],
+    ["Slam", ".stage audio"],
+    ["Runes", ".stage img"],
+    ["Square", ".stage model-viewer"],
+    ["Castle Walk", ".stage img"],
+  ] as const) {
+    await page.locator(`[data-asset][aria-label^="${name},"]`).click();
+    await panelOf(page).getByRole("heading", { level: 1, name }).waitFor();
+    await panelOf(page).locator(shown).first().waitFor();
+    await assertNamed(page, `The asset "${name}"`);
+  }
+  // An animation that stands still is a picture on a canvas.
+  await panelOf(page).getByRole("button", { name: "Pause" }).click();
+  await panelOf(page).locator(".stage canvas").waitFor();
+  await assertNamed(page, "An animation that stands still");
+});
+
+test("AC-U2 splitting and merging have names", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", [
+    { name: "Gate", paths: ["gate.dat", "gate-open.dat"] },
+    { name: "Wall", paths: ["wall.dat"] },
+  ]);
+  const page = await site.open(`/packs/${packId}`);
+  await page.locator('[data-asset][aria-label^="Gate,"]').click();
+  const panel = panelOf(page);
+  await panel.getByRole("button", { name: "Split Asset" }).click();
+  await panel.getByRole("form", { name: "Split Asset" }).getByRole("checkbox").first().check();
+  await assertNamed(page, "The form that splits");
+  await panel.getByRole("button", { name: "Cancel" }).click();
+  await panel.getByRole("button", { name: "Merge" }).click();
+  const merge = panel.getByRole("form", { name: "Merge" });
+  await merge.getByRole("checkbox", { name: /^Wall\b/ }).check();
+  await merge.getByRole("radio").first().waitFor();
+  await assertNamed(page, "The form that merges");
 });
 
 test("AC-U2 the login has names", TEST_TIMEOUT, async (t) => {

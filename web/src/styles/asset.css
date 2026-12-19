@@ -1,0 +1,320 @@
+/* The open asset has a place of its own beside the page, which scrolls without it. */
+#root:has(> .asset) {
+  grid-template-columns: minmax(0, 1fr) 372px;
+}
+
+.asset {
+  grid-row: 3;
+  grid-column: 2;
+  padding: 18px 20px 28px;
+  overflow: hidden auto;
+  background: var(--raised);
+  border-left: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+/* It gets the focus only to say where the keyboard goes on. */
+.asset:focus {
+  outline: none;
+}
+
+.asset > .close {
+  float: right;
+  margin-left: 14px;
+}
+
+.asset h1 {
+  font-size: 23px;
+}
+
+.asset h2 {
+  margin: 24px 0 4px;
+  font-size: 15px;
+}
+
+.stage {
+  display: grid;
+  place-items: center;
+  height: 270px;
+  margin-top: 12px;
+  overflow: hidden;
+  background: var(--slot);
+}
+
+/* What the picture is shown on is the same in both themes, because it is compared with a game. */
+.stage[data-ground="light"] {
+  background: #f4f4f6;
+}
+
+.stage[data-ground="dark"] {
+  background: #14171f;
+}
+
+.stage[data-ground="checks"] {
+  background: repeating-conic-gradient(#9aa3b5 0 25%, #b9c0ce 0 50%) 0 0 / 20px 20px;
+}
+
+.stage > * {
+  grid-area: 1 / 1;
+}
+
+.stage .pixel-art {
+  image-rendering: pixelated;
+}
+
+.stage .unready {
+  visibility: hidden;
+}
+
+.stage model-viewer {
+  width: 100%;
+  height: 100%;
+  --poster-color: transparent;
+  /* Satchel says itself that a model is loading. */
+  --progress-bar-color: transparent;
+}
+
+.stage audio {
+  width: calc(100% - 28px);
+}
+
+.unseen-asset {
+  align-content: center;
+  gap: 4px;
+  padding: 20px;
+  text-align: center;
+}
+
+.unseen-asset > * {
+  grid-area: auto;
+}
+
+.stage-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 14px;
+  margin: 6px 0 12px;
+}
+
+.grounds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--quiet);
+}
+
+.grounds legend {
+  float: left;
+  padding: 0;
+}
+
+.grounds [aria-pressed="true"] {
+  color: var(--ink);
+  box-shadow: 0 2px 0 var(--act);
+}
+
+.prose {
+  max-width: 72ch;
+  white-space: pre-line;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 10px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tags > li {
+  max-width: 100%;
+  padding: 2px 8px;
+  background: var(--slot);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+
+.copy-path {
+  margin-top: 12px;
+}
+
+.applied-license {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+}
+
+.applied-license > a {
+  min-width: 0;
+}
+
+.dropped {
+  margin: 4px 0;
+}
+
+.dropped dd {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+
+.all-terms,
+.purchase {
+  margin: 10px 0 0;
+}
+
+.all-terms > div,
+.purchase > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 14px;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+}
+
+.purchase > div {
+  grid-template-columns: 90px minmax(0, 1fr);
+}
+
+.all-terms dd,
+.purchase dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.all-terms dd:not(.term-note) {
+  font-weight: 600;
+}
+
+.all-terms .term-note {
+  grid-column: 1 / -1;
+  font-size: 14px;
+}
+
+.file-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.file-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+}
+
+.file-list bdi {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.regroup-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin: 14px 0 0;
+}
+
+/* It gets the focus only to say where the keyboard goes on. */
+.regroup:focus {
+  outline: none;
+}
+
+.regroup fieldset {
+  min-width: 0;
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+}
+
+.regroup legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.regroup input:not([type="checkbox"], [type="radio"]) {
+  width: 100%;
+  background: var(--ground);
+}
+
+.regroup :is([type="checkbox"], [type="radio"]) {
+  flex: none;
+  accent-color: var(--act);
+}
+
+.regroup ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.choices {
+  max-height: 240px;
+  margin-top: 6px;
+  overflow: auto;
+}
+
+.choices label,
+.merged label {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  min-width: 0;
+  padding: 4px 0;
+}
+
+.choices label > :last-child,
+.merged label > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.merged > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0 14px;
+  padding: 3px 0;
+  border-top: 1px solid var(--line);
+}
+
+.merged > li > :is(ul, p) {
+  grid-column: 1 / -1;
+  padding-left: 22px;
+  font-size: 14px;
+}
+
+.foretold {
+  margin-top: 12px;
+}
+
+.regrouped {
+  clear: right;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  background: var(--slot);
+  border-radius: var(--radius);
+}
+
+@media (max-width: 900px) {
+  #root:has(> .asset) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .asset {
+    position: fixed;
+    inset: 20% 0 0;
+    z-index: 4;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}

@@ -8,7 +8,7 @@ const SOURCES = join(import.meta.dirname, "../../web/src");
 const SHARED = ["tokens.css", "base.css", "header.css"];
 /** The style sheets of each page, or of pages that are shown together. A new one is one more line. */
 const PAGES: Readonly<Record<string, readonly string[]>> = {
-  library: ["library.css"],
+  library: ["library.css", "pack.css", "asset.css"],
   inbox: ["inbox.css", "upload.css"],
   licenses: ["licenses.css"],
   settings: ["settings.css"],
@@ -25,6 +25,11 @@ const TEXTS: Readonly<Record<string, readonly string[]>> = {
   act: ["act-ink"],
   "warn-fill": ["warn-ink"],
 };
+/**
+ * What a picture is shown on. It is compared with a game, so it is the same in both themes. No text
+ * stands there, which a test of AC-U93 checks.
+ */
+const PICTURE_GROUND = /^\.stage\[data-ground="\w+"\]$/;
 /** Behind the login and the filters, where no text is. */
 const SHADE = "rgb(15 19 30 / 55%)";
 
@@ -160,7 +165,10 @@ test("AC-U120 the pages use no color that was not measured", async () => {
       const isSurface = surface === "none" || surface === SHADE || surface in TEXTS;
       // The fill of a bar or a mark, which nobody reads text on.
       const isMark = /::(before|after|-webkit-progress|-moz-progress)/.test(selector);
-      assert.ok(isSurface || isMark, `${where} stands on ${surface}.`);
+      assert.ok(
+        isSurface || isMark || PICTURE_GROUND.test(selector),
+        `${where} stands on ${surface}.`,
+      );
       if (color !== "inherit" && surface in TEXTS) {
         assert.ok(TEXTS[surface]?.includes(color), `${where} has ${color} on ${surface}.`);
       }

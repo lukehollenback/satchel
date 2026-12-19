@@ -79,3 +79,21 @@ const TIMES = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyl
 export function formatTime(iso: string): string {
   return TIMES.format(new Date(iso));
 }
+
+/** "0:07", "3:20" or "1:02:03". A sound has a length of at least one second. */
+export function formatLength(ms: number): string {
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  const parts = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
+  const [first, ...others] = parts[0] === 0 ? parts.slice(1) : parts;
+  return [first, ...others.map((part) => String(part).padStart(2, "0"))].join(":");
+}
+
+/** The last part of a path. */
+export function nameOfFile(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
+/** Whether the viewer of the pages opens a file. The server asks for pictures of the same ones. */
+export function isViewableModel(path: string): boolean {
+  return /\.(glb|gltf)$/i.test(path);
+}

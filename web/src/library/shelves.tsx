@@ -1,12 +1,4 @@
-import {
-  type KeyboardEvent,
-  memo,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type KeyboardEvent, memo, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import type { Address } from "../address.ts";
@@ -14,7 +6,10 @@ import { LicenseStateLabel } from "../license-state.tsx";
 import { Link } from "../navigation.tsx";
 import { formatCount, formatNumber } from "../words.ts";
 import { AssetCell } from "./cells.tsx";
+import { useFocusBack } from "./focus-back.ts";
+import { readArrow } from "./keys.ts";
 import { type Cell, type Direction, nextCell, SHOW_ALL_CELLS } from "./layout.ts";
+import { isLeft, useKeptPlace } from "./place.ts";
 import {
   type Anchor,
   anchorAt,
@@ -26,20 +21,10 @@ import {
   topAfter,
   topOf,
 } from "./shelf-places.ts";
-import { mainOf, scrolledInto, useView } from "./view.ts";
+import { useView } from "./view.ts";
 
 /** More shelves are read when fewer than this many pixels are left below the view. */
 const AHEAD = 1500;
-
-const ARROWS: Readonly<Record<string, Direction>> = {
-  ArrowLeft: "left",
-  ArrowRight: "right",
-  ArrowUp: "up",
-  ArrowDown: "down",
-};
-
-/** What a person can scroll with. */
-const SCROLLING_INPUTS = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
 
 interface ActiveCell {
   readonly packId: string;
@@ -69,9 +54,7 @@ export function Shelves(props: ShelvesProps) {
   const [active, setActive] = useState<ActiveCell | null>(null);
   /** The pack whose shelf has the focus, on a cell, its name or "Show All" (AC-U101). */
   const [focusedPack, setFocusedPack] = useState<string | null>(null);
-  const anchor = useRef(start);
-  /** Whether the shelves are not read far enough yet to show the place where a person was. */
-  const isSeeking = useRef(start !== null);
+  const keptId = useFocusBack(list, address.asset);
   const width = view?.width ?? 0;
   const grid = useMemo(() => gridFor(width, size), [width, size]);
   const placed = useMemo(
@@ -79,65 +62,30 @@ export function Shelves(props: ShelvesProps) {
     [shelves, width, grid],
   );
   const { places, height } = placed;
-
-  // Whatever changes around it, the shelf that a person looks at stays where it is (AC-U26). When
-  // it is gone, the next one takes its place (AC-U102).
-  useLayoutEffect(() => {
-    const element = list.current;
-    if (element === null || width === 0) return;
-    const { current } = anchor;
-    if (current === null) return;
-    const found = topOf(placed, current);
-    isSeeking.current &&=
-      found === null && hasMore && placed.places.length < current.packIds.length;
-    if (isSeeking.current) return;
-    const top = found ?? topAfter(placed, current);
-    if (found === null) anchor.current = anchorAt(placed, top);
-    const move = top - scrolledInto(element);
-    if (Math.abs(move) < 1) return;
-    mainOf(element).scrollTop += move;
-    // Below the last shelves that are read there may be too little to scroll that far (AC-U103).
-    isSeeking.current = hasMore && Math.abs(top - scrolledInto(element)) >= 1;
-    look();
-  }, [placed, width, hasMore, look]);
-
-  useLayoutEffect(() => {
-    const element = list.current;
-    if (element === null) return;
-    const main = mainOf(element);
-    const listening = new AbortController();
-    const { signal } = listening;
-    let hasActed = false;
-    const act = (): void => {
-      hasActed = true;
-    };
-    for (const type of SCROLLING_INPUTS)
-      main.addEventListener(type, act, { passive: true, signal });
-    const follow = (): void => {
-      // The browser itself moves when a shorter list takes the place of the last one.
-      if (isSeeking.current && !hasActed) return;
-      anchor.current = anchorAt(placed, scrolledInto(element));
-      isSeeking.current = false;
-      onMove(anchor.current);
-    };
-    onMove(anchor.current);
-    main.addEventListener("scroll", follow, { passive: true, signal });
-    return () => listening.abort();
-  }, [placed, onMove]);
-
+  const placing = useMemo(
+    () => ({
+      anchorAt: (top: number) => anchorAt(placed, top),
+      topOf: (anchor: Anchor) => topOf(placed, anchor),
+      topAfter: (anchor: Anchor) => topAfter(placed, anchor),
+      hadMore: ({ packIds }: Anchor) => placed.places.length < packIds.length,
+    }),
+    [placed],
+  );
   const isNearEnd = view !== null && view.bottom + AHEAD > height;
-  useEffect(() => {
-    if (readMore === null || width === 0) return;
-    if (isNearEnd || isSeeking.current) readMore();
-  }, [readMore, isNearEnd, width]);
+  const more = { hasMore, readMore, isNearEnd };
+  const notePlace = useKeptPlace({ list, placing, width, look, start, onMove, ...more });
+
+  /** The shelf of the asset that is open or was open last, for when the focus goes back to it. */
+  const keptShelf = useMemo(
+    () => places.find(({ cells }) => keptId && cells.some(({ card }) => card.id === keptId)),
+    [places, keptId],
+  );
 
   const moveFocus = (event: KeyboardEvent): void => {
-    const direction = ARROWS[event.key];
-    const id = (event.target as Element).closest<HTMLElement>("[data-asset]")?.dataset.asset;
-    const hasModifier = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey;
-    if (direction === undefined || id === undefined || hasModifier) return;
+    const arrow = readArrow(event);
+    if (arrow === null) return;
     event.preventDefault();
-    const next = findNext(places, id, direction);
+    const next = findNext(places, arrow.assetId, arrow.direction);
     if (next === null) return;
     // It may be too far away to be in the page yet.
     flushSync(() => {
@@ -147,10 +95,15 @@ export function Shelves(props: ShelvesProps) {
     const link = list.current?.querySelector<HTMLElement>(`[data-asset="${next.assetId}"]`);
     link?.focus({ preventScroll: true });
     link?.scrollIntoView({ block: "nearest" });
+    notePlace();
   };
 
-  const isNear = ({ shelf, top, height: own }: ShelfPlace): boolean =>
-    view !== null && ((top < view.bottom && top + own > view.top) || focusedPack === shelf.packId);
+  /** Near the view, or with something on it that has the focus or may get it back. */
+  const isWanted = (place: ShelfPlace): boolean =>
+    view !== null &&
+    ((place.top < view.bottom && place.top + place.height > view.top) ||
+      place.shelf.packId === focusedPack ||
+      place === keptShelf);
   return (
     <ul
       ref={list}
@@ -166,16 +119,14 @@ export function Shelves(props: ShelvesProps) {
         setFocusedPack(packId);
         if (assetId !== undefined) setActive({ packId, assetId });
       }}
-      onBlur={({ target, currentTarget, relatedTarget }) => {
-        // Another window in front does not take the focus from what has it on this page.
-        const isKept = document.activeElement === target;
-        if (!isKept && !currentTarget.contains(relatedTarget)) setFocusedPack(null);
+      onBlur={(event) => {
+        if (isLeft(event)) setFocusedPack(null);
       }}
     >
       {places.map(
         (place, index) =>
           view !== null &&
-          isNear(place) && (
+          isWanted(place) && (
             <Shelf
               key={place.shelf.packId}
               place={place}
@@ -190,6 +141,7 @@ export function Shelves(props: ShelvesProps) {
               address={address}
               hasFocus={focusedPack === place.shelf.packId}
               active={active?.packId === place.shelf.packId ? active.assetId : null}
+              keptId={place === keptShelf ? keptId : null}
             />
           ),
       )}
@@ -233,17 +185,23 @@ interface ShelfProps {
   readonly hasFocus: boolean;
   /** The asset that had the focus last, when it is on this shelf. */
   readonly active: string | null;
+  /** The asset that is open or was open last, when it is on this shelf. */
+  readonly keptId: string | null;
 }
 
 const Shelf = memo(function Shelf(props: ShelfProps) {
-  const { place, index, packs, unit, columns, head, from, to, address, hasFocus, active } = props;
+  const { place, index, packs, unit, columns, head, from, to, address } = props;
+  const { hasFocus, active, keptId } = props;
   const { shelf, rows, hasMore, top, height } = place;
   const { packId, name, vendor, total, licenseName, licenseState, hasLicenseCopy } = shelf;
   const pack: Address = { page: "pack", id: packId, filter: address.filter };
   // Tab has to lead to a cell of a shelf that has the focus, however far it is scrolled away.
-  const kept = hasFocus ? (active ?? place.cells[0]?.card.id) : null;
+  const focused = hasFocus ? (active ?? place.cells[0]?.card.id) : null;
   const cells = place.cells.filter(
-    ({ card, y, h }) => (head + y * unit < to && head + (y + h) * unit > from) || card.id === kept,
+    ({ card, y, h }) =>
+      (head + y * unit < to && head + (y + h) * unit > from) ||
+      card.id === focused ||
+      card.id === keptId,
   );
   const stop = cells.find(({ card }) => card.id === active) ?? cells[0];
   return (

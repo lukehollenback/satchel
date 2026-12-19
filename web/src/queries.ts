@@ -5,6 +5,7 @@ import {
   type UseInfiniteQueryResult,
   type UseQueryResult,
   useInfiniteQuery,
+  useQueries,
   useQuery,
 } from "@tanstack/react-query";
 import { useState } from "react";
@@ -73,22 +74,39 @@ function useLast<Q extends Pick<UseQueryResult, "data" | "isError">>(path: strin
   return Object.create(query, { data: { value: last.data } }) as Q;
 }
 
+/** Under which the answer of an address is kept. */
+export const keyOfRead = (path: string, params = new URLSearchParams()) =>
+  [path, params.toString()] as const;
+
+const readingOf = <T>(
+  path: string,
+  params?: URLSearchParams,
+  { isLive = false, isOfServer = false }: Pick<ReadOptions, "isLive" | "isOfServer"> = {},
+) => ({
+  queryKey: keyOfRead(path, params),
+  queryFn: ({ signal }: { readonly signal: AbortSignal }) => readJson<T>(path, params, signal),
+  meta: { isLive, isOfServer },
+});
+
 /** Reads one address of the API. `T` is the answer that the contract has for it. */
 export function useRead<T>(
   path: string,
-  params: URLSearchParams = new URLSearchParams(),
+  params?: URLSearchParams,
   { isLive = false, isOfServer = false, keepsLast = false, isNeeded = true }: ReadOptions = {},
 ): UseQueryResult<T> {
   const query = useQuery({
-    queryKey: [path, params.toString()],
-    queryFn: ({ signal }) => readJson<T>(path, params, signal),
-    meta: { isLive, isOfServer },
+    ...readingOf<T>(path, params, { isLive, isOfServer }),
     enabled: isNeeded,
     ...(keepsLast ? { placeholderData: lastFrom(path) } : {}),
     ...(isOfServer ? { refetchOnMount: "always", refetchOnWindowFocus: "always" } : {}),
   });
   const kept = useLast(path, query);
   return keepsLast ? kept : query;
+}
+
+/** Reads several addresses that have the same kind of answer, in their order. */
+export function useReadAll<T>(paths: readonly string[]): readonly UseQueryResult<T>[] {
+  return useQueries({ queries: paths.map((path) => readingOf<T>(path)) });
 }
 
 /** A part of a list, with what tells which list it belongs to. */

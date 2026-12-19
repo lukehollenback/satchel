@@ -62,6 +62,11 @@ This checks the types of `web/`, builds it and runs `test/browser/` in a real br
 - `openBadConnection` in `test/support/bad-connection.ts` stands between the browser and the server, and goes silent in a request or loses its answers. One lost answer is not enough for a test: Chrome sends a request again by itself when a connection that it used before breaks without an answer, also a `POST`.
 - Two files of one drop are sent in no fixed order. A test that holds requests back has to hold or wait for each by its name, and should be run a few times at once before it counts as stable.
 - What needs no browser is in `test/web/`, and belongs to `npm run check`.
+- `page.evaluate` with a text gives what the text is, so a function in it is never called. Write `document.querySelector("input").focus()` and not `(input) => input.focus()`.
+- `page.waitForLoadState("networkidle")` does not tell that a list has read all parts it wants. `openPack` in `test/browser/pack.test.ts` counts the requests and waits until the page asks for no more.
+- The clock of the tests also replaces `requestAnimationFrame` by a timer, so it does not tell when something is drawn. A `ResizeObserver` is called in a real frame (`drawn` in `test/browser/pack.test.ts`). The page hears of a scroll by a script only with that frame, and what changes the list before finds the old place. This failed in one of ten runs.
+- Models are drawn without a graphics card there, which takes seconds. Wait for the color in the middle of the picture (`waitForColor` in `test/browser/model.test.ts`). Never `await` the module of the Draco encoder: it is a thenable that gives itself, so the test never ends.
+- `web/build/model-parts.ts` changes two files of the packages for models during the build, and stops the build when their text is another one. After an upgrade of `@google/model-viewer` or `three`, run `test/web/transcoder.test.ts` and `test/browser/model.test.ts` first.
 - A new page needs a line in `VIEWS` of `test/browser/names.test.ts`, which finds controls and images without a name, and the types say so. A new style sheet needs a line in `PAGES` of `test/web/styles.test.ts`. The build makes one style sheet of all, so that test refuses a class that two pages style, and a rule that counts on every page. What two pages need belongs to `web/src/styles/base.css`.
 
 ## Run it by hand

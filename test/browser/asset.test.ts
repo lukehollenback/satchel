@@ -1,0 +1,339 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { Locator, Page } from "playwright-core";
+
+import { withActor } from "../../src/context.ts";
+import { recordProvenance } from "../../src/query/fields.ts";
+import { openSite, type Site } from "../support/browser.ts";
+import { makeFont } from "../support/fonts.ts";
+import {
+  boxOf,
+  cellsIn,
+  focusedCell,
+  NO_PREVIEW,
+  panelOf,
+  plainAssets,
+  shelfOf,
+  until,
+} from "../support/library-page.ts";
+import { makePng, makeWav } from "../support/media.ts";
+import { addPack } from "../support/searchable-packs.ts";
+
+const TEST_TIMEOUT = { timeout: 60_000 };
+const DESKTOP = { width: 1400, height: 900 };
+const PHONE = { width: 390, height: 844 };
+
+const cellOf = (page: Page, name: string | RegExp): Locator =>
+  page.locator("[data-asset]").and(page.getByLabel(name));
+
+/** Opens an asset from the library as a person does, and waits for its panel. */
+async function openAsset(page: Page, name: string): Promise<Locator> {
+  await cellOf(page, name).click();
+  const panel = panelOf(page);
+  await panel.getByRole("heading", { level: 1, name }).waitFor();
+  return panel;
+}
+
+async function assetNamed({ ctx }: Site, name: string): Promise<string> {
+  const query = ctx.db.selectFrom("assets").select("id").where("name", "=", name);
+  return (await query.executeTakeFirstOrThrow()).id;
+}
+
+test(
+  "AC-U91 the panel keeps its asset after a reload and gives the focus back when it closes",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(30));
+    for (const viewport of [DESKTOP, PHONE]) {
+      for (const path of ["/", `/packs/${packId}`]) {
+        const page = await site.open(path, { viewport });
+        const cell = cellOf(page, /^Stone 4,/);
+        await cell.focus();
+        const id = await focusedCell(page);
+        await page.keyboard.press("Enter");
+        const panel = panelOf(page);
+        await panel.getByRole("heading", { level: 1, name: "Stone 4" }).waitFor();
+        const isInPanel = () =>
+          page.evaluate<boolean>('document.activeElement.closest(".asset") !== null');
+        await until(isInPanel, "the focus in the panel");
+
+        await page.reload();
+        await panel.getByRole("heading", { level: 1, name: "Stone 4" }).waitFor();
+        assert.equal(new URL(page.url()).searchParams.get("asset"), id);
+        assert.equal(await isInPanel(), false, "A reload leaves the focus alone.");
+        await panel.getByRole("button", { name: "Close" }).click();
+        await panel.waitFor({ state: "detached" });
+        assert.equal(await focusedCell(page), id);
+
+        // Back opens it again, and Escape closes it too.
+        await page.goBack();
+        await panel.getByRole("heading", { level: 1, name: "Stone 4" }).waitFor();
+        await page.keyboard.press("Escape");
+        await panel.waitFor({ state: "detached" });
+        assert.equal(await focusedCell(page), id);
+        await page.close();
+      }
+    }
+  },
+);
+
+test("the panel follows from one asset to the next", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", plainAssets(3));
+  const page = await site.open("/", { viewport: DESKTOP });
+  await openAsset(page, "Stone 0");
+  const panel = await openAsset(page, "Stone 2");
+  await panel.getByText("Stone-2.dat").first().waitFor();
+  assert.equal(await panel.getByText("Stone-0.dat").count(), 0);
+  assert.equal(await page.locator("[data-asset][aria-current]").count(), 1);
+  await panel.getByRole("link", { name: "Castle" }).click();
+  await page.waitForURL(/\/packs\/\w{26}\?asset=\w{26}$/);
+  await panel.getByRole("heading", { level: 1, name: "Stone 2" }).waitFor();
+});
+
+test("AC-U93 pixel art is enlarged by whole numbers on every ground", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t, {
+    archives: {
+      "gems.zip": {
+        "Gem.png": await makePng(16, 24, "#ff0000"),
+        "Pearl.png": await makePng(16, 16),
+      },
+    },
+  });
+  for (const deviceScaleFactor of [1, 2]) {
+    const page = await site.open("/", { viewport: DESKTOP, deviceScaleFactor });
+    const panel = await openAsset(page, "Gem");
+    const picture = panel.getByRole("img", { name: "Gem" }).locator("img");
+    await picture.waitFor();
+    await until(async () => (await boxOf(picture)).width > 100, "the picture at its size");
+    const { width, height } = await boxOf(picture);
+    const times = (width * deviceScaleFactor) / 16;
+    assert.ok(Math.abs(times - Math.round(times)) < 0.01, `${times} times`);
+    assert.ok(Math.abs((height * deviceScaleFactor) / 24 - times) < 0.01);
+    assert.equal(
+      await page.evaluate(`getComputedStyle(document.querySelector(".stage img")).imageRendering`),
+      "pixelated",
+    );
+    await panel.getByText("Sprite, 16 × 24 pixels").waitFor();
+
+    const grounds = new Set<string>();
+    for (const ground of ["Light", "Dark", "Checks", "Grey"]) {
+      const button = panel.getByRole("button", { name: ground, exact: true });
+      await button.click();
+      assert.equal(await button.getAttribute("aria-pressed"), "true");
+      assert.equal(await panel.locator('.grounds [aria-pressed="true"]').count(), 1);
+      grounds.add(
+        await page.evaluate(
+          `(({ backgroundColor, backgroundImage }) => backgroundColor + backgroundImage)(getComputedStyle(document.querySelector(".stage")))`,
+        ),
+      );
+    }
+    assert.equal(grounds.size, 4);
+    // Its contrast would be another one on each ground.
+    assert.equal(await panel.locator(".stage[data-ground]").innerText(), "", "No text is there.");
+
+    // The next asset has the one that was chosen last.
+    await panel.getByRole("button", { name: "Dark", exact: true }).click();
+    const next = await openAsset(page, "Pearl");
+    const dark = next.getByRole("button", { name: "Dark", exact: true });
+    assert.equal(await dark.getAttribute("aria-pressed"), "true");
+  }
+});
+
+test("AC-Q7 an animation plays on the asset page", TEST_TIMEOUT, async (t) => {
+  const colors = ["#ff0000", "#00ff00", "#0000ff", "#ffff00"];
+  const frames = await Promise.all(
+    colors.map(async (color, n) => [`walk_0${n}.png`, await makePng(16, 16, color)] as const),
+  );
+  const site = await openSite(t, { archives: { "knight.zip": Object.fromEntries(frames) } });
+  const seeAll = async (stage: Locator): Promise<void> => {
+    const seen = new Set<string>();
+    await until(async () => {
+      seen.add((await stage.screenshot()).toString("base64"));
+      return seen.size >= 3;
+    }, "the frames of the animation");
+  };
+  const open = async (reducedMotion: "reduce" | "no-preference") => {
+    const page = await site.open("/", { viewport: DESKTOP, reducedMotion });
+    await page.locator("[data-asset]").click();
+    const stage = panelOf(page).locator(".stage");
+    await stage.locator("img, canvas").first().waitFor();
+    return { stage, button: (name: string) => panelOf(page).getByRole("button", { name }) };
+  };
+  const { stage, button } = await open("no-preference");
+  await seeAll(stage);
+  await button("Pause").click();
+  await stage.locator("canvas").waitFor();
+  await stage.locator("img").waitFor({ state: "detached" });
+  await button("Play").click();
+  await seeAll(stage);
+
+  const calm = await open("reduce");
+  await calm.stage.locator("canvas").waitFor();
+  assert.equal(await calm.stage.locator("img").count(), 0);
+  await calm.button("Play").click();
+  await seeAll(calm.stage);
+});
+
+test("AC-Q6 a failed preview shows the kind and says why", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t, {
+    archives: { "mixed.zip": { "Broken.png": "This is no picture.", "Notes.dat": "Some bytes." } },
+  });
+  const page = await site.open("/", { viewport: DESKTOP, expected: [NO_PREVIEW] });
+  const broken = await openAsset(page, "Broken");
+  const stage = broken.locator(".stage");
+  await stage.getByText("Sprite", { exact: true }).waitFor();
+  const answer = await page.evaluate<string>(
+    `fetch("/api/v1/assets/${await assetNamed(site, "Broken")}/preview?size=1024")
+      .then((response) => response.json()).then(({ error }) => error.message)`,
+  );
+  await stage.getByText(answer, { exact: true }).waitFor();
+});
+
+test("AC-U104 a preview that does not come is told in the panel", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t, {
+    archives: { "castle.zip": { "Wall.png": await makePng(16, 16) } },
+  });
+  const asset = await site.ctx.db
+    .selectFrom("assets")
+    .select(["id", "pack_id"])
+    .executeTakeFirstOrThrow();
+  const page = await site.open("about:blank");
+  // Nobody ever answers.
+  await page.route(/\/preview/, () => {});
+  await page.goto(`/packs/${asset.pack_id}?asset=${asset.id}`);
+  await panelOf(page).getByRole("heading").first().waitFor();
+  const waiting = panelOf(page).getByText("The picture is not there yet.");
+  assert.equal(await waiting.count(), 0, "Not at once, or it would flash.");
+  await page.clock.fastForward(1000);
+  await waiting.waitFor();
+});
+
+test("AC-U94 Copy Path copies the path, also without https", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const path = "Walls/Old (2)/Stone & Moss.dat";
+  await addPack(site.ctx, "Castle", [{ name: "Moss", paths: [path] }]);
+  for (const isSecure of [true, false]) {
+    const page = await site.open("about:blank", { viewport: DESKTOP });
+    // As on an address at home, where a browser does not give a page the clipboard.
+    if (!isSecure) {
+      await page.addInitScript(
+        "Object.defineProperty(navigator, 'clipboard', { value: undefined })",
+      );
+    }
+    await page.goto("/");
+    const panel = await openAsset(page, "Moss");
+    await panel.getByRole("button", { name: "Copy Path" }).click();
+    await panel.getByRole("button", { name: "Copied Path" }).waitFor();
+    const search = page.getByRole("searchbox");
+    await search.focus();
+    await page.keyboard.press("ControlOrMeta+V");
+    assert.equal(await search.inputValue(), path);
+  }
+});
+
+test("AC-U94 a name that an agent chose is marked", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", plainAssets(2));
+  const id = await assetNamed(site, "Stone 1");
+  const agent = withActor(site.ctx, { source: "agent", name: "indexer" });
+  await recordProvenance(agent, "asset", [id], ["name"]);
+  const page = await site.open("/", { viewport: DESKTOP });
+  const named = await openAsset(page, "Stone 1");
+  await named.getByText("An agent chose this name").waitFor();
+  const other = await openAsset(page, "Stone 0");
+  assert.equal(await other.getByText("An agent chose this name").count(), 0);
+});
+
+test("the files of an asset are listed with their sizes", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const paths = Array.from({ length: 120 }, (_, n) => `walk/${String(n).padStart(3, "0")}.dat`);
+  await addPack(site.ctx, "Castle", [{ name: "Walk", paths }]);
+  await site.ctx.db
+    .updateTable("files")
+    .set({ missing: 1 })
+    .where("rel_path", "=", "walk/001.dat")
+    .execute();
+  const page = await site.open("/", { viewport: DESKTOP });
+  const panel = await openAsset(page, "Walk");
+  await panel.getByRole("heading", { name: "120 Files" }).waitFor();
+  const files = panel.locator(".file-list > li");
+  assert.equal(await files.count(), 50);
+  assert.match(await files.first().innerText(), /000\.dat.*1 byte/s);
+  await files.nth(1).getByText("Gone from the disk").waitFor();
+  assert.equal(await files.nth(1).getByRole("link").count(), 0);
+  await panel.getByRole("button", { name: "Show All 120 Files" }).click();
+  await files.nth(119).waitFor();
+});
+
+test("AC-U91 the second click of a double-click does nothing else", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", plainAssets(60));
+  const page = await site.open("/", { viewport: DESKTOP });
+  // The panel comes under the pointer with the first click.
+  const { x, y, width } = await boxOf(cellsIn(shelfOf(page, "Castle")).nth(13));
+  const id = await cellsIn(shelfOf(page, "Castle")).nth(13).getAttribute("data-asset");
+  await page.mouse.dblclick(x + width / 2, y + 10);
+  await panelOf(page).getByRole("heading", { level: 1 }).waitFor();
+  await page.waitForURL((url) => url.searchParams.get("asset") === id);
+  await panelOf(page).getByRole("button", { name: "Close" }).dblclick();
+  await panelOf(page).waitFor({ state: "detached" });
+  assert.equal(new URL(page.url()).search, "");
+
+  // On a phone "Close" comes to where a cell is, and the second click is on it.
+  const phone = await site.open(`/packs/${packId}`, { viewport: PHONE });
+  await phone.locator("[data-asset]").first().click();
+  const close = panelOf(phone).getByRole("button", { name: "Close" });
+  const place = await boxOf(close);
+  await close.click();
+  await panelOf(phone).waitFor({ state: "detached" });
+  const [left, top] = [place.x + place.width / 2, place.y + place.height / 2];
+  const isOnCell = () =>
+    phone.evaluate<boolean>(
+      `document.elementFromPoint(${left}, ${top})?.closest("[data-asset]") != null`,
+    );
+  for (let tries = 0; tries < 50 && !(await isOnCell()); tries += 1) {
+    await phone.evaluate('document.querySelector("main").scrollTop += 10');
+  }
+  assert.ok(await isOnCell());
+  await phone.mouse.dblclick(left, top);
+  await panelOf(phone).getByRole("heading", { level: 1 }).waitFor();
+  assert.match(new URL(phone.url()).search, /asset=/);
+});
+
+test(
+  "AC-U98 audio plays with the controls of the browser and shows its length",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t, {
+      archives: {
+        "sounds.zip": { "Door Slam.wav": makeWav(3), "Broken.wav": makeWav(1).subarray(0, 30) },
+      },
+    });
+    const page = await site.open("/", { viewport: DESKTOP, expected: [NO_PREVIEW] });
+    const panel = await openAsset(page, "Door Slam");
+    await panel.getByText("Sound, 0:03 long").waitFor();
+    const audio = 'document.querySelector("audio")';
+    assert.equal(await page.evaluate(`${audio}.controls`), true);
+    await page.evaluate(`${audio}.muted = true`);
+    await page.evaluate(`${audio}.play()`);
+    await until(() => page.evaluate<boolean>(`${audio}.currentTime > 0.1`), "the sound");
+    assert.equal(await page.evaluate(`Math.round(${audio}.duration)`), 3);
+
+    const broken = await openAsset(page, "Broken");
+    await broken.getByText("This browser cannot play the file.").waitFor();
+    await broken.locator(".stage").getByText("Sound", { exact: true }).waitFor();
+  },
+);
+
+test("a font shows its sample", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t, {
+    archives: { "letters.zip": { "Runes.ttf": makeFont("triangle", ["A", "z"]) } },
+  });
+  const page = await site.open("/", { viewport: DESKTOP });
+  const panel = await openAsset(page, "Runes");
+  await panel.getByRole("img", { name: "Runes" }).locator("img").waitFor();
+  await panel.getByText("Font", { exact: true }).waitFor();
+});
