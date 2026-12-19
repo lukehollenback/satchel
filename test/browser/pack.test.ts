@@ -28,17 +28,28 @@ const MARGIN = 400;
 
 const status = (page: Page, text: string) =>
   page.getByRole("main").getByRole("status").filter({ hasText: text });
-/** Waits until the browser has drawn what was done last, and has told the page of a scroll. */
+/**
+ * Waits until the browser has drawn what was done last, and has told the page of a scroll. The clock
+ * of the tests replaces `requestAnimationFrame` by a timer, and this is called in a real frame.
+ */
 const drawn = (page: Page) =>
-  page.evaluate("new Promise((done) => requestAnimationFrame(() => setTimeout(done)))");
+  page.evaluate(`new Promise((done) => new ResizeObserver((_, observer) => {
+    observer.disconnect();
+    done();
+  }).observe(document.body))`);
 
 /**
- * Scrolls by a script, which no person can do. The page is told only with the next frame, and until
- * then it would keep the place where it was before.
+ * Scrolls by a script, which no person can do. The page is told only with the next frame, and a part
+ * of the list that arrives before puts the last place back. Then it scrolls again.
  */
 async function scrollTo(page: Page, top: number): Promise<void> {
-  await page.evaluate(`document.querySelector("main").scrollTop = ${top}`);
-  await drawn(page);
+  await until(async () => {
+    await page.evaluate(`document.querySelector("main").scrollTop = ${top}`);
+    await drawn(page);
+    return page.evaluate<boolean>(`(({ scrollTop, scrollHeight, clientHeight }) =>
+      Math.abs(scrollTop - Math.min(${top}, scrollHeight - clientHeight)) < 1
+    )(document.querySelector("main"))`);
+  }, `the scroll to ${top}`);
 }
 const assets = (page: Page) => cellsIn(page.getByRole("list", { name: /^Assets of / }));
 
