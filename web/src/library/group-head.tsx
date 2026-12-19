@@ -3,13 +3,13 @@ import { useEffect, useRef, useState } from "react";
 
 import type { Created, NamedGroup } from "../../../src/api/contract.ts";
 import { MAX_LABEL } from "../../../src/rules/value-fields.ts";
-import type { LibraryFilter } from "../address.ts";
+import { type LibraryFilter, withTags } from "../address.ts";
 import { sendJson } from "../api.ts";
 import { EditButton } from "../edit-button.tsx";
 import { EditForm, TextRow } from "../edit-form.tsx";
 import { Glyph } from "../glyph.tsx";
 import { useFocusHandedOn } from "../hand-on-focus.ts";
-import { useChange } from "../licenses/use-change.ts";
+import { type Change, useChange } from "../licenses/use-change.ts";
 import { go, readCurrentAddress } from "../navigation.tsx";
 import { keyOfRead, useRead } from "../queries.ts";
 import { useEdit, useEditState } from "../use-edit.ts";
@@ -32,7 +32,7 @@ const readingOf = (group: Group): readonly [path: string, params: URLSearchParam
  */
 function follow(group: Group, left: NamedGroup | null): void {
   const shown = readCurrentAddress();
-  const { collectionId, tag = [], ...others } = shown.filter;
+  const { collectionId, tag = [] } = shown.filter;
   const goTo = (filter: LibraryFilter): void => go({ ...shown, filter }, { isReplacing: true });
   if (group.kind === "collection") {
     if (collectionId === group.id && left !== null)
@@ -41,8 +41,7 @@ function follow(group: Group, left: NamedGroup | null): void {
   }
   if (!tag.includes(group.name)) return;
   const names = tag.flatMap((name) => (name !== group.name ? [name] : left ? [left.name] : []));
-  const collection = collectionId === undefined ? {} : { collectionId };
-  goTo({ ...others, ...collection, tag: [...new Set(names)] });
+  goTo(withTags(shown.filter, [...new Set(names)]));
 }
 
 export interface GroupHeadsProps {
@@ -138,14 +137,26 @@ function GroupEdit({ group, saved }: GroupEditProps) {
     },
     onSent: () => goOn(left.current),
   });
+  const removal = useChange<void, void>({
+    send: () => {
+      const shown = new URLSearchParams({ revision, count: String(saved.assets) });
+      return sendJson("DELETE", `/tags/${id}?${shown}`, {});
+    },
+    onSent: () => {
+      edit.cancel();
+      follow(group, null);
+    },
+  });
   const field = edit.field("name");
   const { taken } = edit;
+  // Each of them makes another tag of it, so one waits for the other.
+  const isBusy = edit.isSaving || removal.isPending;
   return (
     <div className="glass card edit-card">
       <EditForm
         label={kind === "tag" ? "Edit Tag" : "Edit Collection"}
         problem={edit.problem}
-        isSaving={edit.isSaving}
+        isSaving={isBusy}
         onSave={edit.save}
         onCancel={edit.cancel}
       >
@@ -155,7 +166,9 @@ function GroupEdit({ group, saved }: GroupEditProps) {
             <button
               type="button"
               className="plain"
+              aria-disabled={isBusy}
               onClick={({ currentTarget }) => {
+                if (isBusy) return;
                 // The button goes away, so the keyboard goes on in the name.
                 currentTarget.form?.querySelector("input")?.focus();
                 merge.current = { typed: field.value, into: taken.name };
@@ -169,31 +182,25 @@ function GroupEdit({ group, saved }: GroupEditProps) {
             </button>
           </div>
         )}
-        {kind === "tag" && (
-          <RemoveTag group={group} saved={saved} isSaving={edit.isSaving} onRemoved={edit.cancel} />
-        )}
+        {kind === "tag" && <RemoveTag assets={saved.assets} isBusy={isBusy} removal={removal} />}
       </EditForm>
     </div>
   );
 }
 
-interface RemoveTagProps extends GroupEditProps {
-  /** The tag is about to be another one, so its removal waits. */
-  readonly isSaving: boolean;
-  readonly onRemoved: () => void;
+interface RemoveTagProps {
+  /** How many lose the tag. */
+  readonly assets: number;
+  readonly isBusy: boolean;
+  readonly removal: Change<void>;
 }
 
-/** The first press only asks, with the number of assets that lose the tag. */
-function RemoveTag({ group, saved, isSaving, onRemoved }: RemoveTagProps) {
-  const { id, revision, assets } = saved;
+/**
+ * The first press only asks, with the number of assets. When that is another one by now, nothing is
+ * removed, and the button has the new one for a press of its own (AC-D22).
+ */
+function RemoveTag({ assets, isBusy, removal: { make, error } }: RemoveTagProps) {
   const [isAsking, setIsAsking] = useState(false);
-  const { make, isPending, error } = useChange<void, void>({
-    send: () => sendJson("DELETE", `/tags/${id}?${new URLSearchParams({ revision })}`, {}),
-    onSent: () => {
-      onRemoved();
-      follow(group, null);
-    },
-  });
   return (
     <div className="group-acts">
       {isAsking ? (
@@ -203,9 +210,9 @@ function RemoveTag({ group, saved, isSaving, onRemoved }: RemoveTagProps) {
           ref={(button) => button?.focus()}
           type="button"
           className="plain"
-          aria-disabled={isPending || isSaving}
+          aria-disabled={isBusy}
           onClick={() => {
-            if (!isSaving) make();
+            if (!isBusy) make();
           }}
         >
           <Glyph name="close" />

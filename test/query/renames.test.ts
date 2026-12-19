@@ -262,8 +262,8 @@ test("AC-U191 a tag is found by a former name, unless another one has that name 
     for (const name of ["plant", "wood"]) {
       await assert.rejects(getTagNamed(ctx, name), NotFoundError, "Nothing has it any more.");
     }
-    const { id, revision, assets: count } = await getTagNamed(ctx, "tree");
-    await removeTag(ctx, { id, revision, count });
+    const tree = await getTagNamed(ctx, "tree");
+    await removeTag(ctx, { id: tree.id, revision: tree.revision, count: tree.assets });
     await assert.rejects(getTagNamed(ctx, "tree"), NotFoundError);
   }));
 

@@ -514,6 +514,66 @@ test("AC-U191 a former name of a tag leads to the present one", TEST_TIMEOUT, as
   }
 });
 
+test(
+  "AC-D22 AC-U191 a tag that more assets have by now is not removed before it is told",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const { ctx } = site;
+    const castle = await addPack(ctx, "Castle", plainAssets(3), { tags: ["stone", "old"] });
+    const quarry = await addPack(ctx, "Quarry", plainAssets(5));
+    const page = await site.open("/?tag=stone&tag=old&tagMode=any", {
+      viewport: DESKTOP,
+      expected: [/409 \(Conflict\)/],
+    });
+    const stone = groupOf(page, "stone");
+    await button(stone, "Edit").click();
+    await button(stone, "Remove Tag").click();
+    await button(stone, "Remove From 3 Assets").waitFor();
+    await editPackShown(ctx, quarry, { tags: ["stone"] });
+    await button(stone, "Remove From 3 Assets").click();
+    await untilFocused(button(stone, "Remove From 8 Assets"), "the new number");
+    await stone.getByRole("alert").getByText("is on 8 assets now").waitFor();
+    assert.equal((await getTagNamed(ctx, "stone")).assets, 8);
+
+    // The library is filtered by one tag then, so all of them and any of them are the same.
+    await page.keyboard.press("Enter");
+    await page.waitForURL(/\?tag=old$/);
+    const tagsOf = async (id: string) => (await getPack(ctx, id)).tags.map((tag) => tag.name);
+    assert.deepEqual([await tagsOf(castle), await tagsOf(quarry)], [["old"], []]);
+  },
+);
+
+test("AC-U191 a removal and Save wait for each other", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", plainAssets(3), { tags: ["stone", "wood"] });
+  const form = (page: Page) => page.getByRole("form", { name: "Edit Tag" });
+  const sure = "Remove From 3 Assets";
+  for (const [tag, first, other, left] of [
+    ["stone", sure, "Save", ""],
+    ["wood", "Save", sure, "?tag=timber"],
+  ] as const) {
+    const page = await site.open(`/?tag=${tag}`, { viewport: DESKTOP });
+    const changes = watchChanges(page);
+    const held = deferred();
+    await page.route(/\/api\/v1\/tags\/(?!named)/, async (route) => {
+      await held.promise;
+      await route.continue();
+    });
+    await button(page.locator(".group-head"), "Edit").click();
+    await field(form(page), "Name").fill("timber");
+    await button(form(page), "Remove Tag").click();
+    await button(form(page), first).click();
+    await form(page).locator('[type="submit"][aria-disabled="true"]').waitFor();
+    await button(form(page), other).click({ force: true });
+    held.resolve();
+    await page.waitForURL((url) => url.search === left);
+    await form(page).waitFor({ state: "detached" });
+    assert.equal(changes.length, 1, `Only ${first}.`);
+    await page.close();
+  }
+});
+
 test("AC-U191 a tag that nothing has gets no heading", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   await addPack(site.ctx, "Castle", plainAssets(2), { tags: ["old"] });
