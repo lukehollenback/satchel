@@ -15,6 +15,7 @@ import {
   focusedCell,
   panelOf,
   plainAssets,
+  scrollTo,
   seen,
   shelfOf,
   until,
@@ -200,14 +201,7 @@ test("AC-U192 another policy keeps the place in a long list", TEST_TIMEOUT, asyn
   const packId = await addPack(site.ctx, "Castle", plainAssets(900), { license: "confirmed" });
   const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
   await cellOf(page, "Stone 0").waitFor();
-  const scroll = (top: number) =>
-    page.evaluate(`document.querySelector("main").scrollTop = ${top}`);
-  await until(async () => {
-    await scroll(3000);
-    return (await page.evaluate<number>(`document.querySelector("main").scrollTop`)) === 3000;
-  }, "the list to be long enough");
-  // The cells there are drawn a moment after the scroll.
-  await until(async () => (await seen(page, "whole")).length > 0, "a cell in view");
+  await scrollTo(page, 3000);
   const [first] = await seen(page, "whole");
   for (const name of [DEFAULT, "AI Training", "No Policy"]) {
     await switcherOf(page).selectOption(name);

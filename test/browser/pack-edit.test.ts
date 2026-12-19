@@ -15,9 +15,9 @@ import {
   boxOf,
   drawn,
   plainAssets,
+  scrollTo,
   seen,
   tabTo,
-  until,
   untilFocused,
   waitForPacks,
 } from "../support/library-page.ts";
@@ -267,17 +267,6 @@ test("AC-U95 a pack that gets another collection keeps its assets", TEST_TIMEOUT
 async function placeOf(page: Page): Promise<{ readonly id: string; readonly y: number }> {
   const id = (await seen(page, "whole"))[0] ?? assert.fail("There are cells in view.");
   return { id, y: (await boxOf(page.locator(`[data-asset="${id}"]`))).y };
-}
-
-/** Scrolls by a script, and waits until the page has heard of it and shows the cells there. */
-async function scrollTo(page: Page, top: number): Promise<void> {
-  await until(async () => {
-    await page.evaluate(`document.querySelector("main").scrollTop = ${top}`);
-    await drawn(page);
-    await drawn(page);
-    return page.evaluate<boolean>(`document.querySelector("main").scrollTop === ${top}`);
-  }, `the scroll to ${top}`);
-  await until(async () => (await seen(page)).length > 5, "the cells there");
 }
 
 test(

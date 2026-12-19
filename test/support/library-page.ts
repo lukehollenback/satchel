@@ -151,3 +151,14 @@ export async function logOut(page: Page): Promise<void> {
   await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Log Out" }).click();
 }
+
+/** Scrolls by a script, and waits until the page has heard of it and shows the cells there. */
+export async function scrollTo(page: Page, top: number): Promise<void> {
+  await until(async () => {
+    await page.evaluate(`document.querySelector("main").scrollTop = ${top}`);
+    await drawn(page);
+    await drawn(page);
+    return page.evaluate<boolean>(`document.querySelector("main").scrollTop === ${top}`);
+  }, `the scroll to ${top}`);
+  await until(async () => (await seen(page)).length > 5, "the cells there");
+}
