@@ -31,6 +31,17 @@ export function searchWords(text: string): string {
   ].join(" ");
 }
 
+/**
+ * Whether what was typed begins at one of the words of a name. It does not matter how either of
+ * them separates its words, or whether it writes them as one. Every name begins with nothing.
+ */
+export function beginsAtWord(name: string, typed: string): boolean {
+  const wordsOf = (text: string) => wordRuns(text).flatMap((run) => run.words);
+  const start = wordsOf(typed).join("");
+  const words = wordsOf(name);
+  return start === "" || words.some((_, from) => words.slice(from).join("").startsWith(start));
+}
+
 /** Each word of many paths once. The frames of an animation would repeat the same ones. */
 export function searchWordsOfPaths(paths: readonly string[]): string {
   return [...new Set(paths.flatMap((path) => searchWords(path).split(" ")))].join(" ");

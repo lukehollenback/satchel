@@ -12,6 +12,7 @@ import { applySidecar } from "../../src/sidecar/apply.ts";
 import { parseSidecar } from "../../src/sidecar/schema.ts";
 import { writeZip, type ZipEntries } from "../support/archives.ts";
 import { dumpLibrary } from "../support/dump.ts";
+import { namesFound } from "../support/edits.ts";
 import { mergeShown, splitShown } from "../support/grouping.ts";
 import {
   archiveRows,
@@ -1124,6 +1125,26 @@ test("a collection that differs only in case or spacing is the same one", () =>
       (await packRows(lib.ctx)).map((pack) => pack.root_path),
       ["tile-sets/pack-0", "tile-sets/pack-1", "tile-sets/pack-2", "c/pack-3", "c-2/pack-4"],
     );
+  }));
+
+test("a vendor that differs only in case or spacing is the same one, and holds no folder", () =>
+  withImportLibrary(async (lib) => {
+    for (const [n, vendor] of ["Blue Sky", " blue  SKY", "bluesky", "Blue-Sky"].entries()) {
+      const sidecar = sidecarJson({ name: `Pack ${n}`, vendor });
+      await importPack(lib, dats(`file${n}`), sidecar, `p${n}x.zip`);
+    }
+    const vendors = await lib.ctx.db.selectFrom("vendors").select(["name", "slug"]).execute();
+    assert.deepEqual(vendors, [
+      { name: "Blue Sky", slug: "blue-sky" },
+      { name: "Blue-Sky", slug: "blue-sky-2" },
+    ]);
+    const packs = await packRows(lib.ctx);
+    assert.equal(new Set(packs.map((pack) => pack.vendor_id)).size, 2);
+    assert.ok(packs.every((pack) => !pack.root_path.includes("blue")));
+    const { vendor, provenance } = await getPack(lib.ctx, packs[2]?.id ?? "");
+    assert.equal(vendor?.name, "Blue Sky");
+    assert.ok(provenance.some(({ field, source }) => field === "vendor" && source === "importer"));
+    assert.equal((await namesFound(lib.ctx, "blue sky")).length, 4);
   }));
 
 test("hostile names stay inside the library and become plain folders", () =>

@@ -30,7 +30,7 @@ Satchel imports game asset archives from a folder and keeps a catalog of them in
 - Each license has a page with what it allows, saved copies of its text and the packs that have it, and one person confirms it for all of them.
 - A policy says which license terms a project needs. The library and each pack show which assets it allows, and what it blocks is dimmed.
 - The purchase of a pack can be noted with it: the seller, the order, the seats and the license that was bought.
-- Packs, assets, collections, tags and licenses can be edited. What a person wrote is not replaced by a later import.
+- Packs, assets, collections, vendors, tags and licenses can be edited. What a person wrote is not replaced by a later import.
 - A person marks packs as reviewed, one by one or many at once.
 - The whole catalog can be exported as a sidecar beside each archive. Archives and sidecars together bring it back in another Satchel, where a person restores what they trust.
 - `satchel serve` has these pages and the HTTP API behind them. It listens only to its own computer until you change that, and can ask for a password.

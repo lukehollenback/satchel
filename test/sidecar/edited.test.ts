@@ -7,7 +7,12 @@ import { writeFields } from "../../src/query/fields.ts";
 import { getLicense } from "../../src/query/license-admin.ts";
 import { ensureLicense } from "../../src/query/licenses.ts";
 import { getPack } from "../../src/query/pack-details.ts";
-import { getPackGroup, renamePackGroup } from "../../src/query/pack-groups.ts";
+import {
+  getPackGroup,
+  PACK_GROUP_KINDS,
+  PACK_GROUP_TABLES,
+  renamePackGroup,
+} from "../../src/query/pack-groups.ts";
 import { replaceTags } from "../../src/query/tags.ts";
 import { writeZip } from "../support/archives.ts";
 import {
@@ -464,40 +469,45 @@ test("AC-D16 a late sidecar does not bring back a pack that was set aside", () =
     assert.equal(await status(), "analyzed");
   }));
 
-test("AC-D13 AC-D14 sidecars follow a renamed collection, and no folder moves", () =>
-  withImportLibrary(async (lib) => {
-    const { ctx } = lib;
-    const { packId, late } = await importPack(lib, ["a"], sidecarJson(PACK));
-    const before = await filesUnder(lib.config.libraryRoot);
-    const { collection } = await getPack(ctx, packId);
-    const shown = { id: collection?.id ?? "" };
-    const { revision } = await getPackGroup(ctx, "collection", shown.id);
-    await renamePackGroup(ctx, "collection", { ...shown, revision, name: "Outdoors" });
-    await late(sidecarJson(PACK));
-    assert.equal((await getPack(ctx, packId)).collection?.name, "Outdoors");
-    assert.deepEqual(await filesUnder(lib.config.libraryRoot), before);
+for (const kind of PACK_GROUP_KINDS) {
+  test(`AC-D13 AC-D14 sidecars follow a renamed ${kind}, and no folder moves`, () =>
+    withImportLibrary(async (lib) => {
+      const { ctx } = lib;
+      const { packId, late } = await importPack(lib, ["a"], sidecarJson(PACK));
+      const before = await filesUnder(lib.config.libraryRoot);
+      const shown = { id: (await getPack(ctx, packId))[kind]?.id ?? "" };
+      const { revision } = await getPackGroup(ctx, kind, shown.id);
+      await renamePackGroup(ctx, kind, { ...shown, revision, name: "Outdoors" });
+      await late(sidecarJson(PACK));
+      assert.equal((await getPack(ctx, packId))[kind]?.name, "Outdoors");
+      assert.deepEqual(await filesUnder(lib.config.libraryRoot), before);
 
-    await writeZip(await lib.inDownloads("second.zip"), { "z.dat": "z" });
-    const second = sidecarJson({ ...PACK, name: "Second" }, [], {
-      archive: { name: "second.zip" },
-    });
-    await writeSidecar(lib, "second.zip", second);
-    await scanAndImport(lib);
-    const packs = await packRows(ctx);
-    assert.equal(packs.length, 2);
-    assert.equal(new Set(packs.map((pack) => pack.collection_id)).size, 1);
+      await writeZip(await lib.inDownloads("second.zip"), { "z.dat": "z" });
+      const second = sidecarJson({ ...PACK, name: "Second" }, [], {
+        archive: { name: "second.zip" },
+      });
+      await writeSidecar(lib, "second.zip", second);
+      await scanAndImport(lib);
+      const packs = await packRows(ctx);
+      assert.equal(packs.length, 2);
+      assert.equal(new Set(packs.map((pack) => pack[`${kind}_id`])).size, 1);
 
-    // A sidecar that names another one takes the last pack of a collection away.
-    for (const { id } of packs) await editPackShown(ctx, id, { tags: [] });
-    await late(sidecarJson({ ...PACK, collection: "Other" }));
-    const names = await ctx.db.selectFrom("collections").select("name").orderBy("name").execute();
-    assert.deepEqual(names, [{ name: "Other" }, { name: "Outdoors" }]);
-    await ctx.db.deleteFrom("provenance").where("field", "=", "collection").execute();
-    await late(sidecarJson({ ...PACK, collection: "Outdoors" }));
-    assert.deepEqual(await ctx.db.selectFrom("collections").select("name").execute(), [
-      { name: "Outdoors" },
-    ]);
-  }));
+      // A sidecar that names another one takes the last pack of it away.
+      for (const { id } of packs) await editPackShown(ctx, id, { tags: [] });
+      await late(sidecarJson({ ...PACK, [kind]: "Other" }));
+      const names = await ctx.db
+        .selectFrom(PACK_GROUP_TABLES[kind])
+        .select("name")
+        .orderBy("name")
+        .execute();
+      assert.deepEqual(names, [{ name: "Other" }, { name: "Outdoors" }]);
+      await ctx.db.deleteFrom("provenance").where("field", "=", kind).execute();
+      await late(sidecarJson({ ...PACK, [kind]: "Outdoors" }));
+      assert.deepEqual(await ctx.db.selectFrom(PACK_GROUP_TABLES[kind]).select("name").execute(), [
+        { name: "Outdoors" },
+      ]);
+    }));
+}
 
 test("AC-D14 a sidecar with the former name of a license means the renamed one", () =>
   withImportLibrary(async (lib) => {
