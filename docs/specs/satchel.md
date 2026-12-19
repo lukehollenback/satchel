@@ -1302,7 +1302,7 @@ When something fails before step 4, nothing was visible. When it fails in step 4
 #### Acceptance criteria
 
 - **AC-U160** Each label, button, heading and value of Satchel is in Title Case, and every other text of it is a sentence with a capital letter and a period.
-- **AC-U161** A notice has the same glyph, title, fact and form in the Inbox and on the page or in the panel of what it is about. Two archives whose long names differ only in the middle can be told apart on a window of 320 px, also in Recent Activity. Its subject is a link there, and is left out on its own page and in its own panel. While a license has the notice "License Not Confirmed", its page says that state nowhere else.
+- **AC-U161** A notice has the same glyph, title, fact and form in the Inbox and on the page or in the panel of what it is about. Two archives whose long names differ only in the middle can be told apart on a window of 320 px, also in Recent Activity. Its subject is a link there, and is left out on its own page and in its own panel. While a license has the notice "License Not Confirmed", its page says that state nowhere else. Two actions that stand one below the other end at the same edge.
 - **AC-U162** The panel of a pack shows its notices and those of its license, and the panel of an asset also its own. One that is about many packs can be dismissed only in the Inbox. Each leaves all pages when it is settled or dismissed.
 - **AC-U163** Each type of notice has its own title and glyph, and no glyph stands for two things.
 - **AC-U164** Glyphs are shown only at whole multiples of their grid, and each one that stands alone has a text alternative.

@@ -180,6 +180,17 @@ test(
   },
 );
 
+test("AC-U161 actions below each other end at the same edge", TEST_TIMEOUT, async (t) => {
+  const site = await openWithWork(t);
+  const page = await site.open("/inbox", { viewport: { width: 390, height: 844 } });
+  const item = itemOf(page, "Not Reviewed");
+  await item.waitFor();
+  const main = await boxOf(item.locator(".notice-acts > .act"));
+  const dismiss = await boxOf(button(item, "Dismiss"));
+  assert.ok(dismiss.y >= main.y + main.height - 1, "It is below the main action.");
+  assert.equal(Math.round(dismiss.x + dismiss.width), Math.round(main.x + main.width));
+});
+
 test("AC-U168 AC-U36 one kind of subject is chosen above the list", TEST_TIMEOUT, async (t) => {
   const site = await openWithWork(t);
   const page = await site.open("/inbox");
