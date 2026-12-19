@@ -1,20 +1,28 @@
-import { type ReactNode, type SubmitEvent, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type SubmitEvent, useEffect, useId, useRef } from "react";
 
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
+import { Glyph } from "../glyph.tsx";
 import { keepEnterFromChoices } from "../keep-enter.ts";
 import { Problem } from "../licenses/problem.tsx";
+import { CopyPath } from "./copy-path.tsx";
 import { MergeForm } from "./merge-form.tsx";
 import type { Regrouped } from "./regrouped.tsx";
 import { SplitForm } from "./split-form.tsx";
 
-export interface RegroupProps {
+export type RegroupForm = "split" | "merge";
+
+interface RegroupSteps {
   readonly asset: AssetDetailsView;
   readonly onDone: (done: Regrouped) => void;
 }
 
-/** How a person corrects which files belong together (spec §5.4). */
-export function Regroup({ asset, onDone }: RegroupProps) {
-  const [open, setOpen] = useState<"split" | "merge" | null>(null);
+export interface RegroupProps extends RegroupSteps {
+  readonly open: RegroupForm | null;
+  readonly onOpen: (form: RegroupForm | null) => void;
+}
+
+/** What is done with the files: copy their path, or correct which belong together (spec §5.4). */
+export function Regroup({ asset, onDone, open, onOpen }: RegroupProps) {
   /** The form that was cancelled, whose button gets the focus back. */
   const cancelled = useRef<typeof open>(null);
   const split = useRef<HTMLButtonElement>(null);
@@ -29,30 +37,32 @@ export function Regroup({ asset, onDone }: RegroupProps) {
     asset,
     onCancel: () => {
       cancelled.current = open;
-      setOpen(null);
+      onOpen(null);
     },
     onDone: (done: Regrouped) => {
-      setOpen(null);
+      onOpen(null);
       onDone(done);
     },
   };
   if (open === "split") return <SplitForm {...form} />;
   if (open === "merge") return <MergeForm {...form} />;
   return (
-    <p className="regroup-acts">
+    <CopyPath path={asset.path}>
       {asset.files.length > 1 && (
-        <button ref={split} type="button" className="plain" onClick={() => setOpen("split")}>
+        <button ref={split} type="button" className="plain" onClick={() => onOpen("split")}>
+          <Glyph name="split" />
           Split Asset
         </button>
       )}
-      <button ref={merge} type="button" className="plain" onClick={() => setOpen("merge")}>
+      <button ref={merge} type="button" className="plain" onClick={() => onOpen("merge")}>
+        <Glyph name="merge" />
         Merge
       </button>
-    </p>
+    </CopyPath>
   );
 }
 
-export interface RegroupFormProps extends RegroupProps {
+export interface RegroupFormProps extends RegroupSteps {
   readonly onCancel: () => void;
 }
 
@@ -102,7 +112,7 @@ export function FormFrame({
       <h2 id={id}>{title}</h2>
       {children}
       <Problem text={problem} />
-      <div className="regroup-acts">
+      <div className="asset-acts">
         <button
           type="submit"
           className="act"

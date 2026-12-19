@@ -762,7 +762,7 @@ test("AC-S16 the license of an entry reaches its files also after a person split
       const { warnings } = await applyTo(lib, sidecar);
       assert.deepEqual(await fileLicenses(lib), given);
       assert.deepEqual(warnings, [
-        'The entry "Walk_00.png" was not applied, because a person split or merged the asset of one of its files. Its license "House Terms" applies to all of its files.',
+        'The entry "Walk_00.png" was not applied, because a person split or merged one of its assets. Its license "House Terms" applies to all of its files.',
       ]);
     }
   }));
@@ -781,7 +781,7 @@ test("AC-S16 a license that a person chose stays, and the entry's still reaches 
     assert.equal(warnings.length, 1);
     assert.match(
       warnings[0] ?? "",
-      /Its license "House Terms" applies to 2 of its 3 files\. It was not given to "Walk_02.png", because a person chose or confirmed another one\.$/,
+      /Its license "House Terms" was not given to "Walk_02.png", because a person chose or confirmed another one\.$/,
     );
   }));
 
@@ -801,7 +801,7 @@ test("AC-S16 an asset with other files keeps its license, and the warning names 
     assert.equal(warnings.length, 1);
     assert.match(
       warnings[0] ?? "",
-      /Its license "House Terms" applies to 2 of its 3 files\. It was not given to "Walk_00.png", because an asset keeps its license when it also has files that are not in the entry\.$/,
+      /Its license "House Terms" was not given to "Walk_00.png", because its asset has files that are not in the entry\.$/,
     );
     // Nothing is missing when the asset is under the same license anyway.
     const same = sidecarJson(pack, [{ files: ["Walk_00.png", "b.dat"], ...pack }]);
@@ -832,7 +832,7 @@ test("AC-S10 the license of an entry across licenses still reaches its files", (
     assert.equal(warnings.length, 1);
     assert.match(
       warnings[0] ?? "",
-      /were not grouped.*"Old Terms" and "CC0 1\.0" and 1 more\. Its license "House Terms" applies to 2 of its 3 files\. It was not given to "d\.dat", because a person chose or confirmed another one\.$/,
+      /were not grouped.*"Old Terms" and "CC0 1\.0" and 1 more\. Its license "House Terms" was not given to "d\.dat", because a person chose or confirmed another one\.$/,
     );
   }));
 
@@ -879,7 +879,7 @@ test("AC-S16 the first group that gives a file a license wins, and a description
     assert.equal((await fileLicenses(lib))["Walk_00.png"], "Other Terms, proposed");
     assert.match(
       turned.find((warning) => warning.startsWith('The entry "Walk_00.png"')) ?? "",
-      /applies to 1 of its 3 files\. It was not given to "Walk_00.png" and 1 more, because an earlier entry gives them another one\./,
+      /was not given to "Walk_00.png" and 1 more, because an earlier entry gives them another one\./,
     );
   }));
 
@@ -1015,7 +1015,7 @@ test("a slug and a name that disagree are reported once per sidecar", () =>
     await importPack(lib, dats("a", "b"), sidecarJson({ license }, assets));
     const { warnings } = await sidecarReportOf(lib);
     assert.equal(warnings.length, 1);
-    assert.match(warnings[0] ?? "", /"MIT License".*"CC0 1\.0"/);
+    assert.match(warnings[0] ?? "", /"CC0 1\.0".*"MIT License"/);
   }));
 
 test("a person's tags stay, and the sidecar replaces the others", () =>
@@ -1094,7 +1094,7 @@ test("a sidecar made for another archive is applied with a warning", () =>
   withImportLibrary(async (lib) => {
     const archive = { name: "pack.zip", sha256: "0".repeat(64) };
     await importPack(lib, dats("oak"), sidecarJson({}, [], { archive }));
-    assert.match((await sidecarReportOf(lib)).warnings.join(), /different archive/);
+    assert.match((await sidecarReportOf(lib)).warnings.join(), /another archive/);
     assert.equal((await packRows(lib.ctx))[0]?.name, "Forest Tiles");
 
     const { sha256 } = (await archiveRows(lib.ctx))[0] ?? {};

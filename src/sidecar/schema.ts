@@ -188,7 +188,7 @@ export function parseSidecar(text: string): Sidecar {
     content = JSON.parse(text);
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : String(cause);
-    throw new SidecarError(`The sidecar is not valid JSON. ${reason}.`, { cause });
+    throw new SidecarError(`The sidecar is not valid JSON: ${reason}.`, { cause });
   }
   // The schema limits each list, but reports every bad item, and many lists can add up.
   for (const [field, count] of Object.entries(countListed(content))) {

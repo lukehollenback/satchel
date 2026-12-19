@@ -489,9 +489,10 @@ test("paths of a sidecar that match nothing are listed, at most three of them by
   return withSidecar(sidecarJson({}, entries), async (lib) => {
     const item = await onlyItem(lib.ctx, "sidecar");
     assert.equal(item.problem, "unmatched");
+    assert.equal(item.paths, 5);
     assert.equal(
       item.detail,
-      'Paths without a file in the pack: "1.png", "2.png", "<i>3</i>.png" and 2 more.',
+      'No file in the pack has these paths: "1.png", "2.png", "<i>3</i>.png" and 2 more.',
     );
     await writeSidecar(lib, "pack.zip", sidecarJson());
     await scan(lib);
@@ -511,7 +512,7 @@ test("a path of a sidecar that could mean several files is listed too", () =>
     const { problem, detail } = await onlyItem(lib.ctx, "sidecar");
     assert.deepEqual(
       [problem, detail],
-      ["unmatched", 'Paths that could be more than one file: "oak.dat".'],
+      ["unmatched", 'These paths could mean several files: "oak.dat".'],
     );
   }));
 

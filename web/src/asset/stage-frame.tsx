@@ -1,6 +1,7 @@
 import type { ReactNode, RefObject } from "react";
 
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
+import { Glyph } from "../glyph.tsx";
 import { KIND_NAMES } from "../words.ts";
 import { GROUND_LABELS, type Ground, useGround } from "./ground.ts";
 
@@ -10,10 +11,11 @@ export interface UnseenProps {
   readonly children: ReactNode;
 }
 
-/** Stands in for what cannot be shown (AC-Q6). */
+/** Stands in for what cannot be shown, and says why (AC-Q6). */
 export function Unseen({ kind, children }: UnseenProps) {
   return (
     <div className="stage unseen-asset">
+      <Glyph name={kind} size={48} />
       <b>{KIND_NAMES[kind]}</b>
       <span>{children}</span>
     </div>
@@ -63,8 +65,8 @@ interface GroundsProps {
 function Grounds({ ground, onChoose }: GroundsProps) {
   const grounds = Object.keys(GROUND_LABELS) as Ground[];
   return (
-    <fieldset className="grounds">
-      <legend>Background</legend>
+    // biome-ignore lint/a11y/useSemanticElements: it is a row of buttons, and no part of a form.
+    <div className="segments grounds" role="group" aria-label="Background">
       {grounds.map((each) => (
         <button
           key={each}
@@ -75,6 +77,6 @@ function Grounds({ ground, onChoose }: GroundsProps) {
           {GROUND_LABELS[each]}
         </button>
       ))}
-    </fieldset>
+    </div>
   );
 }

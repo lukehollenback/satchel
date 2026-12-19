@@ -88,6 +88,8 @@ export type InboxItem = InboxItemBase &
         readonly path: string;
         readonly problem: "changed" | "invalid" | "unmatched";
         readonly detail: string;
+        /** How many of its paths do not fit, or null when that is not the problem. */
+        readonly paths: number | null;
       }
     | {
         readonly type: "file-missing";
@@ -399,6 +401,7 @@ async function findSidecarProblems({ db }: Context): Promise<readonly Notice[]> 
       problem: "changed" | "invalid" | "unmatched",
       detail: string,
       content: string | null,
+      paths: number | null = null,
     ): Notice => ({
       item: {
         type: "sidecar",
@@ -410,6 +413,7 @@ async function findSidecarProblems({ db }: Context): Promise<readonly Notice[]> 
         path: row.path,
         problem,
         detail,
+        paths,
       },
       packIds: row.pack_id === null ? [] : [row.pack_id],
       licenseId: null,
@@ -421,10 +425,12 @@ async function findSidecarProblems({ db }: Context): Promise<readonly Notice[]> 
       return [item("invalid", row.sidecar_error, row.sidecar_refused)];
     }
     const lists = [
-      namePaths("Paths without a file in the pack", row.unmatched, row.unmatchedCount),
-      namePaths("Paths that could be more than one file", row.ambiguous, row.ambiguousCount),
+      namePaths("No file in the pack has these paths", row.unmatched, row.unmatchedCount),
+      namePaths("These paths could mean several files", row.ambiguous, row.ambiguousCount),
     ].filter((text) => text !== null);
-    return lists.length === 0 ? [] : [item("unmatched", lists.join(" "), row.sidecar_sha256)];
+    if (lists.length === 0) return [];
+    const paths = row.unmatchedCount + row.ambiguousCount;
+    return [item("unmatched", lists.join(" "), row.sidecar_sha256, paths)];
   });
 }
 

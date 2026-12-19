@@ -456,7 +456,7 @@ const MARKED_FILES = [
   { path: "b.dat", size: 1 },
 ];
 const KEPT_WARNING =
-  'The folder "unsorted/pack" was left alone, because Satchel cannot prove that an unfinished import made everything in it.';
+  'The folder "unsorted/pack" was left alone, because somebody may have used it.';
 
 async function warningsOf(ctx: Context, path: string): Promise<readonly string[]> {
   return JSON.parse((await archiveAt(ctx, path)).report ?? "{}").warnings;
@@ -740,7 +740,7 @@ test("AC-I23 the report names a kept folder after imports that were held or fail
     const source = await lib.inDownloads("pack.zip");
     const aside = await lib.inDownloads("aside.tmp");
     await rename(source, aside);
-    await assert.rejects(importArchive(lib.ctx, lib.config, id), /no longer in the downloads/);
+    await assert.rejects(importArchive(lib.ctx, lib.config, id), /not in downloads any more/);
     await rename(aside, source);
     await importArchive(lib.ctx, lib.config, id);
     await assertAddedFileIsKept(lib);
@@ -819,7 +819,7 @@ test("a pack that holds a file named like its own marker fails with a clear reas
       .execute();
     await assert.rejects(
       importArchive(lib.ctx, lib.config, id),
-      /holds "\.satchel-import-\w+", a name that Satchel needs/,
+      /has a file "\.satchel-import-\w+", a name that Satchel needs/,
     );
     assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), []);
   }));
@@ -859,7 +859,7 @@ test("AC-I4 a moved folder does not stay behind when its archive is gone at the 
   withImportLibrary(async (lib) => {
     const id = await leaveMovedFolder(lib);
     await rm(await lib.inDownloads("pack.zip"));
-    await assert.rejects(importArchive(lib.ctx, lib.config, id), /no longer in the downloads/);
+    await assert.rejects(importArchive(lib.ctx, lib.config, id), /not in downloads any more/);
     assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), []);
     assert.equal((await packRows(lib.ctx))[0]?.root_path, `.satchel-tmp/${id}`);
   }));
@@ -920,7 +920,7 @@ function importWithMeddling(
   return withFsHook({ before }, () => importArchive(lib.ctx, lib.config, id));
 }
 
-const INTERRUPTED = "The import was interrupted 3 times and was not tried again. Use retry.";
+const INTERRUPTED = "The import was interrupted 3 times.";
 
 test("AC-A12 an import that was started 3 times fails, leaves nothing behind, and can be retried", () =>
   withImportLibrary(async (lib) => {
@@ -1062,7 +1062,7 @@ for (const [moment, isMoment] of [
       };
       await assert.rejects(
         withFsHook({ after }, () => importArchive(lib.ctx, lib.config, id)),
-        /files changed while/,
+        /files changed during/,
       );
       assert.equal(vanished, 1);
       assert.deepEqual(await filesUnder(lib.inLibrary("unsorted")), []);
@@ -1138,11 +1138,11 @@ async function importWithFailingFlush(
 test("AC-I28 a flush that fails fails the import, leaves nothing behind and can be retried", () =>
   withImportLibrary(async (lib) => {
     const cases = [
-      ["file", "TEMP/sub/file.dat", "EIO", /disk reported an error \(EIO\)/],
+      ["file", "TEMP/sub/file.dat", "EIO", /disk reported the error EIO\./],
       ["full", "TEMP/sub/full.dat", "ENOSPC", /disk is full/],
-      ["odd", "TEMP/sub/odd.dat", "EINVAL", /disk reported an error \(EINVAL\)/],
-      ["folder", "TEMP/sub", "EIO", /disk reported an error \(EIO\)/],
-      ["moved", "unsorted", "EIO", /disk reported an error \(EIO\)/],
+      ["odd", "TEMP/sub/odd.dat", "EINVAL", /disk reported the error EINVAL\./],
+      ["folder", "TEMP/sub", "EIO", /disk reported the error EIO\./],
+      ["moved", "unsorted", "EIO", /disk reported the error EIO\./],
     ] as const;
     for (const [name, path, code, reason] of cases) {
       const id = await importWithFailingFlush(lib, name, path, code);
@@ -1618,7 +1618,7 @@ test("AC-I40 a folder pack says which sidecars in it were not applied, and how t
     });
     await scanAndImport(lib);
     assert.deepEqual(await warningsOf(lib.ctx, "Assets"), [
-      'This folder is one pack, so 3 sidecars in it were not applied: "art/castle.satchel.json", "barn.zip.satchel.json", and "more/hill.zip.satchel.json". To use them, put the archives and folders that they belong to into downloads on their own, each with its sidecar. Or take the loose files out of the folder and rename it.',
+      'This folder is one pack, so 3 sidecars in it were not applied: "art/castle.satchel.json", "barn.zip.satchel.json", and "more/hill.zip.satchel.json". Put their archives and folders into downloads on their own to use them.',
     ]);
     const names = async () => (await packRows(lib.ctx)).map((pack) => pack.name);
     assert.deepEqual(await names(), ["Assets"]);

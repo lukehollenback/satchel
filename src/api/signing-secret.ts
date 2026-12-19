@@ -23,6 +23,6 @@ export async function ensureSigningSecret(dataDir: string): Promise<string> {
     return secret;
   }
   throw new Error(
-    `The file "${path}" does not hold a signing secret. Delete it, and Satchel makes a new one at the next start. Everybody then has to log in again.`,
+    `The file "${path}" holds no signing secret. Delete it and start Satchel again, and everybody has to log in again.`,
   );
 }

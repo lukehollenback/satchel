@@ -197,7 +197,7 @@ test(
     const save = button(page, "Save");
     const saving = await placeOf(save);
     await page.mouse.click(...saving);
-    await news(page).getByText("nothing was saved").waitFor();
+    await news(page).getByText("Nothing was saved").waitFor();
     await page.mouse.click(...saving);
     await settle(page);
     assert.deepEqual(changes, [`PATCH /licenses/${id}/terms`]);
@@ -675,7 +675,7 @@ for (const changed of ["the terms", "only a pack"] as const) {
       assert.equal((await confirmed).status(), 409);
       assert.ok(!Object.values(await statesOf(site, id)).includes("confirmed"));
 
-      await news(page).getByText("nothing was confirmed").waitFor();
+      await news(page).getByText("Nothing was confirmed").waitFor();
       const label = changed === "the terms" ? "Changes" : "Evidence or Assets Changed";
       await newsOf(page, label).waitFor();
       await reason(page)

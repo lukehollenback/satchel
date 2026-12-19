@@ -345,7 +345,7 @@ test(
 
     await editShown(ctx, id, { modification: { value: "no" } });
     await button(page, "Confirm for 2 Packs").click();
-    await news(page).getByText("nothing was confirmed").waitFor();
+    await news(page).getByText("Nothing was confirmed").waitFor();
     await newsOf(page, "Changes").getByText("→ No").waitFor();
     await page.locator(".what-changed:focus").waitFor();
     await waitForAnswer(page, "Changes", "No");
@@ -402,7 +402,7 @@ test("AC-L21 AC-U32 typed terms are still there after a refusal", TEST_TIMEOUT, 
     seat_limited: { value: "yes", note: "Two people." },
   });
   await button(page, "Save").click();
-  await news(page).getByText("nothing was saved").waitFor();
+  await news(page).getByText("Nothing was saved").waitFor();
   await newsOf(page, "Changes").getByText("→ No").waitFor();
   await newsOf(page, "Seat Limit").getByText("→ Yes").waitFor();
   await assertChecked(answer(page, "AI Training", "No"), true, "Typed");
