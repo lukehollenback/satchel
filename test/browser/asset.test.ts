@@ -267,7 +267,7 @@ test("the files of an asset are listed with their sizes", TEST_TIMEOUT, async (t
   await panel.getByRole("heading", { name: "120 Files" }).waitFor();
   const files = panel.locator(".file-list > li");
   assert.equal(await files.count(), 50);
-  assert.match(await files.first().innerText(), /000\.dat.*1 byte/s);
+  assert.match(await files.first().innerText(), /000\.dat.*1 B/s);
   await files.nth(1).getByText("Gone from the disk").waitFor();
   assert.equal(await files.nth(1).getByRole("link").count(), 0);
   await panel.getByRole("button", { name: "Show All 120 Files" }).click();

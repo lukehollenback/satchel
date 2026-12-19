@@ -4,6 +4,7 @@ import { type SubmitEvent, useEffect, useRef, useState } from "react";
 import type { LoginRequest } from "../../src/api/contract.ts";
 import { sendJson } from "./api.ts";
 import { useConnection } from "./live.ts";
+import { Logo } from "./logo.tsx";
 
 /** Opens over the page, which stays as it is below, and cannot be closed without logging in. */
 export function Login() {
@@ -37,18 +38,17 @@ export function Login() {
   return (
     <dialog
       ref={dialog}
-      className="login"
+      className="login glass"
       closedby="none"
       aria-labelledby="login-title"
       onCancel={(event) => event.preventDefault()}
     >
       <form onSubmit={submit}>
-        <h2 id="login-title">Log In</h2>
-        <p className="quiet">
-          {login === "expired"
-            ? "Your session has ended. What you typed is still on the page."
-            : "This library asks for a password."}
-        </p>
+        <div>
+          <Logo />
+          <h1 id="login-title">Log In</h1>
+        </div>
+        {login === "expired" && <p>Your session has ended.</p>}
         <label htmlFor="login-password">Password</label>
         <input
           id="login-password"
@@ -60,7 +60,7 @@ export function Login() {
           aria-describedby="login-problem"
           aria-invalid={logIn.isError}
         />
-        <p id="login-problem" className="bad" role="alert">
+        <p id="login-problem" className="no" role="alert">
           {logIn.error?.message}
         </p>
         <button type="submit" className="act" aria-disabled={logIn.isPending}>

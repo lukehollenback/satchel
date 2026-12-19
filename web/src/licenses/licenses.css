@@ -19,7 +19,7 @@
   justify-content: space-between;
   align-items: flex-start;
   gap: 8px 24px;
-  padding: 15px 0;
+  padding: 10px 0;
   border-top: 1px solid var(--line);
 }
 
@@ -51,19 +51,15 @@
 .new-license {
   margin-block: 14px 20px;
   padding: 16px;
-  background: var(--raised);
+  background: var(--glass);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--inner);
 }
 
 .new-license label,
 .add-copy label:not(.choose-file) {
   display: grid;
   gap: 4px;
-}
-
-.new-license input {
-  background: var(--ground);
 }
 
 /* The button below it takes the focus ring of the field that nobody sees. */
@@ -80,13 +76,13 @@
 }
 
 .choose-file:focus-within {
-  outline: 3px solid var(--act);
+  outline: 2px solid var(--act);
   outline-offset: 1px;
 }
 
 /* What has the focus is never below the bar. */
 .license-page {
-  scroll-padding-block: 20px 110px;
+  scroll-padding-block: calc(var(--above) + 10px) calc(var(--below) + 110px);
 }
 
 .license-page textarea {
@@ -98,9 +94,9 @@
 .what-changed {
   margin-top: 16px;
   padding: 12px 16px;
-  background: var(--raised);
-  border: 1px solid var(--warn-fill);
-  border-radius: var(--radius);
+  background: var(--glass);
+  border: 1px solid var(--amber);
+  border-radius: var(--inner);
 }
 
 .what-changed h2 {
@@ -138,13 +134,13 @@
   display: flex;
   justify-self: start;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--pill);
 }
 
 .answer {
   position: relative;
   padding: 5px 12px;
-  border-radius: 5px;
+  border-radius: var(--pill);
   color: var(--quiet);
   white-space: nowrap;
   cursor: pointer;
@@ -158,25 +154,24 @@
 }
 
 .answer:has(:checked) {
-  background: var(--raised);
+  background: var(--glass);
   font-weight: 700;
-  box-shadow: inset 0 -3px 0 currentColor;
 }
 
-.answer.good {
+.answer.ok {
   color: var(--ok);
 }
 
-.answer.bad {
+.answer.no {
   color: var(--no);
 }
 
-.answer.unsure {
-  color: var(--warn);
+.answer.warn {
+  color: var(--ink);
 }
 
 .answer:has(:focus-visible) {
-  outline: 3px solid var(--act);
+  outline: 2px solid var(--act);
   outline-offset: 1px;
   z-index: 1;
 }
@@ -213,7 +208,7 @@
 }
 
 .reasons .plain {
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .fields {
@@ -248,10 +243,6 @@
 
 .versions select {
   max-width: 100%;
-  padding: 6px 8px;
-  background: var(--raised);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
 }
 
 .plain-text {
@@ -260,7 +251,7 @@
   overflow: auto;
   padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--inner);
   white-space: pre-wrap;
   unicode-bidi: plaintext;
 }
@@ -286,7 +277,7 @@
   grid-template-columns: 80px minmax(0, 1fr);
   gap: 10px;
   padding: 6px 10px;
-  background: var(--raised);
+  background: var(--glass);
   border-left: 3px solid var(--no);
 }
 
@@ -335,7 +326,6 @@
   margin: 0 2px;
   align-self: flex-start;
   margin-top: 2px;
-  accent-color: var(--act);
 }
 
 .packs > li > div {
@@ -377,15 +367,17 @@
 /* The buttons are at its lower edge, so they stay in their places when the texts above change. */
 .license-bar {
   position: sticky;
-  bottom: -60px;
+  /* It is counted from the padding of the page, so this leaves a gap of 8 px above the bars. */
+  bottom: -24px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: 8px 16px;
-  margin-top: 26px;
-  padding: 14px 0;
-  background: var(--ground);
-  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding: 10px 14px;
+  background: var(--sheet);
+  border: 1px solid var(--edge);
+  border-radius: var(--panel);
 }
 
 .license-bar.empty {

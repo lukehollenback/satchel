@@ -61,7 +61,7 @@ export function AssetFinder(props: AssetFinderProps) {
           </li>
         ))}
       </ul>
-      {found.error !== null && <p className="bad">{found.error.message}</p>}
+      {found.error !== null && <p className="no">{found.error.message}</p>}
       {found.data !== undefined && cards.length === 0 && (
         <p className="quiet">No other asset of this pack matches.</p>
       )}

@@ -1,79 +1,283 @@
+/* One bar in a large window. In a small one, a bar at the top, and one at the bottom for the hand. */
 .header {
+  position: fixed;
+  z-index: 5;
+  inset: var(--edge-gap) var(--edge-gap) auto;
   display: flex;
   align-items: center;
-  gap: 22px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--line);
+  gap: 6px;
+  height: var(--bar-height);
+  padding: 0 7px 0 10px;
 }
 
-.header .mark {
-  font-weight: 700;
-  font-size: 21px;
-  letter-spacing: -0.02em;
-  margin-right: 6px;
+/*
+ * The ground is no background of the header itself, because its filter would make the header the
+ * place that the bars at the bottom are counted from, and not the window.
+ */
+.header::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
 }
 
-.header nav {
+.header::before,
+.status-line {
+  background: var(--bar);
+  background-attachment: fixed;
+  border: 1px solid var(--edge);
+  border-radius: var(--pill);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--near);
+  backdrop-filter: var(--frost);
+}
+
+.brand {
   display: flex;
-  gap: 18px;
-}
-
-.header nav a {
-  color: var(--quiet);
+  align-items: center;
+  gap: 8px;
+  margin-right: 10px;
+  border-radius: var(--pill);
+  color: var(--ink);
+  font: 800 15px var(--display);
+  letter-spacing: -0.03em;
   text-decoration: none;
-  padding-bottom: 2px;
 }
 
-.header nav a:hover {
-  color: var(--ink);
-}
-
-.header nav a[aria-current] {
-  color: var(--ink);
-  font-weight: 600;
-  box-shadow: 0 2px 0 var(--act);
-}
-
-.header .search {
-  flex: 1;
-  min-width: 120px;
-  max-width: 620px;
-}
-
-.header .count {
-  margin-left: 2px;
-  padding: 1px 7px;
-  border-radius: 9px;
-  background: var(--warn-fill);
-  color: var(--warn-ink);
-  font-size: 13px;
-}
-
-/* What belongs to this browser and not to the library. */
-.header .own {
+.tabs {
   display: flex;
-  gap: 18px;
+  gap: 2px;
+}
+
+.tabs > a {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--pill);
+  color: var(--quiet);
+  font: 600 12.5px / 1.4 var(--display);
+  text-decoration: none;
+}
+
+.tabs > a:hover {
+  color: var(--ink);
+}
+
+.tabs > a[aria-current] {
+  background: var(--raised);
+  border-color: var(--edge);
+  box-shadow: inset 0 1px 0 var(--shine);
+  color: var(--ink);
+}
+
+.search {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  max-width: 380px;
   margin-left: auto;
-  white-space: nowrap;
+}
+
+.search > label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 10px;
+  border-radius: var(--pill);
+  background: var(--slot);
+  color: var(--quiet);
+}
+
+.search > label:focus-within {
+  box-shadow: 0 0 0 2px var(--act);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  background: none;
+  border: 0;
+  outline: 0;
+  color: var(--ink);
+}
+
+.in-top-bar:empty {
+  display: none;
+}
+
+/* What is told about the page as a whole. It has room of its own, so it covers nothing. */
+.status-line {
+  position: fixed;
+  z-index: 5;
+  top: calc(var(--above) - var(--line-room));
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: calc(100vw - 20px);
+  min-height: 32px;
+  padding: 3px 6px 3px 14px;
+  translate: -50% 0;
+}
+
+.status-line > p {
+  margin: 0;
+  font-weight: 600;
+}
+
+/* It stays, so that a screen reader says what appears in it. */
+.status-line:has(p:empty) {
+  clip-path: inset(50%);
+}
+
+:root:has(.status-line > p:not(:empty)) {
+  --line-room: 40px;
 }
 
 @media (max-width: 900px) {
-  .header {
-    flex-wrap: wrap;
-    gap: 12px;
+  :root:has(.status-line > p:not(:empty)) {
+    --line-room: 52px;
   }
 
-  .header .search {
-    order: 1;
-    flex-basis: 100%;
+  .header {
+    inset: var(--high) var(--end) auto var(--start);
+    padding: 0 4px 0 12px;
+  }
+
+  .brand {
+    min-height: 40px;
+    font-size: 17px;
+  }
+
+  .in-top-bar {
+    display: flex;
+    margin-left: auto;
+  }
+
+  .tabs,
+  .search {
+    position: fixed;
+    bottom: calc(var(--low) + var(--keys, 0px));
+    height: var(--tabs-height);
+    background: var(--bar);
+    background-attachment: fixed;
+    border: 1px solid var(--edge);
+    border-radius: var(--pill);
+    box-shadow:
+      inset 0 1px 0 var(--shine),
+      var(--shadow);
+    backdrop-filter: var(--frost);
+  }
+
+  .tabs {
+    left: var(--start);
+    right: calc(var(--end) + var(--tabs-height) + 10px);
+    gap: 0;
+    padding: 3px;
+  }
+
+  .tabs > a {
+    position: relative;
+    flex: 1 1 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    min-width: 0;
+    padding: 0;
+    font-size: 10.5px;
+    line-height: 1;
+  }
+
+  .tabs .count {
+    position: absolute;
+    top: 1px;
+    left: calc(50% + 7px);
+    padding: 2px 4px;
+    font-size: 10px;
+    line-height: 1;
+  }
+
+  /* A round button, which is the field itself. */
+  .search {
+    left: calc(100% - var(--end) - var(--tabs-height));
+    right: var(--end);
     max-width: none;
+    margin: 0;
+  }
+
+  .search > label {
+    position: relative;
+    gap: 10px;
+    height: 100%;
+    padding: 0;
+    justify-content: center;
+    background: none;
+    color: var(--ink);
+  }
+
+  .search input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .searching .tabs {
+    display: none;
+  }
+
+  .searching .search {
+    left: var(--start);
+  }
+
+  .searching .search > label {
+    justify-content: start;
+    padding: 0 16px 0 4px;
+  }
+
+  .searching .search input {
+    position: static;
+    opacity: 1;
+    cursor: text;
+  }
+
+  .search > .round {
+    margin-left: 5px;
+    color: var(--ink);
   }
 }
 
-/* The name and the theme share the first line, because the pages need one of their own. */
-@media (max-width: 520px) {
-  .header nav {
-    order: 1;
-    flex-basis: 100%;
+/* Beside each other, there is room for glyph and name in a low bar. */
+@media (max-width: 900px) and (max-height: 480px) {
+  .tabs > a {
+    flex-direction: row;
+    gap: 7px;
+    font-size: 12px;
+  }
+
+  .tabs .count {
+    position: static;
+  }
+
+  .search > .round {
+    width: 40px;
+    height: 40px;
+    margin-left: 1px;
+  }
+}
+
+@media (max-width: 900px) and (prefers-reduced-motion: no-preference) {
+  .search {
+    transition: left 0.24s ease;
   }
 }

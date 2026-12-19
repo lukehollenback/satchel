@@ -3,16 +3,16 @@ import { useRef } from "react";
 import { useFocusHandedOn } from "./hand-on-focus.ts";
 import { useActivity, useChanges } from "./live.ts";
 
-/** What is told about the page as a whole, in the place below the header. */
-export function Notices() {
+/** What is told about the page as a whole, below the header (AC-U19, AC-U21). */
+export function StatusLine() {
   const { isOffline } = useActivity();
   const { hasChanges, show } = useChanges();
   const canShow = hasChanges && !isOffline;
   return (
-    <div className="notices">
+    <div className="status-line">
       {/* Always there, so that a screen reader says what appears in it. */}
       <p role="status">
-        {isOffline && "Satchel cannot be reached. This page tries again by itself."}
+        {isOffline && "Satchel cannot be reached."}
         {canShow && "The library changed."}
       </p>
       {canShow && <ShowChanges onShow={show} />}

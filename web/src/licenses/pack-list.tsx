@@ -134,7 +134,7 @@ const PackRow = memo(function PackRow({ use, isChosen, onChoose }: PackRowProps)
           onChange={(event) => onChoose([use], event.target.checked)}
         />
       ) : (
-        <span className="good">Confirmed</span>
+        <span className="ok">Confirmed</span>
       )}
       <div>
         <Link to={{ page: "pack", id: packId, filter: {} }} dir="auto">
