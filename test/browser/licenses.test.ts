@@ -28,6 +28,7 @@ import {
   said,
   section,
   settle,
+  sourceField,
   startEditing,
   statesOf,
   TERMS,
@@ -303,7 +304,9 @@ test("AC-D17 AC-U177 a refusal of the server is told at its term", TEST_TIMEOUT,
   await page.getByLabel("Version").fill("2.0");
   await answer(page, "AI Training", "No").click();
   // The field takes no longer text than the server does, so only without its limit one is refused.
-  await note.evaluate("(field) => field.removeAttribute('maxlength')");
+  await page.evaluate(
+    `document.querySelector('[aria-label="Note on AI Training"]').removeAttribute("maxlength")`,
+  );
   const tooLong = "a".repeat(10_001);
   await note.fill(tooLong);
   await button(page, "Save").click();
@@ -498,7 +501,7 @@ test(
     assert.deepEqual(changes, []);
 
     await field.fill(TERMS);
-    await page.getByLabel("Address").fill(ADDRESS);
+    await sourceField(page).fill(ADDRESS);
     await button(page, "Save Copy").click();
     await said(page, "Copy Saved").waitFor();
     const text = copy.getByRole("document", { name: "Copy" });
@@ -822,7 +825,7 @@ test("AC-U151 what is typed while a copy is saved stays", TEST_TIMEOUT, async (t
   const mit = await licenseIdOf(site.ctx, "mit");
   const page = await site.open(`/licenses/${mit}`);
   const text = textField(page);
-  const address = page.getByLabel("Address");
+  const address = sourceField(page);
   const saved = said(page, "Copy Saved");
   const copy = page.getByRole("document", { name: "Copy" });
   await text.fill("First half.");
