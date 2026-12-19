@@ -96,6 +96,18 @@ export interface EditState {
   readonly discard: () => void;
 }
 
+/** Those of these in which something was typed and not saved. */
+export function useUnsaved(ids: readonly string[]): readonly string[] {
+  const all = useSyncExternalStore(drafts.subscribe, drafts.getAll);
+  return ids.filter((id) => {
+    const draft = all.get(id);
+    return draft !== undefined && hasTyped(draft);
+  });
+}
+
+/** To be called when what was edited is gone for good. */
+export const dropEdit = drafts.drop;
+
 /** What is known of an edit without what is saved, for who has "Edit" and not the fields. */
 export function useEditState(id: string): EditState {
   const store = draftsOf<Readonly<Record<string, unknown>>>();

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Locator, Page } from "playwright-core";
+import type { Locator, Page, Route } from "playwright-core";
 
 import { withActor } from "../../src/context.ts";
 import { getAsset } from "../../src/query/asset-details.ts";
@@ -689,4 +689,95 @@ test("AC-U175 Enter in a field saves and leaves the focus at Edit", TEST_TIMEOUT
       "the focus on Edit",
     );
   }
+});
+
+test("AC-U177 Keep Editing goes back to the field", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", gateAndWall);
+  const { page, panel, form } = await openPanel(site, "Gate");
+  await button(panel, "Edit").click();
+  const style = form.getByLabel("Style", { exact: true });
+  await style.fill("Pixel Art");
+  await page.locator("[data-asset]").and(page.getByLabel(/^Wall/)).click();
+  await button(panel, "Keep Editing").waitFor();
+  await page.keyboard.press("Enter");
+  await button(panel, "Keep Editing").waitFor({ state: "detached" });
+  await until(
+    async () => (await style.and(page.locator(":focus")).count()) === 1,
+    "the focus in the field",
+  );
+});
+
+test("AC-U177 a conflict locks no form when the new state cannot be read", {
+  timeout: 60_000,
+}, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addPack(ctx, "Castle", gateAndWall);
+  const { page, panel, id, form } = await openPanel(site, "Gate", {
+    expected: [/409 \(Conflict\)/, /401 \(Unauthorized\)/, /ERR_FAILED/],
+  });
+  const save = button(form, "Save");
+  const name = form.getByLabel("Name", { exact: true });
+  const isFree = async () => (await save.getAttribute("aria-disabled")) === "false";
+  const sayOver = { error: { code: "login_required", message: "Log in to use Satchel." } };
+  await button(panel, "Edit").click();
+  for (const [n, fail] of [
+    (route: Route) => route.abort(),
+    (route: Route) => route.fulfill({ status: 401, json: sayOver }),
+  ].entries()) {
+    await name.fill(`Old Gate ${n}`);
+    await editAssetShown(ctx, id, { name: `Great Gate ${n}` });
+    await page.route("**/api/v1/activity", fail);
+    const read = page.waitForRequest("**/api/v1/activity");
+    await save.click();
+    await read;
+    await until(isFree, "Save can be pressed again");
+    assert.equal(await name.inputValue(), `Old Gate ${n}`);
+    await page.unroute("**/api/v1/activity");
+    // What the page could not read is offered or read again once the server is back.
+    await page.reload();
+    await button(panel, "Edit").click();
+  }
+  await button(form, "Cancel").click();
+  await form.waitFor({ state: "detached" });
+});
+
+test("AC-U177 another change locks no form that waits for the new state", {
+  timeout: 60_000,
+}, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addPack(ctx, "Castle", gateAndWall);
+  const { page, panel, id, form } = await openPanel(site, "Gate", {
+    expected: [/409 \(Conflict\)/],
+  });
+  const save = button(form, "Save");
+  const name = form.getByLabel("Name", { exact: true });
+  await button(panel, "Edit").click();
+  await name.fill("Old Gate");
+  await editAssetShown(ctx, id, { name: "Great Gate" });
+  const { reached, release } = await holdBack(page, "**/api/v1/activity", "GET");
+  await save.click();
+  await reached;
+  // The page stops this read when it makes the next change, because it is too old then.
+  await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("navigation").getByRole("link", { name: "Library" }).click();
+  await page.locator("[data-asset]").and(page.getByLabel(/^Wall/)).click();
+  await button(panel, "Edit").click();
+  await name.fill("Old Wall");
+  await save.click();
+  await until(
+    async () => (await getAsset(ctx, await assetNamed(ctx, "Old Wall"))).name === "Old Wall",
+    "the second save",
+  ).catch(() => assert.fail("The second change was not made."));
+  release();
+  await panel.getByRole("heading", { level: 1, name: "Old Wall" }).waitFor();
+  await page
+    .locator("[data-asset]")
+    .and(page.getByLabel(/^Great Gate/))
+    .click();
+  await form.waitFor();
+  assert.equal(await name.inputValue(), "Old Gate");
+  assert.equal(await save.getAttribute("aria-disabled"), "false");
 });

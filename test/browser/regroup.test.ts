@@ -453,3 +453,98 @@ test("AC-U99 what was done is told until another asset is opened", TEST_TIMEOUT,
   await open(page, "Gate");
   assert.equal(await note.count(), 0);
 });
+
+const STONES = [
+  stone("Gate", "gate", "gate-open"),
+  stone("Wall", "wall", "wall-low"),
+  stone("Tower", "tower"),
+];
+
+test("AC-U99 a form keeps what was typed while another asset is open", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", STONES);
+  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const panel = await open(page, "Gate");
+  await button(panel, "Split Asset").click();
+  const split = panel.getByRole("form", { name: "Split Asset" });
+  await split.getByRole("checkbox", { name: "gate-open.dat" }).check();
+  await split.getByLabel("Name of the New Asset").fill("Open Gate");
+  await open(page, "Wall");
+  assert.equal(await split.count(), 0);
+  await button(panel, "Merge").click();
+  const merge = panel.getByRole("form", { name: "Merge" });
+  await choose(merge, "Tower");
+
+  await page.goBack();
+  await panel.getByRole("heading", { level: 1, name: "Gate" }).waitFor();
+  await split.waitFor();
+  assert.equal(await split.getByLabel("Name of the New Asset").inputValue(), "Open Gate");
+  assert.ok(await split.getByRole("checkbox", { name: "gate-open.dat" }).isChecked());
+  await page.goForward();
+  await merge.waitFor();
+  assert.equal(await merge.getByRole("searchbox").inputValue(), "Tower");
+  await button(merge, "Merge 2 Assets").waitFor();
+});
+
+test("AC-U99 a late answer closes only its own form", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", STONES);
+  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const panel = await open(page, "Gate");
+  const changes = watchChanges(page);
+  await button(panel, "Merge").click();
+  const merge = panel.getByRole("form", { name: "Merge" });
+  await choose(merge, "Tower");
+  const { promise: held, resolve: release } = deferred();
+  await page.route("**/merge", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await button(merge, "Merge 2 Assets").click();
+  await open(page, "Wall");
+  await button(panel, "Split Asset").click();
+  const name = panel.getByLabel("Name of the New Asset");
+  await name.fill("Low Wall");
+
+  // Who goes back sees that it is still sent, and cannot send it again.
+  await page.goBack();
+  const send = button(merge, "Merge 2 Assets");
+  await send.waitFor();
+  assert.equal(await send.getAttribute("aria-disabled"), "true");
+  await send.click({ force: true });
+  await page.goForward();
+  await name.waitFor();
+  const answer = page.waitForResponse("**/merge");
+  release();
+  await answer;
+  await page.locator('[data-asset][aria-label^="Tower,"]').waitFor({ state: "detached" });
+  assert.equal(await name.inputValue(), "Low Wall");
+  await panel.getByRole("heading", { level: 1, name: "Wall" }).waitFor();
+  assert.equal(changes.length, 1);
+  await open(page, "Gate");
+  assert.equal(await merge.count(), 0);
+});
+
+test("AC-U99 a merge says whose changes are not saved", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", STONES);
+  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const panel = await open(page, "Gate");
+  await button(panel, "Edit").click();
+  const edit = panel.getByRole("form", { name: "Edit Asset" });
+  await edit.getByLabel("Description", { exact: true }).fill("A long text.");
+  await button(panel, "Close").click();
+  await open(page, "Wall");
+  await button(panel, "Merge").click();
+  const merge = panel.getByRole("form", { name: "Merge" });
+  await choose(merge, "Gate");
+  await choose(merge, "Tower");
+  const lost = merge
+    .getByRole("listitem")
+    .filter({ hasText: "Its changes are not saved and will be lost." });
+  await lost.waitFor();
+  await lost.getByRole("button", { name: "Leave Out Gate" }).waitFor();
+  // The one that stays keeps them.
+  await merge.getByRole("radio", { name: "Gate", exact: true }).check();
+  await lost.waitFor({ state: "detached" });
+});

@@ -47,8 +47,6 @@
   width: fit-content;
   max-width: 100%;
   min-height: 24px;
-  /* It belongs to the lines above it. */
-  margin-top: -6px;
   font-weight: 600;
   text-decoration: none;
 }
@@ -374,6 +372,11 @@
 /* What is empty stays for a screen reader, and takes no room. */
 .asset > * + *:not(:empty) {
   margin-top: 10px;
+}
+
+/* It belongs to the lines above it. */
+.asset > .asset-pack {
+  margin-top: 0;
 }
 
 .asset > .stage-acts {
