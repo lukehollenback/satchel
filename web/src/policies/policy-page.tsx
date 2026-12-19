@@ -11,7 +11,7 @@ import { Failed, Loaded, Page } from "../page.tsx";
 import { readAhead, useRead } from "../queries.ts";
 import { dropEdit, useEdit } from "../use-edit.ts";
 import { PolicyForm } from "./policy-form.tsx";
-import { DELETED, PolicyView } from "./policy-view.tsx";
+import { PolicyView } from "./policy-view.tsx";
 import { conditionsOf, fieldsOf, type PolicyFields } from "./rule-choices.ts";
 
 interface FrameProps {
@@ -34,15 +34,10 @@ export function PolicyPage({ id }: { readonly id: string }) {
   const policy = useRead<PolicyDetailsView>(`/policies/${id}`);
   return (
     <Frame title={policy.data?.name ?? "Policy"}>
-      {policy.data !== undefined &&
-        (isGone(policy.error) ? (
-          <p className="no" role="alert">
-            {DELETED}
-          </p>
-        ) : (
-          <Failed query={policy} />
-        ))}
-      <Loaded query={policy}>{(data) => <PolicyView policy={data} />}</Loaded>
+      {policy.data !== undefined && !isGone(policy.error) && <Failed query={policy} />}
+      <Loaded query={policy}>
+        {(data) => <PolicyView policy={data} isDeleted={isGone(policy.error)} />}
+      </Loaded>
     </Frame>
   );
 }

@@ -342,6 +342,7 @@ test("AC-U193 a policy that is gone cannot be saved, and says so", TEST_TIMEOUT,
   for (let frames = 0; frames < 3; frames += 1) await drawn(page);
   assert.equal(await answer(page, "AI Training", "No").isChecked(), true);
   assert.equal(await page.getByText(id).count(), 0);
+  assert.equal(await page.getByText("This policy was deleted.").count(), 1);
 });
 
 test("AC-U194 the rules of a policy stay when their fields go away", TEST_TIMEOUT, async (t) => {

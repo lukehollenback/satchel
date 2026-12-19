@@ -17,7 +17,7 @@ import { PolicyForm } from "./policy-form.tsx";
 import { PolicyRules } from "./policy-rules.tsx";
 import { conditionsOf, fieldsOf, type PolicyFields } from "./rule-choices.ts";
 
-export const DELETED = "This policy was deleted.";
+const DELETED = "This policy was deleted.";
 
 /** Says that the policy is not there any more in words for a person, and not with its id. */
 async function sendTo<T>(sending: Promise<T>): Promise<T> {
@@ -28,8 +28,14 @@ async function sendTo<T>(sending: Promise<T>): Promise<T> {
   }
 }
 
+export interface PolicyViewProps {
+  readonly policy: PolicyDetailsView;
+  /** Whether somebody else deleted it since. What was typed can still be read. */
+  readonly isDeleted: boolean;
+}
+
 /** One policy with what it allows, to be read until a person presses "Edit" (spec §11). */
-export function PolicyView({ policy }: { readonly policy: PolicyDetailsView }) {
+export function PolicyView({ policy, isDeleted }: PolicyViewProps) {
   const { id, name, revision, isDefault } = policy;
   const place = useRef<HTMLDivElement>(null);
   const saved = fieldsOf(policy);
@@ -52,11 +58,17 @@ export function PolicyView({ policy }: { readonly policy: PolicyDetailsView }) {
   useEditFocus(place, ".policy-page", id, edit.isOpen, { keepsPlace: true });
   return (
     <>
+      {/* The form says it beside its buttons, once it could not be saved. */}
+      {isDeleted && edit.problem !== DELETED && (
+        <p className="no" role="alert">
+          {DELETED}
+        </p>
+      )}
       <div ref={place} className="license-head">
         <h1 dir="auto">{name}</h1>
         {!edit.isOpen && (
           <div className="license-links">
-            {!isDefault && <MakeDefault id={id} />}
+            {!isDefault && !isDeleted && <MakeDefault id={id} />}
             <EditButton onClick={edit.open} />
           </div>
         )}
