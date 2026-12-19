@@ -1,3 +1,4 @@
+import { Glyph } from "../glyph.tsx";
 import { fileAddress } from "../licenses/file-address.ts";
 
 export interface DownloadProps {
@@ -9,8 +10,14 @@ export interface DownloadProps {
 /** A file of a pack is only ever saved and never opened as a page (AC-U92). */
 export function Download({ fileId, name }: DownloadProps) {
   return (
-    <a href={fileAddress(fileId)} download={name} aria-label={`Download ${name}`}>
-      Download
+    <a
+      href={fileAddress(fileId)}
+      download={name}
+      className="round"
+      aria-label={`Download ${name}`}
+      title="Download"
+    >
+      <Glyph name="download" />
     </a>
   );
 }

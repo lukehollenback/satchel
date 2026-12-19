@@ -11,9 +11,10 @@ import type {
 import { sendJson } from "../api.ts";
 import { Name } from "../inbox/item-frame.tsx";
 import { isToldAbove } from "../page.tsx";
-import { formatCount, KIND_NAMES } from "../words.ts";
+import { formatCount } from "../words.ts";
 import { useFirstFiles } from "./asset-files.tsx";
 import { FormFrame, type RegroupFormProps } from "./regroup.tsx";
+import { Renamed } from "./regrouped.tsx";
 import { useRegroup } from "./use-regroup.ts";
 
 const MAX_NAME = 300;
@@ -74,7 +75,7 @@ export function SplitForm({ asset, onDone, onCancel }: RegroupFormProps) {
         </ul>
         {more}
       </fieldset>
-      <label htmlFor={id}>Name of the new asset</label>
+      <label htmlFor={id}>Name of the New Asset</label>
       <input
         id={id}
         required
@@ -87,9 +88,7 @@ export function SplitForm({ asset, onDone, onCancel }: RegroupFormProps) {
         {fileIds.length === 0 ? (
           <p>Choose the files that go into the new asset.</p>
         ) : left === 0 ? (
-          <p>
-            Leave at least one file in <Name>{asset.name}</Name>.
-          </p>
+          <p>Leave at least one file in this asset.</p>
         ) : (
           <p>
             {formatCount(fileIds.length, "file")} {fileIds.length === 1 ? "goes" : "go"} into the
@@ -118,27 +117,4 @@ function useForetold(asset: AssetDetailsView, fileIds: readonly string[], isNeed
     meta: { isFixed: true },
     gcTime: 0,
   });
-}
-
-interface RenamedProps {
-  readonly asset: Pick<AssetDetailsView, "name" | "kind">;
-  readonly remaining: Remaining;
-}
-
-function Renamed({ asset, remaining }: RenamedProps) {
-  return (
-    <>
-      {remaining.name !== asset.name && (
-        <p>
-          <Name>{asset.name}</Name> is called <Name>{remaining.name}</Name> afterwards, because its
-          main file leaves.
-        </p>
-      )}
-      {remaining.kind !== asset.kind && (
-        <p>
-          The kind of <Name>{asset.name}</Name> is {KIND_NAMES[remaining.kind]} afterwards.
-        </p>
-      )}
-    </>
-  );
 }
