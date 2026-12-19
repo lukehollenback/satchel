@@ -19,8 +19,8 @@
 
 | Runs | Tasks |
 | --- | --- |
-| First, side by side | 1 Foundation of the look · 2 Notices in the server · 3 Policies, entitlements and reviews in the server · 4 Export and restore in the server |
-| After 1 and 2 | 5 Library and pack · 6 Asset · 7 Inbox and uploads · 8 Licenses |
+| First, side by side | 1 Foundation of the look · 2 Notices in the server · 3 Policies, entitlements and reviews in the server · 4 Export and restore in the server · 11 Editing in the server |
+| After 1, 2 and 11 | 5 Library and pack · 6 Asset · 7 Inbox and uploads · 8 Licenses |
 | After 3 to 8 | 9 Policies, purchase and filters on the pages · 10 Review, restore and export on the pages |
 | Last | Speed with 400,000 assets, pictures of the README, review of the whole |
 
@@ -49,7 +49,7 @@ In `src/api/contract.ts`:
 - Every Inbox item gets `about: "license" | "pack" | "asset" | "archive"` and `subject: { id, name, assetKind: AssetKind | null } | null`, which is null when it is about several. `needsPerson` goes. `canDismiss` stays.
 - New types `file-missing` (`files`, `assets`, `packId`) and `ready-for-review` with `packs: { id, name, assets }[]`.
 - `packDetailsSchema`, `assetDetailsSchema` and `licenseDetailsSchema` get `notices: InboxItemView[]`, the related ones in the order of the Inbox, the subject's own first. The server takes them from the remembered Inbox, so they cost no new look at the library.
-- A shelf gets `notices: number` and `terms: { commercial_use, attribution_required, ai_training } | null`, and no longer needs `hasLicenseCopy`. The list of licenses gets `notices: number`.
+- A shelf gets `notices: number` and `collection: { id, name } | null`, and no longer needs `hasLicenseCopy`. The list of licenses gets `notices: number`.
 - A card gets `hasNotice: boolean`, which is true when a file of the asset is missing.
 - `GET /activity` → `inbox` is the number of all items.
 
@@ -67,6 +67,18 @@ In `src/api/contract.ts`:
 - `POST /restore/foretold` `{ packIds }` (at most 20) → `{ packs: { packId, packName, sidecar, revision, changes: { subject, field, from, to, isPersonal }[], moreChanges, personal, otherPacks, problem }[] }`.
 - `POST /restore` `{ packs: { packId, sidecar, revision }[] }` → 202 with `{ queued, changed: { packId, packName }[] }`.
 - Notice `sidecar-claims` with `packs: { id, name }[]`, after task 2 is joined.
+
+### Task 11 → tasks 5, 6 and 8
+
+Spec §3.1 and "Editing on the pages" in §11. Each page task builds the editing of what it shows, with the form pieces of Task 1.
+
+- `PATCH /assets/:id` `{ revision, fields: { name?, kind?, description?, style?, tags?, licenseId?, primaryFileId?, isIgnored? } }`. `licenseId: null` means that of the pack.
+- `PATCH /packs/:id` `{ revision, fields: { name?, vendor?, collection?, description?, sourceUrl?, version?, tags?, licenseId?, isIgnored? } }`. `collection` is a name, or null.
+- `GET /collections/:id` and `GET /tags/named?name=` → `{ id, name, packs, assets, revision }`. `PATCH /collections/:id` and `PATCH /tags/:id` `{ revision, name, merge? }`, `DELETE /tags/:id?revision=`.
+- `PATCH /licenses/:id` `{ revision, details?, terms? }` → `{ id }`, instead of `/licenses/:id/terms`.
+- `GET /suggestions?field=vendor|style|collection&query=` → up to 20 that begin with a text, the most used first.
+- What is edited gets an `editRevision` in its details, apart from the `revision` of an asset, which is about its files. A request sends the former as `revision`.
+- A refusal of a field is 400 with `fields: { [field]: message }`. Another state is 409. A name that is taken is 409 with `taken: { id, name }`.
 
 ## Review Focus
 
