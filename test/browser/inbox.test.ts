@@ -12,7 +12,7 @@ import { assignLicense } from "../../src/query/license-admin.ts";
 import { setPackStatus } from "../../src/query/packs.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
-import { NO_PREVIEW, waitForPacks } from "../support/library-page.ts";
+import { boxOf, NO_PREVIEW, panelOf, waitForPacks } from "../support/library-page.ts";
 import { fakeReader } from "../support/license-copies.ts";
 import { addPack, confirmShown, licenseIdOf, propose } from "../support/licenses.ts";
 import { arrive } from "../support/serving.ts";
@@ -42,6 +42,22 @@ const button = (within: Page | Locator, name: string | RegExp) =>
 const told = (page: Page, text: string | RegExp) =>
   page.getByRole("main").getByRole("status").getByText(text);
 const poll = (page: Page) => page.clock.fastForward(POLL_MS);
+
+/** Whether a text has less room than it needs. */
+const isCut = (text: Locator) =>
+  text.evaluate((element: unknown) => {
+    const { scrollWidth, clientWidth } = element as Record<"scrollWidth" | "clientWidth", number>;
+    return scrollWidth > clientWidth;
+  });
+
+/** The last part of a file name can be read in full inside of its notice. */
+async function assertEndIn(name: Locator, notice: Locator, end: string): Promise<void> {
+  const last = name.locator("[data-text]").last();
+  assert.ok((await last.getAttribute("data-text"))?.endsWith(end));
+  assert.equal(await isCut(last), false);
+  const [box, within] = [await boxOf(last), await boxOf(notice)];
+  assert.ok(box.width > 0 && box.x + box.width <= within.x + within.width, "It is in view.");
+}
 
 /** Puts a file into `downloads/` as a whole, so that no scan finds half of it. */
 async function drop(site: Site, name: string, content: string): Promise<void> {
@@ -395,14 +411,11 @@ test("AC-U38 two archives for one pack are told apart", TEST_TIMEOUT, async (t) 
     [second, third].map((item) => item.getByRole("link").allTextContents()),
   );
   assert.deepEqual(packs[0], packs[1], "Both are for one pack.");
-  // The name is cut off where it has no room, and not the number.
-  const name = third.getByText(`${stem}_v3.zip`);
-  const isCut = (text: Locator) =>
-    text.evaluate((element: unknown) => {
-      const { scrollWidth, clientWidth } = element as Record<"scrollWidth" | "clientWidth", number>;
-      return scrollWidth > clientWidth;
-    });
-  assert.deepEqual([await isCut(name), await isCut(number)], [true, false]);
+  // The name is cut where it has no room, and not its end and not the number.
+  const name = third.locator(".held-archive .file-name");
+  assert.equal(await isCut(name.locator(".cut")), true);
+  assert.equal(await isCut(number), false);
+  await assertEndIn(name, third, "_v3.zip");
   const [box, within] = [await number.boundingBox(), await third.boundingBox()];
   assert.ok(box && within && box.x + box.width <= within.x + within.width);
 
@@ -544,6 +557,54 @@ test(
     await item.waitFor({ state: "detached" });
     await button(held, "Dismiss").click();
     await told(page, "The sidecar of forest_v2.zip was dismissed.").waitFor();
+  },
+);
+
+test("AC-U161 long names of archives are told apart by their end", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const stem = "forest_of_very_tall_and_very_old_trees_with_a_river";
+  for (const n of [1, 2]) await dropBroken(site, `${stem}_${n}.zip`, `no zip ${n}`);
+  const page = await site.open("/inbox", { viewport: { width: 320, height: 700 } });
+  for (const n of [1, 2]) {
+    const file = `${stem}_${n}.zip`;
+    const item = itemOf(page, "Import Failed", file);
+    await item.waitFor();
+    const chip = item.locator(".chip");
+    await assertEndIn(chip.locator(".file-name"), item, `_${n}.zip`);
+    // Once and as a whole for a screen reader, and for a pointer.
+    assert.equal(await chip.textContent(), file);
+    assert.equal(await chip.getAttribute("title"), file);
+  }
+});
+
+test(
+  "AC-U162 a notice about many packs is dismissed only in the Inbox",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const { ctx } = site;
+    const castle = await addPack(ctx, "Castle", ["Oak"]);
+    const cave = await addPack(ctx, "Cave", ["Elm"]);
+    for (const id of [castle, cave]) await setPackStatus(ctx, id, "analyzed");
+    const { id: asset } = await ctx.db
+      .selectFrom("assets")
+      .select("id")
+      .where("pack_id", "=", castle)
+      .executeTakeFirstOrThrow();
+    const actionsIn = async (within: Page | Locator, count: string) => {
+      const item = within.locator(".notice").filter({ hasText: "Not Reviewed" });
+      await item.getByText(count, { exact: true }).waitFor();
+      return item.locator(".notice-acts > *").allTextContents();
+    };
+    const inbox = await site.open("/inbox");
+    assert.deepEqual(await actionsIn(inbox, "2 Packs"), ["Review", "Dismiss"]);
+    const page = await site.open(`/packs/${castle}?asset=${asset}`, { expected: [NO_PREVIEW] });
+    assert.deepEqual(await actionsIn(panelOf(page), "2 Packs"), ["Review"]);
+
+    // About this pack alone, it can be dismissed here too.
+    await setPackStatus(ctx, cave, "reviewed");
+    await page.reload();
+    assert.deepEqual(await actionsIn(panelOf(page), "1 Pack"), ["Review", "Dismiss"]);
   },
 );
 
