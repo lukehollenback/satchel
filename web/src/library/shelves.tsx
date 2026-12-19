@@ -70,7 +70,7 @@ export function Shelves(props: ShelvesProps) {
   /** The pack whose shelf has the focus, on a cell, its name or "Show All" (AC-U101). */
   const [focusedPack, setFocusedPack] = useState<string | null>(null);
   const anchor = useRef(start);
-  /** Whether a person came back and the shelves are not read as far as they were then. */
+  /** Whether the shelves are not read far enough yet to show the place where a person was. */
   const isSeeking = useRef(start !== null);
   const width = view?.width ?? 0;
   const grid = useMemo(() => gridFor(width, size), [width, size]);
@@ -96,6 +96,8 @@ export function Shelves(props: ShelvesProps) {
     const move = top - scrolledInto(element);
     if (Math.abs(move) < 1) return;
     mainOf(element).scrollTop += move;
+    // Below the last shelves that are read there may be too little to scroll that far (AC-U103).
+    isSeeking.current = hasMore && Math.abs(top - scrolledInto(element)) >= 1;
     look();
   }, [placed, width, hasMore, look]);
 

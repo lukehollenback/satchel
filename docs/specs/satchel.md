@@ -915,7 +915,7 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U100** When the library changes between two parts of a list, no pack and no asset comes twice, and none is skipped unless its own place or that of the last item changed. A pack that is missing for that reason is there after "Show Changes".
 - **AC-U101** A person who scrolls by keyboard from a cell, from the name of a pack or from "Show All" keeps the focus, however far it goes.
 - **AC-U102** When the shelf at the top of the view is gone after "Show Changes", the next one is there, and not more shelves are read than before.
-- **AC-U103** No shelf has a hole before "Show All" in a window that is wider than the screen, after the window became wider, or when 200 assets do not fill 3 rows. A window that becomes wider keeps the shelf at the top of the view, however far down it is.
+- **AC-U103** No shelf has a hole before "Show All" in a window that is wider than the screen, after the window became wider, or when 200 assets do not fill 3 rows. A window that becomes wider keeps the shelf at the top of the view, however far down it is. This also holds for a place so near the end of a part that the list has to be read further before it can be scrolled there.
 - **AC-U104** A preview without an answer shows its kind and file name after a second, and holds up the others for at most 45 seconds.
 - **AC-U105** A cleared search starts at the top. A search without an answer keeps the shelves that are shown, and a count that failed is told.
 - **AC-U106** After a person changed something, no page shows first what it was before.

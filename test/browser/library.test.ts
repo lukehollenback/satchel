@@ -49,7 +49,7 @@ async function boxOf(place: Locator) {
 }
 
 /** Asks again until it holds, for what no element tells. */
-async function until(holds: () => Promise<boolean>, what: string): Promise<void> {
+async function until(holds: () => boolean | Promise<boolean>, what: string): Promise<void> {
   const end = performance.now() + 10_000;
   while (!(await holds())) {
     if (performance.now() > end) assert.fail(`Waited too long: ${what}`);
@@ -478,6 +478,8 @@ interface Look {
   readonly shelves: readonly (readonly [string, string])[];
 }
 
+/** How many one request of the page asks for. */
+const SHELVES_AT_ONCE = 30;
 /** More than there is between two shelves. */
 const BETWEEN_SHELVES = 40;
 
@@ -500,27 +502,46 @@ const lookAtShelves = (page: Page) =>
     })
   }`);
 
-/** The names of all shelves by their place, read by scrolling to the end. */
-async function readShelves(page: Page): Promise<readonly string[]> {
-  const names = new Map<number, string>();
+/**
+ * Follows the requests for shelves. "networkidle" cannot tell that they are over, because a page
+ * that was idle once counts as idle for ever.
+ */
+function followShelves(page: Page) {
   const running = new Set<Request>();
+  let parts = 0;
   const start = (request: Request): void => {
     if (request.url().includes("/shelves?")) running.add(request);
   };
-  const end = (request: Request): void => void running.delete(request);
+  const end = (request: Request): void => {
+    if (running.delete(request)) parts += 1;
+  };
   page.on("request", start).on("requestfinished", end).on("requestfailed", end);
+  return {
+    isRunning: (): boolean => running.size > 0,
+    /** How many ended so far. */
+    partsRead: (): number => parts,
+    stop: (): void => {
+      page.off("request", start).off("requestfinished", end).off("requestfailed", end);
+    },
+  };
+}
+
+/** The names of all shelves by their place, read by scrolling to the end. */
+async function readShelves(page: Page): Promise<readonly string[]> {
+  const names = new Map<number, string>();
+  const reading = followShelves(page);
   let top = 0;
   for (let isEnd = false; !isEnd; top += 500) {
     await scrollTo(page, top);
     let look = await lookAtShelves(page);
     await until(async () => {
       look = await lookAtShelves(page);
-      return look.isDrawn && running.size === 0;
+      return look.isDrawn && !reading.isRunning();
     }, `the shelves at ${top}`);
     for (const [index, name] of look.shelves) names.set(Number(index), name);
     isEnd = look.isEnd;
   }
-  page.off("request", start).off("requestfinished", end).off("requestfailed", end);
+  reading.stop();
   return [...names].sort(([a], [b]) => a - b).map(([, name]) => name);
 }
 
@@ -542,6 +563,24 @@ const firstInView = (page: Page) =>
   page.evaluate<string>(`[...document.querySelectorAll("[data-shelf]")].find((shelf) =>
     shelf.getBoundingClientRect().bottom > document.querySelector(".bar").getBoundingClientRect().bottom
   )?.querySelector("h2").textContent ?? ""`);
+
+/** Scrolls until a shelf is right below the bar, and waits until the page has drawn it. */
+async function scrollToShelf(page: Page, name: string): Promise<void> {
+  // All shelves of this library are equally high, so its place is known before it is drawn.
+  const number = Number(name.slice("Pack ".length));
+  const isThere = async (): Promise<boolean> => {
+    await page.evaluate(`{
+      const main = document.querySelector("main");
+      const bar = document.querySelector(".bar").getBoundingClientRect();
+      const [one, other] = document.querySelectorAll("[data-shelf]");
+      const [from, to] = [one, other].map((shelf) => shelf.getBoundingClientRect().top);
+      const first = from - Number(one.dataset.shelf) * (to - from);
+      main.scrollTop += first + ${number - 1} * (to - from) - bar.bottom + 2;
+    }`);
+    return (await firstInView(page)) === name;
+  };
+  await until(isThere, `${name} at the top`);
+}
 
 async function rename(site: Site, from: string, to: string): Promise<void> {
   const { id } = await site.ctx.db
@@ -901,20 +940,28 @@ test(
   async (t) => {
     const site = await openSite(t);
     await addPacks(site, 100);
-    const screen = { width: 1200, height: 900 };
-    const page = await site.open("/", { viewport: screen, screen });
-    await packNames(page).first().waitFor();
-    const numberInView = async () => Number((await firstInView(page)).slice("Pack ".length));
-    for (let top = 2000; (await numberInView()) < 60; top += 2000) {
-      await scrollTo(page, top);
-      await page.waitForLoadState("networkidle");
+    // The last one of a part can only be at the top once the next part is read.
+    for (const number of [2 * SHELVES_AT_ONCE, 2 * SHELVES_AT_ONCE + 15]) {
+      const name = `Pack ${number}`;
+      const screen = { width: 1200, height: 900 };
+      const page = await site.open("/", { viewport: screen, screen });
+      await readShelves(page);
+      await scrollToShelf(page, name);
+      assert.equal(await firstInView(page), name);
+
+      // So that each part is drawn, and scrolled to, before the next one is there.
+      await page.route(/\/shelves\?/, async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await route.continue();
+      });
+      const wider = followShelves(page);
+      await page.setViewportSize({ width: 3000, height: 900 });
+      // Until then the last list is shown, or the start of the new one.
+      const parts = Math.ceil(number / SHELVES_AT_ONCE);
+      await until(() => wider.partsRead() >= parts, `${parts} parts`);
+      await until(async () => (await firstInView(page)) === name, `${name} at the top`);
+      await until(() => !wider.isRunning(), "the end of reading");
+      assert.equal(await firstInView(page), name);
     }
-    const first = await firstInView(page);
-    const answer = page.waitForResponse(/\/shelves\?/);
-    await page.setViewportSize({ width: 3000, height: 900 });
-    await answer;
-    await until(async () => (await firstInView(page)) === first, `${first} at the top`);
-    await page.waitForLoadState("networkidle");
-    assert.equal(await firstInView(page), first);
   },
 );
