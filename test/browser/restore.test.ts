@@ -17,7 +17,7 @@ import {
   poll,
   told,
 } from "../support/inbox-page.ts";
-import { NO_PREVIEW, untilFocused } from "../support/library-page.ts";
+import { NO_PREVIEW, openInfo, packPanelOf, untilFocused } from "../support/library-page.ts";
 import { sidecarJson } from "../support/sidecars.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -285,8 +285,7 @@ test("AC-U206 a pack is restored from its own page", TEST_TIMEOUT, async (t) => 
   await notice.waitFor();
   assert.deepEqual(await notice.locator(".notice-acts > *").allTextContents(), ["Restore"]);
   assert.equal(await notice.locator(".fact").count(), 0);
-  const about = page.getByText("About This Pack");
-  await about.click();
+  await openInfo(page);
   assert.equal(await button(page, "Restore from Sidecar").count(), 0);
   await button(notice, "Restore").click();
   await button(notice, "Restore 1 Pack").click();
@@ -297,11 +296,13 @@ test("AC-U206 a pack is restored from its own page", TEST_TIMEOUT, async (t) => 
   // Nothing is left to trust, so there is no notice. A person can have changed it since.
   await editPackShown(site.ctx, castle, { description: "Mine." });
   await page.reload();
-  await about.click();
+  await packPanelOf(page).waitFor();
   assert.equal(await notice.count(), 0);
   await button(page, "Restore from Sidecar").click();
   await button(page, "Restore 1 Pack").click();
-  await told(page, "Castle will be restored.").waitFor();
+  // It is said where it was asked for.
+  const said = packPanelOf(page).getByRole("status");
+  await said.getByText("Castle will be restored.").waitFor();
   await site.output.waitForCount(/^Restored → /, 2);
   await button(page, "Restore from Sidecar").and(page.locator('[aria-expanded="false"]')).waitFor();
 });

@@ -1,5 +1,3 @@
-import { useEffect, useRef } from "react";
-
 import type { AssetDetailsView, Created } from "../../../src/api/contract.ts";
 import { MAX_LABEL, MAX_PROSE } from "../../../src/rules/value-fields.ts";
 import { sendJson } from "../api.ts";
@@ -63,27 +61,5 @@ export function AssetEdit({ asset }: { readonly asset: AssetDetailsView }) {
       )}
       <StateRow status={status} read={(say) => field("state", say)} />
     </EditForm>
-  );
-}
-
-export interface UnsavedProps {
-  readonly onKeep: () => void;
-  readonly onDiscard: () => void;
-}
-
-/** Asks before another asset takes the place of one in which something was typed. */
-export function Unsaved({ onKeep, onDiscard }: UnsavedProps) {
-  const keep = useRef<HTMLButtonElement>(null);
-  useEffect(() => keep.current?.focus(), []);
-  return (
-    <section className="inset unsaved" aria-label="Changes Not Saved">
-      <h2>Changes Not Saved</h2>
-      <button type="button" className="plain" onClick={onDiscard}>
-        Discard Changes
-      </button>
-      <button ref={keep} type="button" className="act" onClick={onKeep}>
-        Keep Editing
-      </button>
-    </section>
   );
 }

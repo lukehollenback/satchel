@@ -41,9 +41,9 @@ async function openAsset(page: Page, name: string) {
 
 const nameField = (page: Page) => panelOf(page).getByLabel("Name", { exact: true });
 const isModal = (page: Page) =>
-  page.evaluate<boolean>(`document.querySelector("dialog.asset").matches(":modal")`);
+  page.evaluate<boolean>(`document.querySelector("dialog.side-panel").matches(":modal")`);
 const scrolled = (page: Page) =>
-  page.evaluate<number>(`document.querySelector("dialog.asset").scrollTop`);
+  page.evaluate<number>(`document.querySelector("dialog.side-panel").scrollTop`);
 
 /** What the keyboard of a phone does to the page. */
 const openKeyboard = (page: Page) =>
@@ -64,7 +64,7 @@ test(
     await panel.getByRole("button", { name: "Edit", exact: true }).click();
     await nameField(page).fill("Old Gate");
     // A browser does this by itself when Escape or the back gesture comes again without a tap between.
-    await page.evaluate(`document.querySelector("dialog.asset").close()`);
+    await page.evaluate(`document.querySelector("dialog.side-panel").close()`);
     await until(() => isModal(page), "the sheet to be back");
     assert.equal(await nameField(page).inputValue(), "Old Gate");
     await untilFocused(nameField(page), "the field that had it");
@@ -171,7 +171,7 @@ test("AC-U170 a panel is at the same place when the window changes", TEST_TIMEOU
   await addGates(site);
   const page = await site.open("/", { viewport: DESKTOP, expected: [NO_PREVIEW] });
   await openAsset(page, "Gate");
-  await page.evaluate(`document.querySelector("dialog.asset").scrollTop = 90`);
+  await page.evaluate(`document.querySelector("dialog.side-panel").scrollTop = 90`);
   await drawn(page);
   await page.setViewportSize({ width: 390, height: DESKTOP.height });
   await until(() => isModal(page), "the panel to be a sheet");

@@ -7,9 +7,11 @@ import {
   type Address,
   clearFilter,
   filterParams,
+  idInPanel,
   isNarrowed,
   type LibraryFilter,
   readAddress,
+  withPanel,
   writeAddress,
 } from "../../web/src/address.ts";
 import { pick, seededRandom } from "../support/generated-packs.ts";
@@ -64,6 +66,7 @@ test("AC-U16 every address is read back as it was written", () => {
     const addresses: readonly Address[] = [
       { page: "library", ...asset, filter },
       { page: "pack", id: ID, ...asset, filter },
+      { page: "pack", id: ID, info: true, filter },
       { page: pick(random, ["inbox", "licenses", "new-policy", "settings"] as const), filter: {} },
       { page: pick(random, ["license", "policy"] as const), id: ID, filter: {} },
       { page: "inbox", about: pick(random, SUBJECTS), filter: {} },
@@ -88,6 +91,20 @@ test("AC-U16 an address is as short as it can be", () => {
     writeAddress({ page: "pack", id: ID, asset: OTHER_ID, filter }),
     `/packs/${ID}?query=stone+wall&kind=icon&kind=ui&asset=${OTHER_ID}`,
   );
+});
+
+test("AC-U212 an address has one panel, and an asset comes before the pack", () => {
+  const pack: Address = { page: "pack", id: ID, filter: {} };
+  const asset: Address = { ...pack, asset: OTHER_ID };
+  assert.deepEqual(read(`/packs/${ID}?info=true&asset=${OTHER_ID}`), asset);
+  assert.equal(writeAddress({ ...asset, info: true }), `/packs/${ID}?asset=${OTHER_ID}`);
+  assert.equal(writeAddress(withPanel(asset, ID)), `/packs/${ID}?info=true`);
+  for (const id of [ID, OTHER_ID, undefined]) {
+    assert.equal(idInPanel(withPanel({ ...asset, info: true }, id)), id);
+  }
+  // Only a pack has one.
+  assert.deepEqual(read("/?info=true"), { page: "library", filter: {} });
+  assert.deepEqual(read(`/packs/${ID}?info=yes`), pack);
 });
 
 test("what an address holds that Satchel does not know is left out", () => {

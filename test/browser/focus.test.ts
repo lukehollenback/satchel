@@ -14,6 +14,7 @@ import {
   cellOf,
   drawn,
   hasFocus,
+  packPanelOf,
   panelOf,
   plainAssets,
   shelfOf,
@@ -105,7 +106,8 @@ test("AC-U194 Edit shows its first field wherever the list is", TEST_TIMEOUT, as
     for (const viewport of [DESKTOP, PHONE]) {
       const page = await site.open(path, { viewport });
       const head = page.locator(around);
-      const form = head.getByRole("form");
+      const isPack = around === ".pack-head";
+      const form = isPack ? packPanelOf(page).getByRole("form") : head.getByRole("form");
       const name = form.getByLabel("Name", { exact: true });
       const edit = head.getByRole("button", { name: "Edit", exact: true });
       await edit.click();
@@ -123,9 +125,13 @@ test("AC-U194 Edit shows its first field wherever the list is", TEST_TIMEOUT, as
       }, "the scroll");
       held.resolve();
       await form.waitFor({ state: "detached" });
-      await untilFocused(edit, "Edit");
+      // The form of a pack was beside the list, and its "Edit" cannot be seen here.
+      await untilFocused(isPack ? main(page) : edit, "Edit, or the page");
       await drawn(page);
       assert.ok((await boxOf(edit)).y < 0, "The list stays where it is.");
+      // Nobody would see why the list moved to the button here, so nothing but the key moves it.
+      const button = `document.querySelector("${around} [data-edit]")`;
+      await page.evaluate(`${button}.focus({ preventScroll: true })`);
       await page.keyboard.press("Enter");
       await untilFocused(name, "the name");
       for (let frames = 0; frames < 3; frames += 1) await drawn(page);

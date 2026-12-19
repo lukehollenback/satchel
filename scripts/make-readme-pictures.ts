@@ -87,7 +87,7 @@ async function untilDrawn(page: Page): Promise<void> {
   const until = performance.now() + DRAWN_LIMIT_MS;
   for (;;) {
     const missing = await page.evaluate<number>(`
-      [...document.querySelectorAll("[data-asset], .asset .stage")]
+      [...document.querySelectorAll("[data-asset], .stage")]
         .filter((place) => place.getBoundingClientRect().top < innerHeight)
         .filter((place) => place.querySelector("canvas") === null)
         .map((place) => place.querySelector("img"))

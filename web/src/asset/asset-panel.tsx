@@ -1,19 +1,17 @@
 import "../styles/asset.css";
 
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
 import { type Address, policyParams } from "../address.ts";
-import { Glyph } from "../glyph.tsx";
 import { go, readCurrentAddress } from "../navigation.tsx";
 import { Failed, Loaded } from "../page.tsx";
 import { type Judged, judgedOf } from "../policies/policy-result.tsx";
 import { useRead } from "../queries.ts";
-import { Sheet } from "../sheet.tsx";
+import { focusPanel, type OpenPanel, SidePanel } from "../side-panel.tsx";
 import { useEditState } from "../use-edit.ts";
-import { useEditFocus } from "../use-edit-focus.ts";
 import { LicenseCard } from "./applied-license.tsx";
-import { AssetEdit, Unsaved, type UnsavedProps } from "./asset-edit.tsx";
+import { AssetEdit } from "./asset-edit.tsx";
 import { AssetFacts } from "./asset-facts.tsx";
 import { AssetFiles } from "./asset-files.tsx";
 import { AssetNotices } from "./asset-notices.tsx";
@@ -24,8 +22,10 @@ import { type Regrouped, RegroupedNote } from "./regrouped.tsx";
 import { Stage } from "./stage.tsx";
 import { TagList } from "./tag-list.tsx";
 
-export interface AssetPanelProps {
-  /** The library or a pack, with the asset that is open in it. */
+export interface AssetPanelProps extends OpenPanel {
+  /** The asset to show. Without one, there is no panel of an asset. */
+  readonly id: string | undefined;
+  /** The library or the pack that it is open in. */
   readonly address: Address;
 }
 
@@ -35,134 +35,66 @@ interface Note {
   readonly isSeen: boolean;
 }
 
-/** The open asset, beside the library or a pack, or over it in a small window (spec §11, AC-U91). */
-export function AssetPanel({ address }: AssetPanelProps) {
-  const { id, unsaved } = useHeld(address.asset);
-  const top = useRef<HTMLDivElement>(null);
+/** The open asset (spec §11, AC-U91). */
+export function AssetPanel({ id, address, ...panel }: AssetPanelProps) {
   const [note, setNote] = useState<Note | null>(null);
   const isHere = note !== null && note.done.asset.id === id;
   // It is told once. Who comes back to the asset later does not need it again (AC-U99).
   if (isHere && !note.isSeen) setNote({ ...note, isSeen: true });
   if (note?.isSeen && !isHere) setNote(null);
-  useFocusWhenOpened(top, id);
   const tell = (done: Regrouped): void => {
     setNote({ done, isSeen: false });
     const current = readCurrentAddress();
     // It can be another one by now, or none.
     if (current.asset !== done.asset.id && !done.goneIds.includes(current.asset ?? "")) return;
     go({ ...current, asset: done.asset.id }, { isReplacing: true });
-    focusPanel(top.current);
+    focusPanel(panel.top.current);
   };
   if (id === undefined) return null;
   return (
     <OpenAsset
+      {...panel}
       id={id}
       address={address}
-      top={top}
       done={isHere ? note.done : null}
-      unsaved={unsaved}
       onRegrouped={tell}
     />
   );
 }
 
-/**
- * The asset to show. One in which something was typed stays until the person has said what becomes
- * of that, also when the address has another one already.
- */
-function useHeld(asked: string | undefined) {
-  const [id, setId] = useState(asked);
-  const { hasTyped, discard } = useEditState(id ?? "");
-  const isHeld = asked !== undefined && asked !== id && hasTyped;
-  if (asked !== id && !isHeld) setId(asked);
-  const keep = (): void => {
-    if (id !== undefined) go({ ...readCurrentAddress(), asset: id }, { isReplacing: true });
-  };
-  return { id, unsaved: isHeld ? { onKeep: keep, onDiscard: discard } : null };
-}
-
-/** A reload opens the same asset and leaves the focus alone. Only a person moves it. */
-function useFocusWhenOpened(top: RefObject<HTMLElement | null>, id: string | undefined): void {
-  const shown = useRef(id);
-  useEffect(() => {
-    if (shown.current === id) return;
-    shown.current = id;
-    focusPanel(top.current);
-  }, [top, id]);
-}
-
-/** Gives the focus to the panel that something is in, and shows its beginning. */
-function focusPanel(inside: HTMLElement | null): void {
-  const panel = inside?.closest<HTMLElement>(".asset");
-  if (!panel) return;
-  panel.focus();
-  panel.scrollTop = 0;
-}
-
-interface OpenAssetProps {
+interface OpenAssetProps extends OpenPanel {
   readonly id: string;
   readonly address: Address;
-  readonly top: RefObject<HTMLDivElement | null>;
   readonly done: Regrouped | null;
-  /** When another asset waits for what becomes of the changes to this one. */
-  readonly unsaved: UnsavedProps | null;
   readonly onRegrouped: (done: Regrouped) => void;
 }
 
-function OpenAsset({ id, address, top, done, unsaved, onRegrouped }: OpenAssetProps) {
+function OpenAsset({ id, address, done, onRegrouped, ...panel }: OpenAssetProps) {
   const asset = useRead<AssetDetailsView>(`/assets/${id}`, policyParams(address.filter), {
     keepsLast: true,
   });
   const form = useRegroupDraft(id);
   const { isOpen: isEditing, open: startEditing } = useEditState(id);
-  useEditFocus(top, ".asset", id, isEditing);
-  const focusLastField = useLastField(top);
-  const close = (): void => {
-    const { asset: _, ...closed } = address;
-    go(closed);
-  };
+  const { data } = asset;
   return (
-    <Sheet
+    <SidePanel
+      {...panel}
       label="Asset"
-      className="asset"
-      // What was chosen and typed would be lost with it (AC-U145).
-      onClose={() => {
-        if (form === undefined && !isEditing) close();
-      }}
+      id={id}
+      title={data !== undefined && <AssetTitle asset={data} isEditing={isEditing} />}
+      isEditing={isEditing}
+      onEdit={data !== undefined && form === undefined ? startEditing : null}
+      lead={
+        <>
+          {data !== undefined && <AssetPack asset={data} address={address} />}
+          {/* Always there, so that a screen reader says what comes into it. */}
+          <div role="status">
+            {done !== null && <RegroupedNote done={done} address={address} />}
+          </div>
+        </>
+      }
     >
-      <div ref={top} className="asset-top">
-        <div className="asset-title">
-          {asset.data !== undefined && <AssetTitle asset={asset.data} isEditing={isEditing} />}
-        </div>
-        {asset.data !== undefined && !isEditing && form === undefined && (
-          <button
-            type="button"
-            className="round"
-            data-edit
-            aria-label="Edit"
-            title="Edit"
-            onClick={startEditing}
-          >
-            <Glyph name="edit" />
-          </button>
-        )}
-        <button type="button" className="round" aria-label="Close" title="Close" onClick={close}>
-          <Glyph name="close" />
-        </button>
-      </div>
-      {asset.data !== undefined && <AssetPack asset={asset.data} address={address} />}
-      {/* Always there, so that a screen reader says what comes into it. */}
-      <div role="status">{done !== null && <RegroupedNote done={done} address={address} />}</div>
-      {unsaved !== null && (
-        <Unsaved
-          {...unsaved}
-          onKeep={() => {
-            unsaved.onKeep();
-            focusLastField();
-          }}
-        />
-      )}
-      {asset.data !== undefined && <Failed query={asset} />}
+      {data !== undefined && <Failed query={asset} />}
       <Loaded query={asset}>
         {(details) =>
           isEditing ? (
@@ -179,27 +111,8 @@ function OpenAsset({ id, address, top, done, unsaved, onRegrouped }: OpenAssetPr
           )
         }
       </Loaded>
-    </Sheet>
+    </SidePanel>
   );
-}
-
-/** Gives what goes back to the field of the form that had the focus last, or else to the first. */
-function useLastField(top: RefObject<HTMLElement | null>): () => void {
-  const last = useRef<Element | null>(null);
-  useEffect(() => {
-    const panel = top.current?.closest<HTMLElement>(".asset");
-    const note = ({ target }: FocusEvent): void => {
-      if (target instanceof Element && target.closest("form") !== null) last.current = target;
-    };
-    panel?.addEventListener("focusin", note);
-    return () => panel?.removeEventListener("focusin", note);
-  }, [top]);
-  return () => {
-    const panel = top.current?.closest(".asset");
-    const isThere = panel?.contains(last.current) === true;
-    const field = isThere ? last.current : panel?.querySelector("form input");
-    if (field instanceof HTMLElement) field.focus();
-  };
 }
 
 interface AssetDetailsProps {

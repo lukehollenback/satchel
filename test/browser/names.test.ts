@@ -11,7 +11,7 @@ import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { dropOn } from "../support/drop-files.ts";
 import { makeFont } from "../support/fonts.ts";
-import { cellOf, cellsIn, NO_PREVIEW, panelOf } from "../support/library-page.ts";
+import { cellOf, cellsIn, NO_PREVIEW, openInfo, panelOf } from "../support/library-page.ts";
 import { addEvidence, packIdOf } from "../support/license-page.ts";
 import { makePng, makeWav } from "../support/media.ts";
 import { plainModel } from "../support/models.ts";
@@ -34,7 +34,7 @@ interface View {
 /** Every page. The types do not check while one is missing, and a new one is one more line. */
 const VIEWS: Readonly<Record<Page, View>> = {
   library: { path: () => "/", ready: "Show All" },
-  pack: { path: ({ pack }) => `/packs/${pack}`, ready: "About This Pack" },
+  pack: { path: ({ pack }) => `/packs/${pack}`, ready: /^Info$/ },
   inbox: { path: () => "/inbox", ready: "Example License" },
   licenses: { path: () => "/licenses", ready: "Example License" },
   license: { path: ({ license }) => `/licenses/${license}`, ready: "Same License File" },
@@ -175,8 +175,8 @@ test("AC-U2 what opens on the page of a pack has names", MODEL_TIMEOUT, async (t
   });
   const { id } = await site.ctx.db.selectFrom("packs").select("id").executeTakeFirstOrThrow();
   const page = await site.open(`/packs/${id}`, { expected: [NO_PREVIEW] });
-  await page.getByText("About This Pack").click();
-  await page.getByRole("button", { name: "readme.txt" }).click();
+  const info = await openInfo(page);
+  await info.getByRole("button", { name: "readme.txt" }).click();
   await page.getByRole("document", { name: "readme.txt" }).waitFor();
   await assertNamed(page, "The page of a pack with a readme");
   // What each of them is shown with, once it is there.

@@ -104,7 +104,7 @@ export function PackGrid(props: PackGridProps) {
   });
   const keptId = useFocusBack({
     list,
-    openId: address.asset,
+    address,
     notePlace,
     lastFocus,
     isSeeking,

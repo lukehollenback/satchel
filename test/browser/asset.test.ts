@@ -64,7 +64,7 @@ test(
         const panel = panelOf(page);
         await panel.getByRole("heading", { level: 1, name: "Stone 4" }).waitFor();
         const isInPanel = () =>
-          page.evaluate<boolean>('document.activeElement.closest(".asset") !== null');
+          page.evaluate<boolean>('document.activeElement.closest(".side-panel") !== null');
         await until(isInPanel, "the focus in the panel");
 
         await page.reload();

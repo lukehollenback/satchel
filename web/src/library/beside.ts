@@ -1,15 +1,16 @@
 import { type RefObject, useLayoutEffect, useState } from "react";
 
+import { type Address, idInPanel } from "../address.ts";
 import { useSmallWindow } from "../small-window.ts";
 import type { PanelPlace } from "./shelf-places.ts";
 import { windowOf } from "./view.ts";
 
-/** What a list knows about the panel of the open asset. */
+/** What a list knows about the panel of the open asset or of the pack. */
 export interface Beside {
   readonly panel: PanelPlace;
   /**
-   * The asset whose opening brought the panel, as long as that is beside the list. Those that are
-   * opened after it move nothing.
+   * The asset whose opening brought the panel, as long as that is beside the list. What is opened
+   * after it moves nothing. Null when the pack brought it.
    */
   readonly openedId: string | null;
   /** The asset that is open, and the last one in the moment in which its panel goes away. */
@@ -17,22 +18,24 @@ export interface Beside {
 }
 
 /**
- * Follows the open asset one step later and before anything is drawn. So a list knows where the asset
+ * Follows the panel one step later and before anything is drawn. So a list knows where the open asset
  * was when its columns come and go, and can keep it there (AC-U165).
  */
-export function useBeside(openId: string | undefined): Beside {
+export function useBeside(address: Address): Beside {
   const isSmall = useSmallWindow();
-  const [last, setLast] = useState({ openedId: openId, openId });
+  const openId = address.asset;
+  const isOpen = idInPanel(address) !== undefined;
+  const [last, setLast] = useState({ isOpen, openedId: openId, openId });
   useLayoutEffect(() => {
     setLast((before) => {
-      if (before.openId === openId) return before;
-      return { openedId: openId && (before.openedId ?? openId), openId };
+      if (before.isOpen === isOpen && before.openId === openId) return before;
+      const openedId = before.isOpen ? before.openedId : openId;
+      return { isOpen, openedId: isOpen ? openedId : undefined, openId };
     });
-  }, [openId]);
-  const openedId = isSmall ? undefined : last.openedId;
+  }, [isOpen, openId]);
   return {
-    panel: isSmall ? "over" : openedId === undefined ? "closed" : "beside",
-    openedId: openedId ?? null,
+    panel: isSmall ? "over" : last.isOpen ? "beside" : "closed",
+    openedId: (isSmall ? undefined : last.openedId) ?? null,
     openId: openId ?? last.openId ?? null,
   };
 }

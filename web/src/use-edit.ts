@@ -89,11 +89,7 @@ export interface Edit<T> {
 
 export interface EditState {
   readonly isOpen: boolean;
-  /** Whether something was typed and not saved. */
-  readonly hasTyped: boolean;
   readonly open: () => void;
-  /** Takes away what was typed. Does nothing while it is being saved. */
-  readonly discard: () => void;
 }
 
 /** Those of these in which something was typed and not saved. */
@@ -108,18 +104,28 @@ export function useUnsaved(ids: readonly string[]): readonly string[] {
 /** To be called when what was edited is gone for good. */
 export const dropEdit = drafts.drop;
 
+/** Whether the fields of this are shown, for what happens outside of a rendering. */
+export const isBeingEdited = (id: string): boolean => drafts.get(id) !== undefined;
+
+/** Takes away what was typed. Does nothing while it is being saved. */
+export function discardEdit(id: string): void {
+  if (drafts.get(id)?.isSending !== true) drafts.drop(id);
+}
+
+/** Ends an edit in which nothing was typed, because nothing is lost with it. */
+export function endUntouchedEdit(id: string): void {
+  const draft = drafts.get(id);
+  if (draft !== undefined && !hasTyped(draft)) discardEdit(id);
+}
+
 /** What is known of an edit without what is saved, for who has "Edit" and not the fields. */
 export function useEditState(id: string): EditState {
   const store = draftsOf<Readonly<Record<string, unknown>>>();
   const draft = useSyncExternalStore(store.subscribe, () => store.get(id));
   return {
     isOpen: draft !== undefined,
-    hasTyped: draft !== undefined && hasTyped(draft),
     open: () => {
       if (store.get(id) === undefined) store.put(id, emptyDraft());
-    },
-    discard: () => {
-      if (store.get(id)?.isSending !== true) store.drop(id);
     },
   };
 }
@@ -131,7 +137,7 @@ export function useEditState(id: string): EditState {
 export function useEdit<T extends object>(options: EditOptions<T>): Edit<T> {
   const { id, saved, revision, send, onSent, goneFrom } = options;
   const store = draftsOf<T>();
-  const { isOpen, open, discard } = useEditState(id);
+  const { isOpen, open } = useEditState(id);
   const stored = useSyncExternalStore(store.subscribe, () => store.get(id)) ?? emptyDraft<T>();
   const draft = settle(stored, saved, goneFrom?.(stored.typed));
   // `useEditState` knows only the store, and both have to say the same.
@@ -183,7 +189,7 @@ export function useEdit<T extends object>(options: EditOptions<T>): Edit<T> {
     problem: hasChanges ? draft.problem : null,
     taken: draft.taken,
     open,
-    cancel: discard,
+    cancel: () => discardEdit(id),
     save: () => {
       if (store.get(id)?.isSending === true) return;
       store.change(id, (before) => addNames(before, saved));

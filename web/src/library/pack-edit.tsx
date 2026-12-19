@@ -50,27 +50,25 @@ export function PackEdit({ pack }: { readonly pack: PackDetailsView }) {
   const collection = field("collection");
   const collections = useOffers("collection", collection.value);
   return (
-    <div className="glass card edit-card">
-      <EditForm
-        label="Edit Pack"
-        problem={edit.problem}
-        isSaving={edit.isSaving}
-        onSave={edit.save}
-        onCancel={edit.cancel}
-      >
-        <TextRow label="Name" maxLength={MAX_LABEL} isRequired {...field("name")} />
-        <TextRow label="Vendor" maxLength={MAX_LABEL} offers={vendors} {...vendor} />
-        <TextRow label="Collection" maxLength={MAX_LABEL} offers={collections} {...collection} />
-        <TextRow label="Source" type="url" maxLength={MAX_ADDRESS} {...field("sourceUrl")} />
-        <TextRow label="Version" maxLength={MAX_LABEL} {...field("version")} />
-        <LicenseRow license={license} none="No License" read={(say) => field("licenseId", say)} />
-        <TagsRow names={edit.names("tags")} />
-        <TextRow label="Description" maxLength={MAX_PROSE} isLong {...field("description")} />
-        {/* Ignored assets do not count. A pack without any has nothing to set aside. */}
-        {(assets > 0 || status === "ignored") && (
-          <StateRow status={status} read={(say) => field("state", say)} />
-        )}
-      </EditForm>
-    </div>
+    <EditForm
+      label="Edit Pack"
+      problem={edit.problem}
+      isSaving={edit.isSaving}
+      onSave={edit.save}
+      onCancel={edit.cancel}
+    >
+      <TextRow label="Name" maxLength={MAX_LABEL} isRequired {...field("name")} />
+      <TextRow label="Vendor" maxLength={MAX_LABEL} offers={vendors} {...vendor} />
+      <TextRow label="Collection" maxLength={MAX_LABEL} offers={collections} {...collection} />
+      <TextRow label="Source" type="url" maxLength={MAX_ADDRESS} {...field("sourceUrl")} />
+      <TextRow label="Version" maxLength={MAX_LABEL} {...field("version")} />
+      <LicenseRow license={license} none="No License" read={(say) => field("licenseId", say)} />
+      <TagsRow names={edit.names("tags")} />
+      <TextRow label="Description" maxLength={MAX_PROSE} isLong {...field("description")} />
+      {/* Ignored assets do not count. A pack without any has nothing to set aside. */}
+      {(assets > 0 || status === "ignored") && (
+        <StateRow status={status} read={(say) => field("state", say)} />
+      )}
+    </EditForm>
   );
 }

@@ -15,7 +15,7 @@ const SHARED = [
 ];
 /** The style sheets of each page, or of pages that are shown together. A new one is one more line. */
 const PAGES: Readonly<Record<string, readonly string[]>> = {
-  library: ["library.css", "pack.css", "asset.css"],
+  library: ["library.css", "pack.css", "side-panel.css", "asset.css"],
   inbox: ["inbox.css", "upload.css"],
   licenses: ["licenses.css", "policies.css"],
   settings: ["settings.css"],

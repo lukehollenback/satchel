@@ -1,74 +1,60 @@
-import { type ReactNode, useRef, useState } from "react";
+import type { ReactNode } from "react";
 
-import type { PackDetailsView } from "../../../src/api/contract.ts";
-import { LicenseTerms } from "../asset/applied-license.tsx";
-import { TagList } from "../asset/tag-list.tsx";
+import { type Address, idInPanel } from "../address.ts";
 import { EditButton } from "../edit-button.tsx";
 import { Glyph } from "../glyph.tsx";
 import { ItemNotices } from "../inbox/item-notice.tsx";
 import { LicenseStateLabel } from "../license-state.tsx";
-import { DocumentLinks } from "../licenses/document-links.tsx";
 import { Link } from "../navigation.tsx";
-import { blockedByOf, type Judged, PolicyResult } from "../policies/policy-result.tsx";
+import { PolicyResult } from "../policies/policy-result.tsx";
 import { TermMarks } from "../term-marks.tsx";
 import { useEditState } from "../use-edit.ts";
-import { useEditFocus } from "../use-edit-focus.ts";
-import { formatSize, STATUS_LABELS } from "../words.ts";
-import { PackEdit } from "./pack-edit.tsx";
-import { PackRestore } from "./pack-restore.tsx";
-import { PackReview, ReviewState } from "./pack-review.tsx";
-import { Purchase, purchaseIdOf } from "./purchase.tsx";
+import { STATUS_LABELS } from "../words.ts";
+import type { JudgedPack } from "./pack-panel.tsx";
+import { editInPanel, toggleInfo } from "./pack-panel-steps.ts";
+import { PackReview } from "./pack-review.tsx";
 
-type Archive = PackDetailsView["archives"][number];
-
-const ARCHIVE_STATE_LABELS: Readonly<Record<Archive["state"], string>> = {
-  queued: "Waiting",
-  held: "Waiting for a Decision",
-  imported: "Imported",
-  ignored: "Ignored",
-  failed: "Failed",
-};
-
-export interface PackHeadProps {
-  readonly pack: PackDetailsView;
-  readonly policy: Judged;
+export interface PackHeadProps extends JudgedPack {
+  readonly address: Address;
   /** Why the pack could not be read again, with what asks once more. */
   readonly problem: ReactNode;
   /** The link to where it was opened from. */
   readonly back: ReactNode;
 }
 
-/** What is known about a pack, or its fields. What is needed less often opens (AC-U95). */
-export function PackHead({ pack, policy, problem, back }: PackHeadProps) {
+/** What is known about a pack. What is needed less often is in its panel (AC-U95, AC-U212). */
+export function PackHead({ pack, policy, address, problem, back }: PackHeadProps) {
   const { id, name } = pack;
-  const place = useRef<HTMLDivElement>(null);
   const { isOpen: isEditing, open } = useEditState(id);
-  useEditFocus(place, ".pack-head", id, isEditing);
   return (
-    <div ref={place} className="pack-head">
+    <div className="pack-head">
       {back}
       <div className="pack-title">
         <h1 dir="auto">{name}</h1>
-        {!isEditing && (
-          <PackReview pack={pack}>
-            <EditButton onClick={open} />
-          </PackReview>
-        )}
+        <PackReview pack={pack} isEditing={isEditing}>
+          <EditButton onClick={() => editInPanel(address, id, open)} />
+          <button
+            type="button"
+            className="plain"
+            aria-expanded={idInPanel(address) === id}
+            onClick={() => toggleInfo(address, id)}
+          >
+            <Glyph name="info" />
+            Info
+          </button>
+        </PackReview>
       </div>
-      {isEditing ? <PackEdit key={id} pack={pack} /> : <Facts pack={pack} policy={policy} />}
+      <Facts pack={pack} policy={policy} />
       {problem}
       <ItemNotices
         items={pack.notices}
         on={{ type: "pack", id, reviewRevision: pack.reviewRevision }}
       />
-      {!isEditing && <About pack={pack} policy={policy} />}
     </div>
   );
 }
 
-type PartProps = Pick<PackHeadProps, "pack" | "policy">;
-
-function Facts({ pack, policy }: PartProps) {
+function Facts({ pack, policy }: JudgedPack) {
   const { vendor, version, collection, sourceUrl, license, status } = pack;
   return (
     <div className="facts">
@@ -117,70 +103,6 @@ function Facts({ pack, policy }: PartProps) {
           Source
         </a>
       )}
-    </div>
-  );
-}
-
-function About({ pack, policy }: PartProps) {
-  // What was typed there before a look at another page is seen again.
-  const [isOpen] = useState(useEditState(purchaseIdOf(pack.id)).isOpen);
-  return (
-    <details open={isOpen}>
-      <summary>About This Pack</summary>
-      <Details pack={pack} policy={policy} />
-    </details>
-  );
-}
-
-function Details({ pack, policy }: PartProps) {
-  const { description, license, documents, moreDocuments, archives, tags } = pack;
-  return (
-    <div className="glass about-pack">
-      {description !== null && (
-        <section>
-          <h2>Description</h2>
-          <p className="prose" dir="auto">
-            {description}
-          </p>
-        </section>
-      )}
-      {license !== null && (
-        <section>
-          <h2>License Terms</h2>
-          <LicenseTerms terms={license.terms} hasNotes blockedBy={blockedByOf(policy)} />
-        </section>
-      )}
-      {documents.length > 0 && (
-        <section>
-          <h2>License Files and Readmes</h2>
-          <div className="facts">
-            <DocumentLinks documents={documents} moreDocuments={moreDocuments} />
-          </div>
-        </section>
-      )}
-      {archives.length > 0 && (
-        <section>
-          <h2>{archives.length === 1 ? "Archive" : "Archives"}</h2>
-          <ul className="file-list">
-            {archives.map(({ id, path, size, state }) => (
-              <li key={id}>
-                <bdi>{path}</bdi>
-                <span className="quiet">{formatSize(size)}</span>
-                <span className="quiet">{ARCHIVE_STATE_LABELS[state]}</span>
-              </li>
-            ))}
-          </ul>
-          <PackRestore pack={pack} />
-        </section>
-      )}
-      {license !== null && <Purchase pack={pack} license={license} />}
-      {tags.length > 0 && (
-        <section>
-          <h2>Tags</h2>
-          <TagList tags={tags} />
-        </section>
-      )}
-      <ReviewState pack={pack} />
     </div>
   );
 }

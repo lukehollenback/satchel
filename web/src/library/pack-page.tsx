@@ -12,7 +12,6 @@ import {
   type LibraryFilter,
   policyParams,
 } from "../address.ts";
-import { AssetPanel } from "../asset/asset-panel.tsx";
 import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
 import { cameFromHistory, go, Link } from "../navigation.tsx";
@@ -30,6 +29,7 @@ import { countsOf, ListBar, NothingMatches } from "./list-bar.tsx";
 import type { CellAnchor } from "./pack-cells.ts";
 import { PackGrid } from "./pack-grid.tsx";
 import { PackHead } from "./pack-head.tsx";
+import { SidePanels } from "./side-panels.tsx";
 import { useStart } from "./start-place.ts";
 
 const ASSETS_AT_ONCE = 200;
@@ -71,7 +71,8 @@ export function PackPage({ id, address }: PackPageProps) {
   // Asked for here and not where they are shown, so that they do not wait for the pack.
   const assets = useAssets(id, filterOfAssets(address));
   useLibraryKeys(address);
-  const beside = useBeside(address.asset);
+  const beside = useBeside(address);
+  const policy = judgedOf(address.filter, pack);
   const back = (
     <Link to={{ page: "library", filter: address.filter }} className="back">
       ← Library
@@ -92,7 +93,7 @@ export function PackPage({ id, address }: PackPageProps) {
               {(facets) => (
                 <OpenPack
                   pack={details}
-                  policy={judgedOf(address.filter, pack)}
+                  policy={policy}
                   problem={<Failed query={pack} />}
                   back={back}
                   address={address}
@@ -105,7 +106,10 @@ export function PackPage({ id, address }: PackPageProps) {
           )}
         </Loaded>
       </Page>
-      <AssetPanel address={address} />
+      <SidePanels
+        address={address}
+        pack={pack.data === undefined ? null : { pack: pack.data, policy }}
+      />
     </>
   );
 }
@@ -152,7 +156,7 @@ function OpenPack(props: OpenPackProps) {
         found={countsOf(found)}
         onChange={change}
       />
-      <PackHead pack={pack} policy={policy} problem={problem} back={back} />
+      <PackHead pack={pack} policy={policy} address={address} problem={problem} back={back} />
       <ListBar
         found={found}
         isJudging={isJudging(filter, assets.query)}
