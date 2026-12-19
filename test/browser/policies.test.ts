@@ -97,7 +97,10 @@ test(
     const panel = panelOf(page);
     await resultIn(panel, "Blocked").waitFor();
     await panel.getByText("Not Confirmed", { exact: true }).waitFor();
-    await panel.getByText(DEFAULT, { exact: true }).waitFor();
+    assert.equal(
+      await panel.getByRole("link", { name: DEFAULT }).getAttribute("href"),
+      `/policies/${policyId}`,
+    );
     await cellOf(list, "Stone 0").click();
     await resultIn(panel, "Allowed").waitFor();
 
@@ -113,7 +116,7 @@ test(
     await page.getByRole("heading", { level: 1, name: "Castle" }).waitFor();
     const head = page.locator(".pack-head");
     await resultIn(head, "Allowed").waitFor();
-    await head.getByText(DEFAULT, { exact: true }).waitFor();
+    await head.getByRole("link", { name: DEFAULT }).waitFor();
     assert.equal(await chosenIn(page), DEFAULT);
     const assets = page.getByRole("list", { name: "Assets of Castle" });
     await cellOf(assets, "Gate").waitFor();

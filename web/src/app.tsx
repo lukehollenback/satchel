@@ -11,6 +11,7 @@ import { LicensesPage } from "./licenses/licenses-page.tsx";
 import { useRecovery } from "./live.ts";
 import { Login } from "./login.tsx";
 import { useAddress } from "./navigation.tsx";
+import { NewPolicyPage, PolicyPage } from "./policies/policy-page.tsx";
 import { SettingsPage } from "./settings-page.tsx";
 import { StatusLine } from "./status-line.tsx";
 
@@ -41,6 +42,10 @@ function PageAt({ address }: { readonly address: Address }) {
       return <LicensesPage />;
     case "license":
       return <LicensePage key={id} id={id} />;
+    case "new-policy":
+      return <NewPolicyPage />;
+    case "policy":
+      return <PolicyPage key={id} id={id} />;
     case "settings":
       return <SettingsPage />;
     case "icons":

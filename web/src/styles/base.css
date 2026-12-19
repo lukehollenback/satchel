@@ -525,6 +525,23 @@ button:is(:disabled, [aria-disabled="true"]) {
   flex-basis: 0;
 }
 
+/* What else a form can do. */
+.more-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 0 8px;
+}
+
+.more-acts > button {
+  min-width: 0;
+}
+
+.more-acts > p {
+  margin: 0;
+}
+
 /* What is known about a license or a pack, side by side. */
 .facts,
 .license-state {

@@ -22,7 +22,7 @@ import {
   type PolicyDetailsView,
   type PolicyEffectView,
 } from "../contract.ts";
-import { readBody, readId, readQuery } from "../requests.ts";
+import { readBody, readEdit, readId, readQuery } from "../requests.ts";
 
 export function addPolicyRoutes(api: Hono, { reading, writing }: RouteOptions): void {
   api.get("/policies", async (c) => {
@@ -36,7 +36,7 @@ export function addPolicyRoutes(api: Hono, { reading, writing }: RouteOptions): 
   });
 
   api.post("/policies", async (c) => {
-    const id = await createPolicy(writing, await readBody(c, createPolicyRequestSchema));
+    const id = await createPolicy(writing, await readEdit(c, createPolicyRequestSchema));
     return c.json({ id } satisfies Created, 201);
   });
 
@@ -48,7 +48,7 @@ export function addPolicyRoutes(api: Hono, { reading, writing }: RouteOptions): 
 
   api.put("/policies/:id", async (c) => {
     const id = readId(c);
-    await editPolicy(writing, { id, ...(await readBody(c, editPolicyRequestSchema)) });
+    await editPolicy(writing, { id, ...(await readEdit(c, editPolicyRequestSchema)) });
     return c.body(null, 204);
   });
 

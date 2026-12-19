@@ -9,9 +9,10 @@ import { EditButton } from "../edit-button.tsx";
 import { EditForm, TextRow } from "../edit-form.tsx";
 import { Glyph } from "../glyph.tsx";
 import { useFocusHandedOn } from "../hand-on-focus.ts";
-import { type Change, useChange } from "../licenses/use-change.ts";
+import { useChange } from "../licenses/use-change.ts";
 import { go, readCurrentAddress } from "../navigation.tsx";
 import { keyOfRead, useRead } from "../queries.ts";
+import { type Question, TwoPresses } from "../two-presses.tsx";
 import { useEdit, useEditState } from "../use-edit.ts";
 import { useEditFocus } from "../use-edit-focus.ts";
 import { formatCount } from "../words.ts";
@@ -195,7 +196,7 @@ function GroupEdit({ group, saved, hadFocus }: GroupEditProps) {
       >
         <TextRow label="Name" maxLength={MAX_LABEL} isRequired {...field} />
         {taken !== null && (
-          <div className="group-acts">
+          <div className="more-acts">
             <button
               type="button"
               className="plain"
@@ -216,83 +217,17 @@ function GroupEdit({ group, saved, hadFocus }: GroupEditProps) {
           </div>
         )}
         {kind === "tag" && (
-          <RemoveTag
-            assets={saved.assets}
+          <TwoPresses
+            ask="Remove Tag"
+            confirm={`Remove From ${formatCount(saved.assets, "Asset")}`}
             isBusy={isBusy}
             question={question}
             onAsk={() => setQuestion("asked")}
-            removal={removal}
+            onConfirm={() => removal.make()}
+            problem={removal.error?.message ?? null}
           />
         )}
       </EditForm>
-    </div>
-  );
-}
-
-/** Whether the person was asked about a removal. A refusal ends that. */
-type Question = "none" | "asked" | "refused";
-
-const focusWhenLost = (button: HTMLElement | null): void => {
-  if (document.activeElement === document.body) button?.focus();
-};
-
-interface RemoveTagProps {
-  /** How many lose the tag. */
-  readonly assets: number;
-  readonly isBusy: boolean;
-  readonly question: Question;
-  readonly onAsk: () => void;
-  readonly removal: Change<void>;
-}
-
-/**
- * The first press only asks, with the number of assets. When that is another one by now, nothing is
- * removed, and it begins again (AC-D22).
- */
-function RemoveTag(props: RemoveTagProps) {
-  const { assets, isBusy, question, onAsk, removal } = props;
-  return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: It only leaves out what a held key repeats.
-    <div
-      className="group-acts"
-      onKeyDown={(event) => {
-        if (event.repeat && event.key === "Enter") event.preventDefault();
-      }}
-    >
-      {question === "asked" ? (
-        <button
-          key="sure"
-          // It takes the place of the one that had the focus.
-          ref={(button) => button?.focus()}
-          type="button"
-          className="plain"
-          aria-disabled={isBusy}
-          onClick={() => {
-            if (!isBusy) removal.make();
-          }}
-        >
-          <Glyph name="close" />
-          Remove From {formatCount(assets, "Asset")}
-        </button>
-      ) : (
-        <button
-          key="ask"
-          // After a refusal it takes the place of the other one.
-          ref={question === "refused" ? focusWhenLost : undefined}
-          type="button"
-          className="plain"
-          aria-disabled={isBusy}
-          onClick={() => {
-            if (!isBusy) onAsk();
-          }}
-        >
-          <Glyph name="close" />
-          Remove Tag
-        </button>
-      )}
-      <p className="no" role="alert">
-        {removal.error?.message}
-      </p>
     </div>
   );
 }

@@ -17,7 +17,7 @@ const SHARED = [
 const PAGES: Readonly<Record<string, readonly string[]>> = {
   library: ["library.css", "pack.css", "asset.css"],
   inbox: ["inbox.css", "upload.css"],
-  licenses: ["licenses.css"],
+  licenses: ["licenses.css", "policies.css"],
   settings: ["settings.css"],
   icons: ["icons.css"],
 };

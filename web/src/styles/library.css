@@ -235,22 +235,6 @@
   margin-right: max(0px, 100% - 620px);
 }
 
-.group-acts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  padding: 0 8px;
-}
-
-.group-acts > button {
-  min-width: 0;
-}
-
-.group-acts > p {
-  margin: 0;
-}
-
 /* ---- The line above the cells ---- */
 
 .bar {

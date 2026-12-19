@@ -64,8 +64,8 @@ test("AC-U16 every address is read back as it was written", () => {
     const addresses: readonly Address[] = [
       { page: "library", ...asset, filter },
       { page: "pack", id: ID, ...asset, filter },
-      { page: pick(random, ["inbox", "licenses", "settings"] as const), filter: {} },
-      { page: "license", id: ID, filter: {} },
+      { page: pick(random, ["inbox", "licenses", "new-policy", "settings"] as const), filter: {} },
+      { page: pick(random, ["license", "policy"] as const), id: ID, filter: {} },
       { page: "inbox", about: pick(random, SUBJECTS), filter: {} },
     ];
     for (const address of addresses) {
@@ -96,6 +96,8 @@ test("what an address holds that Satchel does not know is left out", () => {
     "/unknown",
     "/packs/forest",
     "/packs",
+    "/policies",
+    "/policies/old",
     "/inbox/",
     "/?kind=dragon&licenseState=maybe&status=lost&collectionId=1&asset=x&tagMode=all&color=red",
     "/?query=&tag=&kind=",

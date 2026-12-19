@@ -4,6 +4,7 @@ import type { Licenses } from "../../../src/api/contract.ts";
 import { Glyph } from "../glyph.tsx";
 import { Link } from "../navigation.tsx";
 import { Loaded, Page } from "../page.tsx";
+import { PoliciesSection } from "../policies/policies-section.tsx";
 import { useRead } from "../queries.ts";
 import { TermMarks } from "../term-marks.tsx";
 import { formatCount, formatNumber } from "../words.ts";
@@ -24,6 +25,7 @@ export function LicensesPage() {
           </ul>
         )}
       </Loaded>
+      <PoliciesSection />
     </Page>
   );
 }

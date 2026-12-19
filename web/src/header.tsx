@@ -25,7 +25,12 @@ interface Entry {
 const ENTRIES: readonly Entry[] = [
   { page: "library", label: "Library", glyph: "library", pages: ["library", "pack"] },
   { page: "inbox", label: "Inbox", glyph: "inbox", pages: ["inbox"] },
-  { page: "licenses", label: "Licenses", glyph: "license", pages: ["licenses", "license"] },
+  {
+    page: "licenses",
+    label: "Licenses",
+    glyph: "license",
+    pages: ["licenses", "license", "new-policy", "policy"],
+  },
   { page: "settings", label: "Settings", glyph: "settings", pages: ["settings", "icons"] },
 ];
 

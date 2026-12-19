@@ -95,6 +95,17 @@ export const BLOCK_REASON_LABELS = Object.fromEntries([
   ...LICENSE_TERMS.map(({ key, label }) => [key, label]),
 ]) as Readonly<Record<BlockReason, string>>;
 
+/** What a policy asks of a term, in the order in which it is offered. */
+export const RULE_LABELS = {
+  any: "Any",
+  yes: TERM_VALUE_LABELS.yes,
+  no: TERM_VALUE_LABELS.no,
+  either: "Yes or No",
+} as const;
+
+/** The switch of a policy, and its mark in the list. */
+export const ALLOW_UNCONFIRMED = "Allow Unconfirmed Licenses";
+
 /** In the order in which they are offered. */
 export const THEME_LABELS = { system: "System", light: "Light", dark: "Dark" } as const;
 

@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { MAX_PROSE } from "../../../src/rules/value-fields.ts";
 import { Glyph } from "../glyph.tsx";
 import { toneOf } from "../term-tone.ts";
@@ -71,8 +73,12 @@ function TermRow({ term }: { readonly term: Term }) {
   );
 }
 
+export interface TermNameProps {
+  readonly term: Pick<Term, "key" | "label" | "question">;
+}
+
 /** The question is its tooltip, and a screen reader says it with the name (AC-U78). */
-function TermName({ term: { key, label, question } }: { readonly term: Term }) {
+export function TermName({ term: { key, label, question } }: TermNameProps) {
   return (
     <div className="term-name" title={question}>
       <Glyph name={key} />
@@ -92,6 +98,27 @@ function Quote({ text }: { readonly text: string }) {
   );
 }
 
+interface AnswersProps {
+  readonly term: TermKey;
+  readonly className: string;
+  /** A radio button for each answer. */
+  readonly children: ReactNode;
+}
+
+/** The answers to choose from for a term, whose name and question are in its `TermName`. */
+export function Answers({ term, className, children }: AnswersProps) {
+  return (
+    <div
+      className={className}
+      role="radiogroup"
+      aria-labelledby={`term-${term}`}
+      aria-describedby={`question-${term}`}
+    >
+      {children}
+    </div>
+  );
+}
+
 interface TermFieldsProps {
   readonly term: Term;
   readonly draft: TermDraft | undefined;
@@ -108,12 +135,7 @@ function TermFields({ term, draft, now, problem, onEdit }: TermFieldsProps) {
   return (
     <li>
       <TermName term={term} />
-      <div
-        className="answers"
-        role="radiogroup"
-        aria-labelledby={`term-${key}`}
-        aria-describedby={`question-${key}`}
-      >
+      <Answers term={key} className="answers">
         {VALUES.map((value) => (
           <label
             key={value}
@@ -130,7 +152,7 @@ function TermFields({ term, draft, now, problem, onEdit }: TermFieldsProps) {
             <Glyph name={value} />
           </label>
         ))}
-      </div>
+      </Answers>
       <div className="reasons">
         <textarea
           aria-label={`Note on ${label}`}

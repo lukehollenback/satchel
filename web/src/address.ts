@@ -26,7 +26,7 @@ export type LibraryFilter = {
 
 export interface Address {
   readonly page: Page;
-  /** Of the pack or the license. */
+  /** Of the pack, the license or the policy. */
   readonly id?: string;
   /** The asset that is open beside the library or a pack. */
   readonly asset?: string;

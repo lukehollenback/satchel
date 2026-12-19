@@ -13,7 +13,7 @@ import {
   policyEffectSchema,
   shelvesSchema,
 } from "../../src/api/contract.ts";
-import { assertRefused, openTestApi, type TestApi } from "../support/api.ts";
+import { assertRefused, errorOf, openTestApi, type TestApi } from "../support/api.ts";
 import { addPack, licenseIdOf, propose } from "../support/licenses.ts";
 
 const GONE = "01JAAAAAAAAAAAAAAAAAAAAAAA";
@@ -72,7 +72,9 @@ test("rules that mean nothing are refused", async (t) => {
     await assertRefused(await api.post("/policies", policy), 400, "bad_request");
   }
   for (const name of ["", "  ", "two\nlines", "\u200b", " \u2800\u00ad"]) {
-    await assertRefused(await api.post("/policies", { ...MINE, name }), 400, "bad_request");
+    // The name is told as a field, so that the form can say it there (AC-D17).
+    const refused = await errorOf(await api.post("/policies", { ...MINE, name }));
+    assert.deepEqual([refused.status, Object.keys(refused.fields ?? {})], [400, ["name"]]);
   }
 });
 

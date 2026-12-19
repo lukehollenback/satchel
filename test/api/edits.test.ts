@@ -4,22 +4,16 @@ import { test } from "node:test";
 import {
   assetDetailsSchema,
   createdSchema,
-  errorSchema,
   facetsSchema,
   licenseDetailsSchema,
   namedGroupSchema,
   packDetailsSchema,
   suggestionsSchema,
 } from "../../src/api/contract.ts";
-import { assertRefused, openTestApi } from "../support/api.ts";
+import { assertRefused, errorOf, openTestApi } from "../support/api.ts";
 import { assetNamed, contentOf, editPackShown } from "../support/edits.ts";
 import { addPack as addImportedPack, licenseIdOf } from "../support/licenses.ts";
 import { addPack } from "../support/searchable-packs.ts";
-
-/** The error of an answer, which has to be one of the contract. */
-async function errorOf(response: Response) {
-  return { status: response.status, ...errorSchema.parse(await response.json()).error };
-}
 
 test("AC-D6 AC-D7 assets, packs and licenses are edited through the API", async (t) => {
   const api = await openTestApi(t);
