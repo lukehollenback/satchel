@@ -1,13 +1,11 @@
 import { copyFile, link, lstat, mkdir, readdir, rename, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { foldCase } from "../archive/pack-names.ts";
 import type { Config } from "../config.ts";
-import { isIgnoredName } from "../import/discover.ts";
 import { flushFiles, flushFolders } from "../import/flush.ts";
 import { mapConcurrent } from "../import/map-concurrent.ts";
 import { pathExists, removeFolderInside } from "../library-files.ts";
-import { foldersAbove, packOf } from "../paths.ts";
+import { foldCase, foldersAbove, isIgnoredName, packOf } from "../paths.ts";
 import { TEMP_FOLDER } from "../query/packs.ts";
 import { NamesRefusedError } from "./errors.ts";
 import { nameExists } from "./names.ts";

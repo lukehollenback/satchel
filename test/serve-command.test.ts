@@ -260,6 +260,59 @@ test("AC-U58 only a file may take long to arrive", TEST_TIMEOUT, async (t) => {
   assert.equal(output.matching(/^Request failed/).length, 0, "It is no fault of Satchel.");
 });
 
+/** Waits for the end of a connection, which the system may tell as an error. `once` would reject. */
+function closeOf(socket: Socket): Promise<void> {
+  socket.on("error", () => {});
+  return new Promise((done) => void socket.once("close", () => done()));
+}
+
+const NO_UPLOAD = "/uploads/01ARZ3NDEKTSV4RRFFQ69G5FAV/files?path=a.zip";
+const ENDLESS = `Content-Length: ${2 ** 40}\r\n\r\n`;
+const CHUNKED = "Transfer-Encoding: chunked\r\n\r\n";
+const NAMED = "Host: localhost\r\n";
+/** Requests that are refused before Satchel sees them. Each has the bytes that never end. */
+const MALFORMED: readonly (readonly [head: string, status: number, more: string])[] = [
+  [`POST /api/v1/login HTTP/1.1\r\nHost: a/b\r\n${ENDLESS}`, 400, "x"],
+  [`PUT /api/v1${NO_UPLOAD} HTTP/1.1\r\nHost: a/b\r\n${ENDLESS}`, 400, "x"],
+  [`POST /api/v1/login HTTP/1.1\r\nHost:\r\n${ENDLESS}`, 400, "x"],
+  [`POST /api/v1/login HTTP/1.1\r\n${ENDLESS}`, 400, "x"],
+  [`POST /a\\b HTTP/1.1\r\n${NAMED}${ENDLESS}`, 400, "x"],
+  [`POST /%2e%2e/a HTTP/1.1\r\n${NAMED}${ENDLESS}`, 400, "x"],
+  [`OPTIONS * HTTP/1.1\r\n${NAMED}${ENDLESS}`, 400, "x"],
+  [`NOTHING\r\n${ENDLESS}`, 400, "x"],
+  [`POST / HTTP/1.1\r\n${NAMED}Expect: wonders\r\n${ENDLESS}`, 417, "x"],
+  [`POST / HTTP/1.1\r\nHost: a/b\r\n${CHUNKED}`, 400, "1\r\nx\r\n"],
+  [`POST / HTTP/1.1\r\nHost: a/b\r\n${CHUNKED}0\r\nTrailer: `, 400, "x"],
+  [`POST / HTTP/1.1\r\n${NAMED}${CHUNKED}nonsense\r\n`, 400, "x"],
+];
+
+test("AC-U58 a malformed request that never ends is ended too", TEST_TIMEOUT, async (t) => {
+  const { output } = await startServing(t, { UI_PASSWORD: "correct horse" }, { arrivalMs: 500 });
+  const { hostname, port } = new URL(await addressOf(output));
+  const ended = MALFORMED.map(async ([head, , more]) => {
+    const socket = connect(Number(port), hostname);
+    let heard = "";
+    socket.setEncoding("latin1").on("data", (data) => {
+      heard += data;
+    });
+    const closed = closeOf(socket);
+    socket.write(head);
+    // It goes on, because Node itself ends one that is silent.
+    const sending = setInterval(() => socket.write(more), 20);
+    t.after(() => {
+      clearInterval(sending);
+      socket.destroy();
+    });
+    await closed;
+    return heard;
+  });
+  for (const [n, heard] of (await Promise.all(ended)).entries()) {
+    const [head, status] = MALFORMED[n] ?? [];
+    assert.ok(heard.startsWith(`HTTP/1.1 ${status} `), `${head} → ${heard}`);
+  }
+  assert.equal(output.matching(/^Request failed/).length, 0, "It is no fault of Satchel.");
+});
+
 /** Sends a request over a connection of its own, of which the test decides every byte. */
 async function startBody(
   t: TestContext,
@@ -285,7 +338,6 @@ async function startBody(
   return { socket, waitFor };
 }
 
-const NO_UPLOAD = "/uploads/01ARZ3NDEKTSV4RRFFQ69G5FAV/files?path=a.zip";
 const EARLY = [
   [["POST", "/uploads", "application/json"], 413],
   [["PUT", NO_UPLOAD, "application/octet-stream"], 404],
@@ -317,15 +369,48 @@ test(
   },
 );
 
+test(
+  "AC-U119 the rest of a file that is refused in the middle is read too",
+  TEST_TIMEOUT,
+  async (t) => {
+    const { output } = await startServing(t);
+    const address = await addressOf(output);
+    const opened = await fetch(`${address}/api/v1/uploads`, {
+      method: "POST",
+      headers: JSON_TYPE,
+      body: JSON.stringify({ files: [{ path: "a.zip", size: 4 }] }),
+    });
+    const { id } = (await opened.json()) as { id: string };
+    const { hostname, port } = new URL(address);
+    const socket = connect(Number(port), hostname);
+    t.after(() => void socket.destroy());
+    let heard = "";
+    socket.setEncoding("latin1").on("data", (data) => {
+      heard += data;
+    });
+    // Nothing says how long it is, so only its bytes tell that it is larger than announced.
+    const type = "Content-Type: application/octet-stream\r\nSec-Fetch-Site: same-origin\r\n";
+    socket.write(
+      `PUT /api/v1/uploads/${id}/files?path=a.zip HTTP/1.1\r\n${NAMED}${type}${CHUNKED}`,
+    );
+    const size = 1024 * 1024;
+    const part = `${size.toString(16)}\r\n${"x".repeat(size)}\r\n`;
+    for (let sent = 0; sent < 50; sent += 1) {
+      if (!socket.write(part)) await once(socket, "drain");
+    }
+    socket.write(`0\r\n\r\nGET /api/v1/session HTTP/1.1\r\n${NAMED}\r\n`);
+    while (!heard.includes("uploadLimits")) await once(socket, "data");
+    assert.match(heard, /^HTTP\/1\.1 413 .*HTTP\/1\.1 200 /s);
+  },
+);
+
 test("AC-U119 a refused file that never ends is not read for ever", TEST_TIMEOUT, async (t) => {
   const { output } = await startServing(t, {}, { restMs: 300 });
   const [[request]] = [EARLY[1]];
   const { socket, waitFor } = await startBody(t, await addressOf(output), request, 2 ** 40);
-  // The system tells of a connection that was closed in one way or the other.
-  socket.on("error", () => {});
+  const closed = closeOf(socket);
   socket.write("a part");
   await waitFor(/^HTTP\/1\.1 404 /);
-  const closed = once(socket, "close");
   // It goes on, because Node itself ends one that is silent.
   const sending = setInterval(() => socket.write("a part"), 20);
   t.after(() => clearInterval(sending));

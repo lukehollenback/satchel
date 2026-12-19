@@ -1,5 +1,7 @@
 import { extname } from "node:path";
 
+import { foldCase } from "../paths.ts";
+
 /**
  * Creates a file or folder under a name. Gives null when the disk already has that name, which
  * can happen for names that look free here, because file systems differ in what they call equal.
@@ -101,12 +103,4 @@ function pathPrefix(folder: Folder): string {
   let prefix = "";
   for (let at = folder; at.parent !== null; at = at.parent) prefix = `${at.name}/${prefix}`;
   return prefix;
-}
-
-/**
- * The form in which names are compared. Going through both cases makes `ß` equal to `ss`, and all
- * forms of sigma equal, as case-insensitive disks do.
- */
-export function foldCase(name: string): string {
-  return name.normalize("NFD").toLowerCase().toUpperCase().normalize("NFC");
 }

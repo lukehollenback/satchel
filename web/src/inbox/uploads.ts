@@ -1,12 +1,15 @@
 import type {
   OpenedUploadView,
   OpenUploadRequest,
+  SessionView,
   UploadedFileView,
 } from "../../../src/api/contract.ts";
-import { normalizeRelPath, toSafeRelPath } from "../../../src/paths.ts";
+import { formatCount, formatSize } from "../../../src/format.ts";
+import { isArchiveName, normalizeRelPath } from "../../../src/paths.ts";
+import { explainSize } from "../../../src/uploads/explain-size.ts";
 import { ApiError } from "../api.ts";
 import { type QueuedFile, type UnitEnd, type UnitState, UnitUpload } from "./unit-upload.ts";
-import { type ChosenFiles, splitIntoUnits, type UploadFile } from "./units.ts";
+import { type ChosenFiles, splitIntoUnits, type Unit, type UploadFile } from "./units.ts";
 
 // Everything that this page uploads (spec §11.3). It knows neither React nor the DOM, and gets the
 // requests and the clock from outside.
@@ -32,11 +35,14 @@ export interface SendOptions {
   readonly onProgress: (bytes: number) => void;
 }
 
+export type UploadLimits = SessionView["uploadLimits"];
+
 /**
  * What the server is asked for. Each one fails with an `ApiError`, whose code is `offline` when
  * there was no answer, or with the reason of a signal that was aborted.
  */
 export interface UploadRequests {
+  readonly limits: (signal: AbortSignal) => Promise<UploadLimits>;
   readonly open: (files: OpenUploadRequest["files"]) => Promise<OpenedUploadView>;
   readonly send: (id: string, file: UploadFile, options: SendOptions) => Promise<void>;
   readonly check: (id: string, path: string, signal: AbortSignal) => Promise<UploadedFileView>;
@@ -100,9 +106,13 @@ export interface DropView {
   /** How many more were not added than are listed. */
   readonly moreNotAdded: number;
   readonly canSendAll: boolean;
-  /** Names that were in `downloads/` already. */
+  /** Names that were in `downloads/` already. Nobody compared what has them. */
   readonly there: readonly string[];
+  /** Whether one of those is a folder, in which something new can be missing. */
+  readonly isFolderThere: boolean;
   readonly renamed: readonly ChangedName[];
+  /** Whether something was in a folder that only organized, and goes to `downloads/` without it. */
+  readonly leavesFolders: boolean;
   readonly emptyFolders: number;
 }
 
@@ -140,6 +150,7 @@ class Drop {
   readonly key: number;
   readonly units: readonly UnitUpload[];
   readonly names: readonly string[];
+  readonly leavesFolders: boolean;
   readonly emptyFolders: number;
   /** Units that were not added, in that order. They stay in it when they are sent again. */
   listed: readonly UnitUpload[] = [];
@@ -148,21 +159,16 @@ class Drop {
   hasSent = false;
   isCancelled = false;
 
-  constructor(key: number, chosen: ChosenFiles) {
+  constructor(key: number, units: readonly Unit[], emptyFolders: number) {
     this.key = key;
-    this.units = splitIntoUnits(chosen).map((unit) => new UnitUpload(unit));
-    this.names = this.units.map(({ name }) => name);
-    this.emptyFolders = chosen.emptyFolders.length;
+    this.units = units.map((unit) => new UnitUpload(unit));
+    this.names = units.map(({ name }) => name);
+    this.leavesFolders = units.some(({ name, path }) => name !== path);
+    this.emptyFolders = emptyFolders;
   }
 
   get isFinished(): boolean {
     return this.units.every((unit) => unit.isFinished);
-  }
-
-  /** Whether another unit of this drop gets the same name, so that it is what is in the way. */
-  hasTwin(unit: UnitUpload): boolean {
-    const name = diskName(unit);
-    return this.units.some((other) => other !== unit && diskName(other) === name);
   }
 
   noteRenamed(changes: readonly ChangedName[]): void {
@@ -289,18 +295,30 @@ class UploadLine implements Uploads {
   }
 
   async #read(key: number, read: ReadChosen, reading: AbortController): Promise<void> {
-    const chosen = await read(reading.signal);
-    if (reading.signal.aborted) return;
-    const isEmpty = chosen.files.length === 0 && chosen.unreadable.length === 0;
-    const drop = new Drop(key, chosen);
+    const { signal } = reading;
+    const [limits, chosen] = await Promise.all([this.#readLimits(signal), read(signal)]);
+    const units = await splitIntoUnits(chosen);
+    if (signal.aborted) return;
+    const isEmpty = units.length === 0;
+    const drop = new Drop(key, units, chosen.emptyFolders.length);
     for (const unit of drop.units) {
-      const error = explainUnreadable(unit.unit.unreadable);
+      const error = explainRefusal(unit.unit) ?? explainLimits(unit.unit, limits);
       if (error !== null) this.#end(unit, drop, "refused", error);
     }
     const entry: Entry = isEmpty ? { kind: "empty", key, reading } : { kind: "drop", key, drop };
     this.#entries = this.#entries.map((one) => (one.key === key ? entry : one));
     this.#goOn();
     this.#show();
+  }
+
+  /** Null without an answer. Then the server tells what is too large when its turn comes. */
+  async #readLimits(signal: AbortSignal): Promise<UploadLimits | null> {
+    try {
+      return await this.#requests.limits(signal);
+    } catch (error) {
+      if (error instanceof ApiError || signal.aborted) return null;
+      throw error;
+    }
   }
 
   /**
@@ -346,9 +364,8 @@ class UploadLine implements Uploads {
 
   #open(unit: UnitUpload, drop: Drop): void {
     const open = async (): Promise<void> => {
-      const files = unit.unit.files.map(({ path, data }) => ({ path, size: data.size }));
       try {
-        const opened = await this.#ask(() => this.#requests.open(files));
+        const opened = await this.#ask(() => this.#requests.open(announce(unit.unit)));
         if (unit.state !== "opening") {
           await this.#dropThere(opened.id);
           return;
@@ -472,7 +489,7 @@ class UploadLine implements Uploads {
         this.#beginAnew(unit, drop, error);
         return;
       case "names_refused":
-        this.#end(unit, drop, isThereAlready(unit, drop, error) ? "there" : "refused", error);
+        this.#end(unit, drop, isThereAlready(unit, error) ? "there" : "refused", error);
         return;
       default:
         this.#end(unit, drop, isRefusal(unit, error) ? "refused" : "failed", error);
@@ -603,7 +620,9 @@ class UploadLine implements Uploads {
       moreNotAdded: drop.listed.slice(MAX_LISTED).filter(isNotAdded).length,
       canSendAll: !drop.isCancelled && drop.listed.filter(canSend).length > 1,
       there: drop.there,
+      isFolderThere: drop.units.some(({ state, unit }) => state === "there" && isFolder(unit)),
       renamed: drop.renamed,
+      leavesFolders: drop.leavesFolders,
       emptyFolders: drop.emptyFolders,
     };
   }
@@ -617,9 +636,9 @@ function isNotAdded({ state }: UnitUpload): boolean {
   return state === "refused" || state === "failed" || state === "unsure";
 }
 
-/** Nobody can tell whether an unsure one is there, and what was not read has to be chosen again. */
+/** Nobody can tell whether an unsure one is there, and what the page refuses is never sent. */
 function canSend({ state, unit }: UnitUpload): boolean {
-  return (state === "refused" || state === "failed") && unit.unreadable.length === 0;
+  return (state === "refused" || state === "failed") && explainRefusal(unit) === null;
 }
 
 function isNoAnswer(error: unknown): boolean {
@@ -631,21 +650,24 @@ function isRefusal({ id }: UnitUpload, { code }: ApiError): boolean {
   return code === "too_large" || (code === "bad_request" && id === null);
 }
 
-/** Whether all names of it are taken, and not by a unit of the same drop. */
-function isThereAlready(unit: UnitUpload, drop: Drop, { names }: ApiError): boolean {
+/** Whether all names of it are taken. */
+function isThereAlready({ unit }: UnitUpload, { names }: ApiError): boolean {
   if (names === undefined || names.more > 0) return false;
-  const tops = new Set(unit.unit.files.map(({ path }) => path.split("/", 1)[0]));
+  const tops = new Set(unit.files.map(({ path }) => path.split("/", 1)[0]));
   const isTaken = names.items.every(({ problem }) => problem === "exists");
-  return isTaken && names.items.length === tops.size && !drop.hasTwin(unit);
+  return isTaken && names.items.length === tops.size;
 }
 
-/** The name that it gets, as a disk compares names that ignores capital letters. */
-function diskName({ name }: UnitUpload): string {
-  return toSafeRelPath(name).toLowerCase();
-}
-
-function explainUnreadable(paths: readonly string[]): ApiError | null {
-  const [first, ...others] = paths;
+/** Why the page does not even ask Satchel to take a unit, or null. */
+function explainRefusal({ path, unreadable, sameNameAs }: Unit): ApiError | null {
+  if (sameNameAs !== null) {
+    return new ApiError(
+      0,
+      "same_name",
+      `"${path}" would get the same name in downloads as "${sameNameAs}". Rename one of them, and drop it again.`,
+    );
+  }
+  const [first, ...others] = unreadable;
   if (first === undefined) return null;
   const more = others.length === 0 ? "" : ` and ${others.length} more`;
   return new ApiError(
@@ -653,6 +675,42 @@ function explainUnreadable(paths: readonly string[]): ApiError | null {
     "unreadable",
     `The browser cannot read "${first}"${more}. Check who may read it, and drop it again.`,
   );
+}
+
+/**
+ * Why the server would refuse a unit for its size, or null. It is told at once, because the turn of
+ * a unit can come hours later (AC-U90). The limits can be raised, so it can be sent again.
+ */
+function explainLimits(unit: Unit, limits: UploadLimits | null): ApiError | null {
+  if (limits === null) return null;
+  const files = announce(unit);
+  const problem = explainSize(files, limits.bytes) ?? explainFileCount(files, limits);
+  if (problem === null) return null;
+  const hasArchives = isFolder(unit) && files.some(({ path }) => isArchiveName(path));
+  const hint = hasArchives ? " The archives in it can be dropped on their own." : "";
+  return new ApiError(0, "too_large", `${problem}${hint}`);
+}
+
+function explainFileCount(
+  files: OpenUploadRequest["files"],
+  { files: most, listBytes }: UploadLimits,
+): string | null {
+  const has = `This has ${formatCount(files.length, "file")}`;
+  const remedy = "Pack it as an archive, and upload that.";
+  if (files.length > most) {
+    return `${has}, and a folder may have at most ${formatCount(most, "file")}. ${remedy}`;
+  }
+  // As `open` sends it.
+  if (new TextEncoder().encode(JSON.stringify({ files })).length <= listBytes) return null;
+  return `${has}, and the list of their names has more than ${formatSize(listBytes)}. ${remedy}`;
+}
+
+function announce({ files }: Unit): OpenUploadRequest["files"] {
+  return files.map(({ path, data }) => ({ path, size: data.size }));
+}
+
+function isFolder({ files }: Unit): boolean {
+  return files.some(({ path }) => path.includes("/"));
 }
 
 /** Each name that got another one, once, however many files are in that folder (AC-U81). */

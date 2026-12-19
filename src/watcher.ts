@@ -2,7 +2,7 @@ import { relative, sep } from "node:path";
 
 import { type ChokidarOptions, type FSWatcher, watch } from "chokidar";
 
-import { isIgnoredName } from "./import/discover.ts";
+import { isIgnoredName } from "./paths.ts";
 
 /**
  * File system events are not reliable on network drives and in some container setups, so a full

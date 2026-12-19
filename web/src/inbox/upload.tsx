@@ -250,14 +250,20 @@ interface DetailsProps {
 }
 
 function Details({ view, keepFocus }: DetailsProps) {
-  const { phase, emptyFolders, renamed, there, units } = view;
+  const { phase, leavesFolders, emptyFolders, renamed, there, isFolderThere, units } = view;
   return (
     <>
       {phase !== "ended" && <Progress view={view} />}
+      {leavesFolders && (
+        <p className="quiet">
+          The archives go to the top of downloads, without the folders that they were in.
+        </p>
+      )}
       {there.length > 0 && units.total > 1 && (
         <p className="quiet">
           {formatCount(there.length, "name")} {wasOrWere(there.length)} in downloads already:{" "}
-          <ListedNames names={there} />
+          <ListedNames names={there} /> Only names were compared
+          {isFolderThere && ", so what is new in a folder was not added"}.
         </p>
       )}
       <NotAdded view={view} keepFocus={keepFocus} />
@@ -279,7 +285,7 @@ function Details({ view, keepFocus }: DetailsProps) {
 
 function describeStatus(view: UploadView): string | null {
   if (view.kind === "reading") return null;
-  if (view.kind === "empty") return "Only files can be uploaded, and the folder has none.";
+  if (view.kind === "empty") return "It has no file that Satchel would import.";
   if (view.phase === "ended") return describeOutcome(view);
   return view.isRetrying ? "There was no answer. The page tries again by itself." : null;
 }
@@ -296,11 +302,14 @@ function describeHold({ kind, error }: Hold): string {
 }
 
 /** How an upload ended, for one archive or folder or for many (AC-U117, AC-U118). */
-function describeOutcome({ units, isCancelled }: DropView): string {
+function describeOutcome({ units, isFolderThere, isCancelled }: DropView): string {
   const { total, added, there, refused, failed, unsure } = units;
   if (total === 1) {
     if (added === 1) return `It was added. ${IMPORT_GOES_ON}`;
-    if (there === 1) return "It was in downloads already, so nothing was sent.";
+    if (there === 1) {
+      const loss = isFolderThere ? ", so what is new in the folder was not added" : "";
+      return `It was not added, because its name is in downloads already. Only the name was compared${loss}.`;
+    }
     if (unsure === 1) return "Nobody can tell whether it was added.";
     return isCancelled ? "It was cancelled, so nothing was added." : "It was not added.";
   }

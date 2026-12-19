@@ -1,12 +1,10 @@
-import { extname } from "node:path";
-
 import { isUnsafePath, pathSizeProblem } from "../archive/check-entries.ts";
-import { foldCase } from "../archive/pack-names.ts";
 import { shorten } from "../archive/source.ts";
-import { isIgnoredName } from "../import/discover.ts";
 import {
-  ARCHIVE_EXTENSIONS,
+  foldCase,
   foldersAbove,
+  isArchiveName,
+  isIgnoredName,
   normalizeRelPath,
   packOf,
   SIDECAR_SUFFIX,
@@ -70,11 +68,7 @@ function checkTopName(path: string, storedAs: string): RefusedName | null {
     const message = `"${shorten(name)}" has a name that Satchel passes over in downloads.`;
     return { path, problem: "hidden", message };
   }
-  const extension = extname(name).toLowerCase();
-  const isImported =
-    storedAs.includes("/") ||
-    (ARCHIVE_EXTENSIONS as readonly string[]).includes(extension) ||
-    name.endsWith(SIDECAR_SUFFIX);
+  const isImported = storedAs.includes("/") || isArchiveName(name) || name.endsWith(SIDECAR_SUFFIX);
   if (isImported) return null;
   const message = `"${shorten(name)}" is no archive, folder or sidecar, so it would not be imported.`;
   return { path, problem: "loose", message };
