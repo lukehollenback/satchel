@@ -1,6 +1,7 @@
 import { sql } from "kysely";
 
 import { type ActorSource, type Context, IMPORTER, touchStamp } from "../context.ts";
+import type { AssetKind } from "../rules/kinds.ts";
 import { compareText } from "../rules/path-parts.ts";
 import { inChunks } from "./chunks.ts";
 import { type FieldOrigin, inheritDecisions, recordProvenance } from "./fields.ts";
@@ -83,7 +84,7 @@ export interface PackAsset {
   readonly id: string;
   readonly packId: string;
   readonly name: string;
-  readonly kind: string;
+  readonly kind: AssetKind;
   readonly description: string | null;
   readonly style: string | null;
   readonly status: PackStatus;
@@ -143,6 +144,7 @@ async function readAssets(
   const rowsById = Map.groupBy(rows, (row) => row.id);
   return assets.map(({ grouped_by, ...asset }) => ({
     ...asset,
+    kind: asset.kind as AssetKind,
     status: asset.status as PackStatus,
     isGroupedByPerson: grouped_by !== null,
     written: new Map(

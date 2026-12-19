@@ -1,4 +1,4 @@
-import type { AssetDetailsView, Merged } from "../../../src/api/contract.ts";
+import type { AssetDetailsView, Merged, Remaining } from "../../../src/api/contract.ts";
 import type { Address } from "../address.ts";
 import { Name } from "../inbox/item-frame.tsx";
 import { Link } from "../navigation.tsx";
@@ -6,7 +6,7 @@ import { formatCount, KIND_NAMES, STATUS_LABELS } from "../words.ts";
 
 interface Done {
   /** The one that stays, with what is known of it from before. */
-  readonly asset: Pick<AssetDetailsView, "id" | "name" | "license">;
+  readonly asset: Pick<AssetDetailsView, "id" | "name" | "kind" | "license">;
   /** The ids that are no more. */
   readonly goneIds: readonly string[];
 }
@@ -15,6 +15,8 @@ export interface SplitDone extends Done {
   readonly type: "split";
   readonly files: number;
   readonly part: { readonly id: string; readonly name: string };
+  /** What the asset that stays is now. */
+  readonly remaining: Remaining;
 }
 
 export interface MergeDone extends Done {
@@ -43,15 +45,25 @@ export function RegroupedNote({ done, address }: RegroupedNoteProps) {
   );
 }
 
-function SplitNote({ files, part, address }: SplitDone & { readonly address: Address }) {
+function SplitNote(props: SplitDone & { readonly address: Address }) {
+  const { asset, files, part, remaining, address } = props;
   return (
-    <p>
-      {formatCount(files, "file")} {files === 1 ? "was" : "were"} split off into{" "}
-      <Link to={{ ...address, asset: part.id }} dir="auto">
-        {part.name}
-      </Link>
-      .
-    </p>
+    <>
+      <p>
+        {formatCount(files, "file")} {files === 1 ? "was" : "were"} split off into{" "}
+        <Link to={{ ...address, asset: part.id }} dir="auto">
+          {part.name}
+        </Link>
+        .
+      </p>
+      {remaining.name !== asset.name && (
+        <p>
+          The asset that stays is called <Name>{remaining.name}</Name> now, and was{" "}
+          <Name>{asset.name}</Name> before.
+        </p>
+      )}
+      {remaining.kind !== asset.kind && <p>Its kind is {KIND_NAMES[remaining.kind]} now.</p>}
+    </>
   );
 }
 

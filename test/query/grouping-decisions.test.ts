@@ -5,7 +5,7 @@ import { type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { getAsset } from "../../src/query/asset-details.ts";
 import { insertPackContents, type NewAsset } from "../../src/query/assets.ts";
 import { acceptFields, writeFields } from "../../src/query/fields.ts";
-import { mergeAssets, splitAsset } from "../../src/query/grouping-decisions.ts";
+import { foretellSplit, mergeAssets, splitAsset } from "../../src/query/grouping-decisions.ts";
 import { setAssetLicense, setPackLicense } from "../../src/query/licenses.ts";
 import { createStagedPack } from "../../src/query/packs.ts";
 import { setAssetStatus } from "../../src/query/regroup.ts";
@@ -630,7 +630,7 @@ test("AC-I38 splitting and merging thousands of files stays quick", {
   const whole = await getAsset(ctx, id);
   const fileIds = whole.files.filter((_, index) => index % 2 === 0).map((file) => file.id);
   const { revision } = whole;
-  const part = await measure("A split", () =>
+  const { id: part } = await measure("A split", () =>
     splitAsset(ctx, { assetId: id, revision, fileIds, name: "Half" }),
   );
   assert.equal((await partsOf(ctx, part)).frames.length, MANY / 2);
@@ -657,4 +657,56 @@ test("a scan after a split finds nothing to do", async () =>
     const count = (await eventsOf(lib.ctx)).length;
     assert.equal((await scan(lib)).queued, 0);
     assert.equal((await eventsOf(lib.ctx)).length, count);
+  }));
+
+test("AC-U142 a split foretells the name and the kind of what stays, and changes nothing", async () =>
+  withPack(await images(...walk(0, 1, 2), "gate.png", "wall.png"), async (lib) => {
+    const { ctx } = lib;
+    const ids = await idsByName(ctx);
+    const [gate = "", wall = "", id = ""] = [ids.Gate, ids.Wall, ids["Pack Walk"]];
+    await mergeShown(ctx, gate, [wall]);
+    for (const [assetId, paths, expected] of [
+      [id, walk(1, 2), { name: "Pack Walk", kind: "sprite" }],
+      [gate, ["gate.png"], { name: "Wall", kind: "sprite" }],
+    ] as const) {
+      const leaving = new Set<string>(paths);
+      const before = [await dumpLibrary(ctx), await eventsOf(ctx)];
+      const { revision, files } = await getAsset(ctx, assetId);
+      const fileIds = files.filter((file) => leaving.has(file.path)).map((file) => file.id);
+      assert.equal(fileIds.length, paths.length);
+      const shown = { assetId, revision, fileIds };
+      assert.deepEqual(await foretellSplit(ctx, shown), expected);
+      assert.deepEqual([await dumpLibrary(ctx), await eventsOf(ctx)], before);
+      const { remaining } = await splitAsset(ctx, { ...shown, name: "Part" });
+      assert.deepEqual(remaining, expected);
+      const { name, kind } = await getAsset(ctx, assetId);
+      assert.deepEqual({ name, kind }, expected);
+      await assert.rejects(foretellSplit(ctx, shown), /changed since/);
+    }
+  }));
+
+test("AC-U143 the same merge asked again is answered with what the first one did", async () =>
+  withPack(await images("gate.png", "wall.png", "oak.png"), async (lib) => {
+    const { ctx } = lib;
+    const ids = await idsByName(ctx);
+    const [gate = "", wall = "", oak = ""] = [ids.Gate, ids.Wall, ids.Oak];
+    await writeFields(ctx, "asset", wall, { name: "My Wall" });
+    const others = [await shownAsset(ctx, wall), await shownAsset(ctx, oak)];
+    const merge = { ...(await shownAsset(ctx, gate)), others };
+    const first = await mergeAssets(ctx, merge);
+    assert.deepEqual(first.dropped, [{ assetName: "My Wall", field: "name", value: "My Wall" }]);
+    const after = [await dumpLibrary(ctx), await eventsOf(ctx)];
+    assert.deepEqual(await mergeAssets(ctx, merge), first);
+    // A page that showed the changes names the revision of now, and perhaps another order.
+    const now = { ...(await shownAsset(ctx, gate)), others: others.toReversed() };
+    assert.deepEqual(await mergeAssets(ctx, now), first);
+    assert.deepEqual([await dumpLibrary(ctx), await eventsOf(ctx)], after);
+
+    // Another merge is not the same one, and neither is one that was undone since.
+    await assert.rejects(mergeAssets(ctx, { ...now, others: others.slice(1) }), /does not exist/);
+    const main = { ...(await shownAsset(ctx, gate)), others: [{ assetId: "x", revision: "x" }] };
+    await assert.rejects(mergeAssets(ctx, main), /does not exist/);
+    await splitShown(ctx, gate, ["oak.png"], "Oak");
+    const later = { ...(await shownAsset(ctx, gate)), others };
+    await assert.rejects(mergeAssets(ctx, later), /does not exist/);
   }));

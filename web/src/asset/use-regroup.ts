@@ -15,14 +15,23 @@ export interface RegroupSteps<TInput> {
   readonly onDone: (done: Regrouped) => void;
 }
 
+/**
+ * Both are safe to ask for again. A split names the revision from before, and a merge that was done
+ * is answered with what it did (AC-U143).
+ */
+const UNKNOWN =
+  "There was no answer, so it may have been done. Try it again, it is not done twice.";
+
 /** Sends a split or a merge once, and keeps the form with the reason when it is refused (AC-U99). */
 export function useRegroup<TInput>({ send, shownIds, onDone }: RegroupSteps<TInput>) {
   const client = useQueryClient();
   const [conflict, setConflict] = useState<string | null>(null);
+  const [isUnknown, setIsUnknown] = useState(false);
   const addressOf = (id: string) => keyOfRead(`/assets/${id}`);
   const { make, isPending, error } = useChange<TInput, Regrouped>({
     send: async (input) => {
       setConflict(null);
+      setIsUnknown(false);
       try {
         return await send(input);
       } catch (failure) {
@@ -41,7 +50,8 @@ export function useRegroup<TInput>({ send, shownIds, onDone }: RegroupSteps<TInp
     onRead: ({ goneIds }) => {
       for (const id of goneIds) client.removeQueries({ queryKey: addressOf(id) });
     },
+    onFailed: (isRefused) => setIsUnknown(!isRefused),
     onConflict: setConflict,
   });
-  return { make, isPending, problem: conflict ?? problemOf(error) };
+  return { make, isPending, problem: isUnknown ? UNKNOWN : (conflict ?? problemOf(error)) };
 }

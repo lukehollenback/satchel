@@ -159,6 +159,8 @@ export const splitAssetRequestSchema = z.strictObject({
   /** Of the new asset. */
   name: lineSchema,
 });
+/** What a person chose so far, to find out what a split would do. */
+export const foretellSplitRequestSchema = splitAssetRequestSchema.omit({ name: true });
 export const mergeAssetsRequestSchema = z.strictObject({
   revision: revisionSchema,
   others: z.array(shownAssetSchema).min(1).max(MAX_ASSETS),
@@ -202,6 +204,7 @@ export type SaveCopyRequest = z.input<typeof saveCopyRequestSchema>;
 export type DismissRequest = z.input<typeof dismissRequestSchema>;
 export type DecideRequest = z.input<typeof decideRequestSchema>;
 export type SplitAssetRequest = z.input<typeof splitAssetRequestSchema>;
+export type ForetellSplitRequest = z.input<typeof foretellSplitRequestSchema>;
 export type MergeAssetsRequest = z.input<typeof mergeAssetsRequestSchema>;
 export type LoginRequest = z.input<typeof loginRequestSchema>;
 export type CreateLicenseRequest = z.input<typeof createLicenseRequestSchema>;
@@ -484,6 +487,17 @@ export const assetDetailsSchema = assetCardSchema.extend({
   revision: revisionSchema,
 });
 export type AssetDetailsView = z.infer<typeof assetDetailsSchema>;
+
+/** The name and the kind of the asset that stays after a split, which follow from its files. */
+export const remainingSchema = z.strictObject({ name: text, kind: z.enum(ASSET_KINDS) });
+export type Remaining = z.infer<typeof remainingSchema>;
+
+export const splitSchema = z.strictObject({
+  /** Of the new asset. */
+  id: idSchema,
+  remaining: remainingSchema,
+});
+export type Split = z.infer<typeof splitSchema>;
 
 export const mergedSchema = z.strictObject({
   /** The first 50 values of a person that the merged asset does not have. */

@@ -7,6 +7,7 @@ import type { Context } from "../../src/context.ts";
 import { writeFields } from "../../src/query/fields.ts";
 import { setAssetStatus } from "../../src/query/regroup.ts";
 import { openSite } from "../support/browser.ts";
+import { deferred } from "../support/deferred.ts";
 import { mergeShown, splitShown } from "../support/grouping.ts";
 import { panelOf, until } from "../support/library-page.ts";
 import { type AssetSpec, addPack } from "../support/searchable-packs.ts";
@@ -260,4 +261,147 @@ test("AC-U99 what was typed stays after a login", TEST_TIMEOUT, async (t) => {
   assert.equal(await form.getByLabel("Name of the new asset").inputValue(), "Open Gate");
   await button(form, "Split Asset").click();
   await panel.getByRole("status").getByText("1 file was split off into Open Gate.").waitFor();
+});
+
+test("AC-U142 a split says what the asset that stays is called", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  // The import named it after its main file, which leaves now.
+  const packId = await addPack(site.ctx, "Castle", [stone("gate", "gate", "wall", "wall-low")]);
+  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const panel = await open(page, "gate");
+  await button(panel, "Split Asset").click();
+  const form = panel.getByRole("form", { name: "Split Asset" });
+  const renamed = form.getByText("gate is called Wall afterwards, because its main file leaves.");
+  await form.getByRole("checkbox", { name: "wall-low.dat" }).check();
+  await form.getByText("1 file goes into the new asset, and 2 files stay in gate.").waitFor();
+  await form.getByText("The kind of gate is Other file afterwards.").waitFor();
+  assert.equal(await renamed.count(), 0);
+  await form.getByRole("checkbox", { name: "gate.dat" }).check();
+  await renamed.waitFor();
+  const name = form.getByLabel("Name of the new asset");
+  await name.fill("Old Gate");
+  // Nothing is sent as long as the page has not said what it will do.
+  const changes = watchChanges(page);
+  const { promise: asked, resolve: answer } = deferred();
+  await page.route(
+    "**/foretold",
+    async (route) => {
+      await asked;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await form.getByRole("checkbox", { name: "wall-low.dat" }).uncheck();
+  await name.press("Enter");
+  answer();
+  await form.getByText("1 file goes into the new asset, and 2 files stay in gate.").waitFor();
+  await form.getByText("gate is called Wall Low afterwards").waitFor();
+  assert.deepEqual(changes, []);
+  await form.getByRole("checkbox", { name: "wall-low.dat" }).check();
+  await button(form, "Split Asset").click();
+  const told = panel.getByRole("status");
+  await told.getByText("2 files were split off into Old Gate.").waitFor();
+  await told.getByText("The asset that stays is called Wall now, and was gate before.").waitFor();
+  await told.getByText("Its kind is Other file now.").waitFor();
+  await panel.getByRole("heading", { level: 1, name: "Wall" }).waitFor();
+});
+
+test("AC-U143 a merge whose answer is lost can be asked again", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  for (const showsChanges of [false, true]) {
+    const packId = await addPack(ctx, "Castle", [stone("Gate", "gate"), stone("Wall", "wall")]);
+    const ids = await idsIn(ctx, packId);
+    const [gate = "", wall = ""] = [ids.get("Gate"), ids.get("Wall")];
+    await writeFields(ctx, "asset", wall, { name: "My Wall" });
+    const page = await site.open(`/packs/${packId}?asset=${gate}`, {
+      viewport: DESKTOP,
+      expected: [/Failed to load resource/],
+    });
+    const panel = panelOf(page);
+    await button(panel, "Merge").click();
+    const form = panel.getByRole("form", { name: "Merge" });
+    await form.getByRole("checkbox", { name: /My Wall/ }).check();
+    await page.route(
+      "**/merge",
+      async (route) => {
+        await route.fetch();
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await button(form, "Merge 2 Assets").click();
+    await form
+      .getByRole("alert")
+      .getByText(/no answer, so it may have been done/)
+      .waitFor();
+    if (showsChanges) {
+      await page.clock.fastForward(5000);
+      await page.getByRole("button", { name: "Show Changes" }).click();
+      await form.getByText(/part of another asset/).waitFor();
+    }
+    await button(form, "Merge 2 Assets").click();
+    const told = panel.getByRole("status");
+    await told.getByText("2 assets were merged into Gate.").waitFor();
+    await told.getByText("Name of My Wall").waitFor();
+    await panel.getByRole("heading", { name: "2 Files" }).waitFor();
+    await page.close();
+  }
+});
+
+test("AC-U145 Escape closes no form that a person fills in", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", [stone("Gate", "gate", "gate-open")]);
+  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const panel = await open(page, "Gate");
+  await button(panel, "Split Asset").click();
+  const form = panel.getByRole("form", { name: "Split Asset" });
+  const name = form.getByLabel("Name of the new asset");
+  await name.fill("Open Gate");
+  for (const text of [
+    form.getByRole("heading", { name: "Split Asset" }),
+    panel.getByRole("heading", { level: 1 }),
+    page.getByRole("heading", { name: "Castle" }),
+  ]) {
+    await text.click();
+    await page.keyboard.press("Escape");
+    assert.equal(await name.inputValue(), "Open Gate");
+  }
+  await button(form, "Cancel").click();
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "detached" });
+});
+
+test("AC-U91 two quick clicks on the words of a checkbox both count", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", [stone("Gate", "gate", "gate-open")]);
+  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const panel = await open(page, "Gate");
+  await button(panel, "Split Asset").click();
+  const form = panel.getByRole("form", { name: "Split Asset" });
+  const box = form.getByRole("checkbox", { name: "gate-open.dat" });
+  await form.getByText("gate-open.dat").click();
+  assert.ok(await box.isChecked());
+  await form.getByText("gate-open.dat").dblclick();
+  assert.ok(await box.isChecked(), "It was taken away and chosen again.");
+});
+
+test("AC-U99 what was done is told until another asset is opened", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", [
+    stone("Gate", "gate", "gate-open"),
+    stone("Wall", "wall"),
+  ]);
+  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const panel = await open(page, "Gate");
+  await button(panel, "Split Asset").click();
+  const form = panel.getByRole("form", { name: "Split Asset" });
+  await form.getByRole("checkbox", { name: "gate-open.dat" }).check();
+  await form.getByLabel("Name of the new asset").fill("Parts");
+  await button(form, "Split Asset").click();
+  const note = panel.getByText("1 file was split off into Parts.");
+  await note.waitFor();
+  await open(page, "Wall");
+  await open(page, "Gate");
+  assert.equal(await note.count(), 0);
 });

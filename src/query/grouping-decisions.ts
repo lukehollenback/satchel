@@ -6,7 +6,7 @@ import {
   touchStamp,
   withActor,
 } from "../context.ts";
-import { inTransaction } from "../db/database.ts";
+import { inSnapshot, inTransaction } from "../db/database.ts";
 import { type AssetDraft, packNameOf, planAssets } from "../plan-assets.ts";
 import { orderSeries } from "../rules/grouping.ts";
 import type { AssetKind } from "../rules/kinds.ts";
@@ -38,10 +38,26 @@ export interface ShownAsset {
   readonly revision: string;
 }
 
-export interface AssetSplit extends ShownAsset {
+/** The files that a split takes away. */
+export interface SplitChoice extends ShownAsset {
   readonly fileIds: readonly string[];
+}
+
+export interface AssetSplit extends SplitChoice {
   /** The name of the new asset. */
   readonly name: string;
+}
+
+/** What the asset that stays is after a split. Both follow from its files (spec §5.4). */
+export interface RemainingAsset {
+  readonly name: string;
+  readonly kind: AssetKind;
+}
+
+export interface SplitResult {
+  /** Of the new asset. */
+  readonly id: string;
+  readonly remaining: RemainingAsset;
 }
 
 export interface AssetMerge extends ShownAsset {
@@ -64,36 +80,23 @@ export interface MergeResult {
   readonly needsConfirmation: boolean;
 }
 
+/** Says what a split would make of the asset that stays, and changes nothing (AC-U142). */
+export function foretellSplit(ctx: Context, choice: SplitChoice): Promise<RemainingAsset> {
+  return inSnapshot(ctx, async (tx) => (await planSplit(tx, choice)).remaining);
+}
+
 /**
- * Makes a new asset of some files of another one, and returns its id. Both keep what was said about
+ * Makes a new asset of some files of another one. Both keep what was said about
  * the whole: its tags, values, status and license, each with the record of who gave it (AC-I34).
  */
 export async function splitAsset(
   ctx: Context,
-  { fileIds, name, ...shown }: AssetSplit,
-): Promise<string> {
+  { name, ...choice }: AssetSplit,
+): Promise<SplitResult> {
   assertHuman(ctx, "split an asset");
   return inTransaction(ctx, async (tx) => {
-    const [whole] = await loadAsShown(tx, [shown]);
+    const { whole, before, taken, left, changes, remaining } = await planSplit(tx, choice);
     const { asset, files } = whole;
-    const wanted = new Set(fileIds);
-    const part = files.filter((file) => wanted.has(file.id));
-    const rest = files.filter((file) => !wanted.has(file.id));
-    if (wanted.size === 0) throw new InvalidInputError("Choose at least one file to split off.");
-    if (part.length < wanted.size) {
-      throw new InvalidInputError(`One of the files is not in the asset "${asset.name}".`);
-    }
-    if (rest.length === 0) {
-      throw new InvalidInputError(
-        `An asset cannot be split into all of its files. Leave at least one in "${asset.name}".`,
-      );
-    }
-
-    const importer = withActor(tx, IMPORTER);
-    const packName = await getFirstPackName(tx, asset.packId);
-    const before = describe(files, packName);
-    const left = describe(arrange(rest), packName);
-    const taken = describe(arrange(part), packName);
     const newId = await insertPart(tx, whole, taken, {
       name,
       keepsKind: taken.kind === before.kind,
@@ -102,26 +105,51 @@ export async function splitAsset(
       ...listMoves(files, taken.files, newId),
       ...listMoves(files, left.files, asset.id),
     ]);
-    const isNamedByMain = !asset.written.has("name") && left.mainId !== before.mainId;
-    await writeDerived(importer, asset, {
-      mainId: left.mainId,
-      ...(isNamedByMain ? { name: left.name } : {}),
-      ...chooseKind(asset, before.kind, left.kind),
-    });
+    await writeDerived(withActor(tx, IMPORTER), asset, { mainId: left.mainId, ...changes });
     await finish(tx, asset.packId, [asset.id, newId]);
     await tx.events.record(tx, {
       type: "asset.split",
       entity: "asset",
       entityId: asset.id,
-      payload: { newAssetId: newId, name, files: part.length },
+      payload: { newAssetId: newId, name, files: taken.files.length },
     });
-    return newId;
+    return { id: newId, remaining };
   });
+}
+
+/** Finds out what a split makes of both assets, or refuses it. */
+async function planSplit(ctx: Context, { fileIds, ...shown }: SplitChoice) {
+  const [whole] = await loadAsShown(ctx, [shown]);
+  const { asset, files } = whole;
+  const wanted = new Set(fileIds);
+  const part = files.filter((file) => wanted.has(file.id));
+  const rest = files.filter((file) => !wanted.has(file.id));
+  if (wanted.size === 0) throw new InvalidInputError("Choose at least one file to split off.");
+  if (part.length < wanted.size) {
+    throw new InvalidInputError(`One of the files is not in the asset "${asset.name}".`);
+  }
+  if (rest.length === 0) {
+    throw new InvalidInputError(
+      `An asset cannot be split into all of its files. Leave at least one in "${asset.name}".`,
+    );
+  }
+  const packName = await getFirstPackName(ctx, asset.packId);
+  const before = describe(files, packName);
+  const left = describe(arrange(rest), packName);
+  const taken = describe(arrange(part), packName);
+  const isNamedByMain = !asset.written.has("name") && left.mainId !== before.mainId;
+  const changes = {
+    ...(isNamedByMain ? { name: left.name } : {}),
+    ...chooseKind(asset, before.kind, left.kind),
+  };
+  const remaining: RemainingAsset = { name: asset.name, kind: asset.kind, ...changes };
+  return { whole, before, taken, left, changes, remaining };
 }
 
 /**
  * Puts the files of other assets into one, which keeps its id and its name. The others are gone
- * afterwards. Returns what a person had decided about them and what the one does not have.
+ * afterwards. Returns what a person had decided about them and what the one does not have. A page
+ * whose answer was lost asks again, and gets the answer to the first time (AC-U143).
  */
 export async function mergeAssets(
   ctx: Context,
@@ -138,6 +166,8 @@ export async function mergeAssets(
         "An asset cannot be merged with itself, or with another one twice.",
       );
     }
+    const earlier = await findSameMerge(tx, ids);
+    if (earlier !== null) return earlier;
     const [target, ...others] = await loadAsShown(tx, [shown, ...shownOthers]);
     const all: NonEmpty<WholeAsset> = [target, ...others];
     const { asset } = target;
@@ -185,10 +215,41 @@ export async function mergeAssets(
       type: "asset.merged",
       entity: "asset",
       entityId: asset.id,
-      payload: { absorbed, ...result },
+      payload: { absorbed, ...result } satisfies MergeRecord,
     });
     return result;
   });
+}
+
+/** What the events keep of a merge. */
+interface MergeRecord extends MergeResult {
+  readonly absorbed: readonly { readonly id: string; readonly name: string }[];
+}
+
+/** What the last change of these files did, when it was exactly this merge. */
+async function findSameMerge(
+  { db }: Context,
+  [targetId = "", ...otherIds]: readonly string[],
+): Promise<MergeResult | null> {
+  const first = db
+    .selectFrom("assets")
+    .select("id")
+    .where("id", "=", otherIds[0] ?? "");
+  // An id is never used twice, so none of them can be back after they were merged.
+  if ((await first.executeTakeFirst()) !== undefined) return null;
+  const last = await db
+    .selectFrom("events")
+    .select(["type", "payload"])
+    .where("entity", "=", "asset")
+    .where("entity_id", "=", targetId)
+    .where("type", "in", ["asset.split", "asset.merged"])
+    .orderBy("id", "desc")
+    .executeTakeFirst();
+  if (last?.type !== "asset.merged") return null;
+  const { absorbed, ...result } = JSON.parse(last.payload ?? "") as MergeRecord;
+  const wanted = new Set(otherIds);
+  const isSame = absorbed.length === wanted.size && absorbed.every(({ id }) => wanted.has(id));
+  return isSame ? result : null;
 }
 
 type NonEmpty<T> = readonly [T, ...T[]];

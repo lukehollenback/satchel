@@ -25,8 +25,10 @@ export function readArrow(
 
 /** Where a person types text, so that `/` is a letter and Escape belongs to the field. */
 const TYPING_IN = 'textarea, [contenteditable], input:not([type="range"], [type="checkbox"])';
-/** What is filled in here would be lost with the asset (AC-U99). */
+/** What is filled in here has keys of its own. */
 const FILLED_IN = "form *";
+/** What was chosen and typed would be lost with the asset, wherever the focus is (AC-U145). */
+const OPEN_FORM = ".asset form";
 
 /** The keys of the library and of a pack: `/` for the search, Escape for the open asset (AC-U25). */
 export function useLibraryKeys(address: Address): void {
@@ -43,7 +45,8 @@ export function useLibraryKeys(address: Address): void {
         document.querySelector<HTMLInputElement>("input[type=search]")?.focus();
       }
       const { asset, ...others } = address;
-      if (event.key === "Escape" && asset !== undefined) go(others);
+      const isFillingIn = document.querySelector(OPEN_FORM) !== null;
+      if (event.key === "Escape" && asset !== undefined && !isFillingIn) go(others);
     };
     addEventListener("keydown", press);
     return () => removeEventListener("keydown", press);
