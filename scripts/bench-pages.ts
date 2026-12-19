@@ -20,10 +20,13 @@ const FRAME_MS = 33.4;
 const MOST_CELLS = 2000;
 
 const VIEWPORT = { width: 1400, height: 1000 };
-/** A fast turn of the wheel, about 25,000 pixels in a second. */
+/** A fast turn of the wheel, about 8,000 pixels in a second, because each one waits for a frame. */
 const WHEEL_PX = 400;
 const WHEEL_EVERY_MS = 16;
-const SCROLL_LIMIT_MS = 60_000;
+/** A pack of 50,000 assets takes more than 3 minutes. */
+const SCROLL_LIMIT_MS = 600_000;
+/** The browser rounds where it is. */
+const AT_END_PX = 2;
 /** Between two looks at whether the end is reached. */
 const LOOK_EVERY_MS = 500;
 const SLIDER_STEPS = 40;
@@ -83,8 +86,8 @@ async function scrollOn(page: Page): Promise<void> {
     looked = performance.now();
     const { left } = (await page.evaluate(PLACE)) as { left: number };
     // More may be on its way, so the end has to be there twice.
-    if (left < 2 && wasAtEnd) return;
-    wasAtEnd = left < 2;
+    if (left < AT_END_PX && wasAtEnd) return;
+    wasAtEnd = left < AT_END_PX;
   }
 }
 
@@ -182,7 +185,7 @@ try {
         report(`changing the size of the cells in ${name}`, resized),
       ];
       console.log(`It scrolled ${Math.round(top)} pixels, and ${Math.round(left)} were left.`);
-      if (results.includes(false)) process.exitCode = 1;
+      if (results.includes(false) || left >= AT_END_PX) process.exitCode = 1;
     }
   } finally {
     await browser.close();

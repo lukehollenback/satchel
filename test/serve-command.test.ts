@@ -29,7 +29,11 @@ import { addressOf, arrive, openFolders, startServing } from "./support/serving.
 import { randomText } from "./support/uploads.ts";
 import { Output } from "./support/watching.ts";
 
-const TEST_TIMEOUT = { timeout: 15_000 };
+/**
+ * Only ends what hangs. The machines of GitHub were seen to stand still for 15 seconds. It is less
+ * than the minute after which Satchel itself gives up a request, so no test passes by that.
+ */
+const TEST_TIMEOUT = { timeout: 45_000 };
 const JSON_TYPE = { "content-type": "application/json", "sec-fetch-site": "same-origin" };
 
 test("AC-A22 serve imports what arrives and answers at its address", TEST_TIMEOUT, async (t) => {

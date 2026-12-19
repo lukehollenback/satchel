@@ -10,8 +10,11 @@ import { launchBrowser } from "./launch-browser.ts";
 import { addressOf, arrive, type Serving, startServing } from "./serving.ts";
 
 const BUILT_PAGES = join(import.meta.dirname, "../../dist/web");
-/** Far more than a step takes. A test that waits longer is told which step it was. */
-const STEP_TIMEOUT_MS = 10_000;
+/**
+ * Far more than a step takes, also on a machine of GitHub that stands still for 15 seconds. A test
+ * that waits longer is told which step it was.
+ */
+const STEP_TIMEOUT_MS = 30_000;
 
 /** One for all tests of a file. Each test has a context of its own, which shares nothing. */
 let browser: Promise<Browser> | null = null;

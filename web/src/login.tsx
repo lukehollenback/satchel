@@ -30,6 +30,7 @@ export function Login() {
 
   const submit = (event: SubmitEvent): void => {
     event.preventDefault();
+    if (logIn.isPending) return;
     logIn.mutate({ password });
   };
 
@@ -62,7 +63,7 @@ export function Login() {
         <p id="login-problem" className="bad" role="alert">
           {logIn.error?.message}
         </p>
-        <button type="submit" className="act" disabled={logIn.isPending}>
+        <button type="submit" className="act" aria-disabled={logIn.isPending}>
           Log In
         </button>
       </form>

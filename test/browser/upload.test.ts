@@ -11,6 +11,7 @@ import { type BadConnection, openBadConnection } from "../support/bad-connection
 import { openSite, type Site, type SiteOptions } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { dragOver, dropOn } from "../support/drop-files.ts";
+import { passUntil } from "../support/library-page.ts";
 import { sidecarJson } from "../support/sidecars.ts";
 import { tree } from "../support/workspace.ts";
 
@@ -154,15 +155,6 @@ async function openBadly(
   const connection = await openBadConnection(t, site.address);
   const page = await site.open("/inbox", { baseURL: connection.address, expected: [FAILED] });
   return { site, page, connection };
-}
-
-/** Moves the clock of the page on, a step at a time, until something is there. */
-async function passUntil(page: Page, stepMs: number, found: Locator): Promise<number> {
-  for (let passed = 0; ; passed += stepMs) {
-    if ((await found.count()) > 0) return passed;
-    await page.clock.fastForward(stepMs);
-    await new Promise((done) => setTimeout(done, 50));
-  }
 }
 
 /** Clicks twice as fast as a person does, at the same place, whatever is there by then. */

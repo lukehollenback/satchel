@@ -41,7 +41,8 @@ button {
   padding: 0;
 }
 
-button:disabled {
+/* One that waits for an answer is not disabled, because it would lose the focus. */
+button:is(:disabled, [aria-disabled="true"]) {
   cursor: default;
   opacity: 0.6;
 }

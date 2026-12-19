@@ -6,7 +6,15 @@ import type { Locator, Page, Request } from "playwright-core";
 import { writeFields } from "../../src/query/fields.ts";
 import { refreshPackSearch } from "../../src/query/search-index.ts";
 import { openSite, type Site } from "../support/browser.ts";
-import { cellsIn, NO_PREVIEW, packNames, shelfOf, waitForPacks } from "../support/library-page.ts";
+import {
+  attributesOf,
+  cellsIn,
+  hasFocus,
+  NO_PREVIEW,
+  packNames,
+  shelfOf,
+  waitForPacks,
+} from "../support/library-page.ts";
 import { makePng, makeWav } from "../support/media.ts";
 import { type AssetSpec, addPack } from "../support/searchable-packs.ts";
 
@@ -32,16 +40,6 @@ const plain = (count: number, name = "Stone"): AssetSpec[] =>
 
 async function addPacks(site: Site, count: number): Promise<void> {
   for (let n = 1; n <= count; n += 1) await addPack(site.ctx, `Pack ${n}`, plain(3));
-}
-
-async function attributesOf(places: Locator, name: string): Promise<readonly (string | null)[]> {
-  // In one step, because an element can leave the page between two.
-  // The tests do not have the types of a page.
-  type Named = { getAttribute(name: string): string | null };
-  return places.evaluateAll(
-    (all, name) => (all as unknown as Named[]).map((one) => one.getAttribute(name)),
-    name,
-  );
 }
 
 async function boxOf(place: Locator) {
@@ -591,9 +589,6 @@ async function rename(site: Site, from: string, to: string): Promise<void> {
   await writeFields(site.ctx, "pack", id, { name: to });
   await refreshPackSearch(site.ctx, id);
 }
-
-const hasFocus = async (place: Locator): Promise<boolean> =>
-  (await place.and(place.page().locator(":focus")).count()) === 1;
 
 const showChanges = async (page: Page): Promise<void> => {
   await page.clock.fastForward(5000);

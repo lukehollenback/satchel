@@ -879,6 +879,22 @@ test("AC-U86 a drop without any file is told, and reading can be cancelled", asy
   assert.deepEqual([wasAborted, uploads.get().length, server.calls], [true, 1, []]);
 });
 
+test("AC-U88 the files that are sent are shown before any of them gets on", async () => {
+  const { server, clock, drop, uploads } = open();
+  server.held.add("open").add("send");
+  await drop(chosen(["Forest/a.dat", "Forest/b.dat", "Forest/c.dat"]));
+  // A server that needs longer for its answer than the page waits to draw again.
+  await clock.pass(SECOND);
+  await server.take("open Forest/a.dat Forest/b.dat Forest/c.dat").answer();
+  await clock.pass(SECOND);
+  const [view] = uploads.get();
+  assert.ok(view?.kind === "drop");
+  assert.deepEqual(
+    view.sending.map(({ path }) => path),
+    ["Forest/a.dat", "Forest/b.dat"],
+  );
+});
+
 test("AC-U88 progress is told, and not more often than anybody can see", async () => {
   const { server, clock, drop, uploads, look } = open();
   server.held.add("send");

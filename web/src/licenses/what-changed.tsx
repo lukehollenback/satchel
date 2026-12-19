@@ -1,5 +1,6 @@
 import { type RefObject, useEffect } from "react";
 
+import { useFocusHandedOn } from "../hand-on-focus.ts";
 import { formatNumber } from "../words.ts";
 import type { Change } from "./license-changes.ts";
 
@@ -15,34 +16,36 @@ export interface WhatChangedProps {
 }
 
 /** What is not as the person knew it, until they have seen it (AC-L18, AC-U32). */
-export function WhatChanged({ box, refusal, changes, onDismiss }: WhatChangedProps) {
+export function WhatChanged(props: WhatChangedProps) {
+  const isShown = props.refusal !== null || props.changes.length > 0;
+  return <div role="status">{isShown && <News {...props} />}</div>;
+}
+
+function News({ box, refusal, changes, onDismiss }: WhatChangedProps) {
+  useFocusHandedOn(box);
   // After a refusal a person has to look here first. News that comes by itself moves nothing.
   useEffect(() => {
     if (refusal !== null) box.current?.focus();
   }, [box, refusal]);
   return (
-    <div role="status">
-      {(refusal !== null || changes.length > 0) && (
-        <section ref={box} className="what-changed" aria-labelledby="what-changed" tabIndex={-1}>
-          <h2 id="what-changed">What Changed</h2>
-          {refusal !== null && (
-            <p>{refusal} What you chose and typed is still on this page, as far as it applies.</p>
-          )}
-          {changes.length > 0 && (
-            <ul>
-              {changes.map(({ text, packs = [] }) => (
-                <li key={text}>
-                  {text} <PackNames names={packs} />
-                </li>
-              ))}
-            </ul>
-          )}
-          <button type="button" className="plain" onClick={onDismiss}>
-            Dismiss
-          </button>
-        </section>
+    <section ref={box} className="what-changed" aria-labelledby="what-changed" tabIndex={-1}>
+      <h2 id="what-changed">What Changed</h2>
+      {refusal !== null && (
+        <p>{refusal} What you chose and typed is still on this page, as far as it applies.</p>
       )}
-    </div>
+      {changes.length > 0 && (
+        <ul>
+          {changes.map(({ text, packs = [] }) => (
+            <li key={text}>
+              {text} <PackNames names={packs} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <button type="button" className="plain" onClick={onDismiss}>
+        Dismiss
+      </button>
+    </section>
   );
 }
 
