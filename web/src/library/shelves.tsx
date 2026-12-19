@@ -14,6 +14,8 @@ import { LicenseStateLabel } from "../license-state.tsx";
 import { Link } from "../navigation.tsx";
 import { formatCount, formatNumber } from "../words.ts";
 import { AssetCell } from "./cells.tsx";
+import { useFocusBack } from "./focus-back.ts";
+import { readArrow } from "./keys.ts";
 import { type Cell, type Direction, nextCell, SHOW_ALL_CELLS } from "./layout.ts";
 import {
   type Anchor,
@@ -29,13 +31,6 @@ import { mainOf, scrolledInto, useView } from "./view.ts";
 
 /** More shelves are read when fewer than this many pixels are left below the view. */
 const AHEAD = 1500;
-
-const ARROWS: Readonly<Record<string, Direction>> = {
-  ArrowLeft: "left",
-  ArrowRight: "right",
-  ArrowUp: "up",
-  ArrowDown: "down",
-};
 
 interface ActiveCell {
   readonly packId: string;
@@ -96,6 +91,12 @@ export function Shelves(props: ShelvesProps) {
     return () => main.removeEventListener("scroll", follow);
   }, [placed, onMove]);
 
+  const keptId = useFocusBack(list, address.asset);
+  const keptShelf = useMemo(
+    () => places.find(({ cells }) => keptId && cells.some(({ card }) => card.id === keptId)),
+    [places, keptId],
+  );
+
   const isNearEnd = view !== null && view.bottom + AHEAD > height;
   useEffect(() => {
     if (readMore === null || width === 0) return;
@@ -105,12 +106,10 @@ export function Shelves(props: ShelvesProps) {
   }, [readMore, isNearEnd, placed, width]);
 
   const moveFocus = (event: KeyboardEvent): void => {
-    const direction = ARROWS[event.key];
-    const id = (event.target as Element).closest<HTMLElement>("[data-asset]")?.dataset.asset;
-    const hasModifier = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey;
-    if (direction === undefined || id === undefined || hasModifier) return;
+    const arrow = readArrow(event);
+    if (arrow === null) return;
     event.preventDefault();
-    const next = findNext(places, id, direction);
+    const next = findNext(places, arrow.assetId, arrow.direction);
     if (next === null) return;
     // It may be too far away to be in the page yet.
     flushSync(() => setActive(next));
@@ -119,10 +118,11 @@ export function Shelves(props: ShelvesProps) {
     link?.scrollIntoView({ block: "nearest" });
   };
 
-  const isNear = ({ shelf, top, height: own }: ShelfPlace): boolean =>
+  const isNear = (place: ShelfPlace): boolean =>
     view !== null &&
-    ((top < view.bottom && top + own > view.top) ||
-      (active?.hasFocus === true && active.packId === shelf.packId));
+    ((place.top < view.bottom && place.top + place.height > view.top) ||
+      (active?.hasFocus === true && active.packId === place.shelf.packId) ||
+      place === keptShelf);
   return (
     <ul
       ref={list}
@@ -156,6 +156,7 @@ export function Shelves(props: ShelvesProps) {
               to={Math.min(place.height, view.bottom - place.top)}
               address={address}
               active={active?.packId === place.shelf.packId ? active : null}
+              keptId={place === keptShelf ? keptId : null}
             />
           ),
       )}
@@ -197,17 +198,20 @@ interface ShelfProps {
   readonly address: Address;
   /** The cell that had the focus last, when it is on this shelf. */
   readonly active: ActiveCell | null;
+  /** The cell that is open or was open last, when it is on this shelf. */
+  readonly keptId: string | null;
 }
 
 const Shelf = memo(function Shelf(props: ShelfProps) {
-  const { place, index, packs, unit, columns, head, from, to, address, active } = props;
+  const { place, index, packs, unit, columns, head, from, to, address, active, keptId } = props;
   const { shelf, rows, hasMore, top, height } = place;
   const { packId, name, vendor, total, licenseName, licenseState, hasLicenseCopy } = shelf;
   const pack: Address = { page: "pack", id: packId, filter: address.filter };
   const cells = place.cells.filter(
     ({ card, y, h }) =>
       (head + y * unit < to && head + (y + h) * unit > from) ||
-      (active?.hasFocus === true && card.id === active.assetId),
+      (active?.hasFocus === true && card.id === active.assetId) ||
+      card.id === keptId,
   );
   const stop = cells.find(({ card }) => card.id === active?.assetId) ?? cells[0];
   return (

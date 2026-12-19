@@ -8,9 +8,11 @@ import { createRoot } from "react-dom/client";
 
 import { App } from "./app.tsx";
 import { createQueryClient } from "./queries.ts";
+import { ignoreStrayClicks } from "./stray-clicks.ts";
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("The page has no element for the app.");
+ignoreStrayClicks();
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={createQueryClient()}>

@@ -10,9 +10,9 @@ const refusal = (status: number, code: string) =>
   Response.json({ error: { code, message: "No." } }, { status });
 const read = () => readPreview("1", 256, new AbortController().signal);
 
-test("AC-Q6 a file that cannot be shown has no preview, and that is no failure", async (t) => {
+test("AC-Q6 a file that cannot be shown has no preview but a reason, and that is no failure", async (t) => {
   t.mock.method(globalThis, "fetch", async () => refusal(404, "no_preview"));
-  assert.equal(await read(), null);
+  assert.deepEqual(await read(), { blob: null, reason: "No." });
 });
 
 test("AC-U46 a preview from before the login does not open it again", async (t) => {
@@ -29,6 +29,6 @@ test("AC-U46 a preview from before the login does not open it again", async (t) 
   assert.notEqual(connection.get().login, "none", "The session is over.");
   await sendJson("POST", "/login", { password: "b" });
   late.resolve();
-  assert.equal(await (await slow)?.blob.text(), "read again");
+  assert.equal(await (await slow).blob?.text(), "read again");
   assert.equal(connection.get().login, "none");
 });

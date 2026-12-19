@@ -60,6 +60,8 @@ export function useView(ref: RefObject<HTMLElement | null>): {
     const sizes = new ResizeObserver(look);
     sizes.observe(element);
     sizes.observe(main);
+    // What is above it in there can open and close.
+    if (element.parentElement !== null) sizes.observe(element.parentElement);
     main.addEventListener("scroll", look, { passive: true });
     return () => {
       sizes.disconnect();

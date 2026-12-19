@@ -89,7 +89,7 @@ function Choices<T extends string>(props: ChoicesProps<T>) {
           <button
             key={value}
             type="button"
-            className="choice"
+            className="facet"
             aria-pressed={isChosen}
             // It stays where it is, but leads nowhere (AC-U27). What is chosen can be given up.
             disabled={counts !== null && count === 0 && !isChosen}
@@ -123,7 +123,7 @@ function Tags({ filter, onChange }: Pick<FiltersProps, "filter" | "onChange">) {
         <button
           key={name}
           type="button"
-          className="choice"
+          className="facet"
           aria-pressed="true"
           onClick={() => remove(name)}
         >

@@ -8,7 +8,8 @@ import type { Cell } from "./layout.ts";
 import { Preview } from "./preview.tsx";
 import { CELL_GAP } from "./shelf-places.ts";
 
-const lessMotion = matchMedia("(prefers-reduced-motion: reduce)");
+/** Whether the system asks that nothing moves by itself. */
+export const lessMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 /** What a person hears instead of the picture, the corner and the color. */
 function describe({ name, licenseState, hasLicenseCopy }: AssetCardView): string {

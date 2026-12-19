@@ -4,14 +4,16 @@ import { useCallback, useState } from "react";
 
 import type { FacetsView, Settings, Shelves as ShelvesPart } from "../../../src/api/contract.ts";
 import { type Address, filterParams, type LibraryFilter } from "../address.ts";
+import { AssetPanel } from "../asset/asset-panel.tsx";
 import { cameFromHistory, go } from "../navigation.tsx";
 import { Loaded, Page } from "../page.tsx";
 import { useRead, useReadParts } from "../queries.ts";
 import { formatCount } from "../words.ts";
 import { useCellSize } from "./cell-size.ts";
-import { FILTERS_ID, Filters } from "./filters.tsx";
+import { Filters } from "./filters.tsx";
 import { useLibraryKeys } from "./keys.ts";
-import { type Anchor, assetsPerShelf, MAX_SIZE, MIN_SIZE } from "./shelf-places.ts";
+import { ListBar, NothingMatches } from "./list-bar.tsx";
+import { type Anchor, assetsPerShelf } from "./shelf-places.ts";
 import { Shelves } from "./shelves.tsx";
 
 const SHELVES_AT_ONCE = 30;
@@ -34,17 +36,20 @@ export function LibraryPage({ address }: { readonly address: Address }) {
   const shelves = useShelves(address.filter);
   useLibraryKeys(address);
   return (
-    <Page title="Library" className="library">
-      <Loaded query={all}>
-        {(facets) =>
-          facets.total === 0 ? (
-            <EmptyLibrary />
-          ) : (
-            <FullLibrary address={address} all={facets} shelves={shelves} />
-          )
-        }
-      </Loaded>
-    </Page>
+    <>
+      <Page title="Library" className="library">
+        <Loaded query={all}>
+          {(facets) =>
+            facets.total === 0 ? (
+              <EmptyLibrary />
+            ) : (
+              <FullLibrary address={address} all={facets} shelves={shelves} />
+            )
+          }
+        </Loaded>
+      </Page>
+      <AssetPanel address={address} />
+    </>
   );
 }
 
@@ -82,7 +87,7 @@ function FullLibrary({ address, all, shelves }: FullLibraryProps) {
   const found = useRead<FacetsView>("/facets", params, { keepsLast: true });
   const [size, setSize] = useCellSize();
 
-  const change = (next: LibraryFilter): void => go({ page: "library", filter: next });
+  const change = (next: LibraryFilter): void => go({ ...address, filter: next });
   const clear = (): void => {
     change({});
     // The button is gone now, so the keyboard goes on at the start of the page.
@@ -93,48 +98,17 @@ function FullLibrary({ address, all, shelves }: FullLibraryProps) {
     <>
       <h1 className="unseen">Library</h1>
       <Filters filter={filter} all={all} found={found.data ?? null} onChange={change} />
-      <div className="bar">
-        <button type="button" className="plain open-filters" popoverTarget={FILTERS_ID}>
-          Filters
-        </button>
-        {/* Always there, so that a screen reader says what changes in it. */}
-        <p role="status">
-          {found.data !== undefined && (
-            <>
-              <strong>{formatCount(found.data.total, "asset")}</strong> in{" "}
-              {formatCount(found.data.packs, "pack")}
-            </>
-          )}
-        </p>
-        {isFiltered && !isNothing && (
-          <button type="button" className="plain" onClick={clear}>
-            Clear Search and Filters
-          </button>
+      <ListBar onClear={isFiltered && !isNothing ? clear : null} size={size} onSize={setSize}>
+        {found.data !== undefined && (
+          <>
+            <strong>{formatCount(found.data.total, "asset")}</strong> in{" "}
+            {formatCount(found.data.packs, "pack")}
+          </>
         )}
-        <label className="size">
-          <span>Size</span>
-          <input
-            type="range"
-            aria-label="Size"
-            min={MIN_SIZE}
-            max={MAX_SIZE}
-            value={size}
-            onChange={({ target }) => setSize(target.valueAsNumber)}
-          />
-        </label>
-      </div>
+      </ListBar>
       <div className="found">
         {isNothing ? (
-          <div className="nothing">
-            <h2>Nothing Matches</h2>
-            <p>
-              Try a shorter word, or clear the search and the filters to see all{" "}
-              {formatCount(all.total, "asset")}.
-            </p>
-            <button type="button" className="act" onClick={clear}>
-              Clear Search and Filters
-            </button>
-          </div>
+          <NothingMatches total={all.total} onClear={clear} />
         ) : (
           <FoundShelves
             address={address}

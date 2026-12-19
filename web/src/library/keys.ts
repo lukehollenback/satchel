@@ -1,7 +1,27 @@
-import { useEffect } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect } from "react";
 
 import type { Address } from "../address.ts";
 import { go } from "../navigation.tsx";
+import type { Direction } from "./layout.ts";
+
+const ARROWS: Readonly<Record<string, Direction>> = {
+  ArrowLeft: "left",
+  ArrowRight: "right",
+  ArrowUp: "up",
+  ArrowDown: "down",
+};
+
+/** What an arrow key asks for on a cell, or null for every other key and place (AC-U25). */
+export function readArrow(
+  event: ReactKeyboardEvent,
+): { readonly assetId: string; readonly direction: Direction } | null {
+  const direction = ARROWS[event.key];
+  const assetId = (event.target as Element).closest<HTMLElement>("[data-asset]")?.dataset.asset;
+  const hasModifier = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey;
+  return direction === undefined || assetId === undefined || hasModifier
+    ? null
+    : { assetId, direction };
+}
 
 /** Where a person types text, so that `/` is a letter and Escape belongs to the field. */
 const TYPING_IN = 'textarea, [contenteditable], input:not([type="range"], [type="checkbox"])';

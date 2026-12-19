@@ -6,30 +6,42 @@ import { isAnimatedWebp, WEBP_HEADER_BYTES } from "./webp.ts";
 
 export type PreviewSize = 256 | 1024;
 
+export interface Size {
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface LoadedPreview {
   readonly blob: Blob;
   readonly isAnimated: boolean;
 }
 
+/** Nothing of the asset can be shown as a picture, which stays so. */
+export interface MissingPreview {
+  readonly blob: null;
+  /** A sentence for a person. */
+  readonly reason: string;
+}
+
 /** A browser has 6 connections to a server. Some stay free, so that a search need not wait. */
 const slots = new Slots(4);
 
-/** Null when the file cannot be shown, which stays so. Every other failure is an `ApiError`. */
+/** Every failure that can pass is an `ApiError`. */
 export function readPreview(
   id: string,
   size: PreviewSize,
   signal: AbortSignal,
-): Promise<LoadedPreview | null> {
+): Promise<LoadedPreview | MissingPreview> {
   return slots.run(signal, async () => {
     const response = await ask(`/api/v1/assets/${id}/preview?size=${size}`, signal);
-    if (response === null) return null;
+    if (!(response instanceof Response)) return response;
     const blob = await response.blob();
     const header = await blob.slice(0, WEBP_HEADER_BYTES).arrayBuffer();
     return { blob, isAnimated: isAnimatedWebp(new Uint8Array(header)) };
   });
 }
 
-async function ask(address: string, signal: AbortSignal): Promise<Response | null> {
+async function ask(address: string, signal: AbortSignal): Promise<Response | MissingPreview> {
   const turn = connection.startRequest();
   let response: Response;
   try {
@@ -43,7 +55,7 @@ async function ask(address: string, signal: AbortSignal): Promise<Response | nul
   }
   if (response.ok) return response;
   const { code, message } = await readFailure(response);
-  if (code === "no_preview") return null;
+  if (code === "no_preview") return { blob: null, reason: message };
   if (code === "login_required") {
     connection.needsLogin(turn);
     // It was refused for a session that a login has replaced in the meantime (AC-U46).

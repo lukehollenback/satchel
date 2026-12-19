@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 
 import type { Locator, Page } from "playwright-core";
 
+import type { AssetSpec } from "./searchable-packs.ts";
+
 /** What a browser says about an asset without a preview, for tests whose files are made up. */
 export const NO_PREVIEW = /404 \(Not Found\).*\/preview/;
 
@@ -27,3 +29,27 @@ export function shelfOf(page: Page, name: string): Locator {
 }
 
 export const cellsIn = (place: Locator): Locator => place.locator("[data-asset]");
+
+/** The panel of the open asset. */
+export const panelOf = (page: Page): Locator => page.getByRole("complementary", { name: "Asset" });
+
+/** The id of the asset whose cell has the focus. */
+export const focusedCell = (page: Page): Promise<string | null> =>
+  page.evaluate<string | null>("document.activeElement?.dataset.asset ?? null");
+
+/** Assets that need no picture, so nothing is asked for that is not on the disk. */
+export const plainAssets = (count: number, name = "Stone"): AssetSpec[] =>
+  Array.from({ length: count }, (_, n) => ({ name: `${name} ${n}`, paths: [`${name}-${n}.dat`] }));
+
+export async function boxOf(place: Locator) {
+  return (await place.boundingBox()) ?? assert.fail("It is in the page.");
+}
+
+/** Asks again until it holds, for what no element tells. */
+export async function until(holds: () => Promise<boolean>, what: string): Promise<void> {
+  const end = performance.now() + 10_000;
+  while (!(await holds())) {
+    if (performance.now() > end) assert.fail(`Waited too long: ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}

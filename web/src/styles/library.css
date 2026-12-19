@@ -62,7 +62,7 @@
   display: none;
 }
 
-.choice {
+.facet {
   display: flex;
   justify-content: space-between;
   gap: 10px;
@@ -74,24 +74,24 @@
   text-align: left;
 }
 
-.choice > :first-child {
+.facet > :first-child {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.choice .number {
+.facet .number {
   font-variant-numeric: tabular-nums;
 }
 
-.choice:disabled {
+.facet:disabled {
   opacity: 0.45;
 }
 
-.choice:hover:enabled {
+.facet:hover:enabled {
   background: var(--raised);
 }
 
-.choice[aria-pressed="true"] {
+.facet[aria-pressed="true"] {
   background: var(--act);
   color: var(--act-ink);
 }
