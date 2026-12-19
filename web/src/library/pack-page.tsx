@@ -16,20 +16,20 @@ import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
 import { cameFromHistory, go, Link } from "../navigation.tsx";
 import { Failed, Loaded, Page } from "../page.tsx";
-import { isJudging, type Judged, judgedOf } from "../policies/policy-result.tsx";
+import { isJudging } from "../policies/policy-result.tsx";
 import { FollowedPolicy } from "../policies/use-policies.ts";
 import { useRead, useReadParts } from "../queries.ts";
 import { formatCount, STATUS_LABELS } from "../words.ts";
 import { type Beside, classOfLibrary, useBeside } from "./beside.ts";
 import { useCellSize } from "./cell-size.ts";
 import { Filters } from "./filters.tsx";
-import { FollowedTags } from "./group-head.tsx";
+import { FollowedTags } from "./followed-tags.tsx";
 import { useLibraryKeys } from "./keys.ts";
 import { countsOf, ListBar, NothingMatches } from "./list-bar.tsx";
 import type { CellAnchor } from "./pack-cells.ts";
 import { PackGrid } from "./pack-grid.tsx";
 import { PackHead } from "./pack-head.tsx";
-import { type ShownPanel, useShownPanel } from "./shown-panel.ts";
+import { PanelProvider, useShownPanel } from "./shown-panel.ts";
 import { SidePanels } from "./side-panels.tsx";
 import { useStart } from "./start-place.ts";
 
@@ -74,14 +74,13 @@ export function PackPage({ id, address }: PackPageProps) {
   useLibraryKeys(address);
   const beside = useBeside(address);
   const panel = useShownPanel(address);
-  const policy = judgedOf(address.filter, pack);
   const back = (
     <Link to={{ page: "library", filter: address.filter }} className="back">
       ← Library
     </Link>
   );
   return (
-    <>
+    <PanelProvider value={panel}>
       <FollowedTags filter={address.filter} />
       <FollowedPolicy filter={address.filter} />
       <Page
@@ -95,11 +94,9 @@ export function PackPage({ id, address }: PackPageProps) {
               {(facets) => (
                 <OpenPack
                   pack={details}
-                  policy={policy}
                   problem={<Failed query={pack} />}
                   back={back}
                   address={address}
-                  panel={panel}
                   all={facets}
                   assets={assets}
                   beside={beside}
@@ -109,22 +106,17 @@ export function PackPage({ id, address }: PackPageProps) {
           )}
         </Loaded>
       </Page>
-      <SidePanels
-        panel={panel}
-        pack={pack.data === undefined ? null : { pack: pack.data, policy }}
-      />
-    </>
+      <SidePanels panel={panel} />
+    </PanelProvider>
   );
 }
 
 interface OpenPackProps {
   readonly pack: PackDetailsView;
-  readonly policy: Judged;
   /** Why the pack could not be read again. */
   readonly problem: ReactNode;
   readonly back: ReactNode;
   readonly address: Address;
-  readonly panel: ShownPanel;
   /** What the pack has without any filter. */
   readonly all: FacetsView;
   readonly assets: ReturnType<typeof useAssets>;
@@ -132,7 +124,7 @@ interface OpenPackProps {
 }
 
 function OpenPack(props: OpenPackProps) {
-  const { pack, policy, problem, back, address, panel, all, assets, beside } = props;
+  const { pack, problem, back, address, all, assets, beside } = props;
   const filter = filterOfAssets(address);
   const { collectionId } = address.filter;
   const isFiltered = isNarrowed(filter);
@@ -160,7 +152,7 @@ function OpenPack(props: OpenPackProps) {
         found={countsOf(found)}
         onChange={change}
       />
-      <PackHead pack={pack} policy={policy} panel={panel} problem={problem} back={back} />
+      <PackHead pack={pack} problem={problem} back={back} />
       <ListBar
         found={found}
         isJudging={isJudging(filter, assets.query)}

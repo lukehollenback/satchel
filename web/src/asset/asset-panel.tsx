@@ -15,7 +15,7 @@ import { AssetEdit } from "./asset-edit.tsx";
 import { AssetFacts } from "./asset-facts.tsx";
 import { AssetFiles } from "./asset-files.tsx";
 import { AssetNotices } from "./asset-notices.tsx";
-import { AssetPack, AssetTitle } from "./asset-title.tsx";
+import { AssetPlace, AssetTitle } from "./asset-title.tsx";
 import { Regroup } from "./regroup.tsx";
 import { type RegroupDraft, useRegroupDraft } from "./regroup-draft.ts";
 import { type Regrouped, RegroupedNote } from "./regrouped.tsx";
@@ -80,13 +80,13 @@ function OpenAsset({ id, address, done, onRegrouped, ...panel }: OpenAssetProps)
     <SidePanel
       {...panel}
       label="Asset"
-      id={id}
+      edits={[id]}
       title={data !== undefined && <AssetTitle asset={data} isEditing={isEditing} />}
       isEditing={isEditing}
       onEdit={data !== undefined && form === undefined ? startEditing : null}
       lead={
         <>
-          {data !== undefined && <AssetPack asset={data} address={address} />}
+          {data !== undefined && <AssetPlace asset={data} />}
           {/* Always there, so that a screen reader says what comes into it. */}
           <div role="status">
             {done !== null && <RegroupedNote done={done} address={address} />}

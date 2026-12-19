@@ -1,16 +1,32 @@
+import { useLayoutEffect, useState } from "react";
+
 import type { PackDetailsView } from "../../../src/api/contract.ts";
+import { type LibraryFilter, policyParams } from "../address.ts";
 import { LicenseTerms } from "../asset/applied-license.tsx";
 import { TagList } from "../asset/tag-list.tsx";
+import { Glyph } from "../glyph.tsx";
+import { ItemNotices } from "../inbox/item-notice.tsx";
 import { DocumentLinks } from "../licenses/document-links.tsx";
-import { blockedByOf, type Judged } from "../policies/policy-result.tsx";
+import { Failed, Loaded } from "../page.tsx";
+import { blockedByOf, type Judged, judgedOf, PolicyResult } from "../policies/policy-result.tsx";
+import { useRead } from "../queries.ts";
 import { type OpenPanel, SidePanel } from "../side-panel.tsx";
-import { formatSize } from "../words.ts";
+import {
+  discardEdit,
+  dropEdit,
+  endUntouchedEdit,
+  isBeingEdited,
+  useEditState,
+  useHasTyped,
+} from "../use-edit.ts";
+import { formatSize, INFO_LABELS, STATUS_LABELS } from "../words.ts";
+import { InfoTitle } from "./info-title.tsx";
+import { SourceLink } from "./license-panel.tsx";
 import { PackEdit } from "./pack-edit.tsx";
-import { editPack, HEAD_EDIT, useFormInPanel } from "./pack-panel-steps.ts";
+import { PackFacts } from "./pack-facts.tsx";
 import { PackRestore } from "./pack-restore.tsx";
-import { ReviewState } from "./pack-review.tsx";
-import { Purchase } from "./purchase.tsx";
-import type { ShownPanel } from "./shown-panel.ts";
+import { PackReview, ReviewState } from "./pack-review.tsx";
+import { Purchase, purchaseIdOf } from "./purchase.tsx";
 
 type Archive = PackDetailsView["archives"][number];
 
@@ -22,39 +38,116 @@ const ARCHIVE_STATE_LABELS: Readonly<Record<Archive["state"], string>> = {
   failed: "Failed",
 };
 
-/** A pack as its page read it. */
-export interface JudgedPack {
-  readonly pack: PackDetailsView;
-  readonly policy: Judged;
+export interface PackPanelProps extends OpenPanel {
+  readonly id: string;
+  /** Of the library, whose policy judges the pack. */
+  readonly filter: LibraryFilter;
 }
 
-export interface PackPanelProps extends JudgedPack, OpenPanel {
-  readonly panel: ShownPanel;
-}
-
-/** What is needed less often about a pack, or its fields (spec §11, AC-U212). */
-export function PackPanel({ pack, policy, panel, ...open }: PackPanelProps) {
-  const { id, name } = pack;
-  const isEditing = useFormInPanel(id, panel.shown.edit === true);
+/** All that is known about a pack, or its fields (spec §11, AC-U230). */
+export function PackPanel({ id, filter, ...open }: PackPanelProps) {
+  const query = useRead<PackDetailsView>(`/packs/${id}`, policyParams(filter), { keepsLast: true });
+  const { data } = query;
+  const { isOpen: isEditing, open: startEditing } = useEditState(id);
+  const purchaseId = purchaseIdOf(id);
+  useLayoutEffect(() => {
+    // Without a license nothing can be said about a purchase, so nobody would see it (spec §7).
+    if (data?.license === null) dropEdit(purchaseId);
+  }, [data, purchaseId]);
+  const form = usePackForm(id, startEditing);
   return (
     <SidePanel
       {...open}
-      label="Pack"
-      id={id}
-      title={isEditing ? <h1>Edit Pack</h1> : <h1 dir="auto">{name}</h1>}
+      unsaved={open.unsaved ?? form.question}
+      label={INFO_LABELS.pack}
+      edits={[id, purchaseId]}
+      title={
+        data !== undefined && (
+          <InfoTitle
+            info={{ kind: "pack", value: id }}
+            name={data.name}
+            assets={data.status === "ignored" ? null : data.assets}
+            isEditing={isEditing}
+          >
+            {data.status === "ignored" && (
+              <span className="chip">
+                <Glyph name="status" />
+                {STATUS_LABELS.ignored}
+              </span>
+            )}
+          </InfoTitle>
+        )
+      }
       isEditing={isEditing}
-      onEdit={() => editPack(panel, id)}
-      editFrom={HEAD_EDIT}
+      onEdit={data === undefined ? null : form.ask}
     >
-      {isEditing ? <PackEdit pack={pack} /> : <PackInfo pack={pack} policy={policy} />}
+      {data !== undefined && <Failed query={query} />}
+      <Loaded query={query}>
+        {(pack) =>
+          isEditing ? (
+            <PackEdit key={id} pack={pack} />
+          ) : (
+            <PackInfo key={id} pack={pack} policy={judgedOf(filter, query)} />
+          )
+        }
+      </Loaded>
     </SidePanel>
   );
 }
 
-function PackInfo({ pack, policy }: JudgedPack) {
-  const { description, license, documents, moreDocuments, archives, tags } = pack;
+/**
+ * The form takes the place of the purchase, so it begins only when the person has said what becomes of
+ * what was typed there (AC-U213).
+ */
+function usePackForm(id: string, begin: () => void) {
+  const purchaseId = purchaseIdOf(id);
+  const isTyped = useHasTyped([purchaseId]);
+  const [askedFor, setAskedFor] = useState<string | null>(null);
+  // It was about another pack, or there is nothing left to ask about.
+  if (askedFor !== null && (askedFor !== id || !isTyped)) setAskedFor(null);
+  const start = (): void => {
+    endUntouchedEdit(purchaseId);
+    begin();
+  };
+  const question = {
+    onKeep: () => setAskedFor(null),
+    onDiscard: () => {
+      discardEdit(purchaseId);
+      // While it is being saved it cannot be taken back.
+      if (!isBeingEdited(purchaseId)) start();
+    },
+  };
+  return {
+    ask: () => (isTyped ? setAskedFor(id) : start()),
+    question: askedFor === id && isTyped ? question : null,
+  };
+}
+
+interface PackInfoProps {
+  readonly pack: PackDetailsView;
+  readonly policy: Judged;
+}
+
+function PackInfo({ pack, policy }: PackInfoProps) {
+  const { id, description, license, documents, moreDocuments, archives, tags, sourceUrl } = pack;
   return (
     <>
+      {policy !== null && (
+        <p className="facts">
+          <PolicyResult policy={policy} />
+        </p>
+      )}
+      <ItemNotices
+        items={pack.notices}
+        on={{ type: "pack", id, reviewRevision: pack.reviewRevision }}
+      />
+      <PackReview pack={pack} />
+      <PackFacts pack={pack} />
+      {sourceUrl !== null && (
+        <div className="panel-links">
+          <SourceLink url={sourceUrl} />
+        </div>
+      )}
       {description !== null && (
         <section>
           <h2>Description</h2>

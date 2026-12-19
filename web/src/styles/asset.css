@@ -1,11 +1,3 @@
-.asset-kind {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 8px;
-  margin: 3px 0;
-}
-
 .asset-pack {
   display: flex;
   align-items: center;
@@ -106,14 +98,23 @@
 }
 
 .tags > li {
-  display: inline-flex;
+  max-width: 100%;
+}
+
+.tags a {
+  display: flex;
   align-items: center;
   gap: 6px;
-  max-width: 100%;
   padding: 3px 9px;
   background: var(--slot);
   border-radius: var(--pill);
+  color: var(--ink);
   font-size: 12px;
+  text-decoration: none;
+}
+
+.tags a:hover {
+  text-decoration: underline;
 }
 
 .tags .glyph {
@@ -131,8 +132,10 @@
   font-size: 13px;
 }
 
-.license-card > h2 > a {
-  min-width: 0;
+/* "Info" is at the edge, as beside the pack. */
+.with-info > .round,
+.license-card > h2 > .round {
+  margin: -4px -4px -4px auto;
 }
 
 .dropped {
@@ -299,8 +302,14 @@
 }
 
 /* It belongs to the lines above it. */
-.side-panel > .asset-pack {
+.side-panel > .asset-place {
   margin-top: 0;
+}
+
+.with-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .side-panel > .stage-acts {
@@ -314,6 +323,7 @@
 
 @media (max-width: 900px) {
   .asset-pack,
+  .tags a,
   .choices label,
   .merged label {
     min-height: 40px;

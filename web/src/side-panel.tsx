@@ -1,9 +1,10 @@
 import "./styles/side-panel.css";
 
-import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 
 import { Glyph } from "./glyph.tsx";
 import { Sheet } from "./sheet.tsx";
+import { endUntouchedEdit } from "./use-edit.ts";
 import { useEditFocus } from "./use-edit-focus.ts";
 
 const PANEL = ".side-panel";
@@ -11,18 +12,12 @@ const PANEL = ".side-panel";
 /** Whether something is filled in there, which would be lost from view with the panel (AC-U145). */
 export const isPanelFilledIn = (): boolean => document.querySelector(`${PANEL} form`) !== null;
 
-/** Gives the focus to the panel that something is in, or to its first field, and shows its beginning. */
-export function focusPanel(inside: HTMLElement | null, wantsField = false): void {
+/** Gives the focus to the panel that something is in, and shows its beginning. */
+export function focusPanel(inside: HTMLElement | null): void {
   const panel = inside?.closest<HTMLElement>(PANEL);
   if (!panel) return;
   panel.scrollTop = 0;
-  const field = wantsField ? panel.querySelector<HTMLElement>("form input") : null;
-  (field ?? panel).focus();
-}
-
-/** Goes back to the form that is in the panel. */
-export function focusPanelField(): void {
-  document.querySelector<HTMLElement>(`${PANEL} form input`)?.focus();
+  panel.focus();
 }
 
 /** Goes back to the question that waits for an answer in the panel. */
@@ -30,13 +25,15 @@ export function focusQuestion(): void {
   document.querySelector<HTMLElement>(`${PANEL} .unsaved > .act`)?.focus();
 }
 
-interface UnsavedProps {
+export interface UnsavedProps {
   readonly onKeep: () => void;
   readonly onDiscard: () => void;
 }
 
 /** What each panel gets from what decides which one is there. */
 export interface OpenPanel {
+  /** The same as long as one thing is shown, also under a new name. */
+  readonly turn: string;
   /** Is in the panel, so that it can be found. */
   readonly top: RefObject<HTMLDivElement | null>;
   /** When something else waits for what becomes of the changes in this one. */
@@ -47,23 +44,26 @@ export interface OpenPanel {
 export interface SidePanelProps extends OpenPanel {
   /** The name of it for a screen reader. */
   readonly label: string;
-  /** Of what it shows. */
-  readonly id: string;
   readonly title: ReactNode;
+  /** The ids under which is kept what can be typed in it. */
+  readonly edits: readonly string[];
   readonly isEditing: boolean;
   /** Null while there is nothing to edit. */
   readonly onEdit: (() => void) | null;
-  /** The selector of another "Edit", outside of the panel. */
-  readonly editFrom?: string;
   /** What belongs to the title. */
   readonly lead?: ReactNode;
   readonly children: ReactNode;
 }
 
-/** What is open beside the library or a pack, or over it in a small window (spec §11). */
+/**
+ * What is open beside the library, or over it in a small window (spec §11, "The side panels"). However
+ * it goes away, only what was typed is kept.
+ */
 export function SidePanel(props: SidePanelProps) {
-  const { label, id, top, title, isEditing, onEdit, editFrom, lead, unsaved, onClose } = props;
-  useEditFocus(top, PANEL, id, isEditing, editFrom === undefined ? {} : { from: editFrom });
+  const { label, turn, top, title, edits, isEditing, onEdit, lead, unsaved, onClose } = props;
+  useEditFocus(top, PANEL, turn, isEditing);
+  const kept = edits.join(",");
+  useLayoutEffect(() => () => kept.split(",").forEach(endUntouchedEdit), [kept]);
   useLastField(top, unsaved !== null);
   return (
     <Sheet
@@ -82,7 +82,7 @@ export function SidePanel(props: SidePanelProps) {
             data-edit
             aria-label="Edit"
             title="Edit"
-            onClick={onEdit}
+            onClick={unsaved === null ? onEdit : focusQuestion}
           >
             <Glyph name="edit" />
           </button>

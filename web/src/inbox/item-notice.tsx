@@ -1,10 +1,10 @@
 import { type ReactNode, useState } from "react";
 
 import type { DecideRequest, InboxItemView } from "../../../src/api/contract.ts";
-import type { Address } from "../address.ts";
+import { type Address, withPanel } from "../address.ts";
 import { sendJson } from "../api.ts";
 import { FileName } from "../file-name.tsx";
-import { Link } from "../navigation.tsx";
+import { Link, useAddress } from "../navigation.tsx";
 import { Notice, NoticeList, type NoticeSubject } from "../notice.tsx";
 import type { NoticeType } from "../notice-words.ts";
 import { reviewPack } from "../review.ts";
@@ -30,8 +30,8 @@ export type NoticePage =
   | {
       readonly type: "license";
       readonly id: string;
-      /** Leads to the part of this page where a copy is added. */
-      readonly onAddCopy: () => void;
+      /** Leads to where a copy is added. Null in the panel of the license, which leads to its page. */
+      readonly onAddCopy: (() => void) | null;
     }
   | {
       readonly type: "pack";
@@ -195,7 +195,7 @@ function subjectOf(item: InboxItemView, on: NoticePage | null): NoticeSubject | 
 
 function ConfirmLicense({ item, on }: NoticeOf<"confirm-license">) {
   // On the page of the license the confirmation is at the bottom (spec §11.1).
-  const isHere = on?.type === "license";
+  const isHere = on?.type === "license" && on.onAddCopy !== null;
   return (
     <Notice
       type={item.type}
@@ -225,7 +225,7 @@ function LicenseCopy({ item, on, tell }: NoticeOf<"license-copy">) {
       problem={actions.problem}
       actions={
         <>
-          {on?.type === "license" ? (
+          {on?.type === "license" && on.onAddCopy !== null ? (
             <button type="button" className="act" onClick={on.onAddCopy}>
               Add Copy
             </button>
@@ -418,6 +418,7 @@ function FileMissing({ item, on, tell }: NoticeOf<"file-missing">) {
 function ReviewPack({ item, on, tell }: NoticeOf<"ready-for-review">) {
   const [pack] = item.packs;
   const actions = useItemActions(item, <Name>{pack?.name ?? ""}</Name>, tell);
+  const address = useAddress();
   if (pack === undefined) return null;
   return (
     <Notice
@@ -437,7 +438,7 @@ function ReviewPack({ item, on, tell }: NoticeOf<"ready-for-review">) {
               }}
             />
           ) : (
-            <Link to={{ page: "pack", id: pack.id, filter: {} }} className="act">
+            <Link to={withPanel(address, { kind: "pack", value: pack.id })} className="act">
               Open
             </Link>
           )}

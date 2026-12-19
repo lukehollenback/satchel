@@ -1,8 +1,7 @@
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
-import type { Address } from "../address.ts";
 import { Glyph } from "../glyph.tsx";
-import { Link } from "../navigation.tsx";
-import { useSmallWindow } from "../small-window.ts";
+import { InfoButton } from "../library/info-button.tsx";
+import { NarrowTo } from "../library/narrow-to.tsx";
 import { formatLength, formatNumber, KIND_NAMES, STATUS_LABELS } from "../words.ts";
 import { soundOf } from "./files.ts";
 
@@ -19,9 +18,11 @@ export function AssetTitle({ asset, isEditing }: AssetTitleProps) {
   return (
     <>
       {isEditing ? <h1>Edit Asset</h1> : <h1 dir="auto">{name}</h1>}
-      <p className="asset-kind quiet">
-        <Glyph name={kind} />
-        <span>{KIND_NAMES[kind]}</span>
+      <p className="kind-line quiet">
+        <NarrowTo to={{ kind: "kind", value: kind }} className="chip">
+          <Glyph name={kind} />
+          {KIND_NAMES[kind]}
+        </NarrowTo>
         {size !== null && <span>{size}</span>}
         {/* That nobody reviewed the pack is a notice, so nothing is said about any other status. */}
         {status === "ignored" && <span>{STATUS_LABELS.ignored}</span>}
@@ -30,23 +31,20 @@ export function AssetTitle({ asset, isEditing }: AssetTitleProps) {
   );
 }
 
-export interface AssetPackProps {
-  readonly asset: AssetDetailsView;
-  /** Where the asset is open, so that the pack keeps the search and the filters. */
-  readonly address: Address;
-}
-
-/** The pack that the asset belongs to, as a link that opens it (AC-U178). */
-export function AssetPack({ asset, address: { filter } }: AssetPackProps) {
-  const { id, packId, packName } = asset;
-  const isSmall = useSmallWindow();
-  // A sheet would lie over the pack.
-  const open = isSmall ? {} : { asset: id };
+/** The pack that the asset belongs to (AC-U178). */
+export function AssetPlace({ asset }: { readonly asset: AssetDetailsView }) {
+  const { packId, packName } = asset;
+  const pack = { kind: "pack", value: packId } as const;
   return (
-    <Link to={{ page: "pack", id: packId, ...open, filter }} className="asset-pack">
-      <Glyph name="pack" label="Pack" />
-      <bdi title={packName}>{packName}</bdi>
-    </Link>
+    <div className="asset-place">
+      <div className="with-info">
+        <NarrowTo to={pack} className="asset-pack">
+          <Glyph name="pack" label="Pack" />
+          <bdi title={packName}>{packName}</bdi>
+        </NarrowTo>
+        <InfoButton info={pack} name={packName} />
+      </div>
+    </div>
   );
 }
 

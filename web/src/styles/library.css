@@ -188,51 +188,13 @@
 
 /* ---- Between the filters and the list ---- */
 
-/* The head of a pack, or of what the library is filtered by. */
-.library:has(> :is(.pack-head, .group-heads)) {
+/* The head of a pack. */
+.library:has(> .pack-head) {
   grid-template-rows: auto max-content minmax(min-content, 1fr);
 }
 
-.library:has(> :is(.pack-head, .group-heads)) > .filters {
+.library:has(> .pack-head) > .filters {
   grid-row: 1 / 4;
-}
-
-.group-heads {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 24px;
-  min-width: 0;
-}
-
-/* Until there is one, it takes no room. */
-.group-heads:has(> :not([hidden])) {
-  padding-bottom: 8px;
-}
-
-.group-head:has(form) {
-  flex: 1 0 100%;
-}
-
-.group-head:not([hidden]) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  min-width: 0;
-}
-
-.group-head h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: 18px;
-}
-
-/* Takes a line of its own, also where it is not as wide. */
-.edit-card {
-  width: min(100%, 620px);
-  margin-right: max(0px, 100% - 620px);
 }
 
 /* ---- The line above the cells ---- */

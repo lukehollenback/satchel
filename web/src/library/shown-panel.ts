@@ -1,63 +1,85 @@
-import { useState } from "react";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { createContext, type RefObject, useContext, useMemo, useRef, useState } from "react";
 
-import { type Address, type InPanel, inPanel, keyOfPanel, withPanel } from "../address.ts";
-import { goBackTo, readCurrentAddress } from "../navigation.tsx";
+import { type Address, type Info, inPanel, keyOfPanel, withPanel } from "../address.ts";
+import { go, goBackTo, readCurrentAddress } from "../navigation.tsx";
+import { focusQuestion } from "../side-panel.tsx";
 import { discardEdit, useHasTyped } from "../use-edit.ts";
+import { idOfTag, isSamePanel } from "./group.ts";
 import { purchaseIdOf } from "./purchase.tsx";
 
-/** What can be typed in the panel of a pack is kept under these. */
-export const editsOfPack = (packId: string): readonly string[] => [packId, purchaseIdOf(packId)];
-
-/** The panel beside the library or a pack. */
+/** The panel beside the library (spec §11, "The side panels"). */
 export interface ShownPanel {
   /** With the panel that is asked for. */
   readonly address: Address;
   /** With the panel that is really there. */
   readonly shown: Address;
+  /** The same as long as one thing is shown, also under a new name. Undefined without a panel. */
+  readonly turn: string | undefined;
   /** What the person has to answer before the one that is asked for takes its place. */
   readonly question: { readonly onKeep: () => void; readonly onDiscard: () => void } | null;
+  /** The button that opened it last. */
+  readonly opener: RefObject<HTMLElement | null>;
 }
 
 /**
  * The panel in which something was typed stays until the person has said what becomes of it, also when
- * the address has another one already (spec §11, AC-U177, AC-U213). Until then nothing else begins.
+ * the address has another one already (AC-U177, AC-U213). Until then nothing else begins.
  */
 export function useShownPanel(address: Address): ShownPanel {
-  const [last, setLast] = useState(address);
-  const asked = inPanel(address);
-  const before = inPanel(last);
-  const isReplaced = asked !== undefined && keyOfPanel(address) !== keyOfPanel(last);
-  const left = isReplaced && before !== undefined ? editsIn(before) : [];
+  const client = useQueryClient();
+  const opener = useRef<HTMLElement>(null);
+  const [last, setLast] = useState(() => ({ address, turn: keyOfPanel(address) }));
+  const [asked, before] = [keyOfPanel(address), keyOfPanel(last.address)];
+  const isSame = isSamePanel(before, asked);
+  const left = isSame || asked === undefined ? [] : editsIn(client, last.address);
   const isLeftTyped = useHasTyped(left);
-  // The form of a pack takes the place of that of its purchase.
-  const covered = address.edit && address.id !== undefined ? [purchaseIdOf(address.id)] : [];
-  const isCoveredTyped = useHasTyped(covered);
-  const shown = isLeftTyped ? last : isCoveredTyped ? withPanel(address, asked) : address;
-  if (!isSamePanel(shown, last)) setLast(shown);
-  if (!isLeftTyped && !isCoveredTyped) return { address, shown, question: null };
+  const shown = isLeftTyped ? last.address : address;
+  const turn = isLeftTyped || isSame ? last.turn : asked;
+  if (keyOfPanel(shown) !== before) setLast({ address: shown, turn });
+  return useMemo(() => {
+    const question = {
+      onKeep: () => goBackTo(withPanel(readCurrentAddress(), inPanel(shown))),
+      onDiscard: () => editsIn(client, shown).forEach(discardEdit),
+    };
+    return { address, shown, turn, question: isLeftTyped ? question : null, opener };
+  }, [client, address, shown, turn, isLeftTyped]);
+}
+
+/** What can be typed in a panel is kept under these. */
+function editsIn(client: QueryClient, address: Address): readonly string[] {
+  const shown = inPanel(address);
+  if (shown === undefined || shown.kind === "license") return [];
+  const id = shown.kind === "tag" ? idOfTag(client, shown.value) : shown.value;
+  if (id === undefined) return [];
+  return shown.kind === "pack" ? [id, purchaseIdOf(id)] : [id];
+}
+
+const PanelContext = createContext<ShownPanel | null>(null);
+
+/** Goes around everything that opens a panel. */
+export const PanelProvider = PanelContext.Provider;
+
+/** Opens the info of something, and closes it again. Says whether it is there now. */
+export function useInfo(info: Info): {
+  readonly isShown: boolean;
+  readonly toggle: (by: HTMLElement) => void;
+} {
+  const panel = useContext(PanelContext);
+  if (panel === null) throw new Error("A button for an info needs a PanelProvider around it.");
+  const isShown = keyOfPanel(panel.shown) === keyOfInfo(info);
   return {
-    address,
-    shown,
-    question: {
-      onKeep: () => {
-        const { asset, info, edit } = shown;
-        const closed = withPanel(readCurrentAddress(), undefined);
-        goBackTo({
-          ...closed,
-          ...(asset === undefined ? {} : { asset }),
-          ...(info ? { info } : {}),
-          ...(edit ? { edit } : {}),
-        });
-      },
-      onDiscard: () => (isLeftTyped ? left : covered).forEach(discardEdit),
+    isShown,
+    toggle: (by) => {
+      if (panel.question !== null) {
+        focusQuestion();
+        return;
+      }
+      if (!isShown) panel.opener.current = by;
+      go(withPanel(readCurrentAddress(), isShown ? undefined : info));
     },
   };
 }
 
-const editsIn = ({ kind, value }: InPanel): readonly string[] =>
-  kind === "pack" ? editsOfPack(value) : [value];
-
-const isSamePanel = (one: Address, other: Address): boolean =>
-  keyOfPanel(one) === keyOfPanel(other) &&
-  (one.info === undefined) === (other.info === undefined) &&
-  one.edit === other.edit;
+/** As `keyOfPanel` says it for an address. */
+export const keyOfInfo = ({ kind, value }: Info): string => `${kind}:${value}`;

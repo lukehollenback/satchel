@@ -21,12 +21,12 @@ import { formatCount } from "../words.ts";
 import { type Beside, classOfLibrary, useBeside } from "./beside.ts";
 import { useCellSize } from "./cell-size.ts";
 import { Filters } from "./filters.tsx";
-import { GroupHeads } from "./group-head.tsx";
+import { FollowedTags } from "./followed-tags.tsx";
 import { useLibraryKeys } from "./keys.ts";
 import { countsOf, ListBar, NothingMatches } from "./list-bar.tsx";
 import { type Anchor, assetsPerShelf } from "./shelf-places.ts";
 import { Shelves } from "./shelves.tsx";
-import { useShownPanel } from "./shown-panel.ts";
+import { PanelProvider, useShownPanel } from "./shown-panel.ts";
 import { SidePanels } from "./side-panels.tsx";
 import { useStart } from "./start-place.ts";
 
@@ -81,7 +81,8 @@ export function LibraryPage({ address }: { readonly address: Address }) {
   const beside = useBeside(address);
   const panel = useShownPanel(address);
   return (
-    <>
+    <PanelProvider value={panel}>
+      <FollowedTags filter={address.filter} />
       <FollowedPolicy filter={address.filter} />
       <Page title="Library" className={classOfLibrary(beside)}>
         <Loaded query={all}>
@@ -95,7 +96,7 @@ export function LibraryPage({ address }: { readonly address: Address }) {
         </Loaded>
       </Page>
       <SidePanels panel={panel} />
-    </>
+    </PanelProvider>
   );
 }
 
@@ -150,7 +151,6 @@ function FullLibrary({ address, all, shelves, beside }: FullLibraryProps) {
     <>
       <h1 className="unseen">Library</h1>
       <Filters filter={filter} all={all} found={countsOf(found)} onChange={change} />
-      <GroupHeads filter={filter} />
       <ListBar
         found={found}
         isJudging={isJudging(filter, shelves.query)}

@@ -93,6 +93,15 @@ export const SUBJECT_LABELS: Readonly<Record<SubjectKind, string>> = {
   archive: "Archive",
 };
 
+/** What has a panel with what is known about it, beside an asset. */
+export const INFO_LABELS = {
+  pack: "Pack",
+  collection: "Collection",
+  vendor: "Vendor",
+  tag: "Tag",
+  license: "License",
+} as const;
+
 /** Silence is not permission, so it has words of its own (spec §7). */
 export const TERM_VALUE_LABELS: Readonly<Record<TermValue, string>> = {
   yes: "Yes",

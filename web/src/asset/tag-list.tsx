@@ -1,5 +1,6 @@
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
 import { Glyph } from "../glyph.tsx";
+import { NarrowTo } from "../library/narrow-to.tsx";
 
 type Tags = AssetDetailsView["tags"];
 
@@ -21,8 +22,13 @@ function Tags({ label, tags }: { readonly label: string; readonly tags: Tags }) 
     <ul className="tags" aria-label={label}>
       {tags.map(({ name, isFromPack }) => (
         <li key={name}>
-          <Glyph name={isFromPack ? "pack" : "tag"} label={isFromPack ? "From Pack" : undefined} />
-          <bdi>{name}</bdi>
+          <NarrowTo to={{ kind: "tag", value: name }}>
+            <Glyph
+              name={isFromPack ? "pack" : "tag"}
+              label={isFromPack ? "From Pack" : undefined}
+            />
+            <bdi>{name}</bdi>
+          </NarrowTo>
         </li>
       ))}
     </ul>

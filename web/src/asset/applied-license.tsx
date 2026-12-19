@@ -1,7 +1,8 @@
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
 import { Glyph } from "../glyph.tsx";
+import { InfoButton } from "../library/info-button.tsx";
+import { NarrowTo } from "../library/narrow-to.tsx";
 import { LicenseStateLabel } from "../license-state.tsx";
-import { Link } from "../navigation.tsx";
 import {
   blockedByOf,
   type Judged,
@@ -13,14 +14,6 @@ import { POLICY_RESULT_LABELS, TERM_VALUE_LABELS } from "../words.ts";
 
 type License = AssetDetailsView["license"];
 type Term = NonNullable<License>["terms"][number];
-
-function LicenseLink({ license: { id, name } }: { readonly license: NonNullable<License> }) {
-  return (
-    <Link to={{ page: "license", id, filter: {} }} dir="auto">
-      {name}
-    </Link>
-  );
-}
 
 export interface LicenseCardProps {
   /** Null when the asset has none. */
@@ -42,7 +35,10 @@ export function LicenseCard({ license, isOwn, policy }: LicenseCardProps) {
         ) : (
           <>
             <Glyph name="license" />
-            <LicenseLink license={license} />
+            <NarrowTo to={{ kind: "license", value: license.id }} className="named" dir="auto">
+              {license.name}
+            </NarrowTo>
+            <InfoButton info={{ kind: "license", value: license.id }} name={license.name} />
           </>
         )}
       </h2>

@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { useState } from "react";
 
 import type { PackDetailsView } from "../../../src/api/contract.ts";
@@ -9,27 +8,28 @@ import { STATUS_LABELS } from "../words.ts";
 
 interface PackReviewProps {
   readonly pack: PackDetailsView;
-  /** Nothing is accepted while somebody changes it. */
-  readonly isEditing: boolean;
-  /** The other actions of the head, which come first. */
-  readonly children: ReactNode;
 }
 
-/** Accepts all of a pack as the page shows it (spec §10, AC-U203). */
-export function PackReview({ pack, isEditing, children }: PackReviewProps) {
+/** Accepts all of a pack as the panel shows it (spec §10, AC-U203). */
+export function PackReview({ pack }: PackReviewProps) {
   const { id, status, assets, reviewRevision: revision, notices } = pack;
   const { make, isPending, problem } = useReviewChange(() => reviewPack({ id, revision }));
   const isInNotice = notices.some((item) => item.type === "ready-for-review");
   const isWaiting = status === "imported" || (status === "analyzed" && !isInNotice);
+  const isOffered = assets > 0 && isWaiting;
+  const [wasOffered, setWasOffered] = useState(isOffered);
+  if (isOffered && !wasOffered) setWasOffered(true);
   return (
     <>
       {/* Takes the focus of a button that goes away once it was used. */}
-      <div className="pack-acts" tabIndex={-1}>
-        {children}
-        {assets > 0 && isWaiting && !isEditing && (
+      <div tabIndex={-1}>
+        {isOffered ? (
           <LeavingButton isWaiting={isPending} onClick={make}>
             Mark as Reviewed
           </LeavingButton>
+        ) : (
+          // Its room stays, so that a second click there meets nothing else.
+          wasOffered && <span className="plain unused">Mark as Reviewed</span>
         )}
       </div>
       <p className="no" role="alert">
@@ -40,7 +40,7 @@ export function PackReview({ pack, isEditing, children }: PackReviewProps) {
 }
 
 /** How far the review is, and what offers the pack to agents again (spec §10, AC-U203). */
-export function ReviewState({ pack }: Pick<PackReviewProps, "pack">) {
+export function ReviewState({ pack }: PackReviewProps) {
   const { id, status, assets } = pack;
   const { make, isPending, problem } = useReviewChange(() => sendBackPack(id));
   if (assets === 0 || status === "ignored") return null;

@@ -1,32 +1,27 @@
-import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef } from "react";
 
-import { type Address, inPanel, keyOfPanel, withPanel } from "../address.ts";
+import { inPanel, keyOfPanel, withPanel } from "../address.ts";
 import { AssetPanel } from "../asset/asset-panel.tsx";
-import { go, readCurrentAddress } from "../navigation.tsx";
+import { go } from "../navigation.tsx";
 import { focusPanel } from "../side-panel.tsx";
-import { dropEdit, isBeingEdited } from "../use-edit.ts";
 import { isInView } from "../use-edit-focus.ts";
 import { isFocusLost } from "./focus-back.ts";
-import { type JudgedPack, PackPanel } from "./pack-panel.tsx";
-import { openerOf } from "./pack-panel-steps.ts";
-import { purchaseIdOf } from "./purchase.tsx";
+import { GroupPanel } from "./group-panel.tsx";
+import { LicensePanel } from "./license-panel.tsx";
+import { PackPanel } from "./pack-panel.tsx";
 import type { ShownPanel } from "./shown-panel.ts";
 
-export interface SidePanelsProps {
-  /** From `useShownPanel` for the library or a pack. */
-  readonly panel: ShownPanel;
-  /** The pack of the page, once it was read. The library has none. */
-  readonly pack?: JudgedPack | null;
-}
-
-/** The open asset or the panel of the pack, of which only one is there (spec §11, AC-U212). */
-export function SidePanels({ panel, pack = null }: SidePanelsProps) {
-  const { address, shown, question } = panel;
+/** What is open beside the library, of which only one is there (spec §11, AC-U212). */
+export function SidePanels({ panel }: { readonly panel: ShownPanel }) {
+  const { address, shown, turn = "", question } = panel;
   const inside = inPanel(shown);
   const top = useRef<HTMLDivElement>(null);
-  const isBack = useTypedBefore(pack);
-  useFocusOfPanel(top, panel, isBack);
-  const open = { top, unsaved: question, onClose: () => go(withPanel(address, undefined)) };
+  useFocusOfPanel(top, panel);
+  const open = {
+    ...{ turn, top, unsaved: question },
+    onClose: () => go(withPanel(address, undefined)),
+  };
+  const { filter } = address;
   return (
     <>
       <AssetPanel
@@ -34,70 +29,54 @@ export function SidePanels({ panel, pack = null }: SidePanelsProps) {
         id={inside?.kind === "asset" ? inside.value : undefined}
         address={address}
       />
-      {inside?.kind === "pack" && pack !== null && <PackPanel {...open} {...pack} panel={panel} />}
+      {inside?.kind === "pack" && <PackPanel {...open} id={inside.value} filter={filter} />}
+      {inside?.kind === "license" && <LicensePanel {...open} id={inside.value} />}
+      {(inside?.kind === "collection" || inside?.kind === "vendor" || inside?.kind === "tag") && (
+        // The same for all three would keep the sheet, but not say that it is another thing.
+        <GroupPanel key={inside.kind} {...open} group={{ ...inside, kind: inside.kind }} />
+      )}
     </>
   );
 }
 
 /**
- * Shows again what was typed about the pack before a look at another page. The ref says that the
- * panel came by itself.
- */
-function useTypedBefore(judged: JudgedPack | null): RefObject<boolean> {
-  const isBack = useRef(false);
-  const id = judged?.pack.id;
-  const hasLicense = judged?.pack.license != null;
-  // Without a license nothing can be said about a purchase, so nobody would see it (spec §7).
-  useLayoutEffect(() => {
-    if (id !== undefined && !hasLicense) dropEdit(purchaseIdOf(id));
-  }, [id, hasLicense]);
-  useLayoutEffect(() => {
-    const address = readCurrentAddress();
-    if (id === undefined || inPanel(address) !== undefined) return;
-    const isForm = isBeingEdited(id);
-    if (!isForm && !isBeingEdited(purchaseIdOf(id))) return;
-    isBack.current = true;
-    const back: Address = isForm
-      ? { ...address, edit: true }
-      : withPanel(address, { kind: "pack", value: id });
-    go(back, { isReplacing: true });
-  }, [id]);
-  return isBack;
-}
-
-/**
  * Moves the focus into a panel that a person opens. A reload opens the same one and leaves the focus
- * alone. That of an asset goes back to its cell (`useFocusBack`), and that of the pack to its button.
+ * alone. That of an asset goes back to its cell (`useFocusBack`), and any other to its button.
  */
 function useFocusOfPanel(
   top: RefObject<HTMLElement | null>,
-  { shown, question }: ShownPanel,
-  isBack: RefObject<boolean>,
+  { shown, turn, question, opener }: ShownPanel,
 ): void {
-  const last = useRef(shown);
+  const last = useRef({ shown, turn });
   const isAsked = question !== null;
   useEffect(() => {
     const { current: before } = last;
-    last.current = shown;
-    if (keyOfPanel(shown) === keyOfPanel(before)) return;
-    const isOpen = inPanel(shown) !== undefined;
-    // The question has it already.
-    if (isOpen && !isBack.current && !isAsked) focusPanel(top.current, shown.edit);
-    isBack.current = false;
-    if (isOpen) return;
-    if (inPanel(before)?.kind === "pack") focusOpener(before.edit === true && !before.info);
-    // An asset that was closed while something else waited for it has no way back to its cell.
-    else if (document.activeElement === document.body) focusPage();
-  }, [top, shown, isAsked, isBack]);
+    last.current = { shown, turn };
+    if (turn === before.turn) return;
+    if (turn !== undefined) {
+      // The question has it already.
+      if (!isAsked) focusPanel(top.current);
+    } else if (before.shown.asset === undefined) {
+      focusOpener(opener.current, keyOfPanel(before.shown));
+      // An asset that was closed while something else waited for it has no way back to its cell.
+    } else if (document.activeElement === document.body) focusPage();
+  }, [top, shown, turn, isAsked, opener]);
 }
 
-/** The button that opened the panel of the pack, or the page when nobody sees that (AC-U194). */
-function focusOpener(isForForm: boolean): void {
-  const opener = openerOf(isForForm);
+/**
+ * The button that opened the panel, or another one for the same that can be seen. Without any, the
+ * page (AC-U194).
+ */
+function focusOpener(opener: HTMLElement | null, key: string | undefined): void {
+  const all = document.querySelectorAll<HTMLElement>("[data-info]");
+  const buttons = [...all].filter(({ dataset }) => dataset.info === key);
+  const { activeElement: focused } = document;
   // Who went on with something else is not called back.
-  if (!isFocusLost() && document.activeElement !== opener) return;
-  if (opener !== null && isInView(opener)) opener.focus({ preventScroll: true });
-  else focusPage();
+  if (!isFocusLost() && !buttons.some((button) => button === focused)) return;
+  const inView = buttons.filter(isInView);
+  const button = inView.find((each) => each === opener) ?? inView[0];
+  if (button === undefined) focusPage();
+  else button.focus({ preventScroll: true });
 }
 
 const focusPage = (): void => document.querySelector("main")?.focus({ preventScroll: true });
