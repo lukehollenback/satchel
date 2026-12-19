@@ -113,9 +113,8 @@ for (const width of WIDTHS) {
 
       await startEditing(page);
       await answer(page, "AI Training", "Yes").click();
-      assert.ok(await confirmButton(page).isVisible(), "It stays visible.");
-      assert.ok(await confirmButton(page).isDisabled());
-      await reason(page).getByText("Save or cancel your changes before you confirm.").waitFor();
+      assert.equal(await confirmButton(page).count(), 0, "It is not there while this is edited.");
+      assert.deepEqual((await reason(page).innerText()).trim().split(/\s+/), ["Cancel", "Save"]);
       const discarding = await placeOf(button(page, "Cancel"));
       await page.mouse.click(...discarding);
       await button(page, "Cancel").waitFor({ state: "hidden" });
@@ -629,8 +628,8 @@ test("AC-U71 AC-U177 nothing is done while a save has no answer", TEST_TIMEOUT, 
   await answer(page, "AI Training", "Not Stated").click();
   await lookElsewhere(page);
   await reason(page).getByText("The last save is not answered yet.").waitFor();
-  for (const name of ["Save", "Cancel", /^Confirm for /]) {
-    assert.ok(await button(page, name).isDisabled(), `${name}`);
+  for (const name of ["Save", "Cancel"]) {
+    assert.ok(await button(page, name).isDisabled(), name);
     await button(page, name).press("Enter");
   }
   await page.getByLabel("Version").press("Enter");
@@ -641,7 +640,7 @@ test("AC-U71 AC-U177 nothing is done while a save has no answer", TEST_TIMEOUT, 
   await waitUntilActive(button(page, "Save"));
   assert.equal(await news(page).count(), 0, "What a person did is no news.");
   await assertChecked(answer(page, "AI Training", "Not Stated"), true, "What was put back");
-  assert.ok(await confirmButton(page).isDisabled(), "It is still edited.");
+  assert.equal(await confirmButton(page).count(), 0, "It is still edited.");
   await button(page, "Cancel").press("Enter");
   await waitForAnswer(page, "AI Training", "Yes");
   await waitUntilActive(confirmButton(page));
@@ -672,8 +671,8 @@ test(
     await isAsked.promise;
     await lookElsewhere(page, "MIT License");
     await reason(page).getByText("The last save is not answered yet.").waitFor();
-    for (const name of ["Save", "Cancel", /^Confirm for /]) {
-      assert.ok(await button(page, name).isDisabled(), `${name}`);
+    for (const name of ["Save", "Cancel"]) {
+      assert.ok(await button(page, name).isDisabled(), name);
       await button(page, name).press("Enter");
     }
     gate.resolve();
@@ -708,15 +707,15 @@ test(
     await button(page, "Save").press("Enter");
     await isReadLost;
     await reason(page).getByText("The last save is not answered yet.").waitFor();
-    for (const name of ["Save", "Cancel", /^Confirm for /]) {
-      assert.ok(await button(page, name).isDisabled(), `${name}`);
+    for (const name of ["Save", "Cancel"]) {
+      assert.ok(await button(page, name).isDisabled(), name);
     }
 
     await page.unrouteAll();
     await page.clock.fastForward(POLL_MS);
     await newsOf(page, "AI Training").getByText("Not Stated → Yes").waitFor();
     await newsOf(page, "Version").getByText("2.0").waitFor();
-    assert.ok(await confirmButton(page).isDisabled(), "It was not seen before.");
+    assert.equal(await confirmButton(page).count(), 0, "It is still edited.");
     await button(page, "Cancel").press("Enter");
     await waitForAnswer(page, "AI Training", "Yes");
     assert.ok(await confirmButton(page).isDisabled(), "The news is not read yet.");
@@ -786,6 +785,57 @@ test(
     await button(page, "Save").press("Enter");
     await said(page, "Saved").waitFor();
     assert.equal((await getLicense(site.ctx, id)).version, "2.0");
+  },
+);
+
+test(
+  "AC-U71 AC-U177 what was done is no news when the read after it fails",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const id = await addEvidence(site);
+    const page = await site.open(`/licenses/${id}`, { expected: [FAILED] });
+    const address = `**/api/v1/licenses/${id}`;
+    const error = { code: "internal", message: "It broke." };
+    const breakReads = () =>
+      page.route(address, (route) =>
+        route.request().method() === "GET"
+          ? route.fulfill({ status: 500, json: { error } })
+          : route.continue(),
+      );
+    const assertWaiting = async (): Promise<void> => {
+      await reason(page).getByText("The license has to be read again.").waitFor();
+      assert.equal(await reason(page).getByText("is not answered yet").count(), 0);
+      assert.equal(await news(page).count(), 0, "What a person did is no news.");
+    };
+    const readAgain = async (): Promise<void> => {
+      await page.unroute(address);
+      await button(page, "Try Again").press("Enter");
+    };
+
+    await startEditing(page);
+    await answer(page, "AI Training", "Yes").click();
+    await breakReads();
+    await button(page, "Save").press("Enter");
+    await said(page, "Saved").waitFor();
+    await assertWaiting();
+    for (const name of ["Save", "Cancel"]) assert.ok(await button(page, name).isDisabled(), name);
+    await readAgain();
+    await waitForAnswer(page, "AI Training", "Yes");
+    await waitUntilActive(confirmButton(page));
+    assert.equal(await news(page).count(), 0, "What a person did is no news.");
+
+    // The same for a confirmation.
+    await breakReads();
+    await button(page, "Confirm for 2 Packs").press("Enter");
+    await said(page, "Confirmed for 2 Packs").waitFor();
+    await assertWaiting();
+    assert.ok(await confirmButton(page).isDisabled());
+    await readAgain();
+    await pack(page, "Castle").waitFor({ state: "detached" });
+    assert.equal(await news(page).count(), 0, "What a person did is no news.");
+    await pack(page, "Harbor").check();
+    await waitUntilActive(button(page, "Confirm for 1 Pack"));
   },
 );
 

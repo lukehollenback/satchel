@@ -5,6 +5,7 @@ import { useRoom } from "../asset/room.ts";
 import { BarButton, type BarButtonProps } from "../bar-button.tsx";
 import { useFocusHandedOn } from "../hand-on-focus.ts";
 import { formatCount } from "../words.ts";
+import type { Waiting } from "./license-draft.ts";
 import { Problem } from "./problem.tsx";
 
 export interface LicenseBarProps {
@@ -14,10 +15,8 @@ export interface LicenseBarProps {
   readonly hadFocus: RefObject<boolean>;
   readonly chosenCount: number;
   readonly isBusy: boolean;
-  /** Whether a confirmation from an earlier look at the page still has no answer. */
-  readonly isUnanswered: boolean;
-  /** The same for a save. */
-  readonly isSaveUnanswered: boolean;
+  /** What has to come first, when that is not from the last thing that the person did here. */
+  readonly waitsFor: Waiting | null;
   /** Whether a save could go over something that the person did not read yet (AC-U70). */
   readonly isSaveHeld: boolean;
   readonly hasNews: boolean;
@@ -33,16 +32,15 @@ export interface LicenseBarProps {
 }
 
 /**
- * The next thing to do, which stays in view. "Confirm" is at the left and the buttons for an edit are
- * at the right, which keep their room when they are not there. So a second click on one of them never
- * meets another button (AC-U70).
+ * The next thing to do, which stays in view: "Save" and "Cancel" while the license is edited, and
+ * else "Confirm". Each keeps its place free while it is not there, so a second click never meets
+ * another button (AC-U70).
  */
 export function LicenseBar(props: LicenseBarProps) {
   const { license, isEditing, chosenCount, isBusy, isSaveHeld, isUndecided, hasNews } = props;
-  const { isSaveUnanswered, hadFocus } = props;
-  const { result, problem, onShowNews, onSave, onCancel, onConfirm } = props;
+  const { hadFocus, result, problem, onShowNews, onSave, onCancel, onConfirm } = props;
   const id = useId();
-  const canConfirm = license.packs.proposed > 0;
+  const canConfirm = !isEditing && license.packs.proposed > 0;
   const bar = useRef<HTMLElement>(null);
   const editButtons = useRef<HTMLDivElement>(null);
   // Who saved with the keyboard goes on from here, and not from the top of the page.
@@ -72,9 +70,8 @@ export function LicenseBar(props: LicenseBarProps) {
       <div>
         {canConfirm && (
           <ConfirmButton
-            isActive={!(isBusy || isEditing || isUndecided || chosenCount === 0)}
-            // Without an answer to a save all three wait for the same.
-            reasonId={isEditing && isSaveUnanswered ? `${id}edit` : `${id}packs`}
+            isActive={!(isBusy || isUndecided || chosenCount === 0)}
+            reasonId={id}
             onClick={onConfirm}
           >
             Confirm for {formatCount(chosenCount, "Pack")}
@@ -90,12 +87,10 @@ export function LicenseBar(props: LicenseBarProps) {
             </button>
           </p>
         )}
-        {/* The others are still the reasons of their buttons, for who does not see the bar. */}
-        <p id={`${id}packs`} className={isSeen("packs") ? "quiet" : "unseen"}>
-          {canConfirm && !(isEditing && isSaveUnanswered) && describeConfirmation(props)}
-        </p>
-        <p id={`${id}edit`} className={isSeen("edit") ? "quiet" : "unseen"}>
-          {isEditing && describeSave(props)}
+        {/* Who does not see the bar hears it as the reason of the button. */}
+        <p id={id} className={isSeen("reason") ? "quiet" : "unseen"}>
+          {describeWaiting(props) ??
+            (isEditing ? describeSave(props) : canConfirm && describeConfirmation(props))}
         </p>
         <p role="status" className="ok">
           {result}
@@ -111,7 +106,7 @@ export function LicenseBar(props: LicenseBarProps) {
         <BarButton
           className="act"
           isActive={!(isBusy || isSaveHeld)}
-          reasonId={`${id}edit`}
+          reasonId={id}
           onClick={onSave}
         >
           Save
@@ -136,15 +131,14 @@ function useRoomKept(bar: RefObject<HTMLElement | null>): void {
   }, [bar, height]);
 }
 
-type BarText = "news" | "packs" | "edit" | "problem";
+type BarText = "news" | "reason" | "problem";
 
 /** A small window has no room for more than one while the fields are there. */
-function firstText(props: LicenseBarProps): BarText {
-  if (props.isSaveUnanswered) return "edit";
-  if (props.isSaveHeld) return "news";
-  if (props.problem !== null) return "problem";
-  if (props.license.isCurated) return "edit";
-  return props.hasNews ? "news" : "packs";
+function firstText({ waitsFor, isSaveHeld, problem, license }: LicenseBarProps): BarText {
+  if (waitsFor !== null) return "reason";
+  if (isSaveHeld) return "news";
+  if (problem !== null) return "problem";
+  return license.isCurated ? "reason" : "news";
 }
 
 /** It is gone once every pack is confirmed, and the keyboard goes on at the bar. */
@@ -158,11 +152,18 @@ function ConfirmButton(props: Omit<BarButtonProps, "className">) {
   );
 }
 
-const SAVE_UNANSWERED = "The last save is not answered yet.";
+const WAITING: Readonly<Record<Waiting, string>> = {
+  confirmation: "The last confirmation is not answered yet.",
+  save: "The last save is not answered yet.",
+  read: "The license has to be read again.",
+};
 
-function describeSave({ license, isSaveHeld, isSaveUnanswered }: LicenseBarProps): string | null {
+function describeWaiting({ waitsFor }: LicenseBarProps): string | null {
+  return waitsFor && WAITING[waitsFor];
+}
+
+function describeSave({ license, isSaveHeld }: LicenseBarProps): string | null {
   const { isCurated, uses } = license;
-  if (isSaveUnanswered) return SAVE_UNANSWERED;
   if (isSaveHeld) return "Dismiss the news before you save.";
   if (!isCurated) return null;
   return uses.length > 0
@@ -170,11 +171,7 @@ function describeSave({ license, isSaveHeld, isSaveUnanswered }: LicenseBarProps
     : "Saving makes a local copy.";
 }
 
-function describeConfirmation(props: LicenseBarProps): string | null {
-  const { isEditing, chosenCount, isUndecided, isUnanswered, isSaveUnanswered } = props;
-  if (isUnanswered) return "The last confirmation is not answered yet.";
-  if (isSaveUnanswered) return SAVE_UNANSWERED;
-  if (isEditing) return "Save or cancel your changes before you confirm.";
+function describeConfirmation({ chosenCount, isUndecided }: LicenseBarProps): string | null {
   if (isUndecided) return "Dismiss the news or select a pack before you confirm.";
   return chosenCount === 0 ? "Select the packs to confirm." : null;
 }

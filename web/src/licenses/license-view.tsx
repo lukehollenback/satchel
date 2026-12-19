@@ -28,10 +28,8 @@ import {
   choosePacks,
   dismissNews,
   editTerm,
-  endSave,
   hasMarks,
   keepChoices,
-  learnOwn,
   leaveFields,
   listFieldEdits,
   loseConfirmation,
@@ -41,6 +39,8 @@ import {
   startConfirmation,
   startEditing,
   stopEditing,
+  waitForRead,
+  waitingFor,
 } from "./license-draft.ts";
 import type { LicenseFields } from "./license-fields.ts";
 import { isChosen, type LicenseUse } from "./pack-choices.ts";
@@ -70,7 +70,7 @@ export function LicenseView({ license, readAt }: LicenseViewProps) {
   // A notice says it already, except when only packs that are ignored wait for it.
   const isToldByNotice = license.notices.some((notice) => notice.type === "confirm-license");
   const draft = useLicenseDraft(license, readAt);
-  const { known, decidedOn, confirming, choices, refusal, madeFrom, details } = draft;
+  const { known, decidedOn, choices, refusal, madeFrom, details } = draft;
   const isEditing = details !== null;
   const [result, setResult] = useState<string | null>(null);
   const news = useRef<HTMLElement>(null);
@@ -91,10 +91,6 @@ export function LicenseView({ license, readAt }: LicenseViewProps) {
   );
   const chosen = useMemo(() => uses.filter((use) => isChosen(use, choices)), [uses, choices]);
 
-  /** When the state after a change of one's own was read, also when it looks like the one before. */
-  const learn = (isRead: boolean): void => {
-    if (isRead) changeDraft(id, (before) => learnOwn(before, license));
-  };
   const onConflict = (message: string): void =>
     changeDraft(id, (before) => refuse(before, message));
   /** What was said about the last thing goes when a person does the next one. */
@@ -118,13 +114,13 @@ export function LicenseView({ license, readAt }: LicenseViewProps) {
         changeDraft(id, (before) => refuseEdits(before, error, sent));
         return;
       }
-      changeDraft(id, (before) => endSave(before, lastRead(), error));
+      changeDraft(id, (before) => waitForRead(before, lastRead(), error));
       // When that fails too, the page does it again as soon as Satchel answers (AC-U21).
       void client.invalidateQueries({ queryKey: address });
     },
     onSent: (saved, { request, drafts }) => {
       const own = { details: request.details, terms: drafts };
-      changeDraft(id, (before) => endSave(noteOwn(before, license, own), lastRead()));
+      changeDraft(id, (before) => waitForRead(noteOwn(before, license, own), lastRead()));
       if (saved.id === id) return;
       moveDraft(license, saved.id);
       // Who opened another page in the meantime stays there (AC-U77).
@@ -133,10 +129,7 @@ export function LicenseView({ license, readAt }: LicenseViewProps) {
         go({ page: "license", id: saved.id, filter: {} }, { isReplacing: true });
       }
     },
-    onRead: (_, __, isRead) => {
-      learn(isRead);
-      setResult("Saved");
-    },
+    onRead: () => setResult("Saved"),
     onConflict,
   });
 
@@ -147,13 +140,12 @@ export function LicenseView({ license, readAt }: LicenseViewProps) {
       const packIds = new Set(request.packs.map((pack) => pack.packId));
       const confirmed = uses.filter((use) => packIds.has(use.packId));
       // At once, because the page can be opened again before it has read the new state.
-      changeDraft(id, (before) => noteOwn(loseConfirmation(before), license, { uses: confirmed }));
+      changeDraft(id, (before) =>
+        waitForRead(noteOwn(loseConfirmation(before), license, { uses: confirmed }), lastRead()),
+      );
     },
     onFailed: (isRefused) => changeDraft(id, isRefused ? keepChoices : loseConfirmation),
-    onRead: ({ confirmed }, _, isRead) => {
-      learn(isRead);
-      setResult(`Confirmed for ${formatCount(confirmed, "Pack")}`);
-    },
+    onRead: ({ confirmed }) => setResult(`Confirmed for ${formatCount(confirmed, "Pack")}`),
     onConflict,
   });
 
@@ -163,9 +155,10 @@ export function LicenseView({ license, readAt }: LicenseViewProps) {
     [id, license],
   );
 
-  // The draft knows of a save that was sent before a look at another page.
-  const isSaving = save.isPending || details?.isSending === true || draft.readBeforeEnd !== null;
-  const isBusy = isSaving || confirm.isPending || confirming !== null;
+  // The draft knows of a change that was sent before a look at another page.
+  const waitsFor = waitingFor(draft);
+  const isPending = save.isPending || confirm.isPending;
+  const isBusy = isPending || waitsFor !== null;
   const edit = (): void => {
     clearResult();
     flushSync(() => changeDraft(id, startEditing));
@@ -293,8 +286,7 @@ export function LicenseView({ license, readAt }: LicenseViewProps) {
         hadFocus={hadFocus}
         chosenCount={chosen.length}
         isBusy={isBusy}
-        isUnanswered={confirming !== null && !confirm.isPending}
-        isSaveUnanswered={isSaving && !save.isPending}
+        waitsFor={isPending ? null : waitsFor}
         isSaveHeld={isSaveHeld}
         hasNews={refusal !== null || changes.length > 0}
         isUndecided={isUndecided}
