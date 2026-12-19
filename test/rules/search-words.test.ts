@@ -54,6 +54,9 @@ test("a name is found from the beginning of any of its words, however it separat
     assert.ok(!beginsAtWord("Big stone_wall 02 Pack", typed), typed);
   }
   assert.ok(beginsAtWord("!!!", ""));
+  // A text without a letter or digit has no words, so the whole name begins with it or it does not.
+  for (const typed of ["%", "_", '"', "☆"]) assert.ok(!beginsAtWord("Stone", typed), typed);
+  assert.ok(beginsAtWord("☆☆ Stars", "☆"));
 });
 
 test("a natural sort key puts 2 before 12 and ignores case and leading zeros", () => {
