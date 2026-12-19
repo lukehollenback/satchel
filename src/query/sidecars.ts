@@ -1,5 +1,6 @@
 import { type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
+import type { SidecarTrust } from "../db/schema.ts";
 import { ArchiveStateError, getArchiveReport, getImportTarget } from "./archives.ts";
 import { enqueueJob, restartJobCount } from "./jobs.ts";
 
@@ -37,14 +38,14 @@ interface SeenSidecar {
 
 /**
  * Remembers the sidecar that was applied, so that it is never applied or listed again.
- * `hasLostClaims` is whether something that only a person can say was lowered, so that it waits for
- * a person (spec §6.4).
+ * With trust that is `lost`, something that only a person can say was lowered, and the sidecar waits
+ * for a person (spec §6.4). It is `settled` once a person restored it.
  */
 export async function markSidecarApplied(
   ctx: Context,
   archiveId: string,
   { path, fingerprint }: SeenSidecar,
-  hasLostClaims: boolean,
+  trust: Exclude<SidecarTrust, "unknown">,
 ): Promise<void> {
   const at = ctx.now().toISOString();
   await ctx.db
@@ -57,7 +58,8 @@ export async function markSidecarApplied(
       sidecar_noted_at: at,
       sidecar_refused: null,
       sidecar_error: null,
-      sidecar_claims_at: hasLostClaims ? at : null,
+      sidecar_trust: trust,
+      sidecar_claims_at: trust === "lost" ? at : null,
       sidecar_writing: null,
       ...touchStamp(ctx),
     })
@@ -65,18 +67,48 @@ export async function markSidecarApplied(
     .execute();
 }
 
+/** Writes down what an applied sidecar claims, unless another one was applied meanwhile. */
+export async function markSidecarJudged(
+  ctx: Context,
+  archiveId: string,
+  { path, fingerprint }: SeenSidecar,
+  trust: "none" | "lost",
+): Promise<void> {
+  await inTransaction(ctx, async (tx) => {
+    const { numUpdatedRows } = await tx.db
+      .updateTable("archives")
+      .set({
+        sidecar_trust: trust,
+        sidecar_claims_at: trust === "lost" ? tx.now().toISOString() : null,
+        ...touchStamp(tx),
+      })
+      .where("id", "=", archiveId)
+      .where("sidecar_sha256", "=", fingerprint)
+      .where("sidecar_trust", "=", "unknown")
+      .executeTakeFirst();
+    if (trust === "none" || numUpdatedRows === 0n) return;
+    await tx.events.record(tx, {
+      type: "sidecar.judged",
+      entity: "archive",
+      entityId: archiveId,
+      payload: { path },
+    });
+  });
+}
+
 /**
- * Remembers the content that an export is about to put beside an archive, so that a scan knows it
- * for Satchel's own also when the process is killed right after that (AC-S25).
+ * Remembers what an export is about to do beside an archive, before it does anything. So a scan
+ * knows the content for Satchel's own also when the process is killed right after that, and the
+ * hidden file is found wherever the archive is by then (AC-S25).
  */
 export async function announceSidecar(
   ctx: Context,
   archiveId: string,
-  fingerprint: string,
+  { fingerprint, hidden }: { readonly fingerprint: string; readonly hidden: string },
 ): Promise<void> {
   await ctx.db
     .updateTable("archives")
-    .set({ sidecar_writing: fingerprint, ...touchStamp(ctx) })
+    .set({ sidecar_writing: fingerprint, sidecar_hidden: hidden, ...touchStamp(ctx) })
     .where("id", "=", archiveId)
     .execute();
 }
@@ -95,6 +127,7 @@ export async function markSidecarExported(
     .set({
       sidecar_path: path,
       sidecar_sha256: fingerprint,
+      sidecar_trust: "settled",
       sidecar_claims_at: null,
       sidecar_writing: null,
       ...touchStamp(ctx),
@@ -167,7 +200,7 @@ export async function noteSidecar(
   });
 }
 
-/** Puts the result of a late sidecar into the report of the import. */
+/** Puts the result of a late sidecar into the report of the import, or null for none. */
 export async function reportSidecar(
   ctx: Context,
   archiveId: string,

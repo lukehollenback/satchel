@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 import { shorten } from "../archive/source.ts";
@@ -6,6 +7,7 @@ import { LICENSE_TERMS, type LicenseTermKey } from "../rules/license-terms.ts";
 import { cleanText } from "../rules/plain-text.ts";
 import { label, line, MAX_LABEL, MAX_TAGS, prose, tagList as tags } from "../rules/value-fields.ts";
 import { webAddressSchema as url } from "../rules/web-address.ts";
+import { finish, type Steps } from "../turns.ts";
 import { copiesOf } from "./references.ts";
 
 // Anyone can write a sidecar (spec §6.4), so every string and list has a limit. They leave room
@@ -22,6 +24,8 @@ const MAX_RECEIPT = 2048;
 /** Longer than any extracted path, because another tool may have kept wrapper folders. */
 const MAX_PATH = 2048;
 const MAX_PROBLEMS_SHOWN = 5;
+/** How many entries are checked in one step. */
+const ASSETS_AT_ONCE = 1000;
 
 /** A sidecar that cannot be used. The message names each field and what is wrong with it. */
 export class SidecarError extends Error {
@@ -196,7 +200,9 @@ const assetSchema = z
     error: "Expected one for each of the entry's files.",
   });
 
-const contentSchema = z.strictObject({
+const assetsSchema = z.array(assetSchema);
+
+const schema = z.strictObject({
   format: z.literal("satchel-sidecar"),
   version: z.literal(1),
   /** It has all that the library has about the pack, so a value that is absent is empty. */
@@ -213,35 +219,7 @@ const contentSchema = z.strictObject({
     .max(MAX_LICENSES + 1)
     .nullish(),
   pack: packSchema,
-  assets: z
-    .array(assetSchema)
-    .max(MAX_ASSETS)
-    .refine(
-      (assets) =>
-        new Set(assets.flatMap(({ license }) => license?.name ?? [])).size <= MAX_LICENSES,
-      `Expected at most ${MAX_LICENSES} different licenses.`,
-    )
-    .nullish(),
-});
-
-const schema = contentSchema.superRefine((sidecar, check) => {
-  const refuse = (path: (string | number)[], message: string): void =>
-    check.addIssue({ code: "custom", path, message });
-  const lookAt = (
-    { field_provenance, license }: Pick<z.infer<typeof packSchema>, "field_provenance" | "license">,
-    path: (string | number)[],
-  ): void => {
-    const count = sidecar.origins?.length ?? 0;
-    if (Object.values(field_provenance ?? {}).some((number) => number != null && number >= count)) {
-      refuse([...path, "field_provenance"], "Expected numbers of the list origins.");
-    }
-    if (license?.confirmed_copy == null) return;
-    if (license.confirmed_copy >= copiesOf(sidecar.licenses, license).length) {
-      refuse([...path, "license", "confirmed_copy"], "Expected the number of one of its copies.");
-    }
-  };
-  lookAt(sidecar.pack, ["pack"]);
-  for (const [index, asset] of (sidecar.assets ?? []).entries()) lookAt(asset, ["assets", index]);
+  assets: z.array(assetSchema).max(MAX_ASSETS).nullish(),
 });
 
 /** The sidecar format (spec §6). Unknown keys are refused, so a misspelled field is noticed. */
@@ -261,8 +239,21 @@ export function sidecarJsonSchema(): unknown {
   return z.toJSONSchema(sidecarSchema);
 }
 
-/** Reads the text of a sidecar. Whoever reads the file must limit its size first. */
+/** Reads the text of a sidecar at once. Whoever reads the file must limit its size first. */
 export function parseSidecar(text: string): Sidecar {
+  return finish(readSidecarText(text));
+}
+
+type Issue = Pick<z.core.$ZodIssue, "path" | "message"> & {
+  readonly code?: string | undefined;
+  readonly keys?: readonly string[] | undefined;
+};
+
+/**
+ * Reads the text of a sidecar in steps. The entries are checked in slices, because there can be a
+ * hundred thousand, and what refers to another part of the sidecar is checked after them.
+ */
+export function* readSidecarText(text: string): Steps<Sidecar> {
   let content: unknown;
   try {
     content = JSON.parse(text);
@@ -270,6 +261,7 @@ export function parseSidecar(text: string): Sidecar {
     const reason = cause instanceof Error ? cause.message : String(cause);
     throw new SidecarError(`The sidecar is not valid JSON: ${reason}.`, { cause });
   }
+  yield;
   // The schema limits each list, but reports every bad item, and many lists can add up.
   for (const [field, count] of Object.entries(countListed(content))) {
     if (count <= MAX_LISTED) continue;
@@ -277,9 +269,79 @@ export function parseSidecar(text: string): Sidecar {
       `The sidecar is not valid. ${field} → Too many file paths, tags and license texts, over ${MAX_LISTED}.`,
     );
   }
-  const result = sidecarSchema.safeParse(content);
-  if (result.success) return result.data;
-  throw new SidecarError(`The sidecar is not valid. ${describeIssues(result.error.issues)}`);
+  const given = (content as { assets?: unknown } | null)?.assets;
+  if (!Array.isArray(given)) {
+    const result = schema.safeParse(content);
+    if (!result.success) throw invalid(result.error.issues);
+    yield* checkReferences(result.data);
+    return result.data;
+  }
+  if (given.length > MAX_ASSETS) {
+    throw invalid([{ path: ["assets"], message: `Expected at most ${MAX_ASSETS} entries.` }]);
+  }
+  yield;
+  const result = schema.safeParse({ ...(content as object), assets: [] });
+  const issues: Issue[] = [...(result.error?.issues ?? [])];
+  const assets: SidecarAsset[] = [];
+  for (let at = 0; at < given.length; at += ASSETS_AT_ONCE) {
+    yield;
+    const slice = assetsSchema.safeParse(given.slice(at, at + ASSETS_AT_ONCE));
+    for (const item of slice.data ?? []) assets.push(item);
+    for (const issue of slice.error?.issues ?? []) {
+      const [index, ...rest] = issue.path;
+      issues.push({ ...issue, path: ["assets", at + Number(index), ...rest] });
+    }
+  }
+  if (!result.success || issues.length > 0) throw invalid(issues);
+  const sidecar = { ...result.data, assets };
+  yield* checkReferences(sidecar);
+  return sidecar;
+}
+
+/** Checks whatever one part of a sidecar says about another part. */
+function* checkReferences(sidecar: Sidecar): Steps<void> {
+  const issues: Issue[] = [];
+  const refuse = (path: (string | number)[], message: string): void => {
+    issues.push({ path, message });
+  };
+  const lookAt = (
+    { field_provenance, license }: Pick<SidecarPack, "field_provenance" | "license">,
+    path: (string | number)[],
+  ): void => {
+    const count = sidecar.origins?.length ?? 0;
+    if (Object.values(field_provenance ?? {}).some((number) => number != null && number >= count)) {
+      refuse([...path, "field_provenance"], "Expected numbers of the list origins.");
+    }
+    if (license?.confirmed_copy == null) return;
+    if (license.confirmed_copy >= copiesOf(sidecar.licenses, license).length) {
+      refuse([...path, "license", "confirmed_copy"], "Expected the number of one of its copies.");
+    }
+  };
+  lookAt(sidecar.pack, ["pack"]);
+  const names = new Set<string>();
+  for (const [index, asset] of (sidecar.assets ?? []).entries()) {
+    lookAt(asset, ["assets", index]);
+    if (asset.license) names.add(asset.license.name);
+    yield;
+  }
+  if (names.size > MAX_LICENSES) {
+    refuse(["assets"], `Expected at most ${MAX_LICENSES} different licenses.`);
+  }
+  if (issues.length > 0) throw invalid(issues);
+}
+
+const invalid = (issues: readonly Issue[]): SidecarError =>
+  new SidecarError(`The sidecar is not valid. ${describeIssues(issues)}`);
+
+/** Whether two sidecars say the same, in steps. */
+export function* isSameContent(a: Sidecar, b: Sidecar): Steps<boolean> {
+  const [{ assets: own, ...first }, { assets: others, ...second }] = [a, b];
+  if (!isDeepStrictEqual(first, second) || own?.length !== others?.length) return false;
+  for (const [index, asset] of (own ?? []).entries()) {
+    if (!isDeepStrictEqual(asset, others?.[index])) return false;
+    yield;
+  }
+  return true;
 }
 
 /** How many items the long lists of the pack and of all assets have, before any is checked. */
@@ -310,7 +372,7 @@ function countListed(content: unknown): Readonly<Record<string, number>> {
   };
 }
 
-function describeIssues(issues: readonly z.core.$ZodIssue[]): string {
+function describeIssues(issues: readonly Issue[]): string {
   const shown = issues.slice(0, MAX_PROBLEMS_SHOWN).map((issue) => {
     const field = issue.path.reduce<string>(
       (path, key) => (typeof key === "number" ? `${path}[${key}]` : `${path}.${String(key)}`),
@@ -319,7 +381,7 @@ function describeIssues(issues: readonly z.core.$ZodIssue[]): string {
     // Only an unknown key repeats text from the file, which can be of any length.
     const reason =
       issue.code === "unrecognized_keys"
-        ? `Unknown field "${shorten(issue.keys[0] ?? "")}".`
+        ? `Unknown field "${shorten(issue.keys?.[0] ?? "")}".`
         : `${issue.message.replace(/\.$/, "")}.`;
     return field === "" ? reason : `${field.replace(/^\./, "")} → ${reason}`;
   });

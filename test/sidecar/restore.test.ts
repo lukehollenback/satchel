@@ -213,20 +213,53 @@ test("AC-U186 a file that was lost while its asset was ignored is news when a re
     assert.deepEqual(renewed, ["a.dat"]);
   }));
 
-test("AC-D14 a license that gets its earlier name back is still found by the one it had", () =>
+test("AC-S34 a license found by its slug keeps the name that a person gave it", () =>
   withPack(async ({ ctx, restore }) => {
     const license = { name: "House License", slug: "house-license" };
     await restore(sidecarJson({ license }));
     const id = await licenseIdOf(ctx, "house-license");
     await editDetailsShown(ctx, id, { name: "House Rules" });
-    await restore(sidecarJson({ license }));
     const importer = withActor(ctx, IMPORTER);
     const formerId = (name: string) => findByFormerName(importer, "license", name);
-    assert.equal((await getLicense(ctx, id)).name, "House License");
-    assert.deepEqual(
-      [await formerId("House Rules"), await formerId("House License")],
-      [id, undefined],
-    );
+    await restore(sidecarJson({ license }));
+    assert.equal((await getLicense(ctx, id)).name, "House Rules");
+    assert.equal(await formerId("House License"), id);
+
+    // A name that nobody took away is as good as any other detail.
+    await restore(sidecarJson({ license: { ...license, name: "House Terms" } }));
+    assert.equal((await getLicense(ctx, id)).name, "House Terms");
+    assert.deepEqual([await formerId("House Rules"), await formerId("House License")], [id, id]);
+  }));
+
+test("AC-S34 a local copy of a curated license gets no name that another license had", () =>
+  withPack(async ({ ctx, id, restore }) => {
+    const license = { name: "MIT License", terms: { modification: { value: "no" } } };
+    await restore(sidecarJson({ license }));
+    const own = await licenseIdOf(ctx, "mit-license-local-copy");
+    await editDetailsShown(ctx, own, { name: "Our MIT" });
+    const other = { ...license, terms: { modification: { value: "unknown" } } };
+    await restore(sidecarJson({ license: other }));
+    const { license: choice, licenses } = await readPackRecord(ctx, id);
+    assert.equal(licenses.get(choice?.id ?? "")?.name, "MIT License (local copy 2)");
+    const importer = withActor(ctx, IMPORTER);
+    assert.equal(await findByFormerName(importer, "license", "MIT License (local copy)"), own);
+  }));
+
+test("a date that is still to come, or that no sidecar can hold, is the time of the restore", () =>
+  withPack(async ({ ctx, id, restore }) => {
+    const dates = ["2999-01-01", "9999-12-31T23:59:59-12:00", "0000-01-01T00:00:00+12:00"];
+    for (const date of dates) {
+      const provenance = { source: "agent", actor: "x", set_at: date, accepted: true };
+      const read = async () =>
+        (await readPackRecord(ctx, id)).provenance.get("name") ?? assert.fail(date);
+      await restore(sidecarJson({}, [], { provenance: { ...provenance, accepted_at: date } }));
+      const first = await read();
+      const now = ctx.now().toISOString();
+      assert.ok(first.setAt <= now && (first.acceptedAt ?? now) < now.concat("~"), date);
+      assert.match(first.setAt, /^2/);
+      await restore(sidecarJson({}, [], { provenance: { ...provenance, accepted_at: date } }));
+      assert.deepEqual(await read(), first, "The same sidecar changes nothing.");
+    }
   }));
 
 test("AC-S24 a pack that has no license because a person took it away stays so", () =>

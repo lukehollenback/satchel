@@ -49,7 +49,13 @@ import {
   matchEntries,
 } from "./match.ts";
 import { isHeldByPerson, PackContents } from "./pack-contents.ts";
-import { type Described, defaultProvenance, provenanceOf, withDetails } from "./references.ts";
+import {
+  type Described,
+  defaultProvenance,
+  isForOtherArchive,
+  provenanceOf,
+  withDetails,
+} from "./references.ts";
 import { regroup } from "./regroup.ts";
 import type {
   Sidecar,
@@ -198,8 +204,8 @@ export async function applySidecar(
   });
 }
 
-function checkArchive({ archive }: Sidecar, target: ImportTarget): readonly string[] {
-  if (!archive.sha256 || archive.sha256.toLowerCase() === target.sha256) return [];
+function checkArchive(sidecar: Sidecar, target: ImportTarget): readonly string[] {
+  if (!isForOtherArchive(sidecar, target)) return [];
   return ["The sidecar was made for another archive, because its sha256 does not match."];
 }
 

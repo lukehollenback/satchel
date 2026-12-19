@@ -3,6 +3,7 @@ import { type SqlBool, sql } from "kysely";
 
 import { auditStamp, type Context, touchStamp } from "../context.ts";
 import { slugify } from "../paths.ts";
+import { Turns } from "../turns.ts";
 import { inChunks } from "./chunks.ts";
 import { assignCollection } from "./collections.ts";
 import type { AssetRecord, EntitlementRecord, PackRecord, ValueRecord } from "./pack-record.ts";
@@ -36,7 +37,12 @@ export async function writePackRecord(
     after: asset,
   }));
   const kept = new Set(after.assets.map((asset) => asset.id));
-  const changed = assets.filter((change) => !isDeepStrictEqual(change.before, change.after));
+  const changed: AssetChange[] = [];
+  const turns = new Turns();
+  for (const change of assets) {
+    await turns.pass();
+    if (!isDeepStrictEqual(change.before, change.after)) changed.push(change);
+  }
 
   await writePackValues(ctx, before, after);
   await writeProvenance(ctx, "pack", [{ before, after }]);
@@ -170,12 +176,14 @@ function findMoved(before: PackRecord, changes: readonly AssetChange[]): readonl
 }
 
 async function updateAssets(ctx: Context, changes: readonly AssetChange[]): Promise<void> {
-  const rows = changes.flatMap(({ before, after }) => {
+  const rows: ({ readonly id: string } & ReturnType<typeof columnsOf>)[] = [];
+  const turns = new Turns();
+  for (const { before, after } of changes) {
+    await turns.pass();
     const columns = columnsOf(after);
-    return before === null || isDeepStrictEqual(columnsOf(before), columns)
-      ? []
-      : [{ id: after.id, ...columns }];
-  });
+    if (before === null || isDeepStrictEqual(columnsOf(before), columns)) continue;
+    rows.push({ id: after.id, ...columns });
+  }
   const shown = changes.filter(({ after }) => after.values.status !== "ignored");
   const wasIgnored = shown.filter(({ before }) => before?.values.status === "ignored");
   for (const chunk of inChunks(wasIgnored)) {
@@ -217,7 +225,9 @@ async function writeProvenance(
 ): Promise<void> {
   const stale: [string, string][] = [];
   const added: (ValueRecord & { readonly entityId: string; readonly field: string })[] = [];
+  const turns = new Turns();
   for (const { before, after } of changes) {
+    await turns.pass();
     const fields = new Set([...(before?.provenance.keys() ?? []), ...after.provenance.keys()]);
     for (const field of fields) {
       const was = before?.provenance.get(field);

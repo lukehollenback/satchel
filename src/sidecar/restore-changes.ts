@@ -2,14 +2,20 @@ import { isDeepStrictEqual } from "node:util";
 
 import type {
   AssetRecord,
+  CopyRecord,
   EntitlementRecord,
+  LicenseChoice,
   LicenseRecord,
   PackRecord,
+  TagRecord,
+  TermRecord,
   ValueRecord,
 } from "../query/pack-record.ts";
 import { LICENSE_TERMS } from "../rules/license-terms.ts";
+import { compareText } from "../rules/path-parts.ts";
+import type { Steps } from "../turns.ts";
 import type { Restored } from "./restore.ts";
-import { LICENSE_DETAILS } from "./restore-licenses.ts";
+import { LICENSE_DETAILS, NO_TERM } from "./restore-licenses.ts";
 
 /** What a change is about. */
 export interface ChangeSubject {
@@ -22,7 +28,10 @@ export interface ChangeSubject {
   readonly count: number;
 }
 
-/** A value that a restore changes, as texts for a person. Null is an empty value. */
+/**
+ * A value that a restore changes, as two different texts for a person. Null is an empty value. For
+ * a list, such as tags and files, the texts are what goes away and what is added.
+ */
 export interface RestoreChange {
   readonly subject: ChangeSubject;
   /** The name that the value has in a sidecar. */
@@ -38,34 +47,64 @@ export interface RestoreChange {
 type Entity = PackRecord | AssetRecord;
 type LicenseMap = ReadonlyMap<string, LicenseRecord>;
 
+/** A license that would become confirmed for the pack or an asset, as it would be then. */
+export interface ConfirmedLicense {
+  /** Null for a license that the restore makes. */
+  readonly id: string | null;
+  readonly name: string;
+  readonly terms: readonly (TermRecord & (typeof LICENSE_TERMS)[number])[];
+}
+
+export interface ForetoldChanges {
+  readonly changes: readonly RestoreChange[];
+  readonly confirmed: readonly ConfirmedLicense[];
+}
+
 /** How many files or tags a text names. */
 const MAX_NAMED = 10;
 
 /**
  * Lists everything that differs after a restore (spec §6.4). `after` and `licensesAfter` are read
  * from the database and not taken from the plan, so nothing that the restore did can be missing
- * (AC-S19). What a person decided comes first.
+ * (AC-S19). What a person decided comes first, and then the terms of licenses.
  */
-export function listChanges(
+export function* listChanges(
   { before, licenses, changedLicenses }: Restored,
   after: PackRecord,
   licensesAfter: LicenseMap,
-): readonly RestoreChange[] {
+): Steps<ForetoldChanges> {
   const changes: RestoreChange[] = [];
+  const terms = new Map<string, RestoreChange>();
   const records = new Map<string, RestoreChange>();
+  const confirmed = new Set<string>();
   const names = { before: before.licenses, after: after.licenses };
 
   const isPackSame = isDeepStrictEqual(
     { ...before, assets: [], licenses: null },
     { ...after, assets: [], licenses: null },
   );
+  const pack = {
+    about: "pack",
+    id: before.id,
+    name: before.values.name ?? null,
+    count: 1,
+  } as const;
+  /** Tells what another license means, and notes one that becomes confirmed (AC-S31). */
+  const compareChoices = (
+    was: LicenseChoice | null,
+    is: LicenseChoice | null,
+    subject: ChangeSubject,
+  ): void => {
+    if (is?.state === "confirmed" && !(was?.id === is.id && was.state === "confirmed")) {
+      confirmed.add(is.id);
+    }
+    if (was?.id === is?.id) return;
+    const [from, to] = [names.before.get(was?.id ?? ""), names.after.get(is?.id ?? "")];
+    for (const found of compareTerms(from, to)) tellOnce(terms, subject, found);
+  };
+  compareChoices(before.license, after.license, pack);
   if (!isPackSame) {
-    const subject = {
-      about: "pack",
-      id: before.id,
-      name: before.values.name ?? null,
-      count: 1,
-    } as const;
+    const subject = pack;
     changes.push(...compareEntities(before, after, names).map((found) => ({ subject, ...found })));
     changes.push(
       ...compareEntitlements(before, after, names).map((found) => ({ subject, ...found })),
@@ -73,6 +112,14 @@ export function listChanges(
   }
 
   const remaining = new Map(after.assets.map((asset) => [asset.id, asset]));
+  let homes: ReadonlyMap<string, AssetRecord> | null = null;
+  /** The asset that a file was in. Only new assets ask for it. */
+  const homeOf = (path: string | undefined): AssetRecord | null => {
+    homes ??= new Map(
+      before.assets.flatMap((asset) => asset.files.map((file) => [file.path, asset])),
+    );
+    return homes.get(path ?? "") ?? null;
+  };
   const pairs = before.assets
     .map((asset): [AssetRecord | null, AssetRecord | null] => {
       const now = remaining.get(asset.id) ?? null;
@@ -81,6 +128,8 @@ export function listChanges(
     })
     .concat([...remaining.values()].map((asset) => [null, asset]));
   for (const [was, is] of pairs) {
+    yield;
+    // One without a license of its own has that of the pack, which is told with the pack.
     if (isDeepStrictEqual(was, is)) continue;
     const subject = {
       about: "asset",
@@ -88,27 +137,53 @@ export function listChanges(
       name: (was ?? is)?.values.name ?? null,
       count: 1,
     } as const;
+    const past = was ?? homeOf(is?.files[0]?.path);
+    if (is && (is.license || past?.license)) {
+      const [from, to] = [past?.license ?? before.license, is.license ?? after.license];
+      compareChoices(from, to, subject);
+    }
     for (const found of [...compareFiles(was, is), ...compareEntities(was, is, names)]) {
       if (!found.isRecord) {
         changes.push({ subject, ...found });
         continue;
       }
-      // Thousands of assets can have the same one.
-      const key = JSON.stringify(found);
-      const known = records.get(key);
-      const several = { ...subject, id: null, name: null, count: (known?.subject.count ?? 0) + 1 };
-      records.set(key, { subject: known ? several : subject, ...found });
+      tellOnce(records, subject, found);
     }
   }
   for (const [id, license] of licenses) {
     const now = licensesAfter.get(id);
     if (now) changes.push(...compareLicenses(license, now, changedLicenses.get(id)?.personal));
   }
-  const all = changes.concat([...records.values()]);
-  return [
-    ...all.filter((change) => change.isPersonal),
-    ...all.filter((change) => !change.isPersonal),
-  ];
+  const all = [...terms.values(), ...changes, ...records.values()];
+  const isAboutTerm = (change: RestoreChange): boolean =>
+    LICENSE_TERMS.some(({ key }) => change.field === key || change.field.startsWith(`${key}.`));
+  const rankOf = (change: RestoreChange): number =>
+    change.isPersonal ? 0 : isAboutTerm(change) ? 1 : 2;
+  return {
+    changes: all.sort((a, b) => rankOf(a) - rankOf(b)),
+    confirmed: [...confirmed]
+      .map((id) => describeConfirmed(id, names.after, licenses.has(id) || names.before.has(id)))
+      .sort((a, b) => compareText(a.name, b.name)),
+  };
+}
+
+/** Thousands of assets can have the same change. */
+function tellOnce(told: Map<string, RestoreChange>, subject: ChangeSubject, found: Found): void {
+  // The pack is told by itself.
+  const key = JSON.stringify([subject.about, found]);
+  const known = told.get(key);
+  const several = { ...subject, id: null, name: null, count: (known?.subject.count ?? 0) + 1 };
+  told.set(key, { subject: known ? several : subject, ...found });
+}
+
+function describeConfirmed(id: string, licenses: LicenseMap, isKnown: boolean): ConfirmedLicense {
+  const license = licenses.get(id);
+  if (!license) throw new Error(`The license "${id}" is missing from the record of the pack.`);
+  const terms = LICENSE_TERMS.map((term) => ({
+    ...term,
+    ...(license.terms.get(term.key) ?? NO_TERM),
+  }));
+  return { id: isKnown ? id : null, name: license.name, terms };
 }
 
 type Found = Omit<RestoreChange, "subject">;
@@ -136,20 +211,25 @@ function compareEntities(
     found.push(...changed(field, from, to, isDecided(field)));
   }
 
-  const tagsOf = (entity: Entity | null) => listed((entity?.tags ?? []).map((tag) => tag.name));
-  const left = new Set(is?.tags.map((tag) => tag.name));
-  const losesOwn = was?.tags.some((tag) => tag.source === "human" && !left.has(tag.name));
-  if (!isDeepStrictEqual(namesOf(was?.tags), namesOf(is?.tags))) {
+  const [tagsBefore, tagsAfter] = [was?.tags ?? [], is?.tags ?? []];
+  const left = new Set(namesOf(tagsAfter));
+  const losesOwn = tagsBefore.some((tag) => tag.source === "human" && !left.has(tag.name));
+  if (!isDeepStrictEqual(namesOf(tagsBefore), namesOf(tagsAfter))) {
     const isPersonal = losesOwn || isDecided("tags");
-    found.push({ field: "tags", from: tagsOf(was), to: tagsOf(is), isPersonal, isRecord: false });
-  } else if (!isDeepStrictEqual(was?.tags, is?.tags) && was && is) {
-    const isPersonal = was.tags.some((tag) => tag.source === "human");
-    const [from, to] = [tagSources(was), tagSources(is)];
-    found.push({ field: "tag_sources", from, to, isPersonal, isRecord: true });
+    found.push(...moved("tags", namesOf(tagsBefore), namesOf(tagsAfter), isPersonal));
+  } else if (!isDeepStrictEqual(tagsBefore, tagsAfter)) {
+    const isPersonal = tagsBefore.some((tag) => tag.source === "human");
+    const [change] = moved(
+      "tag_sources",
+      tagsBefore.map(describeTag),
+      tagsAfter.map(describeTag),
+      isPersonal,
+    );
+    if (change) found.push({ ...change, isRecord: true });
   }
 
   const nameOf = (entity: Entity | null, licenses: LicenseMap): string | null =>
-    licenses.get(entity?.license?.id ?? "")?.name ?? null;
+    nameLicense(entity?.license?.id, licenses, names);
   const isConfirmed = was?.license?.state === "confirmed";
   const isLicenseOwn = isConfirmed || isDecided("license");
   if (was?.license?.id !== is?.license?.id) {
@@ -158,13 +238,20 @@ function compareEntities(
   }
   const stateOf = (entity: Entity | null) => entity?.license?.state ?? null;
   found.push(...changed("license_state", stateOf(was), stateOf(is), isConfirmed));
-  const copyOf = (entity: Entity | null, licenses: LicenseMap): string | null =>
+  const copyOf = (entity: Entity | null, licenses: LicenseMap): CopyRecord | undefined =>
     licenses
       .get(entity?.license?.id ?? "")
-      ?.copies.find((copy) => copy.id === entity?.license?.confirmedCopyId)?.takenAt ?? null;
+      ?.copies.find((copy) => copy.id === entity?.license?.confirmedCopyId);
   if (was?.license?.confirmedCopyId !== is?.license?.confirmedCopyId) {
     const [from, to] = [copyOf(was, names.before), copyOf(is, names.after)];
-    if (from !== to) found.push(...changed("confirmed_copy", from, to, isConfirmed));
+    // Two copies of one moment differ in their text, which no line has room for.
+    const describe = (copy: CopyRecord | undefined): string | null =>
+      !copy
+        ? null
+        : from?.takenAt === to?.takenAt
+          ? `${copy.takenAt}, ${copy.sha256}`
+          : copy.takenAt;
+    found.push(...changed("confirmed_copy", describe(from), describe(to), isConfirmed));
   }
 
   if (was === null || is === null) return found;
@@ -184,7 +271,7 @@ function compareEntities(
   return found;
 }
 
-const namesOf = (tags: PackRecord["tags"] = []): readonly string[] => tags.map((tag) => tag.name);
+const namesOf = (tags: readonly TagRecord[]): readonly string[] => tags.map((tag) => tag.name);
 
 /** The first of them, and how many there are besides. */
 function listed(names: readonly string[]): string | null {
@@ -193,8 +280,35 @@ function listed(names: readonly string[]): string | null {
   return names.slice(0, MAX_NAMED).join(", ") + (more > 0 ? ` and ${more} more` : "");
 }
 
-const tagSources = ({ tags }: Entity): string | null =>
-  listed(tags.map((tag) => `${tag.name} (${tag.source})`));
+/** What goes away from a list and what is added to it, so that the two texts always differ. */
+function moved(
+  field: string,
+  before: readonly string[],
+  after: readonly string[],
+  isPersonal: boolean,
+): readonly Found[] {
+  const [was, is] = [new Set(before), new Set(after)];
+  const from = listed(before.filter((name) => !is.has(name)));
+  const to = listed(after.filter((name) => !was.has(name)));
+  return changed(field, from, to, isPersonal);
+}
+
+const describeTag = ({ name, source, confidence }: TagRecord): string =>
+  `${name} (${[source, confidence].filter((part) => part !== null).join(", ")})`;
+
+/** Its name, or its slug too when both licenses of a change are called the same. */
+function nameLicense(
+  id: string | undefined,
+  licenses: LicenseMap,
+  names: { readonly before: LicenseMap; readonly after: LicenseMap },
+): string | null {
+  const license = licenses.get(id ?? "");
+  if (!license) return null;
+  const isShared = [...names.before.values(), ...names.after.values()].some(
+    (other) => other.id !== license.id && other.name === license.name,
+  );
+  return isShared ? `${license.name} (${license.slug})` : license.name;
+}
 
 function writerOf(record: ValueRecord | undefined): string | null {
   if (!record) return null;
@@ -215,28 +329,17 @@ function compareFiles(was: AssetRecord | null, is: AssetRecord | null): readonly
   const pathsOf = (asset: AssetRecord | null) => asset?.files.map((file) => file.path) ?? [];
   const isMoved = !isDeepStrictEqual(pathsOf(was).toSorted(), pathsOf(is).toSorted());
   const groupOf = (asset: AssetRecord | null) => (asset?.isGroupedByPerson ? "human" : null);
-  const placesOf = (asset: AssetRecord | null, key: "frameIndex" | "form"): string | null =>
-    listed(
-      (asset?.files ?? []).flatMap(({ path, [key]: place }) =>
-        place === null ? [] : [`${path} (${place})`],
-      ),
+  const placesOf = (asset: AssetRecord | null, key: "frameIndex" | "form"): readonly string[] =>
+    (asset?.files ?? []).flatMap(({ path, [key]: place }) =>
+      place === null ? [] : [`${path} (${place})`],
     );
-  if (isMoved) {
-    const [from, to] = [listed(pathsOf(was)), listed(pathsOf(is))];
-    return [{ field: "files", from, to, isPersonal, isRecord: false }];
-  }
-  const places = (asset: AssetRecord | null, key: "frameIndex" | "form") =>
-    new Map(asset?.files.map((file) => [file.path, file[key]]));
+  if (isMoved) return moved("files", pathsOf(was), pathsOf(is), isPersonal);
   const changedPlaces = (
     [
       ["frames", "frameIndex"],
       ["forms", "form"],
     ] as const
-  ).flatMap(([field, key]): Found[] =>
-    isDeepStrictEqual(places(was, key), places(is, key))
-      ? []
-      : [{ field, from: placesOf(was, key), to: placesOf(is, key), isPersonal, isRecord: false }],
-  );
+  ).flatMap(([field, key]) => moved(field, placesOf(was, key), placesOf(is, key), isPersonal));
   return [
     ...changedPlaces,
     ...changed("primary_file", was?.primaryPath ?? null, is?.primaryPath ?? null, isPersonal),
@@ -265,7 +368,7 @@ function compareEntitlements(
     field: (typeof ENTITLEMENT_FIELDS)[number],
   ) => entitlement?.[field]?.toString() || null;
   const nameOf = (entitlement: EntitlementRecord | null, licenses: LicenseMap) =>
-    licenses.get(entitlement?.licenseId ?? "")?.name ?? null;
+    nameLicense(entitlement?.licenseId, licenses, names);
   const [was, is] = [before.entitlement, after.entitlement];
   return [
     ...ENTITLEMENT_FIELDS.flatMap((field) =>
@@ -292,29 +395,34 @@ function compareLicenses(
     ...LICENSE_DETAILS.flatMap((field) =>
       changed(field, was[field], is[field], personal.has(field)),
     ),
-    ...LICENSE_TERMS.flatMap(({ key }) => {
-      const [from, to] = [was.terms.get(key), is.terms.get(key)];
-      const isPersonal = personal.has(key);
-      return [
-        ...changed(key, from?.value ?? null, to?.value ?? null, isPersonal),
-        ...changed(`${key}.note`, from?.note ?? null, to?.note ?? null, isPersonal),
-        ...changed(
-          `${key}.source_quote`,
-          from?.sourceText ?? null,
-          to?.sourceText ?? null,
-          isPersonal,
-        ),
-      ];
-    }),
+    ...compareTerms(was, is, personal),
+    ...changed("copies", `${was.copies.length}`, `${is.copies.length}`),
   ];
-  const added = is.copies.length - was.copies.length;
-  const withoutText = ({ copies }: LicenseRecord) => copies.map(({ text: _, ...copy }) => copy);
-  if (added > 0) found.push(...changed("copies", `${was.copies.length}`, `${is.copies.length}`));
-  else if (!isDeepStrictEqual(withoutText(was), withoutText(is))) {
-    const sourcesOf = ({ copies }: LicenseRecord) =>
-      listed(copies.map((copy) => `${copy.source}, ${copy.takenBy}`));
-    const [from, to] = [sourcesOf(was), sourcesOf(is)];
-    found.push({ field: "copies", from, to, isPersonal: false, isRecord: true });
+  const copies = new Map(is.copies.map((copy) => [copy.id, copy]));
+  for (const copy of was.copies) {
+    const now = copies.get(copy.id);
+    const [change] = now ? changed("copies", describeCopy(copy), describeCopy(now)) : [];
+    if (change) found.push({ ...change, isRecord: true });
   }
   return found.map((change) => ({ subject, ...change }));
+}
+
+const describeCopy = ({ source, takenBy, takenAt, url, mediaType, file }: CopyRecord): string =>
+  [source, takenBy, takenAt, url, mediaType, file].filter((part) => part !== null).join(", ");
+
+/** Each term, note and quote that differs. No license at all states nothing. */
+function compareTerms(
+  was: LicenseRecord | undefined,
+  is: LicenseRecord | undefined,
+  personal: ReadonlySet<string> = new Set(),
+): readonly Found[] {
+  return LICENSE_TERMS.flatMap(({ key }) => {
+    const [from, to] = [was?.terms.get(key) ?? NO_TERM, is?.terms.get(key) ?? NO_TERM];
+    const isPersonal = personal.has(key);
+    return [
+      ...changed(key, from.value, to.value, isPersonal),
+      ...changed(`${key}.note`, from.note, to.note, isPersonal),
+      ...changed(`${key}.source_quote`, from.sourceText, to.sourceText, isPersonal),
+    ];
+  });
 }

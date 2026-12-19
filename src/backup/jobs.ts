@@ -30,6 +30,7 @@ const restorePayload = z.object({
   packId: z.string(),
   sidecar: z.string(),
   revision: z.string(),
+  together: z.array(z.string()).readonly(),
   person: z.string(),
 });
 

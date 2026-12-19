@@ -1,6 +1,7 @@
 import type { ActorSource, Context } from "../context.ts";
 import type { LicenseTermKey, LicenseTermValue } from "../rules/license-terms.ts";
 import { compareText } from "../rules/path-parts.ts";
+import { inTurns, mapInSteps } from "../turns.ts";
 import { inChunks } from "./chunks.ts";
 import { NotFoundError } from "./errors.ts";
 import type { LicenseCopySource } from "./license-copies.ts";
@@ -135,8 +136,8 @@ export async function readPackRecord(ctx: Context, packId: string): Promise<Pack
     values: withoutEmpty(values),
     license,
     entitlement,
-    tags: (await readTags(ctx, "pack", packId)).get(packId) ?? [],
-    provenance: (await readProvenance(ctx, "pack", packId)).get(packId) ?? new Map(),
+    tags: (await readTags(ctx, "pack", [packId])).get(packId) ?? [],
+    provenance: (await readProvenance(ctx, "pack", [packId])).get(packId) ?? new Map(),
     assets,
     licenses: await readLicenses(ctx, [...licenseIds], packId),
   };
@@ -180,90 +181,100 @@ async function readAssets(ctx: Context, packId: string): Promise<readonly AssetR
     .where("pack_id", "=", packId)
     .execute();
   const files = Map.groupBy(await listPackFiles(ctx, packId), (file) => file.assetId);
-  const tags = await readTags(ctx, "asset", packId);
-  const provenance = await readProvenance(ctx, "asset", packId);
-  return rows
-    .map(({ id, name, kind, description, style, status, grouped_by, ...license }): AssetRecord => {
-      const own = files.get(id) ?? [];
-      return {
-        id,
-        values: withoutEmpty({ name, kind, description, style, status }),
-        isGroupedByPerson: grouped_by !== null,
-        license: toChoice(license),
-        tags: tags.get(id) ?? [],
-        provenance: provenance.get(id) ?? new Map(),
-        primaryPath: own.find((file) => file.isPrimary)?.path ?? null,
-        files: own.map((file) => ({
-          id: file.id,
-          path: file.path,
-          frameIndex: file.frameIndex,
-          form: file.form,
-        })),
-      };
-    })
-    .sort((a, b) => compareText(a.files[0]?.path ?? "", b.files[0]?.path ?? ""));
+  const ids = rows.map((row) => row.id);
+  const tags = await readTags(ctx, "asset", ids);
+  const provenance = await readProvenance(ctx, "asset", ids);
+  const assets = await inTurns(
+    mapInSteps(
+      rows,
+      ({ id, name, kind, description, style, status, grouped_by, ...license }): AssetRecord => {
+        const own = files.get(id) ?? [];
+        return {
+          id,
+          values: withoutEmpty({ name, kind, description, style, status }),
+          isGroupedByPerson: grouped_by !== null,
+          license: toChoice(license),
+          tags: tags.get(id) ?? [],
+          provenance: provenance.get(id) ?? new Map(),
+          primaryPath: own.find((file) => file.isPrimary)?.path ?? null,
+          files: own.map((file) => ({
+            id: file.id,
+            path: file.path,
+            frameIndex: file.frameIndex,
+            form: file.form,
+          })),
+        };
+      },
+    ),
+  );
+  return assets.sort((a, b) => compareText(a.files[0]?.path ?? "", b.files[0]?.path ?? ""));
 }
 
-/** The tags of a pack by its id, or those of its assets by theirs, in the order of their names. */
+/**
+ * The tags of packs or assets by their ids, in the order of their names. They are read in chunks,
+ * as their provenance is, because one statement for a large pack would hold up everything else.
+ */
 async function readTags(
   { db }: Context,
   entity: "pack" | "asset",
-  packId: string,
+  ids: readonly string[],
 ): Promise<ReadonlyMap<string, readonly TagRecord[]>> {
-  const rows =
-    entity === "pack"
-      ? await db
-          .selectFrom("pack_tags")
-          .innerJoin("tags", "tags.id", "pack_tags.tag_id")
-          .select(["pack_id as id", "tags.name", "source", "confidence"])
-          .where("pack_id", "=", packId)
-          .execute()
-      : await db
-          .selectFrom("assets")
-          .innerJoin("asset_tags", "asset_tags.asset_id", "assets.id")
-          .innerJoin("tags", "tags.id", "asset_tags.tag_id")
-          .select(["assets.id", "tags.name", "source", "confidence"])
-          .where("assets.pack_id", "=", packId)
-          .execute();
-  rows.sort((a, b) => compareText(a.name, b.name));
-  return groupById(rows, ({ name, source, confidence }) => ({
-    name,
-    source: source as ActorSource,
-    confidence,
-  }));
+  const tags = new Map<string, readonly TagRecord[]>();
+  for (const chunk of inChunks(ids)) {
+    const rows =
+      entity === "pack"
+        ? await db
+            .selectFrom("pack_tags")
+            .innerJoin("tags", "tags.id", "pack_tags.tag_id")
+            .select(["pack_id as id", "tags.name", "source", "confidence"])
+            .where("pack_id", "in", chunk)
+            .execute()
+        : await db
+            .selectFrom("asset_tags")
+            .innerJoin("tags", "tags.id", "asset_tags.tag_id")
+            .select(["asset_id as id", "tags.name", "source", "confidence"])
+            .where("asset_id", "in", chunk)
+            .execute();
+    rows.sort((a, b) => compareText(a.name, b.name));
+    const own = groupById(rows, ({ name, source, confidence }) => ({
+      name,
+      source: source as ActorSource,
+      confidence,
+    }));
+    for (const [id, list] of own) tags.set(id, list);
+  }
+  return tags;
 }
 
 async function readProvenance(
   { db }: Context,
   entity: "pack" | "asset",
-  packId: string,
+  ids: readonly string[],
 ): Promise<ReadonlyMap<string, ReadonlyMap<string, ValueRecord>>> {
-  const rows = await db
-    .selectFrom("provenance")
-    .select(["entity_id as id", "field", "source", "actor", "confidence", "evidence"])
-    .select(["set_at", "accepted_at"])
-    .where("entity", "=", entity)
-    .$if(entity === "pack", (query) => query.where("entity_id", "=", packId))
-    // As a join, this would start from the provenance of every asset in the library.
-    .$if(entity === "asset", (query) =>
-      query.where("entity_id", "in", (eb) =>
-        eb.selectFrom("assets").select("assets.id").where("pack_id", "=", packId),
-      ),
-    )
-    .orderBy("field")
-    .execute();
-  const records = groupById(rows, (row): [string, ValueRecord] => [
-    row.field,
-    {
-      source: row.source as ActorSource,
-      actor: row.actor,
-      confidence: row.confidence,
-      evidence: row.evidence || null,
-      setAt: row.set_at,
-      acceptedAt: row.accepted_at,
-    },
-  ]);
-  return new Map([...records].map(([id, fields]) => [id, new Map(fields)]));
+  const provenance = new Map<string, ReadonlyMap<string, ValueRecord>>();
+  for (const chunk of inChunks(ids)) {
+    const rows = await db
+      .selectFrom("provenance")
+      .select(["entity_id as id", "field", "source", "actor", "confidence", "evidence"])
+      .select(["set_at", "accepted_at"])
+      .where("entity", "=", entity)
+      .where("entity_id", "in", chunk)
+      .orderBy("field")
+      .execute();
+    const records = groupById(rows, (row): [string, ValueRecord] => [
+      row.field,
+      {
+        source: row.source as ActorSource,
+        actor: row.actor,
+        confidence: row.confidence,
+        evidence: row.evidence || null,
+        setAt: row.set_at,
+        acceptedAt: row.accepted_at,
+      },
+    ]);
+    for (const [id, fields] of records) provenance.set(id, new Map(fields));
+  }
+  return provenance;
 }
 
 function groupById<R extends { readonly id: string }, T>(

@@ -3,7 +3,8 @@ import { lstat } from "node:fs/promises";
 
 import { findOnDisk, isAccessError, isNotFound, readAtMost } from "../library-files.ts";
 import { SIDECAR_SUFFIX } from "../paths.ts";
-import { parseSidecar, type Sidecar, SidecarError } from "./schema.ts";
+import { inTurns } from "../turns.ts";
+import { readSidecarText, type Sidecar, SidecarError } from "./schema.ts";
 
 /** Larger sidecars are not read (spec §6). */
 export const MAX_SIDECAR_BYTES = 32 * 1024 * 1024;
@@ -54,9 +55,9 @@ export async function readSidecarFile(
 }
 
 /** Turns the content of a sidecar into its metadata. Throws a `SidecarError` for a person to read. */
-export function openSidecar({ content }: SidecarFile): Sidecar {
+export async function openSidecar({ content }: SidecarFile): Promise<Sidecar> {
   if ("problem" in content) throw new SidecarError(content.problem);
-  return parseSidecar(decode(content.bytes));
+  return inTurns(readSidecarText(decode(content.bytes)));
 }
 
 /** Accepts a byte order mark, which some editors add. */

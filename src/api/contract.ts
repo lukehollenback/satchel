@@ -35,6 +35,7 @@ const ARCHIVE_STATES = ["queued", "held", "imported", "ignored", "failed"] as co
 const COPY_SOURCES = ["pack_file", "web_page", "person", "sidecar"] as const;
 const VISIT_OUTCOMES = ["saved", "unchanged", "refused", "failed"] as const;
 const EVIDENCE = ["same", "mentioned", "different", "none"] as const;
+const LEFT_OUT_REASONS = ["no_file", "several_files", "other_entry", "mixed_licenses"] as const;
 const TERM_VALUES = ["yes", "no", "unknown"] as const;
 
 export const idSchema = z.string().regex(ID_PATTERN, "Expected an id of 26 letters and digits.");
@@ -958,8 +959,12 @@ export const foretoldRestoresSchema = z.strictObject({
                 /** How many assets have the same change. */
                 count,
               }),
-              /** The name that it has in a sidecar. */
+              /**
+               * The name that it has in a sidecar. A term is a change of the license itself, or of
+               * the pack and its assets when those get another license.
+               */
               field: text,
+              /** Never the same two. For a list, what goes away and what is added. */
               from: maybeText,
               to: maybeText,
               isPersonal: z.boolean(),
@@ -973,6 +978,24 @@ export const foretoldRestoresSchema = z.strictObject({
         personal: count,
         /** Other packs with a license that would change. */
         otherPacks: count,
+        /** Every license that would become confirmed here, with all of its terms. */
+        confirmed: z
+          .array(
+            z.strictObject({
+              /** Null for a license that the restore makes. */
+              id: idSchema.nullable(),
+              name: text,
+              terms: z.array(termSchema).readonly(),
+            }),
+          )
+          .readonly(),
+        /** Paths and entries that the sidecar has in vain, at most 200. */
+        leftOut: z
+          .array(z.strictObject({ path: text, reason: z.enum(LEFT_OUT_REASONS) }))
+          .readonly(),
+        moreLeftOut: count,
+        /** The sidecar was made for an archive with other content. */
+        isOtherArchive: z.boolean(),
         /** Why the pack cannot be restored. */
         problem: maybeText,
       }),

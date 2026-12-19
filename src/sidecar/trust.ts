@@ -1,7 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 
+import type { Steps } from "../turns.ts";
 import type {
   Sidecar,
+  SidecarAsset,
   SidecarCopy,
   SidecarLicense,
   SidecarLicenseDetails,
@@ -12,9 +14,14 @@ import type {
 type Maybe<T> = T | null | undefined;
 
 /** Whether the sidecar claims anything that only a person can say (spec §6.4, AC-S22). */
-export function claimsAuthority(sidecar: Sidecar): boolean {
+export function* claimsAuthority({ assets, ...rest }: Sidecar): Steps<boolean> {
   // Whatever is lowered is a claim, so the two can never disagree.
-  return !isDeepStrictEqual(capUntrustedClaims(sidecar), sidecar);
+  if (!isDeepStrictEqual(capUntrustedClaims(rest), rest)) return true;
+  for (const asset of assets ?? []) {
+    if (!isDeepStrictEqual(capAsset(asset), asset)) return true;
+    yield;
+  }
+  return false;
 }
 
 /**
@@ -34,17 +41,19 @@ export function capUntrustedClaims(sidecar: Sidecar): Sidecar {
       ...capLicense(sidecar.pack),
       ...capTags(sidecar.pack),
     },
-    ...(assets && {
-      assets: assets.map(({ grouped_by, ...asset }) => ({
-        ...asset,
-        // Null and absent are the same, and neither says that a person did it.
-        ...(grouped_by === null && { grouped_by }),
-        ...capStatus(asset),
-        ...capLicense(asset),
-        ...capTags(asset),
-        ...capProvenance(asset),
-      })),
-    }),
+    ...(assets && { assets: assets.map(capAsset) }),
+  };
+}
+
+function capAsset({ grouped_by, ...asset }: SidecarAsset): SidecarAsset {
+  return {
+    ...asset,
+    // Null and absent are the same, and neither says that a person did it.
+    ...(grouped_by === null && { grouped_by }),
+    ...capStatus(asset),
+    ...capLicense(asset),
+    ...capTags(asset),
+    ...capProvenance(asset),
   };
 }
 

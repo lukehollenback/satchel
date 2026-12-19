@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { sql } from "kysely";
 
 import { actorLabel, auditStamp, type Context, touchStamp } from "../context.ts";
-import { dropFormerName, keepFormerName } from "../query/former-names.ts";
+import { keepFormerName, readFormerNames } from "../query/former-names.ts";
 import { hashText } from "../query/license-copies.ts";
 import { findFreeCopyName } from "../query/license-local-copy.ts";
 import {
@@ -21,10 +21,13 @@ import {
 } from "../query/pack-record.ts";
 import { LICENSE_TERMS, type LicenseTermKey } from "../rules/license-terms.ts";
 import { isBlank } from "../rules/plain-text.ts";
+import { foldName } from "../rules/words.ts";
 import { copiesOf, withDetails } from "./references.ts";
+import { toPastTime } from "./restore-statements.ts";
 import type { Sidecar, SidecarCopy, SidecarLicense } from "./schema.ts";
 
-const NO_TERM: TermRecord = { value: "unknown", note: null, sourceText: null };
+/** A term that nobody stated. */
+export const NO_TERM: TermRecord = { value: "unknown", note: null, sourceText: null };
 
 export const LICENSE_DETAILS = [
   "name",
@@ -37,10 +40,17 @@ export const LICENSE_DETAILS = [
 
 /** What has to be known about a license that gets other terms or details. */
 export interface ChangedLicense {
-  /** The packs in which it was confirmed. */
-  readonly confirmedIn: readonly string[];
+  /** Every other pack that has it, with each state that it has there. */
+  readonly holders: readonly Holder[];
   /** The terms and details that a person wrote last. */
   readonly personal: ReadonlySet<string>;
+  readonly hasNewAddress: boolean;
+}
+
+/** A pack that has a license, as its own or on some of its assets, in this state. */
+export interface Holder {
+  readonly packId: string;
+  readonly state: string;
 }
 
 /** What the restore of a license needs to know about a file of the pack. */
@@ -66,6 +76,8 @@ export class LicenseRestore {
   readonly known = new Map<string, LicenseRecord>();
   /** Those that got other terms or details. */
   readonly changed = new Map<string, ChangedLicense>();
+  /** Licenses that got a copy, or whose copy got another source. */
+  readonly copied = new Set<string>();
   /** Other packs in which a confirmation did not survive that. */
   readonly lowered = new Set<string>();
   readonly #ctx: Context;
@@ -77,6 +89,7 @@ export class LicenseRestore {
   /** Licenses whose terms the sidecar has given already. */
   readonly #settled = new Set<string>();
   readonly #otherTerms = new Set<string>();
+  #formerNames: ReadonlyMap<string, string | null> | null = null;
 
   /** `files` are the files of the pack that copies name, by path. */
   constructor(
@@ -105,9 +118,14 @@ export class LicenseRestore {
 
   /**
    * The state in which the pack or an asset has the license. Call it after the last `take`, because
-   * it remembers the answer for all assets that have the license in the same way.
+   * it remembers the answer for all assets that have the license in the same way. A sidecar that
+   * gives no state does not take back that `current` is confirmed (AC-S36).
    */
-  async choose(mention: SidecarLicense): Promise<LicenseChoice> {
+  async choose(mention: SidecarLicense, current: LicenseChoice | null): Promise<LicenseChoice> {
+    if (!mention.state && current?.id === this.#restored.get(keyOf(mention))?.id) {
+      const kept = this.keep(current);
+      if (kept?.state === "confirmed") return kept;
+    }
     const key = JSON.stringify(mention);
     const choice = this.#choices.get(key) ?? (await this.#findChoice(mention));
     this.#choices.set(key, choice);
@@ -143,8 +161,10 @@ export class LicenseRestore {
 
   async #findOrMake(given: SidecarLicense): Promise<string> {
     const existing = await findNamedLicense(this.#ctx, given);
-    if (!existing) return this.#insert(given, new Map());
-    const license = this.known.get(existing.id) ?? (await this.#read(existing.id));
+    // A person can have given it another name since the sidecar was written (AC-S34).
+    const id = existing?.id ?? (await this.#readFormerNames()).get(foldName(given.name));
+    if (!id) return this.#insert(given, new Map());
+    const license = this.known.get(id) ?? (await this.#read(id));
     this.known.set(license.id, license);
     if (!license.isCurated) {
       await this.#update(license, given);
@@ -161,6 +181,11 @@ export class LicenseRestore {
     const { version, publisher, spdx_id, url, credit_text } = license;
     const curated = { version, publisher, spdx_id, url, credit_text };
     return this.#insert({ ...curated, ...withoutNulls(details), name }, license.terms);
+  }
+
+  async #readFormerNames(): Promise<ReadonlyMap<string, string | null>> {
+    this.#formerNames ??= await readFormerNames(this.#ctx, "license");
+    return this.#formerNames;
   }
 
   /** `others` are the terms that the sidecar does not give. */
@@ -215,8 +240,9 @@ export class LicenseRestore {
     if (Object.keys(details).length + terms.length === 0) return;
     const ctx = this.#ctx;
     this.changed.set(license.id, {
-      confirmedIn: await listConfirmedIn(ctx, license.id),
+      holders: await listHolders(ctx, license.id, this.#packId),
       personal: await listPersonal(ctx, license.id),
+      hasNewAddress: details.url !== undefined,
     });
     if (Object.keys(details).length > 0) {
       await ctx.db
@@ -227,7 +253,6 @@ export class LicenseRestore {
       if (details.name) {
         // Other sidecars can have either name (AC-D14).
         await keepFormerName(ctx, "license", license.name, license.id);
-        await dropFormerName(ctx, "license", details.name);
       }
     }
     for (const { key, to } of terms) {
@@ -257,7 +282,9 @@ export class LicenseRestore {
   async #changedDetails(license: LicenseRecord, given: SidecarLicense) {
     const { slug: _, ...wanted } = detailsOf(given);
     const holder = await findLicenseWithName(this.#ctx, wanted.name, license.id);
-    const isNameTaken = holder !== undefined;
+    // An old name means what has another name now, so it is no name to go back to (AC-S34).
+    const isFormer = (await this.#readFormerNames()).has(foldName(wanted.name));
+    const isNameTaken = holder !== undefined || isFormer;
     return Object.fromEntries(
       LICENSE_DETAILS.flatMap((field) => {
         const value = wanted[field];
@@ -306,7 +333,7 @@ export class LicenseRestore {
       if (!found) return;
       unused.delete(found);
       ids.set(copy, found.id);
-      await this.#raiseCopy(found, copy);
+      await this.#raiseCopy(licenseId, found, copy);
     };
     for (const copy of wanted) await use(copy, isSameCopy);
     // An import took the text out of the sidecar or the pack, and did not trust where it came from.
@@ -321,8 +348,7 @@ export class LicenseRestore {
     const text = copy.text ?? null;
     if (text !== null && isBlank(text)) return null;
     const sha256 = text === null ? (copy.sha256 ?? "").toLowerCase() : hashText(text);
-    // A date in the future would keep the copy the newest for good.
-    const taken = copy.taken_at && Math.min(Date.parse(copy.taken_at), this.#ctx.now().getTime());
+    const takenAt = toPastTime(copy.taken_at, this.#ctx.now().toISOString());
     return {
       sha256,
       text,
@@ -331,15 +357,16 @@ export class LicenseRestore {
         ...(copy.source && { source: copy.source }),
         ...(copy.url && { url: copy.url }),
         ...(copy.media_type && { mediaType: copy.media_type }),
-        ...(taken && { takenAt: new Date(taken).toISOString() }),
+        ...(takenAt && { takenAt }),
         ...(copy.taken_by && { takenBy: copy.taken_by }),
       },
     };
   }
 
-  async #raiseCopy(found: CopyRecord, copy: WantedCopy): Promise<void> {
+  async #raiseCopy(licenseId: string, found: CopyRecord, copy: WantedCopy): Promise<void> {
     const { fileId, given } = copy;
     if (isSameCopy(found, copy) && (fileId === null || found.file !== null)) return;
+    this.copied.add(licenseId);
     await this.#ctx.db
       .updateTable("license_copies")
       .set({
@@ -358,6 +385,7 @@ export class LicenseRestore {
 
   async #addCopy(licenseId: string, copy: WantedCopy): Promise<string> {
     const id = this.#ctx.newId();
+    this.copied.add(licenseId);
     const { source = "sidecar", url = null } = copy.given;
     await this.#ctx.db
       .insertInto("license_copies")
@@ -420,15 +448,20 @@ const hasGivenTerms = (license: LicenseRecord, given: SidecarLicense): boolean =
 const withoutNulls = <T extends object>(values: T): T =>
   Object.fromEntries(Object.entries(values).filter(([, value]) => value != null)) as T;
 
-/** The packs in which a license is confirmed, also when only one of their assets has it. */
-async function listConfirmedIn({ db }: Context, licenseId: string): Promise<readonly string[]> {
-  const { rows } = await sql<{ packId: string }>`
-    SELECT id AS "packId" FROM packs
-    WHERE license_id = ${licenseId} AND license_state = 'confirmed'
-    UNION
-    SELECT pack_id FROM assets WHERE license_id = ${licenseId} AND license_state = 'confirmed'
+/** The packs that have a license, apart from one, also when only one of their assets has it. */
+async function listHolders(
+  { db }: Context,
+  licenseId: string,
+  exceptPackId: string,
+): Promise<readonly Holder[]> {
+  const { rows } = await sql<Holder>`
+    SELECT * FROM (
+      SELECT id AS "packId", license_state AS state FROM packs WHERE license_id = ${licenseId}
+      UNION
+      SELECT pack_id, coalesce(license_state, 'unknown') FROM assets WHERE license_id = ${licenseId}
+    ) WHERE "packId" <> ${exceptPackId} ORDER BY "packId", state
   `.execute(db);
-  return rows.map((row) => row.packId).sort();
+  return rows;
 }
 
 async function listPersonal({ db }: Context, licenseId: string): Promise<ReadonlySet<string>> {

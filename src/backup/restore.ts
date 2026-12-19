@@ -4,21 +4,29 @@ import { inTransaction, rehearse } from "../db/database.ts";
 import { isStillRecorded } from "../import/snapshot.ts";
 import { ArchiveStateError, findArchiveOfPack } from "../query/archives.ts";
 import { enqueueJob, renewQueuedJob } from "../query/jobs.ts";
-import { enqueueNewLicenseCopies } from "../query/license-copy-jobs.ts";
+import { enqueueNewLicenseCopies, enqueueVisitToNewAddress } from "../query/license-copy-jobs.ts";
 import { listUses } from "../query/license-uses.ts";
 import { readLicenses, readPackRecord } from "../query/pack-record.ts";
 import { listPackNames } from "../query/packs.ts";
 import { refreshPackSearch, refreshStates } from "../query/search-index.ts";
-import { markSidecarApplied, RESTORE_JOB } from "../query/sidecars.ts";
+import { markSidecarApplied, RESTORE_JOB, reportSidecar } from "../query/sidecars.ts";
 import { type Restored, restoreSidecar } from "../sidecar/restore.ts";
-import { listChanges, type RestoreChange } from "../sidecar/restore-changes.ts";
+import {
+  type ConfirmedLicense,
+  listChanges,
+  type RestoreChange,
+} from "../sidecar/restore-changes.ts";
+import type { UnusedPath } from "../sidecar/restore-groups.ts";
 import { isAsShown, revisionOfRestore } from "../sidecar/restore-revision.ts";
 import { type Sidecar, SidecarError } from "../sidecar/schema.ts";
 import { openSidecar, readSidecarFile, type SidecarFile } from "../sidecar/sidecar-file.ts";
+import { inTurns } from "../turns.ts";
 import { GONE } from "./write-sidecar.ts";
 
 /** How many changes of a pack are listed. */
 const MAX_CHANGES = 200;
+/** How many paths and entries are named that the sidecar has in vain. */
+const MAX_UNUSED = 200;
 
 /** Why a pack cannot be restored. The message is for a person. */
 export class RestoreError extends Error {
@@ -42,6 +50,13 @@ export interface ForetoldRestore {
   readonly personal: number;
   /** How many other packs have a license that would change. */
   readonly otherPacks: number;
+  /** Every license that would become confirmed, with all of its terms. Never cut (AC-S31). */
+  readonly confirmed: readonly ConfirmedLicense[];
+  /** The first paths and entries that the sidecar has in vain (AC-S32). */
+  readonly leftOut: readonly UnusedPath[];
+  readonly moreLeftOut: number;
+  /** The sidecar was made for an archive with other content. */
+  readonly isOtherArchive: boolean;
   /** Why the pack cannot be restored, or null. */
   readonly problem: string | null;
 }
@@ -51,6 +66,12 @@ export interface ShownRestore {
   readonly packId: string;
   readonly sidecar: string;
   readonly revision: string;
+}
+
+/** What waits as a job. Its `revision` leaves out where the packs of `together` have a license. */
+export interface QueuedRestore extends ShownRestore {
+  /** All packs of one request, because the first ones can change a license of the others. */
+  readonly together: readonly string[];
 }
 
 /**
@@ -65,36 +86,56 @@ export async function foretellRestore(
   const packName = (await listPackNames(ctx, [packId])).get(packId) ?? "";
   try {
     const { archiveId, file, sidecar } = await findSidecar(ctx, config, packId);
-    const { changes, personal, otherPacks, revision } = await rehearse(ctx, async (tx) => {
+    const found = await rehearse(ctx, async (tx) => {
       const restored = await restoreSidecar(tx, archiveId, sidecar);
       const after = await readPackRecord(tx, packId);
       const licenses = await readLicenses(tx, [...restored.licenses.keys()], packId);
-      const changes = listChanges(restored, after, licenses);
+      const { changes, confirmed } = await inTurns(listChanges(restored, after, licenses));
       return {
         changes,
+        confirmed,
+        unused: restored.unused,
+        isOtherArchive: restored.isOtherArchive,
         personal: changes
           .filter((change) => change.isPersonal)
           .reduce((sum, change) => sum + change.subject.count, 0),
         otherPacks: await countOtherPacks(tx, packId, [...restored.changedLicenses.keys()]),
-        revision: revisionOfRestore(restored),
+        revision: await revisionOfRestore(restored),
       };
     });
     return {
       packId,
       packName,
       sidecar: file.fingerprint,
-      revision,
-      changes: changes.slice(0, MAX_CHANGES),
-      moreChanges: Math.max(0, changes.length - MAX_CHANGES),
-      personal,
-      otherPacks,
+      revision: found.revision,
+      changes: found.changes.slice(0, MAX_CHANGES),
+      moreChanges: Math.max(0, found.changes.length - MAX_CHANGES),
+      personal: found.personal,
+      otherPacks: found.otherPacks,
+      confirmed: found.confirmed,
+      leftOut: found.unused.slice(0, MAX_UNUSED),
+      moreLeftOut: Math.max(0, found.unused.length - MAX_UNUSED),
+      isOtherArchive: found.isOtherArchive,
       problem: null,
     };
   } catch (error) {
     const problem = problemOf(error);
     if (problem === null) throw error;
-    const nothing = { sidecar: null, revision: null, changes: [], moreChanges: 0 };
-    return { packId, packName, ...nothing, personal: 0, otherPacks: 0, problem };
+    return {
+      packId,
+      packName,
+      sidecar: null,
+      revision: null,
+      changes: [],
+      moreChanges: 0,
+      personal: 0,
+      otherPacks: 0,
+      confirmed: [],
+      leftOut: [],
+      moreLeftOut: 0,
+      isOtherArchive: false,
+      problem,
+    };
   }
 }
 
@@ -135,7 +176,7 @@ async function findSidecar(
   if (!(await isStillRecorded(downloadsDir, archive))) throw new RestoreError(GONE);
   const file = await readSidecarFile(downloadsDir, archive.path);
   if (file === null) throw new RestoreError("There is no sidecar beside its archive.");
-  return { archiveId: archive.id, file, sidecar: openSidecar(file) };
+  return { archiveId: archive.id, file, sidecar: await openSidecar(file) };
 }
 
 export interface RequestedRestores {
@@ -154,15 +195,19 @@ export async function requestRestore(
   shown: readonly ShownRestore[],
 ): Promise<RequestedRestores> {
   const changed: RequestedRestores["changed"][number][] = [];
-  const ready: (ShownRestore & { readonly archiveId: string })[] = [];
+  const ready: (QueuedRestore & { readonly archiveId: string })[] = [];
+  const together = shown.map((request) => request.packId);
   // All are looked at before the first one is queued, because that one can change a license.
   for (const request of shown) {
     const { packId } = request;
     const { id } = await findArchiveOfPack(ctx, packId);
     try {
       const found = await findShown(ctx, config, request);
-      await rehearse(ctx, (tx) => restoreShown(tx, found, request));
-      ready.push({ ...request, archiveId: id });
+      const revision = await rehearse(ctx, async (tx) => {
+        const restored = await restoreShown(tx, found, { ...request, together: [] });
+        return revisionOfRestore(restored, together);
+      });
+      ready.push({ ...request, revision, together, archiveId: id });
     } catch (error) {
       if (problemOf(error) === null) throw error;
       const packName = (await listPackNames(ctx, [packId])).get(packId) ?? "";
@@ -196,10 +241,10 @@ async function findShown(
 async function restoreShown(
   tx: Context,
   { archiveId, sidecar }: FoundSidecar,
-  { revision }: ShownRestore,
+  { revision, together }: Pick<QueuedRestore, "revision" | "together">,
 ): Promise<Restored> {
   const restored = await restoreSidecar(tx, archiveId, sidecar);
-  if (!isAsShown(revision, restored)) throw new RestoreError(CHANGED);
+  if (!(await isAsShown(revision, restored, together))) throw new RestoreError(CHANGED);
   return restored;
 }
 
@@ -207,15 +252,20 @@ async function restoreShown(
 export async function restorePack(
   ctx: Context,
   config: Config,
-  request: ShownRestore,
+  request: QueuedRestore,
   person: string,
 ): Promise<void> {
   const found = await findShown(ctx, config, request);
   const { archiveId, file } = found;
   await inTransaction(withActor(ctx, { source: "human", name: person }), async (tx) => {
-    const { packId, loweredPacks } = await restoreShown(tx, found, request);
-    await markSidecarApplied(tx, archiveId, file, false);
+    const { packId, loweredPacks, changedLicenses } = await restoreShown(tx, found, request);
+    await markSidecarApplied(tx, archiveId, file, "settled");
+    // The person was shown what fits nothing, so the list of an earlier import is over (AC-S32).
+    await reportSidecar(tx, archiveId, null);
     await enqueueNewLicenseCopies(tx, { packId }, config);
+    for (const [id, { hasNewAddress }] of changedLicenses) {
+      if (hasNewAddress) await enqueueVisitToNewAddress(tx, id, config);
+    }
     await refreshPackSearch(tx, packId);
     await refreshStates(tx, loweredPacks);
     await tx.events.record(tx, {

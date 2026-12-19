@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 import { createBackupHandlers } from "../../src/backup/jobs.ts";
 import type { Context } from "../../src/context.ts";
+import { inTransaction } from "../../src/db/database.ts";
 import { createImportHandlers } from "../../src/import/import-archive.ts";
 import { JobRunner } from "../../src/jobs/job-runner.ts";
 import { dismissInboxItem, listInbox } from "../../src/query/inbox.ts";
@@ -171,6 +173,55 @@ test("AC-S27 claims of a person in a sidecar are kept until the notice about the
     assert.equal((await rowOf(lib, "forest.zip")).sidecar_claims_at, null);
   }));
 
+test("AC-S33 claims are kept, although an older version applied them or they were away", () =>
+  withPacks(["old", "away", "plain"], async (lib) => {
+    const { ctx, config } = lib;
+    const claims = JSON.stringify(sidecarJson({ status: "reviewed" }));
+    for (const name of ["old", "away"]) await writeSidecar(lib, `${name}.zip`, claims);
+    await writeSidecar(lib, "plain.zip", sidecarJson({ name: "Plain" }));
+    await scanAndImport(lib);
+    // An older version did not write down what it lowered.
+    await ctx.db
+      .updateTable("archives")
+      .set({ sidecar_trust: "unknown", sidecar_claims_at: null })
+      .where("path", "in", ["old.zip", "plain.zip"])
+      .execute();
+    const path = await lib.inDownloads(`away.zip${SUFFIX}`);
+    const elsewhere = join(config.libraryRoot, "away.json");
+    await rename(path, elsewhere);
+    await scan(lib);
+    await rename(elsewhere, path);
+
+    const done = await exportAll(lib);
+    assert.equal(done.written, 1);
+    assert.deepEqual(
+      done.leftOut.map(({ reason }) => /claims what only a person can say/.test(reason)),
+      [true, true],
+    );
+    for (const name of ["old", "away"]) assert.equal(await read(lib, name), claims);
+
+    const events = await countEvents(ctx);
+    await scan(lib);
+    assert.notEqual(await countEvents(ctx), events, "Open pages learn of it.");
+    const item = (await listInbox(ctx)).find(({ type }) => type === "sidecar-claims");
+    assert.equal(item?.type === "sidecar-claims" && item.packs.length, 2);
+    const row = await rowOf(lib, "old.zip");
+    assert.equal(row.sidecar_trust, "lost");
+    await scan(lib);
+    assert.deepEqual(await rowOf(lib, "old.zip"), row, "It is read once.");
+    await dismissInboxItem(ctx, item?.key ?? "", item?.fingerprint ?? "");
+    assert.equal((await exportAll(lib)).written, 2);
+  }));
+
+test("AC-S33 a sidecar that is gone when the export comes to it keeps nothing back", () =>
+  withPacks(["forest"], async (lib) => {
+    await writeSidecar(lib, "forest.zip", sidecarJson({ status: "reviewed" }));
+    await scanAndImport(lib);
+    await rm(await lib.inDownloads(`forest.zip${SUFFIX}`));
+    assert.equal((await exportAll(lib)).written, 1);
+    assert.equal((await rowOf(lib, "forest.zip")).sidecar_claims_at, null);
+  }));
+
 /** Runs an export in which each disk change that `isStep` names ends the process. */
 async function exportUntil(lib: ImportLibrary, fails: (call: string, path: string) => boolean) {
   const died = deferred();
@@ -198,7 +249,7 @@ test("AC-S17 AC-S25 an export that is killed at any step leaves a whole sidecar,
   const steps = {
     "before anything is written": (call: string) => call === "writeFile",
     "before the flush": (call: string, path: string) => call === "sync" && path.includes("export-"),
-    "before it has its name": (call: string) => call === "rename",
+    "before it has its name": (call: string) => call === "rename" || call === "link",
     "after it has its name": (call: string, path: string) =>
       call === "sync" && path.endsWith("downloads"),
   };
@@ -260,6 +311,93 @@ test("AC-S17 a full disk leaves the old sidecar whole, and the other packs are w
       `forest.zip${SUFFIX}`,
     ]);
     assert.equal((await exportAll(lib)).written, 1, "Once there is room, it is written.");
+  }));
+
+test("AC-S17 a sidecar that arrives in the last moment is not replaced, also without hard links", async (t) => {
+  for (const hasLinks of [true, false]) {
+    await t.test(hasLinks ? "with hard links" : "without", () =>
+      withPacks(["forest"], async (lib) => {
+        const arrived = JSON.stringify(sidecarJson({ name: "Arrived" }));
+        const hook: FsHook = {
+          before: async (call) => {
+            if (call !== "link") return;
+            await writeSidecar(lib, "forest.zip", arrived);
+            if (!hasLinks) throw Object.assign(new Error("No links."), { code: "ENOTSUP" });
+          },
+        };
+        const done = await withFsHook(hook, () => exportAll(lib));
+        assert.match(done.leftOut[0]?.reason ?? "", /was not applied/);
+        assert.equal(await read(lib, "forest"), arrived);
+        assert.deepEqual(await namesIn(lib), ["forest.zip", `forest.zip${SUFFIX}`]);
+      }),
+    );
+  }
+});
+
+test("AC-S17 a disk without hard links gets its sidecars too", () =>
+  withPacks(["forest"], async (lib) => {
+    const hook: FsHook = {
+      before: async (call) => {
+        if (call === "link") throw Object.assign(new Error("No links."), { code: "EPERM" });
+      },
+    };
+    assert.equal((await withFsHook(hook, () => exportAll(lib))).written, 1);
+    assert.equal(parseSidecar(await read(lib, "forest")).complete, true);
+  }));
+
+test(
+  "AC-S25 the hidden file of a killed export goes away, also when its archive was moved",
+  {
+    timeout: 60_000,
+  },
+  () =>
+    withPacks(["forest"], async (lib) => {
+      const { ctx, config } = lib;
+      await requestExport(ctx);
+      await exportUntil(lib, (call) => call === "link");
+      const { id } = await rowOf(lib, "forest.zip");
+      const hidden = `.satchel-export-${id}`;
+      assert.ok((await namesIn(lib)).includes(hidden));
+      await rename(await lib.inDownloads("forest.zip"), await lib.inDownloads("sorted/forest.zip"));
+      await scan(lib);
+      assert.equal((await rowOf(lib, "sorted/forest.zip")).id, id);
+      await runJobs(lib);
+      const left = await readdir(config.downloadsDir, { recursive: true });
+      assert.deepEqual(left.map((path) => path.replaceAll("\\", "/")).sort(), [
+        "sorted",
+        "sorted/forest.zip",
+        `sorted/forest.zip${SUFFIX}`,
+      ]);
+    }),
+);
+
+test("AC-S37 a sidecar has the state of one moment while the library goes on to change", () =>
+  withPacks(["forest"], async (lib) => {
+    const { ctx } = lib;
+    await growPack(ctx, await packIdOf(lib, "Forest"), 3000);
+    let round = 0;
+    let isDone = false;
+    const change = async (): Promise<void> => {
+      while (!isDone) {
+        round += 1;
+        const text = { description: `Round ${round}.` };
+        await inTransaction(ctx, async ({ db }) => {
+          await db.updateTable("packs").set(text).execute();
+          await db.updateTable("assets").set(text).execute();
+        });
+        await setImmediate();
+      }
+    };
+    const changing = change();
+    const done = await exportAll(lib);
+    isDone = true;
+    await changing;
+    assert.deepEqual([done.written, done.leftOut], [1, []]);
+    assert.ok(round > 1, "It changed meanwhile.");
+    const { pack, assets = [] } = parseSidecar(await read(lib, "forest"));
+    assert.match(pack.description ?? "", /^Round/);
+    const texts = new Set(assets?.map((asset) => asset.description));
+    assert.deepEqual([...texts], [pack.description]);
   }));
 
 test("AC-S17 a sidecar that arrives while the export is written is not replaced", () =>
@@ -364,7 +502,7 @@ test("AC-S26 an export that is stopped goes on where it was, and a pack that end
     const work = { exportId: row.id, part: row.part };
     const hook: FsHook = {
       after: async (call) => {
-        if (call === "rename") stop.abort(new Error("Stop."));
+        if (call === "link") stop.abort(new Error("Stop."));
       },
     };
     await withFsHook(hook, () =>

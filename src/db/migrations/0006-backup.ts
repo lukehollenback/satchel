@@ -3,13 +3,19 @@ import type { Migration } from "kysely/migration";
 
 import { quoted, table } from "./0001-initial.ts";
 
+const TRUSTS = quoted(["unknown", "none", "lost", "settled"]);
 const OUTCOMES = quoted(["written", "unchanged", "left_out"]);
 
 const STATEMENTS: readonly string[] = [
-  // When the last sidecar claimed what only a person can say, and was not trusted (spec §6.4).
+  // What is known about the claims of the applied sidecar (spec §6.4). Nobody wrote that down before.
+  `ALTER TABLE archives ADD COLUMN sidecar_trust TEXT CHECK (sidecar_trust IN (${TRUSTS}))`,
+  "UPDATE archives SET sidecar_trust = 'unknown' WHERE sidecar_sha256 IS NOT NULL",
+  // When it claimed what only a person can say, and was not trusted.
   "ALTER TABLE archives ADD COLUMN sidecar_claims_at TEXT",
   // The content that an export is about to put there, so that a kill cannot hide whose it is.
   "ALTER TABLE archives ADD COLUMN sidecar_writing TEXT",
+  // Where it is until it has its name.
+  "ALTER TABLE archives ADD COLUMN sidecar_hidden TEXT",
 
   // Only the last export is kept. `part` counts how often it gave way to other work.
   table("sidecar_exports", "started_at TEXT NOT NULL, finished_at TEXT, part INTEGER NOT NULL"),

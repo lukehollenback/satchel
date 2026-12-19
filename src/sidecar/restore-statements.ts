@@ -16,7 +16,8 @@ export class Statements {
   readonly #sidecar: Sidecar;
   /** When a value was written that has no date. */
   readonly #now: string;
-  readonly #records = new Map<unknown, ValueRecord>();
+  readonly #records = new Map<SidecarProvenance, ValueRecord>();
+  readonly #dated = new Map<SidecarProvenance, SidecarProvenance>();
 
   constructor(sidecar: Sidecar, now: string) {
     this.#sidecar = sidecar;
@@ -97,30 +98,53 @@ export class Statements {
    * give is that of the same record in the library, or else now.
    */
   originOf(described: Described, field: SidecarField, was?: ValueRecord): ValueRecord | null {
-    const says = provenanceOf(this.#sidecar, described, field);
-    if (!says) return null;
+    const given = provenanceOf(this.#sidecar, described, field);
+    if (!given) return null;
+    const says = this.#withPastDates(given);
     if (was && isSameButForDates(says, was)) return was;
     const known = this.#records.get(says);
     if (known) return known;
-    const at = (time: string | null | undefined): string =>
-      time ? new Date(time).toISOString() : this.#now;
     const record = {
       source: says.source,
       actor: says.actor,
       confidence: says.confidence ?? null,
       evidence: says.evidence || null,
-      setAt: at(says.set_at),
-      acceptedAt: says.accepted ? at(says.accepted_at) : null,
+      setAt: says.set_at ?? this.#now,
+      acceptedAt: says.accepted ? (says.accepted_at ?? this.#now) : null,
     };
     this.#records.set(says, record);
     return record;
   }
+
+  /** The same object for the same one, because thousands of values can have it. */
+  #withPastDates(given: SidecarProvenance): SidecarProvenance {
+    const known = this.#dated.get(given);
+    if (known) return known;
+    const says = {
+      ...given,
+      set_at: toPastTime(given.set_at, this.#now),
+      accepted_at: toPastTime(given.accepted_at, this.#now),
+    };
+    this.#dated.set(given, says);
+    return says;
+  }
+}
+
+/**
+ * A date of a sidecar as it is stored, or null for one that is to come or that no sidecar could
+ * hold, which is as good as none.
+ */
+export function toPastTime(time: string | null | undefined, now: string): string | null {
+  if (!time || Date.parse(time) > Date.parse(now)) return null;
+  const stored = new Date(time).toISOString();
+  // An offset can lead out of the years with four digits.
+  return /^\d{4}-/.test(stored) ? stored : null;
 }
 
 /** Whether a record is what the sidecar says, as far as it says anything. */
 function isSameButForDates(says: SidecarProvenance, was: ValueRecord): boolean {
   const isSameTime = (time: string | null | undefined, at: string | null): boolean =>
-    !time || (at !== null && Date.parse(time) === Date.parse(at));
+    !time || time === at;
   return (
     says.source === was.source &&
     says.actor === was.actor &&

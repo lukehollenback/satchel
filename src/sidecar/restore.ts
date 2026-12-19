@@ -15,11 +15,13 @@ import {
 import { writePackRecord } from "../query/pack-record-write.ts";
 import { lowestStatus, type PackStatus, raiseStatus, refreshPackStatus } from "../query/packs.ts";
 import { listPackFiles } from "../query/regroup.ts";
-import { withDetails } from "./references.ts";
-import { planGroups, type RestoredGroup } from "./restore-groups.ts";
+import { inTurns, type Steps, Turns } from "../turns.ts";
+import { findPresentNames } from "./present-names.ts";
+import { isForOtherArchive, withDetails } from "./references.ts";
+import { planGroups, type RestoredGroup, type UnusedPath } from "./restore-groups.ts";
 import { type ChangedLicense, type LicenseFile, LicenseRestore } from "./restore-licenses.ts";
 import { Statements } from "./restore-statements.ts";
-import { type Sidecar, SidecarError, type SidecarPack } from "./schema.ts";
+import { type Sidecar, type SidecarAsset, SidecarError, type SidecarPack } from "./schema.ts";
 
 /** What a restore did. */
 export interface Restored {
@@ -30,8 +32,16 @@ export interface Restored {
   readonly licenses: ReadonlyMap<string, LicenseRecord>;
   /** Those that got other terms or details. */
   readonly changedLicenses: ReadonlyMap<string, ChangedLicense>;
+  /** Those of them that got a copy, or whose copy got another source. */
+  readonly copiedLicenses: ReadonlySet<string>;
+  /** Licenses that the pack or an asset had and that it does not have any more, as they were. */
+  readonly lostLicenses: readonly LicenseRecord[];
   /** Other packs in which a license is not confirmed any more. */
   readonly loweredPacks: readonly string[];
+  /** What the sidecar says in vain. */
+  readonly unused: readonly UnusedPath[];
+  /** The sidecar was made for an archive with other content. */
+  readonly isOtherArchive: boolean;
 }
 
 /**
@@ -42,15 +52,18 @@ export interface Restored {
 export async function restoreSidecar(
   ctx: Context,
   archiveId: string,
-  sidecar: Sidecar,
+  given: Sidecar,
 ): Promise<Restored> {
   assertHuman(ctx, "restore a sidecar");
   const target = await getImportTarget(ctx, archiveId);
   const { packId } = target;
   const before = await readPackRecord(ctx, packId);
+  const usePresentNames = await findPresentNames(ctx);
+  const sidecar = await inTurns(usePresentNames(given));
   const files = await findNamedFiles(ctx, packId, sidecar);
   const licenses = new LicenseRestore(ctx, packId, sidecar, files);
-  await writePackRecord(ctx, before, await planPack(ctx, target, sidecar, before, licenses));
+  const { after, unused } = await planPack(ctx, target, sidecar, before, licenses);
+  await writePackRecord(ctx, before, after);
   await refreshPackStatus(ctx, packId);
   if (sidecar.pack.license) {
     const { url } = withDetails(sidecar.licenses, sidecar.pack.license);
@@ -61,8 +74,28 @@ export async function restoreSidecar(
     before,
     licenses: licenses.known,
     changedLicenses: licenses.changed,
+    copiedLicenses: new Set([...licenses.copied].filter((id) => licenses.known.has(id))),
+    lostLicenses: await inTurns(findLostLicenses(before, after)),
     loweredPacks: [...licenses.lowered].sort(),
+    unused,
+    isOtherArchive: isForOtherArchive(sidecar, target),
   };
+}
+
+/** What a person is told about such a license is a part of what was shown. */
+function* findLostLicenses(before: PackRecord, after: PackRecord): Steps<readonly LicenseRecord[]> {
+  const lost = new Set<string>();
+  const compare = (was: LicenseChoice | null, is: LicenseChoice | null): void => {
+    if (was && was.id !== is?.id) lost.add(was.id);
+  };
+  compare(before.license, after.license);
+  const assets = new Map(after.assets.map((asset) => [asset.id, asset]));
+  for (const asset of before.assets) {
+    const now = assets.get(asset.id);
+    if (now) compare(asset.license ?? before.license, now.license ?? after.license);
+    yield;
+  }
+  return [...lost].sort().flatMap((id) => before.licenses.get(id) ?? []);
 }
 
 /** The files of the pack that saved copies of its licenses are. */
@@ -93,13 +126,15 @@ async function planPack(
   sidecar: Sidecar,
   before: PackRecord,
   licenses: LicenseRestore,
-): Promise<PackRecord> {
+): Promise<{ readonly after: PackRecord; readonly unused: readonly UnusedPath[] }> {
   const { pack } = sidecar;
   const now = ctx.now().toISOString();
   const says = new Statements(sidecar, now);
+  const turns = new Turns();
   // All of them first, because one can change the terms of another one.
   for (const { license } of [pack, ...(sidecar.assets ?? [])]) {
     if (license) await licenses.take(license);
+    await turns.pass();
   }
   const bought = pack.entitlement?.license ?? pack.license;
   const boughtId = bought ? await licenses.take(bought) : before.license?.id;
@@ -108,18 +143,29 @@ async function planPack(
     described: Parameters<Statements["isEmptied"]>[0] & Pick<SidecarPack, "license">,
     current: LicenseChoice | null,
   ): Promise<LicenseChoice | null> => {
-    if (described.license) return licenses.choose(described.license);
+    if (described.license) return licenses.choose(described.license, current);
     return says.isEmptied(described, "license") ? null : licenses.keep(current);
   };
+  /** Who wrote each value. A confirmation that stays is still that of whoever gave it. */
+  const recordOf = (
+    described: SidecarPack | SidecarAsset,
+    current: Pick<PackRecord, "provenance">,
+    license: LicenseChoice | null,
+  ): Map<string, ValueRecord> => {
+    const records = new Map(says.provenanceOf(described, current.provenance));
+    if (described.license && !described.license.state && license?.state === "confirmed") {
+      const own = current.provenance.get("license");
+      if (own) records.set("license", own);
+      else records.delete("license");
+    }
+    return records;
+  };
 
-  const groups = planGroups(
-    sidecar,
-    before,
-    await listPackFiles(ctx, before.id),
-    packNameOf(target),
-  );
+  const files = await listPackFiles(ctx, before.id);
+  const { groups, unused } = await inTurns(planGroups(sidecar, before, files, packNameOf(target)));
   const assets: AssetRecord[] = [];
   for (const group of groups) {
+    await turns.pass();
     const current = continueAsset(group, before, now);
     const { heir, files, primaryPath, entry } = group;
     const own = { id: heir?.id ?? ctx.newId(), files, primaryPath };
@@ -127,9 +173,10 @@ async function planPack(
     const { status } = described;
     const given = entry === null ? null : described;
     const values = given ? says.valuesOf(given, current.values) : current.values;
-    const provenance = new Map(
-      given ? says.provenanceOf(given, current.provenance) : current.provenance,
-    );
+    const license = given
+      ? await restoreChoice(given, current.license)
+      : licenses.keep(current.license);
+    const provenance = given ? recordOf(given, current, license) : new Map(current.provenance);
     if (!status && pack.status && !sidecar.complete && values.status !== "ignored") {
       // A status on the pack is one on each of its assets that is not ignored (spec §3).
       const raised = raiseStatus(values.status as PackStatus, pack.status);
@@ -144,22 +191,24 @@ async function planPack(
       values,
       provenance,
       tags: given ? says.tagsOf(given, current.tags) : current.tags,
-      license: given ? await restoreChoice(given, current.license) : licenses.keep(current.license),
+      license,
       isGroupedByPerson: given?.grouped_by
         ? true
         : current.isGroupedByPerson && !(given && sidecar.complete),
     });
   }
-  return {
+  const license = await restoreChoice(pack, before.license);
+  const after = {
     id: before.id,
     values: says.valuesOf(pack, before.values),
     tags: says.tagsOf(pack, before.tags),
-    license: await restoreChoice(pack, before.license),
+    license,
     entitlement: findEntitlement(ctx, pack, says, before.entitlement, boughtId),
-    provenance: says.provenanceOf(pack, before.provenance),
+    provenance: recordOf(pack, before, license),
     assets,
     licenses: before.licenses,
   };
+  return { after, unused };
 }
 
 function findEntitlement(

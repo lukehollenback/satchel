@@ -10,9 +10,11 @@ import {
   sidecarExportSchema,
 } from "../../src/api/contract.ts";
 import { writeFields } from "../../src/query/fields.ts";
+import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
 import { assertRefused, openTestApi, type TestApi } from "../support/api.ts";
 import { writeZip } from "../support/archives.ts";
 import { packRows, runJobs, scanAndImport } from "../support/importing.ts";
+import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 
 async function addZip(api: TestApi, name: string): Promise<void> {
   await writeZip(join(api.config.downloadsDir, `${name}.zip`), { [`${name}.dat`]: name });
@@ -107,4 +109,36 @@ test("AC-S19 AC-S20 a restore is shown, asked for with what was shown, and done 
   const nonsense = { packs: [{ ...request.packs[0], revision: "nonsense" }] };
   const refused = restoresSchema.parse(await (await api.post("/restore", nonsense)).json());
   assert.deepEqual([refused.queued, refused.changed.length], [0, 1]);
+});
+
+test("AC-S31 AC-S32 the answer names terms that would be confirmed and what is left out", async (t) => {
+  const api = await openTestApi(t);
+  await addZip(api, "castle");
+  const inDownloads = async (path: string) => join(api.config.downloadsDir, path);
+  const terms = { commercial_use: { value: "yes", note: "Any.", source_quote: "Sell it." } };
+  const license = { name: "House License", state: "confirmed", terms };
+  const gone = { name: "Gone", files: ["gone.dat"] };
+  const archive = { name: "castle.zip", sha256: "0".repeat(64) };
+  await writeSidecar({ inDownloads }, "castle.zip", sidecarJson({ license }, [gone], { archive }));
+  await scanAndImport(api);
+  const [pack] = await packRows(api.ctx);
+
+  const answer = await api.post("/restore/foretold", { packIds: [pack?.id] });
+  const { packs } = foretoldRestoresSchema.parse(await answer.json());
+  const [first] = packs;
+  assert.deepEqual(
+    first?.confirmed.map(({ name, terms }) => [name, terms.length]),
+    [["House License", LICENSE_TERMS.length]],
+  );
+  const { label, question } = LICENSE_TERMS[0];
+  assert.deepEqual(first?.confirmed[0]?.terms[0], {
+    key: "commercial_use",
+    label,
+    question,
+    value: "yes",
+    note: "Any.",
+    sourceText: "Sell it.",
+  });
+  assert.deepEqual(first?.leftOut, [{ path: "gone.dat", reason: "no_file" }]);
+  assert.deepEqual([first?.moreLeftOut, first?.isOtherArchive], [0, true]);
 });

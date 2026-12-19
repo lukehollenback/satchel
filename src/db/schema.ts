@@ -65,16 +65,27 @@ export interface ArchivesTable extends Audited {
   /** The fingerprint of the last sidecar that could not be used, so it is not tried again. */
   sidecar_refused: string | null;
   sidecar_error: string | null;
-  /** When claims of the last sidecar were lowered, because only a person can say them. */
+  /** What is known about the claims of the applied sidecar. Null when none was applied. */
+  sidecar_trust: SidecarTrust | null;
+  /** When they were lowered, because only a person can say them. */
   sidecar_claims_at: string | null;
   /** The sha256 of the sidecar that an export is putting there. Null when none is on its way. */
   sidecar_writing: string | null;
+  /** Where in `downloads/` an export last made a file that a kill can leave behind, as on disk. */
+  sidecar_hidden: string | null;
   pack_id: string | null;
   possible_update_of: string | null;
   /** How many files a held archive has, and how many of them the pack has too. Null otherwise. */
   held_files: number | null;
   held_same_files: number | null;
 }
+
+/**
+ * Whether a person has seen what a sidecar claims (spec §6.4). An older version that applied it did
+ * not write that down, so it is `unknown`. It claimed nothing in vain with `none`, something that
+ * was lowered with `lost`, and a person restored it or an export wrote it with `settled`.
+ */
+export type SidecarTrust = "unknown" | "none" | "lost" | "settled";
 
 /** Files in `downloads/` that were read once and hold what an archive at another path holds. */
 export interface ArchiveCopiesTable extends Audited {

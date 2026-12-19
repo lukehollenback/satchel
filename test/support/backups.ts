@@ -3,8 +3,17 @@ import { cp, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { type ForetoldRestore, foretellRestore, requestRestore } from "../../src/backup/restore.ts";
+import { listFailedRestores } from "../../src/query/activity.ts";
 import { readExport, requestExport, type SidecarExport } from "../../src/query/sidecar-exports.ts";
-import { type ImportLibrary, packRows, runJobs } from "./importing.ts";
+import { writeZip, type ZipEntries } from "./archives.ts";
+import {
+  type ImportLibrary,
+  packRows,
+  runJobs,
+  scanAndImport,
+  withImportLibrary,
+} from "./importing.ts";
+import { writeSidecar } from "./sidecars.ts";
 
 const SUFFIX = ".satchel.json";
 
@@ -56,4 +65,44 @@ export async function restoreAll(lib: ImportLibrary): Promise<readonly ForetoldR
     .execute();
   assert.deepEqual(failed, []);
   return foretold;
+}
+
+/** An archive with the sidecar beside it. */
+export interface Sent {
+  readonly files: ZipEntries;
+  readonly sidecar?: Parameters<typeof writeSidecar>[2];
+}
+
+/** Imports archives by their names, and gives the ids of their packs in the same order. */
+export async function withSent(
+  sent: Readonly<Record<string, Sent>>,
+  run: (lib: ImportLibrary, ids: readonly string[]) => Promise<void>,
+): Promise<void> {
+  await withImportLibrary(async (lib) => {
+    for (const [name, { files, sidecar }] of Object.entries(sent)) {
+      await writeZip(await lib.inDownloads(`${name}.zip`), files);
+      if (sidecar) await writeSidecar(lib, `${name}.zip`, sidecar);
+    }
+    await scanAndImport(lib);
+    const rows = await lib.ctx.db.selectFrom("archives").select(["path", "pack_id"]).execute();
+    const ids = new Map(rows.map((row) => [row.path, row.pack_id]));
+    await run(
+      lib,
+      Object.keys(sent).map((name) => ids.get(`${name}.zip`) ?? assert.fail(name)),
+    );
+  });
+}
+
+export const foretell = ({ ctx, config }: ImportLibrary, packId: string) =>
+  foretellRestore(ctx, config, packId);
+
+/** Restores packs as they were shown, and fails when any is not restored. */
+export async function restoreShown(
+  lib: ImportLibrary,
+  ...foretold: readonly ForetoldRestore[]
+): Promise<void> {
+  const answer = await requestRestore(lib.ctx, lib.config, foretold.map(shown));
+  assert.deepEqual(answer, { queued: foretold.length, changed: [] });
+  await runJobs(lib);
+  assert.deepEqual(await listFailedRestores(lib.ctx, 10), []);
 }

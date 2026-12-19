@@ -1,7 +1,8 @@
 import { type AssetDraft, planAssets } from "../plan-assets.ts";
 import type { AssetRecord, FileRecord, PackRecord } from "../query/pack-record.ts";
 import { inAssetOrder, type PackFile } from "../query/regroup.ts";
-import { findEntries, isGroup, type MatchedEntry } from "./match.ts";
+import { mapInSteps, type Steps } from "../turns.ts";
+import { entryLabel, findEntries, isGroup, type MatchedEntry } from "./match.ts";
 import { findHeirs } from "./regroup.ts";
 import type { Sidecar } from "./schema.ts";
 
@@ -20,6 +21,23 @@ export interface RestoredGroup {
   readonly primaryPath: string | null;
 }
 
+/**
+ * Why a restore cannot use a path or an entry: no file of the pack fits the path, or several do,
+ * another entry has the files, or they are under different licenses.
+ */
+export type UnusedReason = "no_file" | "several_files" | "other_entry" | "mixed_licenses";
+
+/** Something that a sidecar says in vain (spec §6.4). An entry has its first path. */
+export interface UnusedPath {
+  readonly path: string;
+  readonly reason: UnusedReason;
+}
+
+export interface PlannedGroups {
+  readonly groups: readonly RestoredGroup[];
+  readonly unused: readonly UnusedPath[];
+}
+
 /** Files that belong together, before it is known which asset they become. */
 interface Part {
   /** The entry that says so, or null for what other entries left of an asset. */
@@ -31,12 +49,12 @@ interface Part {
  * Finds the groups that a pack has to have (spec §6.4). An entry gets exactly its files, whoever
  * grouped them. Files that no entry claims keep their asset, or what is left of it.
  */
-export function planGroups(
+export function* planGroups(
   sidecar: Sidecar,
   before: PackRecord,
   files: readonly PackFile[],
   packName: string,
-): readonly RestoredGroup[] {
+): Steps<PlannedGroups> {
   const places = new Map(
     before.assets.flatMap((asset) => asset.files.map((file) => [file.path, { asset, file }])),
   );
@@ -48,10 +66,19 @@ export function planGroups(
   const originOf = (path: string): AssetRecord => placeOf(path).asset;
   const licenseAt = (path: string): string | null =>
     (originOf(path).license ?? before.license)?.id ?? null;
-  const { entries, matched } = findEntries(
+  yield;
+  const { entries, matched, unmatched, ambiguous } = findEntries(
     sidecar,
     files.map((file) => file.path),
   );
+  yield;
+  const unused: UnusedPath[] = [
+    ...unmatched.map((path) => ({ path, reason: "no_file" }) as const),
+    ...ambiguous.map((path) => ({ path, reason: "several_files" }) as const),
+  ];
+  const leaveOut = (entry: MatchedEntry, reason: UnusedReason): void => {
+    unused.push({ path: entryLabel(entry), reason });
+  };
 
   const taken = new Set<string>();
   const exact: MatchedEntry[] = [];
@@ -60,9 +87,11 @@ export function planGroups(
     exact.push(entry);
   };
   for (const entry of entries.filter(isGroup)) {
-    if (entry.files.some((path) => taken.has(path))) continue;
     const isMixed = !entry.asset.license && new Set(entry.files.map(licenseAt)).size > 1;
-    if (!isMixed || sidecar.complete) claim(entry);
+    if (entry.files.some((path) => taken.has(path))) leaveOut(entry, "other_entry");
+    else if (isMixed && !sidecar.complete) leaveOut(entry, "mixed_licenses");
+    else claim(entry);
+    yield;
   }
   const draftAt = new Map(
     planAssets(files, packName, { groups: exact }).flatMap((draft) =>
@@ -72,9 +101,11 @@ export function planGroups(
   const descriptions = new Map<string, MatchedEntry>();
   for (const entry of entries) {
     const [path] = entry.files;
-    if (isGroup(entry) || path === undefined || taken.has(path) || descriptions.has(path)) continue;
-    if (draftAt.get(path)?.group.members.length === 1) claim(entry);
+    if (isGroup(entry) || path === undefined) continue;
+    if (taken.has(path) || descriptions.has(path)) leaveOut(entry, "other_entry");
+    else if (draftAt.get(path)?.group.members.length === 1) claim(entry);
     else descriptions.set(path, entry);
+    yield;
   }
 
   const parts: Part[] = exact.map((entry) => ({ entry, paths: entry.files }));
@@ -86,8 +117,9 @@ export function planGroups(
     assetAt: originOf,
     isMainFile: (path) => originOf(path).primaryPath === path,
   });
+  yield;
 
-  return parts.map((part): RestoredGroup => {
+  const groups = yield* mapInSteps(parts, (part): RestoredGroup => {
     const { entry, paths } = part;
     const heir = heirs.get(part) ?? null;
     const origins = [...new Set(paths.map(originOf))] as [AssetRecord, ...AssetRecord[]];
@@ -119,6 +151,10 @@ export function planGroups(
       primaryPath,
     };
   });
+  // One asset takes the description of only one of its files.
+  const used = new Set(groups.map((group) => group.entry));
+  for (const entry of descriptions.values()) if (!used.has(entry)) leaveOut(entry, "other_entry");
+  return { groups, unused };
 }
 
 type Place = Pick<FileRecord, "frameIndex" | "form">;

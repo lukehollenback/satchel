@@ -41,7 +41,7 @@ export async function findSidecar(
     try {
       const file = await readSidecarFile(downloadsDir, archivePath);
       if (file === null) return null;
-      const found = open(file);
+      const found = await open(file);
       // A file that is refused unread, such as a link, does not become usable by waiting.
       const isFinal = found.sidecar !== null || "problem" in file.content;
       if (isFinal || isLastLook || file.fingerprint === lastFingerprint) return found;
@@ -49,7 +49,7 @@ export async function findSidecar(
     } catch (error) {
       // Windows lets a program that writes a file keep others from reading it.
       if (!isInFlux(error)) throw error;
-      if (isLastLook) return open(heldSidecar(archivePath));
+      if (isLastLook) return await open(heldSidecar(archivePath));
       lastFingerprint = null;
     }
     await pause();
@@ -65,9 +65,9 @@ function heldSidecar(archivePath: string): SidecarFile {
   };
 }
 
-function open(file: SidecarFile): FoundSidecar {
+async function open(file: SidecarFile): Promise<FoundSidecar> {
   try {
-    return { file, sidecar: openSidecar(file) };
+    return { file, sidecar: await openSidecar(file) };
   } catch (error) {
     if (!(error instanceof SidecarError)) throw error;
     return { file, sidecar: null, problem: error.message };

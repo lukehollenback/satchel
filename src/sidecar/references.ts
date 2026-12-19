@@ -16,6 +16,14 @@ const DEFAULT_PROVENANCE: SidecarProvenance = { source: "importer", actor: "side
 /** A pack or an entry, as far as its values have a provenance. */
 export type Described = Pick<SidecarPack & SidecarAsset, "field_provenance" | "provenance">;
 
+/** Whether the sidecar says that it was made for an archive with other content. */
+export function isForOtherArchive(
+  { archive }: Pick<Sidecar, "archive">,
+  { sha256 }: { readonly sha256: string },
+): boolean {
+  return Boolean(archive.sha256) && archive.sha256?.toLowerCase() !== sha256;
+}
+
 /** The provenance of what names none of its own. */
 export function defaultProvenance(sidecar: Pick<Sidecar, "provenance">): SidecarProvenance {
   return sidecar.provenance ?? DEFAULT_PROVENANCE;

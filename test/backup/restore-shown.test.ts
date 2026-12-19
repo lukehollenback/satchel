@@ -101,7 +101,7 @@ test("AC-S19 what would change is listed with what a person decided first, and c
     });
     assert.deepEqual(told.slice(0, 3), [
       ["pack", "description", "Written later.", "Written first.", true, false],
-      ["A Forest", "files", "a-forest.dat", "a-forest.dat, b-forest.dat", true, false],
+      ["A Forest", "files", null, "b-forest.dat", true, false],
       ["part", "files", "b-forest.dat", null, true, false],
     ]);
     assert.ok(
@@ -379,7 +379,7 @@ test("AC-S19 a restore that ends anywhere changes nothing, and goes on after the
     const { ctx, config } = lib;
     const a = await assetIdAt(ctx, "a-forest.dat");
     await mergeShown(ctx, a, [await assetIdAt(ctx, "b-forest.dat")]);
-    const request = shown(await foretell(lib, forest));
+    const request = { ...shown(await foretell(lib, forest)), together: [] };
     const before = await takeEverything(lib);
     let statements = 0;
     const count = withQueryHook(ctx, {

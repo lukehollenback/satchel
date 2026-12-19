@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import Database from "better-sqlite3";
-import { sql } from "kysely";
+import { Kysely, SqliteDialect, sql } from "kysely";
+import { Migrator } from "kysely/migration";
 
 import {
   createContext,
@@ -13,6 +14,10 @@ import {
   openDatabase,
   openDatabaseForReading,
 } from "../../src/db/database.ts";
+import { initialMigration } from "../../src/db/migrations/0001-initial.ts";
+import { browseMigration } from "../../src/db/migrations/0002-browse.ts";
+import { noticesMigration } from "../../src/db/migrations/0003-notices.ts";
+import { editingMigration } from "../../src/db/migrations/0004-editing.ts";
 import { killWhileOpening } from "../support/killed-process.ts";
 import { openTestLibrary, TEST_PERSON } from "../support/library.ts";
 
@@ -431,6 +436,50 @@ test("AC-A9 a migration that fails halfway leaves nothing, and the next open suc
     repaired.exec("DROP TABLE jobs");
     repaired.close();
     await assertOpensWhole(file);
+  }));
+
+/** A library as the version before backups left it. */
+async function createLibraryBeforeBackups(file: string): Promise<void> {
+  const db = new Kysely<unknown>({ dialect: new SqliteDialect({ database: new Database(file) }) });
+  const migrations = {
+    "0001-initial": initialMigration,
+    "0002-browse": browseMigration,
+    "0003-notices": noticesMigration,
+    "0004-editing": editingMigration,
+  };
+  try {
+    const provider = { getMigrations: async () => migrations };
+    const { error } = await new Migrator({ db, provider }).migrateToLatest();
+    assert.equal(error, undefined);
+  } finally {
+    await db.destroy();
+  }
+}
+
+test("AC-S33 a sidecar that an older version applied is one whose claims nobody knows", () =>
+  withFolder(async (folder) => {
+    const file = join(folder, "satchel.sqlite");
+    await createLibraryBeforeBackups(file);
+    const sqlite = new Database(file);
+    const add = sqlite.prepare(`
+      INSERT INTO archives (id, path, sha256, size, first_seen_at, sidecar_sha256,
+        created_at, created_by, updated_at, updated_by)
+      VALUES (@name, @name, @name, 1, @at, @sidecar, @at, 'importer:t', @at, 'importer:t')`);
+    const at = "2026-01-01T00:00:00.000Z";
+    add.run({ name: "applied", sidecar: "c1", at });
+    add.run({ name: "without", sidecar: null, at });
+    sqlite.close();
+
+    const db = await openDatabase(file);
+    try {
+      const rows = db.selectFrom("archives").select(["id", "sidecar_trust", "sidecar_claims_at"]);
+      assert.deepEqual(await rows.orderBy("id").execute(), [
+        { id: "applied", sidecar_trust: "unknown", sidecar_claims_at: null },
+        { id: "without", sidecar_trust: null, sidecar_claims_at: null },
+      ]);
+    } finally {
+      await db.destroy();
+    }
   }));
 
 test("AC-A9 a process killed inside a migration leaves nothing, and the next open succeeds", () =>

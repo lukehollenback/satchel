@@ -11,6 +11,7 @@ import type {
 import type { AssetKind } from "../rules/kinds.ts";
 import { LICENSE_TERMS } from "../rules/license-terms.ts";
 import { compareText } from "../rules/path-parts.ts";
+import { mapInSteps, type Steps } from "../turns.ts";
 import {
   SIDECAR_FIELDS,
   type Sidecar,
@@ -36,14 +37,14 @@ export interface SidecarArchive {
  * same sidecar, down to the order of everything in it. `files` is what grouping needs to know about
  * the files of the pack.
  */
-export function buildSidecar(
+export function* buildSidecar(
   archive: SidecarArchive,
   pack: PackRecord,
   files: readonly PlannedFile[],
-): Sidecar {
-  const origins = new Origins(pack);
+): Steps<Sidecar> {
+  const origins = new Origins(yield* findUsualRecord(pack));
   const licenses = new Licenses(pack);
-  const places = findPlaces(pack.assets, files, archive.packName);
+  const places = yield* findPlaces(pack.assets, files, archive.packName);
   const { collection, status, ...values } = pack.values;
   const packPart = {
     ...stated({ ...values, collection, status }),
@@ -55,7 +56,9 @@ export function buildSidecar(
     }),
     ...origins.describe(pack.provenance, valuesOf(pack, pack.entitlement !== null)),
   } as SidecarPack;
-  const assets = pack.assets.map((asset) => describeAsset(asset, places, origins, licenses));
+  const assets = yield* mapInSteps(pack.assets, (asset) =>
+    describeAsset(asset, places, origins, licenses),
+  );
   return {
     format: "satchel-sidecar",
     version: 1,
@@ -85,6 +88,26 @@ function valuesOf({ values, license }: Entity, hasEntitlement: boolean): Readonl
   ]);
 }
 
+/** The most common record of who wrote a value. */
+function* findUsualRecord(pack: PackRecord): Steps<ValueRecord> {
+  const counts = new Map<string, { record: ValueRecord; count: number }>();
+  for (const { provenance } of [...pack.assets, pack]) {
+    for (const record of provenance.values()) {
+      const key = keyOf(record);
+      const known = counts.get(key);
+      if (known) known.count += 1;
+      else counts.set(key, { record, count: 1 });
+    }
+    yield;
+  }
+  let best: { record: ValueRecord; count: number } | undefined;
+  for (const candidate of counts.values()) {
+    if (!best || candidate.count > best.count) best = candidate;
+  }
+  if (!best) throw new Error(`Nothing is recorded about the values of the pack "${pack.id}".`);
+  return best.record;
+}
+
 /** Every provenance once. The most common one is the usual one, which nothing has to name. */
 class Origins {
   readonly usual: SidecarProvenance;
@@ -92,23 +115,9 @@ class Origins {
   readonly #numbers = new Map<string, number>();
   readonly #list: SidecarProvenance[] = [];
 
-  constructor(pack: PackRecord) {
-    const counts = new Map<string, { record: ValueRecord; count: number }>();
-    for (const { provenance } of [...pack.assets, pack]) {
-      for (const record of provenance.values()) {
-        const key = keyOf(record);
-        const known = counts.get(key);
-        if (known) known.count += 1;
-        else counts.set(key, { record, count: 1 });
-      }
-    }
-    let best: { record: ValueRecord; count: number } | undefined;
-    for (const candidate of counts.values()) {
-      if (!best || candidate.count > best.count) best = candidate;
-    }
-    if (!best) throw new Error(`Nothing is recorded about the values of the pack "${pack.id}".`);
-    this.usual = toProvenance(best.record);
-    this.#usualKey = keyOf(best.record);
+  constructor(usual: ValueRecord) {
+    this.usual = toProvenance(usual);
+    this.#usualKey = keyOf(usual);
   }
 
   list(): Pick<Sidecar, "origins"> {
@@ -262,11 +271,11 @@ function describeEntitlement(
 type Places = Pick<SidecarAsset, "primary_file" | "standalone" | "frames" | "forms">;
 
 /** Finds it for each asset. */
-function findPlaces(
+function* findPlaces(
   assets: readonly AssetRecord[],
   files: readonly PlannedFile[],
   packName: string,
-): (asset: AssetRecord) => Places {
+): Steps<(asset: AssetRecord) => Places> {
   const groupOf = (asset: AssetRecord): GivenGroup => ({
     asset: { kind: asset.values.kind as AssetKind },
     files: asset.files.map((file) => file.path),
@@ -276,9 +285,11 @@ function findPlaces(
   const groups = assets.filter((asset) => asset.files.length > 1).map(groupOf);
   const standalone = new Set<AssetRecord>();
   for (;;) {
+    yield;
     const drafts = planAssets(files, packName, {
       groups: [...groups, ...[...standalone].map(groupOf)],
     });
+    yield;
     const draftAt = new Map(
       drafts.flatMap((draft) => draft.group.members.map((member) => [member.path, draft] as const)),
     );

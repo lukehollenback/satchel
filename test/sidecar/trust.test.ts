@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { parseSidecar } from "../../src/sidecar/schema.ts";
 import { capUntrustedClaims, claimsAuthority } from "../../src/sidecar/trust.ts";
+import { finish } from "../../src/turns.ts";
 import { sidecarJson } from "../support/sidecars.ts";
 
 const parse = (value: unknown) => parseSidecar(JSON.stringify(value));
@@ -118,9 +119,9 @@ const CLAIMS: Readonly<Record<string, readonly [claim: unknown, lowered: unknown
 for (const [name, [claim, lowered]] of Object.entries(CLAIMS)) {
   test(`AC-S4 AC-S22 ${name} is lowered, and noticed as a claim`, () => {
     const sidecar = parse(claim);
-    assert.equal(claimsAuthority(sidecar), true);
+    assert.equal(finish(claimsAuthority(sidecar)), true);
     assert.deepEqual(capUntrustedClaims(sidecar), parse(lowered));
-    assert.equal(claimsAuthority(parse(lowered)), false, "What is left claims nothing.");
+    assert.equal(finish(claimsAuthority(parse(lowered))), false, "What is left claims nothing.");
   });
 }
 
@@ -134,5 +135,5 @@ test("AC-S22 what an agent says is no claim of a person", () => {
       licenses: [{ ...details, copies: [{ text: "Terms.", source: "sidecar" }] }],
     },
   );
-  assert.equal(claimsAuthority(parse(sidecar)), false);
+  assert.equal(finish(claimsAuthority(parse(sidecar))), false);
 });
