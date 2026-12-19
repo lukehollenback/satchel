@@ -5,9 +5,15 @@ import { once } from "node:events";
 /**
  * Opens a library in another process and kills that one just before it prepares a statement that
  * starts with `statement`, for the `time`-th time. The process stops there and waits, because only
- * a kill from outside looks the same on every system.
+ * a kill from outside looks the same on every system. `work` is the text of what it does once the
+ * library is open as `db`.
  */
-export async function killWhileOpening(file: string, statement: string, time = 1): Promise<void> {
+export async function killWhileOpening(
+  file: string,
+  statement: string,
+  time = 1,
+  work = "",
+): Promise<void> {
   const databaseUrl = new URL("../../src/db/database.ts", import.meta.url).href;
   const script = `import { writeSync } from "node:fs";
     import Database from ${JSON.stringify(import.meta.resolve("better-sqlite3"))};
@@ -21,7 +27,8 @@ export async function killWhileOpening(file: string, statement: string, time = 1
       }
       return prepare.call(this, text);
     };
-    await openDatabase(${JSON.stringify(file)});`;
+    const db = await openDatabase(${JSON.stringify(file)});
+    ${work}`;
   const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
     stdio: ["ignore", "pipe", "inherit"],
   });
