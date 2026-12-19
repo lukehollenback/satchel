@@ -390,7 +390,6 @@ async function findSidecarProblems({ db }: Context): Promise<readonly Notice[]> 
       "sidecar_noted_at",
       "sidecar_refused",
       "sidecar_error",
-      "sidecar_sha256",
       // A sidecar can name very many paths, so only a few of them leave the database.
       (eb) => countReported(eb.ref("report"), "unmatchedPaths").as("unmatchedCount"),
       (eb) => firstReported(eb.ref("report"), "unmatchedPaths").as("unmatched"),
@@ -425,11 +424,12 @@ async function findSidecarProblems({ db }: Context): Promise<readonly Notice[]> 
     if (row.sidecar_error !== null) {
       return [item("invalid", row.sidecar_error, row.sidecar_refused)];
     }
+    // An export changes the content, and that is no news. Applying a sidecar again is.
     const lists = [
       namePaths("Paths without a file in the pack", row.unmatched, row.unmatchedCount),
       namePaths("Paths that could be more than one file", row.ambiguous, row.ambiguousCount),
     ].filter((text) => text !== null);
-    return lists.length === 0 ? [] : [item("unmatched", lists.join(" "), row.sidecar_sha256)];
+    return lists.length === 0 ? [] : [item("unmatched", lists.join(" "), null)];
   });
 }
 
@@ -476,7 +476,7 @@ async function findLostClaims({ db }: Context): Promise<readonly Notice[]> {
       item: {
         type: "sidecar-claims",
         key: LOST_CLAIMS_KEY,
-        fingerprint: rows.reduce((last, { claimedAt }) => maxOf(last, claimedAt ?? ""), ""),
+        fingerprint: newestOf(rows.map((row) => row.claimedAt ?? "")),
         ...aboutPacks(packs),
         canDismiss: true,
         packs,
@@ -487,7 +487,7 @@ async function findLostClaims({ db }: Context): Promise<readonly Notice[]> {
   ];
 }
 
-const maxOf = (a: string, b: string): string => (a > b ? a : b);
+const newestOf = (times: readonly string[]): string => [...times].sort().at(-1) ?? "";
 
 /**
  * Packs with files that are gone, apart from those of ignored assets (AC-U186). One index holds
@@ -574,11 +574,7 @@ async function findPacksToReview({ db }: Context): Promise<readonly Notice[]> {
       item: {
         type: "ready-for-review",
         key: "ready-for-review",
-        fingerprint:
-          rows
-            .map((row) => row.readyAt)
-            .sort()
-            .at(-1) ?? first.readyAt,
+        fingerprint: newestOf(rows.map((row) => row.readyAt)),
         ...aboutPacks(packs),
         canDismiss: true,
         packs: packs.map(({ id, name, assets }) => ({ id, name, assets })),

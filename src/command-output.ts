@@ -3,6 +3,7 @@ import type { ImportReport } from "./import/import-archive.ts";
 import { type ArchiveRow, getArchiveReport } from "./query/archives.ts";
 import type { MissingCopy } from "./query/license-copy-jobs.ts";
 import { listPackNames } from "./query/packs.ts";
+import type { SidecarExport } from "./query/sidecar-exports.ts";
 import type { Discovery } from "./rules/find-packs.ts";
 import type { SidecarReport } from "./sidecar/apply.ts";
 
@@ -107,6 +108,12 @@ export function printSidecarReports(
   // Many sidecars can name the same license, and one mention of each difference is enough.
   const conflicts = new Set(all.flatMap((report) => report.licenseConflicts));
   listUnder(line, "License terms that were not changed", [...conflicts]);
+}
+
+/** What an export of sidecars did. Those that were left out are listed apart. */
+export function describeExport(done: SidecarExport): string {
+  const { written, unchanged, leftOut, moreLeftOut } = done;
+  return `Export → ${written} written, ${unchanged} unchanged, ${leftOut.length + moreLeftOut} left out.`;
 }
 
 /** Lists the sidecars that wait for a person. */

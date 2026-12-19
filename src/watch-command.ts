@@ -1,4 +1,6 @@
+import { type BackupHandlers, createBackupHandlers } from "./backup/jobs.ts";
 import {
+  describeExport,
   describeHeld,
   describeMissingCopy,
   type PrintLine,
@@ -16,6 +18,7 @@ import type { PageReader } from "./licenses/read-page.ts";
 import { toPrintable } from "./printable.ts";
 import { getImportTarget, IMPORT_JOB } from "./query/archives.ts";
 import { enqueueLicenseCopies, LICENSE_COPY_JOB } from "./query/license-copy-jobs.ts";
+import { EXPORT_JOB, readExport } from "./query/sidecar-exports.ts";
 import { APPLY_SIDECAR_JOB } from "./query/sidecars.ts";
 import { DownloadsWatcher, type WatchFolder } from "./watcher.ts";
 
@@ -89,6 +92,7 @@ export async function watchCommand(session: WatchSession, options: WatchOptions)
     concurrency: config.jobConcurrency,
     handlers: {
       ...reportingHandlers(ctx, options.handlers ?? createImportHandlers(ctx, config), say),
+      ...reportingBackups(ctx, createBackupHandlers(ctx, config), say),
       [LICENSE_COPY_JOB]: reportingPages(ctx, readPage, say),
     },
     aside: PAGES_ASIDE,
@@ -248,6 +252,22 @@ function reportingPages(
       }
       throw error;
     }
+  };
+}
+
+/** Wraps the jobs of backups so that a line is printed when an export is done. */
+function reportingBackups(
+  ctx: Context,
+  handlers: BackupHandlers,
+  say: (text: string) => void,
+): Record<string, JobHandler> {
+  return {
+    ...handlers,
+    [EXPORT_JOB]: async (payload, start) => {
+      if ((await handlers[EXPORT_JOB](payload, start)) !== "finished") return;
+      const done = await readExport(ctx);
+      if (done) say(describeExport(done));
+    },
   };
 }
 

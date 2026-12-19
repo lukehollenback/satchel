@@ -63,6 +63,44 @@ export async function markSidecarApplied(
     .execute();
 }
 
+/**
+ * Remembers the content that an export is about to put beside an archive, so that a scan knows it
+ * for Satchel's own also when the process is killed right after that (AC-S25).
+ */
+export async function announceSidecar(
+  ctx: Context,
+  archiveId: string,
+  fingerprint: string,
+): Promise<void> {
+  await ctx.db
+    .updateTable("archives")
+    .set({ sidecar_writing: fingerprint, ...touchStamp(ctx) })
+    .where("id", "=", archiveId)
+    .execute();
+}
+
+/**
+ * Takes a sidecar that an export wrote for the applied one, because it says what the library has.
+ * Nothing that a page shows changes, so there is no event (AC-S9).
+ */
+export async function markSidecarExported(
+  ctx: Context,
+  archiveId: string,
+  { path, fingerprint }: SeenSidecar,
+): Promise<void> {
+  await ctx.db
+    .updateTable("archives")
+    .set({
+      sidecar_path: path,
+      sidecar_sha256: fingerprint,
+      sidecar_claims_at: null,
+      sidecar_writing: null,
+      ...touchStamp(ctx),
+    })
+    .where("id", "=", archiveId)
+    .execute();
+}
+
 /** Remembers a sidecar that cannot be used and why. It is tried again once it changes. */
 export async function markSidecarRefused(
   ctx: Context,

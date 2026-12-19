@@ -792,3 +792,27 @@ export const settingsSchema = z.strictObject({
     .readonly(),
 });
 export type Settings = z.infer<typeof settingsSchema>;
+
+/** Asks for the sidecars of these packs, or of all packs (spec §6.5). */
+export const exportRequestSchema = z.strictObject({
+  packIds: z.array(idSchema).min(1).max(MAX_PACKS).readonly().optional(),
+});
+export type ExportRequest = z.infer<typeof exportRequestSchema>;
+
+/** The running or last export, or null when there was none. */
+export const sidecarExportSchema = z
+  .strictObject({
+    startedAt: time,
+    /** Null while it runs. */
+    finishedAt: time.nullable(),
+    /** How many packs it is done with, whatever became of them. */
+    done: count,
+    total: count,
+    written: count,
+    /** Those whose sidecar said the same already. */
+    unchanged: count,
+    leftOut: z.array(z.strictObject({ packId: idSchema, packName: text, reason: text })).readonly(),
+    moreLeftOut: count,
+  })
+  .nullable();
+export type SidecarExportView = z.infer<typeof sidecarExportSchema>;

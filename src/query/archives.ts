@@ -6,7 +6,13 @@ import type { ArchivesTable } from "../db/schema.ts";
 import { isVersionVariant } from "../rules/updates.ts";
 import { NotFoundError } from "./errors.ts";
 import { enqueueJob, restartJobCount } from "./jobs.ts";
-import { createStagedPack, moveRootPath, setPackStatus, unreservedRootPath } from "./packs.ts";
+import {
+  assertPackExists,
+  createStagedPack,
+  moveRootPath,
+  setPackStatus,
+  unreservedRootPath,
+} from "./packs.ts";
 
 export const IMPORT_JOB = "import-archive";
 
@@ -81,6 +87,20 @@ export function findArchiveByHash(ctx: Context, sha256: string): Promise<Archive
     .select(ARCHIVE_COLUMNS)
     .where("sha256", "=", sha256)
     .executeTakeFirst();
+}
+
+/** The archive that an imported pack came from. */
+export async function findArchiveOfPack(ctx: Context, packId: string): Promise<ArchiveRow> {
+  const row = await ctx.db
+    .selectFrom("archives")
+    .select(ARCHIVE_COLUMNS)
+    .where("pack_id", "=", packId)
+    .where("state", "=", "imported")
+    .orderBy("id")
+    .executeTakeFirst();
+  if (row) return row;
+  await assertPackExists(ctx, packId);
+  throw new ArchiveStateError(`The pack "${packId}" is not imported.`);
 }
 
 /** The archive at a path that failed or is held, which new content at that path replaces. */

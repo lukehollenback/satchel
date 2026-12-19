@@ -12,6 +12,7 @@ import { listLicenseFiles } from "../query/license-evidence.ts";
 import {
   enqueueSidecar,
   markSidecarApplied,
+  markSidecarExported,
   markSidecarRefused,
   noteSidecar,
   reportSidecar,
@@ -29,8 +30,9 @@ import { isStillRecorded } from "./snapshot.ts";
  * - `apply` queues the first sidecar of an imported pack.
  * - `list` shows a person that an applied sidecar changed, and again when it changes once more.
  * - `clear` drops what was listed, because the sidecar is gone or is the applied one again.
+ * - `settle` takes the one that an export wrote right before it was killed for the applied one.
  */
-export type SidecarAction = "release" | "apply" | "list" | "clear";
+export type SidecarAction = "release" | "apply" | "list" | "clear" | "settle";
 
 const INTERRUPTED = `Applying the sidecar was interrupted ${MAX_JOB_STARTS} times and was not tried again. Use apply-sidecar.`;
 
@@ -46,6 +48,7 @@ export function chooseSidecarAction(
   }
   // An import that is still to come looks for the sidecar itself.
   if (row.state !== "imported") return null;
+  if (fingerprint !== null && fingerprint === row.sidecar_writing) return "settle";
   if (fingerprint === null || fingerprint === row.sidecar_sha256) {
     const isNoted =
       row.sidecar_path === sidecarPath && row.sidecar_pending === 0 && row.sidecar_refused === null;
@@ -71,9 +74,18 @@ export async function takeSidecarAction(
   },
   action: SidecarAction,
 ): Promise<boolean> {
+  // An export can have written the sidecar since the action was chosen. Each one that is on the disk
+  // was announced before, so this look cannot miss it.
+  const row = await getImportTarget(ctx, archive.id);
+  if (chooseSidecarAction(row, archive.sidecarPath, archive.fingerprint) !== action) return false;
   if (action === "release") return releaseForSidecar(ctx, config, archive.id, archive.path);
   if (action === "apply") await enqueueSidecar(ctx, archive.id);
-  else {
+  else if (action === "settle") {
+    const { sidecarPath: path, fingerprint } = archive;
+    if (path !== null && fingerprint !== null) {
+      await markSidecarExported(ctx, archive.id, { path, fingerprint });
+    }
+  } else {
     const listed = action === "list" ? archive.fingerprint : null;
     await noteSidecar(ctx, archive.id, archive.sidecarPath, listed);
   }
@@ -119,6 +131,10 @@ export async function applyLateSidecar(
   if (target.state !== "imported") return "unchanged";
   const file = await readSidecarFile(config.downloadsDir, target.path);
   if (file === null) throw new SidecarError(`"${target.path}" has no sidecar beside it.`);
+  if (file.fingerprint === target.sidecar_writing) {
+    await markSidecarExported(importer, archiveId, file);
+    return "unchanged";
+  }
   if (file.fingerprint === target.sidecar_sha256) {
     if (target.sidecar_pending === 1) await noteSidecar(importer, archiveId, file.path, null);
     return "unchanged";
