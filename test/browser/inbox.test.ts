@@ -630,12 +630,12 @@ test(
     const inbox = await site.open("/inbox");
     assert.deepEqual(await actionsIn(inbox, "2 Packs"), ["Review", "Dismiss"]);
     const page = await site.open(`/packs/${castle}?asset=${asset}`, { expected: [NO_PREVIEW] });
-    assert.deepEqual(await actionsIn(panelOf(page), "Castle"), ["Mark as Reviewed"]);
+    assert.deepEqual(await actionsIn(panelOf(page), "Castle"), ["Open"]);
 
     // About this pack alone, it can be dismissed here too.
     await setPackStatus(ctx, cave, "reviewed");
     await page.reload();
-    assert.deepEqual(await actionsIn(panelOf(page), "Castle"), ["Mark as Reviewed", "Dismiss"]);
+    assert.deepEqual(await actionsIn(panelOf(page), "Castle"), ["Open", "Dismiss"]);
   },
 );
 

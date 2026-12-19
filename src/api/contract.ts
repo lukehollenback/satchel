@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { EXPORT_CAUSES } from "../rules/export-causes.ts";
 import { ID_PATTERN } from "../rules/ids.ts";
 import { ASSET_KINDS } from "../rules/kinds.ts";
 import { LICENSE_TERMS } from "../rules/license-terms.ts";
@@ -1203,7 +1204,17 @@ export const sidecarExportSchema = z
     unchanged: count,
     /** Sidecars that no export wrote, which were replaced and stay beside the new ones. */
     originals: count,
-    leftOut: z.array(z.strictObject({ packId: idSchema, packName: text, reason: text })).readonly(),
+    leftOut: z
+      .array(
+        z.strictObject({
+          packId: idSchema,
+          packName: text,
+          cause: z.enum(EXPORT_CAUSES),
+          /** The same as a sentence, which has the details when the cause is `other`. */
+          reason: text,
+        }),
+      )
+      .readonly(),
     moreLeftOut: count,
   })
   .nullable();

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-
+import { packDetailsSchema } from "../../src/api/contract.ts";
 import { setPackStatus } from "../../src/query/packs.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
@@ -15,7 +15,14 @@ import {
   poll,
   told,
 } from "../support/inbox-page.ts";
-import { endSessionAt, NO_PREVIEW, panelOf } from "../support/library-page.ts";
+import {
+  boxOf,
+  endSessionAt,
+  NO_PREVIEW,
+  panelOf,
+  passUntil,
+  untilFocused,
+} from "../support/library-page.ts";
 import { addPack } from "../support/licenses.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -195,10 +202,99 @@ test("AC-U203 on its page only that pack is marked as reviewed", TEST_TIMEOUT, a
     .executeTakeFirstOrThrow();
   await page.goto(`/?asset=${elm}`);
   const inPanel = panelOf(page).locator(".notice").filter({ hasText: TITLE });
-  await inPanel.getByRole("link", { name: "Cave" }).waitFor();
-  await button(inPanel, "Mark as Reviewed").click();
-  await inPanel.waitFor({ state: "detached" });
-  assert.equal((await statuses(site)).Cave, "reviewed");
+  // The panel does not show the pack, so it only leads there.
+  await inPanel.getByRole("link", { name: "Open" }).waitFor();
+  assert.equal(await button(inPanel, "Mark as Reviewed").count(), 0);
+  await inPanel.getByRole("link", { name: "Open" }).click();
+  await page.waitForURL(`**/packs/${cave}`);
+  await button(itemOf(page, TITLE), "Mark as Reviewed").waitFor();
+});
+
+test("AC-U203 the page of a pack reviews what it shows", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const castle = await addReady(site, "Castle");
+  const page = await site.open("about:blank", { expected: [NO_PREVIEW, /409 \(Conflict\)/] });
+  // The notice can be newer than the rest of the page.
+  let shown: string | undefined;
+  await page.route(`**/api/v1/packs/${castle}`, async (route) => {
+    const response = await route.fetch();
+    const pack = packDetailsSchema.parse(await response.json());
+    shown = pack.reviewRevision;
+    const notices = pack.notices.map((item) =>
+      item.type === "ready-for-review"
+        ? { ...item, packs: item.packs.map((one) => ({ ...one, revision: "newer" })) }
+        : item,
+    );
+    await route.fulfill({ json: { ...pack, notices } });
+  });
+  await page.goto(`${site.address}/packs/${castle}`);
+  const asked = page.waitForRequest(REVIEWED);
+  await button(itemOf(page, TITLE), "Mark as Reviewed").click();
+  assert.deepEqual((await asked).postDataJSON(), { packs: [{ id: castle, revision: shown }] });
+});
+
+test("AC-U203 a double click in the head does one thing", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const castle = await addPack(site.ctx, "Castle");
+  const page = await site.open(`/packs/${castle}`, { expected: [NO_PREVIEW] });
+  const changes = countChanges(page);
+  const head = page.locator(".pack-title");
+  for (const [name, other, status] of [
+    ["Mark as Reviewed", "Send Back to Agents", "reviewed"],
+    ["Send Back to Agents", "Mark as Reviewed", "imported"],
+  ] as const) {
+    const { x, y, height } = await boxOf(button(head, name));
+    await page.mouse.move(x + 20, y + height / 2);
+    await page.mouse.down({ clickCount: 1 });
+    await page.mouse.up({ clickCount: 1 });
+    // The other one is under the pointer by now, which the browser still calls a double click.
+    await button(head, other).waitFor();
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await Promise.all([page.waitForResponse("**/api/v1/activity"), poll(page)]);
+    assert.equal((await statuses(site)).Castle, status);
+  }
+  assert.equal(changes.length, 2);
+});
+
+test("AC-U130 the focus stays in a review that left a pack", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const castle = await addReady(site, "Castle");
+  await addReady(site, "Cave");
+  const page = await site.open("/inbox");
+  const item = itemOf(page, TITLE);
+  await button(item, "Review").click();
+  const asked = await hold(page, REVIEWED);
+  await button(item, "Mark 2 Packs as Reviewed").focus();
+  await page.keyboard.press("Enter");
+  await asked.arrived;
+  await rename(site, castle, "Old Castle");
+  asked.release();
+  await item.getByRole("alert").getByText("1 pack changed meanwhile").waitFor();
+  await untilFocused(button(item, "Mark 0 Packs as Reviewed"), "the button of the review");
+});
+
+test("AC-U201 a review without any answer says what may be done", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  for (const name of ["Castle", "Cave"]) await addReady(site, name);
+  const page = await site.open("/inbox", { expected: LOST });
+  const item = itemOf(page, TITLE);
+  let tries = 0;
+  await page.route(REVIEWED, (route) => {
+    tries += 1;
+    return route.abort();
+  });
+  await button(item, "Review").click();
+  await button(item, "Mark 2 Packs as Reviewed").click();
+  const alert = item.getByRole("alert").getByText("some packs may be marked as reviewed");
+  await passUntil(page, POLL_MS, alert);
+  assert.equal(tries, 5);
+
+  const lost = page.waitForEvent("requestfailed");
+  await button(item, "Mark 2 Packs as Reviewed").click();
+  await lost;
+  await button(item, "Cancel").and(page.locator('[aria-disabled="false"]')).click();
+  await told(page, "Some packs may be marked as reviewed already.").waitFor();
 });
 
 test("AC-U203 the head of a pack marks it and sends it back", TEST_TIMEOUT, async (t) => {

@@ -1,6 +1,8 @@
 import type { SidecarExportView } from "../../src/api/contract.ts";
-import { sendJson } from "./api.ts";
+import { ApiError, isToldAbove, sendJson } from "./api.ts";
+import { describeCause, type LeftOutPack } from "./export-causes.ts";
 import { problemOf, useChange } from "./licenses/use-change.ts";
+import { Link } from "./navigation.tsx";
 import { Subject } from "./notice.tsx";
 import { useRead } from "./queries.ts";
 import { Group, Setting } from "./setting-rows.tsx";
@@ -24,13 +26,24 @@ export function ExportSettings() {
   });
   const { data: last, error: unread } = query;
   const { make, isPending, error } = useChange<void, void>({
-    send: () => sendJson("POST", PATH, {}),
-    onSent: () => void query.refetch(),
+    // It is under way until the page knows of it, or the button could start a second one (AC-U208).
+    send: async () => {
+      const before = last?.startedAt;
+      try {
+        await sendJson("POST", PATH, {});
+      } catch (error) {
+        const { data: now } = await query.refetch();
+        const isLost = error instanceof ApiError && error.code === "offline";
+        // Nobody heard that it began, but it did.
+        if (isLost && now && now.startedAt !== before) return;
+        throw error;
+      }
+      await query.refetch();
+    },
   });
   const isBusy = isPending || isRunning(last);
   return (
     <Group title="Backup">
-      <p className="setting-note">A full backup has the data folder too.</p>
       <dl className="rows">
         <Setting name="Sidecars">
           <button
@@ -44,12 +57,13 @@ export function ExportSettings() {
             Export Sidecars
           </button>
           <span role="alert" className="no">
-            {/* What was read stays, and that Satchel is gone is told for the whole page. */}
-            {problemOf(error) ?? (last === undefined ? problemOf(unread) : null)}
+            {/* That Satchel is gone or asks for the password is told for the whole page. */}
+            {problemOf(error) ?? (isToldAbove(unread) ? null : problemOf(unread))}
           </span>
         </Setting>
         {last === null && <Setting name="Last Export">None</Setting>}
         {last !== undefined && last !== null && <LastExport last={last} />}
+        <Setting name="Full Backup">Downloads and Data</Setting>
       </dl>
       {last !== undefined && last !== null && last.leftOut.length > 0 && <LeftOut last={last} />}
     </Group>
@@ -57,7 +71,7 @@ export function ExportSettings() {
 }
 
 function LastExport({ last }: { readonly last: Export }) {
-  const { finishedAt, done, total, written, unchanged, originals, leftOut, moreLeftOut } = last;
+  const { finishedAt, done, total } = last;
   return (
     <>
       {finishedAt === null ? (
@@ -73,29 +87,59 @@ function LastExport({ last }: { readonly last: Export }) {
         </Setting>
       )}
       <Setting name="Result">
-        <span>{formatNumber(written)} Written</span>
-        <span>{formatNumber(unchanged)} Unchanged</span>
-        <span>{formatCount(originals, "Original")} Kept</span>
-        <span>{formatNumber(leftOut.length + moreLeftOut)} Left Out</span>
+        {describeResult(last).map((text) => (
+          <span key={text}>{text}</span>
+        ))}
       </Setting>
     </>
   );
 }
 
-/** Packs whose sidecar an export may not replace or cannot write. */
+/** What there is none of is left out, unless there is nothing else to say. */
+function describeResult(last: Export): readonly string[] {
+  const { written, unchanged, originals, leftOut, moreLeftOut } = last;
+  const left = leftOut.length + moreLeftOut;
+  const texts = [
+    ...(written > 0 ? [`${formatNumber(written)} Written`] : []),
+    ...(unchanged > 0 ? [`${formatNumber(unchanged)} Unchanged`] : []),
+    ...(originals > 0 ? [`${formatCount(originals, "Original")} Kept`] : []),
+    ...(left > 0 ? [`${formatNumber(left)} Left Out`] : []),
+  ];
+  return texts.length > 0 ? texts : ["0 Written"];
+}
+
+/** Packs whose sidecar an export may not replace or cannot write, below each reason. */
 function LeftOut({ last: { leftOut, moreLeftOut } }: { readonly last: Export }) {
+  const groups = Map.groupBy(leftOut, (pack) => describeCause(pack).label);
   return (
     <section className="left-out" aria-label="Left Out">
       <h3>Left Out</h3>
+      {[...groups].map(([label, packs]) => (
+        <Cause key={label} label={label} packs={packs} />
+      ))}
+      {moreLeftOut > 0 && <p className="quiet">{formatNumber(moreLeftOut)} More</p>}
+    </section>
+  );
+}
+
+interface CauseProps {
+  readonly label: string;
+  readonly packs: readonly LeftOutPack[];
+}
+
+function Cause({ label, packs }: CauseProps) {
+  const [first] = packs;
+  const to = first === undefined ? undefined : describeCause(first).to;
+  return (
+    <section aria-label={label}>
+      <h4>{to === undefined ? label : <Link to={to}>{label}</Link>}</h4>
       <ul>
-        {leftOut.map(({ packId, packName, reason }) => (
+        {packs.map(({ packId, packName }) => (
           <li key={packId}>
             <Subject glyph="pack" name={packName} to={{ page: "pack", id: packId, filter: {} }} />
-            <span className="quiet">{reason}</span>
           </li>
         ))}
       </ul>
-      {moreLeftOut > 0 && <p className="quiet">{formatNumber(moreLeftOut)} More</p>}
     </section>
   );
 }

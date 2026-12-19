@@ -4,6 +4,7 @@ import type { Config } from "../config.ts";
 import type { Context } from "../context.ts";
 import type { JobHandler } from "../jobs/job-runner.ts";
 import { findArchiveOfPack } from "../query/archives.ts";
+import { EXPORT_SENTENCES } from "../query/export-sentences.ts";
 import { MAX_JOB_STARTS } from "../query/jobs.ts";
 import {
   EXPORT_JOB,
@@ -19,8 +20,6 @@ import { exportSidecar } from "./write-sidecar.ts";
 
 /** How long an export keeps others waiting (AC-S26). */
 const TURN_MS = 2000;
-
-const INTERRUPTED = `Satchel was interrupted ${MAX_JOB_STARTS} times while it exported the pack.`;
 
 const RESTORE_INTERRUPTED = `The restore was interrupted ${MAX_JOB_STARTS} times and was not tried again. Restore the pack again.`;
 
@@ -61,7 +60,7 @@ export function createBackupHandlers(
         if (packId === null) return (await isFinished(ctx, work)) ? "finished" : "nothing";
         // Whatever ended the process each time, it was this pack, because the others are done.
         const outcome = isInterrupted
-          ? ({ is: "left_out", reason: INTERRUPTED } as const)
+          ? ({ is: "left_out", reason: EXPORT_SENTENCES.interrupted } as const)
           : await exportSidecar(ctx, config, (await findArchiveOfPack(ctx, packId)).id);
         isInterrupted = false;
         await recordOutcome(ctx, work, packId, outcome);

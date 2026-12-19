@@ -23,12 +23,16 @@ interface PackReview extends NoticeForm<ReviewItem> {
   readonly selected: ReadonlyMap<string, string>;
   /** How many packs are being marked, because the list gets shorter meanwhile. */
   readonly marking: number;
+  /** An answer was lost, so some of the packs may be marked already. */
+  readonly isLost: boolean;
 }
 
 export const packReviews = createNoticeForms<PackReview>();
 
 /** How often the same packs are asked for, when no answer comes. */
 const MOST_TRIES = 5;
+
+const LOST = "Satchel cannot be reached, so some packs may be marked as reviewed already.";
 
 export interface ReviewPacksProps {
   readonly item: ReviewItem;
@@ -45,10 +49,18 @@ export function ReviewPacks({ item, place, subject, tell }: ReviewPacksProps) {
   const actions = useItemActions(item, "The review", tell);
   const isOpen = review !== undefined;
   const open = (): void =>
-    packReviews.open({ place, item, selected: select(new Map(), item.packs, true), marking: 0 });
+    packReviews.open({
+      place,
+      item,
+      selected: select(new Map(), item.packs, true),
+      marking: 0,
+      isLost: false,
+    });
   const cancel = (): void => {
+    if (review?.attempt?.isChanging === true) return;
     toggle.current?.focus();
     packReviews.close(id);
+    if (review?.isLost === true) tell("Some packs may be marked as reviewed already.");
   };
   return (
     <Notice
@@ -101,10 +113,12 @@ function ReviewForm({ id, item: { packs }, tell, review, toggle }: ReviewFormPro
   const mark = (): Promise<void> =>
     packReviews.attempt(id, async (trying) => {
       tell(null);
-      packReviews.change(id, { marking: chosen.length });
+      packReviews.change(id, { marking: chosen.length, isLost: false });
       let answer: ReviewedPacksView | null;
       try {
-        answer = await reviewUntilAnswered(chosen, trying);
+        answer = await reviewUntilAnswered(chosen, trying, () =>
+          packReviews.change(id, { isLost: true }),
+        );
       } catch (error) {
         // Some of the packs may be done. Nothing waits for it, or the error would come late.
         void refreshInbox(client);
@@ -126,7 +140,7 @@ function ReviewForm({ id, item: { packs }, tell, review, toggle }: ReviewFormPro
     });
   const submit = (event: SubmitEvent): void => {
     event.preventDefault();
-    void mark();
+    if (chosen.length > 0) void mark();
   };
 
   return (
@@ -150,8 +164,8 @@ function ReviewForm({ id, item: { packs }, tell, review, toggle }: ReviewFormPro
       <button
         type="submit"
         className="act"
-        disabled={chosen.length === 0 && !isRunning}
-        aria-disabled={isRunning}
+        // A button that is disabled loses the focus, and a changed pack can leave none selected.
+        aria-disabled={isRunning || chosen.length === 0}
       >
         {isRunning
           ? `Marking ${formatCount(marking, "Pack")}…`
@@ -186,6 +200,7 @@ function select(
 async function reviewUntilAnswered(
   packs: readonly ShownPack[],
   { change, isCancelled }: Trying,
+  onLost: () => void,
 ): Promise<ReviewedPacksView | null> {
   for (let tries = 1; ; tries += 1) {
     try {
@@ -196,7 +211,9 @@ async function reviewUntilAnswered(
         const outcome = "so some packs may not be marked";
         throw new Error(describeProblem(error as Error, outcome), { cause: error });
       }
-      if (!isLost || tries === MOST_TRIES) throw error;
+      if (!isLost) throw error;
+      onLost();
+      if (tries === MOST_TRIES) throw new Error(LOST, { cause: error });
     }
     await untilReachable();
     if (isCancelled()) return null;

@@ -17,7 +17,7 @@ import {
   poll,
   told,
 } from "../support/inbox-page.ts";
-import { NO_PREVIEW } from "../support/library-page.ts";
+import { NO_PREVIEW, untilFocused } from "../support/library-page.ts";
 import { sidecarJson } from "../support/sidecars.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -331,3 +331,101 @@ test(
     for (const part of await parts.all()) assert.ok((await rightOf(part)) <= end);
   },
 );
+
+test("AC-U130 the focus goes to what a restore shows", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const castle = await addClaimed(site, "Castle");
+  await addClaimed(site, "Cave");
+  const page = await site.open("/inbox");
+  const item = itemOf(page, TITLE);
+  await button(item, "Restore").click();
+  await button(item, SHOW).focus();
+  await page.keyboard.press("Enter");
+  await button(item, "Restore 2 Packs").waitFor();
+  const shown = item.locator(".restore-shown");
+  await untilFocused(shown, "what changes");
+
+  await editPackShown(site.ctx, castle, { vendor: "Example Vendor" });
+  await button(item, "Restore 2 Packs").focus();
+  await page.keyboard.press("Enter");
+  await item.getByRole("alert").getByText("1 pack changed meanwhile").waitFor();
+  await untilFocused(shown, "why a pack was left");
+});
+
+test("AC-U204 no word of a license is wider than the window", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const word = `https://example.com/${"license_terms_".repeat(12)}`;
+  const license = {
+    name: `House License ${"of_a_vendor_".repeat(12)}`,
+    state: "confirmed",
+    terms: { commercial_use: { value: "yes", note: word, source_quote: word } },
+  };
+  await addClaimed(site, "Castle", { license });
+  const page = await site.open("/inbox", { viewport: { width: 320, height: 800 } });
+  const item = itemOf(page, TITLE);
+  await button(item, "Restore").click();
+  await button(item, "Restore 1 Pack").waitFor();
+  const widths = await page.evaluate<readonly string[]>(`(() =>
+    [document.querySelector("main"), ...document.querySelectorAll("main *")]
+      .filter((e) => e.scrollWidth > e.clientWidth && e.clientWidth > 0)
+      .filter((e) => e.matches("main") || e.closest(".restore-preview"))
+      .filter((e) => getComputedStyle(e).display !== "inline" && !e.matches(".unseen"))
+      .map((e) => e.tagName + "." + e.className)
+  )()`);
+  assert.deepEqual(widths, []);
+});
+
+test("AC-U204 a license of several packs is shown once", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const licenseWith = (note: string) => ({
+    name: "House License",
+    state: "confirmed",
+    terms: { commercial_use: { value: "yes", note } },
+  });
+  for (const name of ["Castle", "Cave"]) {
+    await addClaimed(site, name, { license: licenseWith("In any game.") });
+  }
+  await addClaimed(site, "Desert");
+  const page = await site.open("/inbox");
+  const item = itemOf(page, TITLE);
+  await button(item, "Restore").click();
+  await button(item, SHOW).click();
+  await button(item, "Restore 3 Packs").waitFor();
+  const license = page.getByRole("region", { name: "House License", exact: true });
+  await license.getByText("In any game.").waitFor();
+  assert.deepEqual(await license.getByRole("listitem").allTextContents(), ["Castle", "Cave"]);
+  assert.equal(await item.locator(".all-terms").count(), 1);
+  await preview(page, "Castle").getByText("Analyzed → Becomes Reviewed").first().waitFor();
+
+  // One other word is enough to show both.
+  await answerWith(page, (pack) =>
+    pack.packName === "Cave"
+      ? {
+          ...pack,
+          confirmed: pack.confirmed.map((one) => ({
+            ...one,
+            terms: one.terms.map((term) => ({ ...term, note: term.note && "In one game." })),
+          })),
+        }
+      : pack,
+  );
+  await box(item, "Desert").uncheck();
+  await button(item, SHOW).click();
+  await button(item, "Restore 2 Packs").waitFor();
+  assert.equal(await license.count(), 0);
+  await preview(page, "Castle").getByText("In any game.").waitFor();
+  await preview(page, "Cave").getByText("In one game.").waitFor();
+});
+
+test("AC-U205 Enter that is held down asks once", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addClaimed(site, "Castle");
+  const page = await site.open("/inbox");
+  const changes = countChanges(page);
+  const item = itemOf(page, TITLE);
+  await button(item, "Restore").focus();
+  for (let n = 0; n < 8; n += 1) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await button(item, "Restore 1 Pack").waitFor();
+  assert.deepEqual(changes, ["/api/v1/restore/foretold"]);
+});

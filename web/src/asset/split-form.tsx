@@ -8,9 +8,8 @@ import type {
   Split,
   SplitAssetRequest,
 } from "../../../src/api/contract.ts";
-import { sendJson } from "../api.ts";
+import { isToldAbove, sendJson } from "../api.ts";
 import { Name } from "../inbox/item-frame.tsx";
-import { isToldAbove } from "../page.tsx";
 import { formatCount } from "../words.ts";
 import { useFirstFiles } from "./asset-files.tsx";
 import { FormFrame, type RegroupFormProps } from "./regroup.tsx";

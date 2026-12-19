@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type RefObject, type SubmitEvent, useRef } from "react";
+import { type ReactNode, type RefObject, type SubmitEvent, useRef } from "react";
 
 import { MAX_RESTORED_PACKS } from "../../../src/rules/restores.ts";
 import { useFocusHandedOn } from "../hand-on-focus.ts";
@@ -35,6 +35,7 @@ export function RestoreForm({ id, packs, restore, tell, toggle }: RestoreFormPro
   const { selected, changed, attempt, problem } = restore;
   const form = useRef<HTMLFormElement>(null);
   useFocusHandedOn(form, toggle);
+  const result = useRef<HTMLDivElement>(null);
   const client = useQueryClient();
   const chosen = packs.filter((pack) => selected.has(pack.id));
   const shown = shownFor(restore, chosen);
@@ -64,6 +65,7 @@ export function RestoreForm({ id, packs, restore, tell, toggle }: RestoreFormPro
     });
   const submit = (event: SubmitEvent): void => {
     event.preventDefault();
+    if (chosen.length === 0) return;
     void (shown === null ? showChangesOf(id, chosen) : send());
   };
 
@@ -86,30 +88,45 @@ export function RestoreForm({ id, packs, restore, tell, toggle }: RestoreFormPro
           noteOf={(pack) => changed.has(pack.id) && <span className="quiet">Changed</span>}
         />
       )}
-      {shown !== null && <RestorePreview packs={shown} hasNames={packs.length > 1} />}
-      <p className="no" role="alert">
-        {problem}
-      </p>
+      {/* Takes the focus of a button that goes away, and never gives it to the next one. */}
+      <div ref={result} className="restore-shown" tabIndex={-1}>
+        {shown !== null && <RestorePreview packs={shown} hasNames={packs.length > 1} />}
+        <p className="no" role="alert">
+          {problem}
+        </p>
+      </div>
       {shown === null ? (
-        <button
-          type="submit"
-          className="act"
-          disabled={chosen.length === 0}
-          aria-disabled={isLooking}
-        >
+        <SubmitButton key="show" next={result} isDisabled={isLooking || chosen.length === 0}>
           {isLooking ? "Looking for Changes…" : "Show What Changes"}
-        </button>
+        </SubmitButton>
       ) : (
         restorable.length > 0 && (
           <div className="restore-end">
             {personal > 0 && <p>{describePersonal(personal)}</p>}
-            <button type="submit" className="act" aria-disabled={attempt !== null}>
+            <SubmitButton key="restore" next={result} isDisabled={attempt !== null}>
               Restore {formatCount(restorable.length, "Pack")}
-            </button>
+            </SubmitButton>
           </div>
         )
       )}
     </form>
+  );
+}
+
+interface SubmitButtonProps {
+  /** What gets the focus when the button goes away with it. */
+  readonly next: RefObject<HTMLElement | null>;
+  readonly isDisabled: boolean;
+  readonly children: ReactNode;
+}
+
+function SubmitButton({ next, isDisabled, children }: SubmitButtonProps) {
+  const button = useRef<HTMLButtonElement>(null);
+  useFocusHandedOn(button, next);
+  return (
+    <button ref={button} type="submit" className="act" aria-disabled={isDisabled}>
+      {children}
+    </button>
   );
 }
 

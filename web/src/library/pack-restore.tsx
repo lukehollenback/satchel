@@ -4,6 +4,7 @@ import type { PackDetailsView } from "../../../src/api/contract.ts";
 import { idOfForm } from "../inbox/notice-forms.ts";
 import { RestoreForm } from "../inbox/restore-form.tsx";
 import { type OwnSidecar, openRestore, packRestores } from "../inbox/restore-packs.ts";
+import { ignoreHeldEnter } from "../keep-enter.ts";
 
 const KEY = "own-sidecar";
 
@@ -33,6 +34,7 @@ export function PackRestore({ pack }: { readonly pack: PackDetailsView }) {
         className="plain"
         aria-expanded={isOpen}
         aria-disabled={restore?.attempt?.isChanging === true}
+        onKeyDown={ignoreHeldEnter}
         onClick={isOpen ? cancel : () => openRestore(place, item)}
       >
         {isOpen ? "Cancel" : "Restore from Sidecar"}

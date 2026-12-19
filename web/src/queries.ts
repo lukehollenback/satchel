@@ -10,7 +10,7 @@ import {
 } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { readJson } from "./api.ts";
+import { isToldAbove, readJson } from "./api.ts";
 import { noteReads } from "./live.ts";
 
 declare module "@tanstack/react-query" {
@@ -58,7 +58,7 @@ export interface ReadOptions<T = unknown> {
   readonly isNeeded?: boolean;
   /**
    * How long it waits before it asks again by itself, while the page can be seen. For what changes
-   * without another library. After an error it waits until Satchel can be reached again.
+   * without another library. Without an answer or a session it waits until there is one again.
    */
   readonly everyMs?: (data: T | undefined) => number;
 }
@@ -115,8 +115,8 @@ export function useRead<T>(
     ...(everyMs === undefined
       ? {}
       : {
-          refetchInterval: ({ state: { data, status } }) =>
-            status === "error" ? false : everyMs(data),
+          refetchInterval: ({ state: { data, error } }) =>
+            isToldAbove(error) ? false : everyMs(data),
         }),
     ...(isOfServer ? { refetchOnMount: "always", refetchOnWindowFocus: "always" } : {}),
   });
