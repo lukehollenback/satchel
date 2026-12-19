@@ -77,7 +77,7 @@ export function ChooseLicense(props: ChooseLicenseProps) {
       fact={
         item.packs.length === 0
           ? "None of these packs waits for a license any more."
-          : formatCount(item.packs.length, "Pack")
+          : formatCount(item.packCount, "Pack")
       }
       actions={
         <button

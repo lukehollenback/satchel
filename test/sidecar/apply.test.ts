@@ -331,7 +331,8 @@ test("AC-S7 an invalid sidecar warns with the field and reason, and the pack sti
     const report = await reportOf(lib);
     assert.equal(report.sidecar, null);
     assert.equal(report.warnings.length, 1);
-    assert.match(report.warnings[0] ?? "", /sidecar.*pack\.status → /);
+    assert.match(report.warnings[0] ?? "", /sidecar.*pack\.status → .*\. It was not applied\.$/);
+    assert.doesNotMatch((await archiveRows(lib.ctx))[0]?.sidecar_error ?? "", /not applied/);
     const [pack] = await packRows(lib.ctx);
     assert.deepEqual([pack?.name, pack?.status], ["Pack", "imported"]);
   }));
