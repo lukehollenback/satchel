@@ -1,16 +1,27 @@
+import "./licenses.css";
+
+import { useState } from "react";
+
 import type { LicenseDetailsView } from "../../../src/api/contract.ts";
 import { Link } from "../navigation.tsx";
 import { Loaded, Page } from "../page.tsx";
 import { useRead } from "../queries.ts";
+import { LicenseView } from "./license-view.tsx";
 
 export function LicensePage({ id }: { readonly id: string }) {
-  const license = useRead<LicenseDetailsView>(`/licenses/${id}`);
+  // A person waits for the end of a visit, so the page follows the library until then (AC-U34).
+  const [isFollowing, setIsFollowing] = useState(false);
+  const license = useRead<LicenseDetailsView>(`/licenses/${id}`, undefined, {
+    isLive: isFollowing,
+  });
+  const isVisitPending = license.data?.isVisitPending ?? false;
+  if (isVisitPending !== isFollowing) setIsFollowing(isVisitPending);
   return (
-    <Page title={license.data?.name ?? "License"}>
+    <Page title={license.data?.name ?? "License"} className="page license-page">
       <Link to={{ page: "licenses", filter: {} }} className="back">
         Back to Licenses
       </Link>
-      <Loaded query={license}>{({ name }) => <h1>{name}</h1>}</Loaded>
+      <Loaded query={license}>{(data) => <LicenseView license={data} />}</Loaded>
     </Page>
   );
 }

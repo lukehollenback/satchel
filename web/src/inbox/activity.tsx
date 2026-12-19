@@ -3,14 +3,13 @@ import { useEffect, useId, useReducer, useState } from "react";
 import type { Activity } from "../../../src/api/contract.ts";
 import { useActivity } from "../live.ts";
 import { Link } from "../navigation.tsx";
-import { formatCount, formatNumber } from "../words.ts";
+import { formatCount, formatNumber, formatTime } from "../words.ts";
 import { Name } from "./item-frame.tsx";
 
 type RunningJob = Activity["running"][number];
 type RecentImport = Activity["imports"][number];
 
 const MINUTE_MS = 60_000;
-const TIMES = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
 
 /** What Satchel does now and did lately (AC-U40). It follows by itself. */
 export function RecentActivity() {
@@ -97,7 +96,7 @@ function ImportLine({ entry }: { readonly entry: RecentImport }) {
             {formatCount(warningCount, "warning")}
           </button>
         )}
-        <time dateTime={finishedAt}>{TIMES.format(new Date(finishedAt))}</time>
+        <time dateTime={finishedAt}>{formatTime(finishedAt)}</time>
       </span>
       {error !== null && <p className="quiet">{error}</p>}
       {warningCount > 0 && (

@@ -73,6 +73,13 @@ export const TERM_VALUE_LABELS: Readonly<Record<TermValue, string>> = {
 const NUMBERS = new Intl.NumberFormat("en");
 const SIZES = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
 const UNITS = ["KB", "MB", "GB"] as const;
+/** Without a language it takes that of the browser, where the order of a date differs (AC-U79). */
+const TIMES = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+/** A moment in the time and the language of the person who reads it. */
+export function formatTime(iso: string): string {
+  return TIMES.format(new Date(iso));
+}
 
 export function formatNumber(value: number): string {
   return NUMBERS.format(value);

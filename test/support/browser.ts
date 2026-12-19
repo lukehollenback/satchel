@@ -4,6 +4,7 @@ import { after, type TestContext } from "node:test";
 
 import type { Browser, BrowserContext, BrowserContextOptions, Page } from "playwright-core";
 
+import type { PageReader } from "../../src/licenses/read-page.ts";
 import type { ZipEntries } from "./archives.ts";
 import { launchBrowser } from "./launch-browser.ts";
 import { addressOf, arrive, type Serving, startServing } from "./serving.ts";
@@ -34,6 +35,8 @@ export interface Site extends Serving {
 export interface SiteOptions {
   readonly env?: Readonly<Record<string, string>>;
   readonly archives?: Readonly<Record<string, ZipEntries>>;
+  /** Stands for the web when the pages of licenses are read. Without it, none may be read. */
+  readonly readPage?: PageReader;
 }
 
 /**
@@ -42,7 +45,7 @@ export interface SiteOptions {
  */
 export async function openSite(
   t: TestContext,
-  { env = {}, archives = {} }: SiteOptions = {},
+  { env = {}, archives = {}, readPage }: SiteOptions = {},
 ): Promise<Site> {
   const contexts: BrowserContext[] = [];
   const problems: string[] = [];
@@ -50,8 +53,8 @@ export async function openSite(
   t.after(() => Promise.all(contexts.map((context) => context.close())));
   const serving = await startServing(
     t,
-    { LICENSE_FETCH: "false", ...env },
-    { pagesDir: BUILT_PAGES },
+    { LICENSE_FETCH: String(readPage !== undefined), ...env },
+    { pagesDir: BUILT_PAGES, ...(readPage === undefined ? {} : { readPage }) },
   );
   t.after(() => assert.deepEqual(problems, [], "The pages had no problem."));
   const address = await addressOf(serving.output);

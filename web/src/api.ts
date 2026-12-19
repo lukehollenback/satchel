@@ -40,22 +40,36 @@ export async function readJson<T>(
   path: string,
   params?: URLSearchParams,
   signal?: AbortSignal,
-  limitMs = READ_LIMIT_MS,
+  limitMs?: number,
 ): Promise<T> {
   const query = params === undefined || params.size === 0 ? "" : `?${params}`;
+  return read(`${path}${query}`, acceptJson<T>, signal, limitMs);
+}
+
+/** Reads a file as it is, in the same way. */
+export async function readBytes(path: string, signal?: AbortSignal): Promise<Uint8Array> {
+  return read(path, acceptBytes, signal);
+}
+
+async function read<T>(
+  path: string,
+  accept: Accept<T>,
+  signal?: AbortSignal,
+  limitMs = READ_LIMIT_MS,
+): Promise<T> {
   const limit = new AbortController();
   const timer = setTimeout(() => {
     limit.abort(new DOMException(`There was no answer in ${limitMs} ms.`, TIMEOUT));
   }, limitMs);
   const signals = signal === undefined ? [limit.signal] : [limit.signal, signal];
   try {
-    return await request<T>(`${path}${query}`, { signal: AbortSignal.any(signals) });
+    return await request(path, { signal: AbortSignal.any(signals) }, accept);
   } catch (error) {
     if (!isOfEarlierSession(error)) throw error;
   } finally {
     clearTimeout(timer);
   }
-  return readJson<T>(path, params, signal, limitMs);
+  return read(path, accept, signal, limitMs);
 }
 
 /** Whether it was refused for a session that a login has replaced in the meantime (AC-U46). */
@@ -72,7 +86,8 @@ export function sendJson<T = void>(
   { keepalive = false }: SendOptions = {},
 ): Promise<T> {
   const headers = { "Content-Type": "application/json" };
-  return request<T>(path, { method, headers, body: JSON.stringify(body), keepalive });
+  const init = { method, headers, body: JSON.stringify(body), keepalive };
+  return request(path, init, acceptJson<T>);
 }
 
 interface SendOptions {
@@ -80,19 +95,37 @@ interface SendOptions {
   readonly keepalive?: boolean;
 }
 
-async function request<T>(path: string, init: RequestInit): Promise<T> {
+/** Gives what the server answered, or throws why it refused, as `readAnswer` does. */
+type Accept<T> = (turn: number, status: number, body: Uint8Array) => T;
+
+function acceptJson<T>(turn: number, status: number, body: Uint8Array): T {
+  return readAnswer<T>(turn, status, new TextDecoder().decode(body));
+}
+
+function acceptBytes(turn: number, status: number, body: Uint8Array): Uint8Array {
+  // A refusal is always JSON.
+  if (!isGood(status)) return acceptJson<never>(turn, status, body);
+  connection.gotAccess(turn);
+  return body;
+}
+
+async function request<T>(path: string, init: RequestInit, accept: Accept<T>): Promise<T> {
   const turn = connection.startRequest();
   let status: number;
-  let text: string;
+  let body: Uint8Array;
   try {
     const response = await fetch(addressOf(path), init);
     status = response.status;
-    text = await response.text();
+    body = new Uint8Array(await response.arrayBuffer());
   } catch (cause) {
     if (isGivenUp(init.signal)) throw cause;
     throw gotNoAnswer(cause);
   }
-  return readAnswer<T>(turn, status, text);
+  return accept(turn, status, body);
+}
+
+function isGood(status: number): boolean {
+  return status >= 200 && status < 300;
 }
 
 export function addressOf(path: string): string {
@@ -112,7 +145,7 @@ export function readAnswer<T>(turn: number, status: number, text: string): T {
     // Not JSON means that something else answered, for example a proxy in front of Satchel.
     throw gotNoAnswer(cause);
   }
-  if (status >= 200 && status < 300) {
+  if (isGood(status)) {
     connection.gotAccess(turn);
     // The answers are checked against the contract by the tests of the server.
     return body as T;
