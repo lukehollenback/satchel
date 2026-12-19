@@ -1,12 +1,19 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 
 import type { PackDetailsView } from "../../../src/api/contract.ts";
-import { AppliedLicense, LicenseTerms } from "../asset/applied-license.tsx";
+import { LicenseTerms } from "../asset/applied-license.tsx";
 import { TagList } from "../asset/tag-list.tsx";
+import { EditButton } from "../edit-button.tsx";
 import { Glyph } from "../glyph.tsx";
+import { ItemNotices } from "../inbox/item-notice.tsx";
+import { LicenseStateLabel } from "../license-state.tsx";
 import { DocumentLinks } from "../licenses/document-links.tsx";
+import { Link } from "../navigation.tsx";
 import { TermMarks } from "../term-marks.tsx";
-import { formatSize } from "../words.ts";
+import { useEditState } from "../use-edit.ts";
+import { useEditFocus } from "../use-edit-focus.ts";
+import { formatSize, STATUS_LABELS } from "../words.ts";
+import { PackEdit } from "./pack-edit.tsx";
 
 type Entitlement = NonNullable<PackDetailsView["entitlement"]>;
 type Archive = PackDetailsView["archives"][number];
@@ -23,7 +30,7 @@ const ENTITLEMENT_LABELS: Readonly<Record<keyof Entitlement, string>> = {
 
 const ARCHIVE_STATE_LABELS: Readonly<Record<Archive["state"], string>> = {
   queued: "Waiting",
-  held: "Waiting for a decision",
+  held: "Waiting for a Decision",
   imported: "Imported",
   ignored: "Ignored",
   failed: "Failed",
@@ -35,34 +42,79 @@ export interface PackHeadProps {
   readonly back: ReactNode;
 }
 
-/** What is known about a pack. What is needed less often opens (AC-U95). */
+/** What is known about a pack, or its fields. What is needed less often opens (AC-U95). */
 export function PackHead({ pack, back }: PackHeadProps) {
-  const { name, vendor, version, collection, sourceUrl, license } = pack;
+  const { id, name } = pack;
+  const place = useRef<HTMLDivElement>(null);
+  const { isOpen: isEditing, open } = useEditState(id);
+  useEditFocus(place, ".pack-head", id, isEditing);
   return (
-    <div className="pack-head">
+    <div ref={place} className="pack-head">
       {back}
-      <h1 dir="auto">{name}</h1>
-      <p className="quiet facts">
-        {vendor !== null && <bdi>{vendor}</bdi>}
-        {collection !== null && <bdi>{collection.name}</bdi>}
-        {version !== null && (
+      <div className="pack-title">
+        <h1 dir="auto">{name}</h1>
+        {!isEditing && <EditButton onClick={open} />}
+      </div>
+      {isEditing ? <PackEdit key={id} pack={pack} /> : <Facts pack={pack} />}
+      <ItemNotices items={pack.notices} on={{ type: "pack", id }} />
+      {!isEditing && (
+        <details>
+          <summary>About This Pack</summary>
+          <About pack={pack} />
+        </details>
+      )}
+    </div>
+  );
+}
+
+function Facts({ pack }: { readonly pack: PackDetailsView }) {
+  const { vendor, version, collection, sourceUrl, license, status } = pack;
+  return (
+    <div className="facts">
+      {status === "ignored" && (
+        <span className="chip">
+          <Glyph name="status" />
+          {STATUS_LABELS.ignored}
+        </span>
+      )}
+      {vendor !== null && (
+        <span className="chip">
+          <Glyph name="vendor" />
+          <bdi>{vendor}</bdi>
+        </span>
+      )}
+      {collection !== null && (
+        <Link
+          to={{ page: "library", filter: { collectionId: collection.id } }}
+          className="chip"
+          title="Show This Collection"
+        >
+          <Glyph name="collection" />
+          <bdi>{collection.name}</bdi>
+        </Link>
+      )}
+      {version !== null && (
+        <span className="chip">
           <span>
             Version <bdi>{version}</bdi>
           </span>
-        )}
-        {sourceUrl !== null && (
-          <a className="chip" href={sourceUrl} target="_blank" rel="noreferrer">
-            <Glyph name="external" />
-            Source
-          </a>
-        )}
-      </p>
-      <AppliedLicense license={license} />
+        </span>
+      )}
+      {license !== null && (
+        <Link to={{ page: "license", id: license.id, filter: {} }} className="chip">
+          <Glyph name="license" />
+          <bdi>{license.name}</bdi>
+        </Link>
+      )}
+      {/* The notice about a missing copy is right below. */}
+      <LicenseStateLabel state={license?.state ?? "unknown"} hasCopy={null} />
       {license !== null && <TermMarks terms={license.terms} />}
-      <details>
-        <summary>About This Pack</summary>
-        <About pack={pack} />
-      </details>
+      {sourceUrl !== null && (
+        <a className="chip" href={sourceUrl} target="_blank" rel="noreferrer">
+          <Glyph name="external" />
+          Source
+        </a>
+      )}
     </div>
   );
 }
@@ -70,7 +122,7 @@ export function PackHead({ pack, back }: PackHeadProps) {
 function About({ pack }: { readonly pack: PackDetailsView }) {
   const { description, license, documents, moreDocuments, archives, entitlement, tags } = pack;
   return (
-    <div className="about-pack">
+    <div className="glass about-pack">
       {description !== null && (
         <section>
           <h2>Description</h2>
@@ -82,13 +134,13 @@ function About({ pack }: { readonly pack: PackDetailsView }) {
       {license !== null && (
         <section>
           <h2>License Terms</h2>
-          <LicenseTerms terms={license.terms} />
+          <LicenseTerms terms={license.terms} hasNotes />
         </section>
       )}
       {documents.length > 0 && (
         <section>
           <h2>License Files and Readmes</h2>
-          <div className="lines">
+          <div className="facts">
             <DocumentLinks documents={documents} moreDocuments={moreDocuments} />
           </div>
         </section>

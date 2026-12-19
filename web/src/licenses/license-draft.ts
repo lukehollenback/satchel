@@ -1,5 +1,11 @@
 import type { LicenseDetailsView } from "../../../src/api/contract.ts";
-import { changedFields, type EditDraft, emptyDraft, endSending } from "../edit-draft.ts";
+import {
+  type EditDraft,
+  emptyDraft,
+  endSending,
+  refuse as refuseEdit,
+  settle,
+} from "../edit-draft.ts";
 import {
   inLocalCopy,
   type KnownLicense,
@@ -7,7 +13,7 @@ import {
   type OwnChanges,
   withOwnChanges,
 } from "./known-license.ts";
-import { fieldsOf, type LicenseFields } from "./license-fields.ts";
+import { fieldsOf, isSameText, type LicenseFields } from "./license-fields.ts";
 import {
   choose,
   dropOutdated,
@@ -39,6 +45,11 @@ export interface LicenseDraft {
   readonly confirming: Confirming | null;
   /** The details that the person typed. Null while the license, with its terms, is only read. */
   readonly details: EditDraft<LicenseFields> | null;
+  /**
+   * A save ended, and the license was not read since. Then this is when it was read before. Nothing
+   * can be done until it is read again, because the save may have changed it (AC-U71).
+   */
+  readonly readBeforeEnd: number | null;
   readonly terms: TermDrafts;
   readonly choices: PackChoices;
   /** A license text to add, and the address that it came from. */
@@ -58,6 +69,7 @@ export function firstDraft(license: LicenseDetailsView): LicenseDraft {
     own: null,
     confirming: null,
     details: null,
+    readBeforeEnd: null,
     terms: {},
     choices: firstChoices(license.uses),
     text: "",
@@ -69,29 +81,54 @@ export function firstDraft(license: LicenseDetailsView): LicenseDraft {
 /**
  * The draft beside the state of the license that is shown now. What the person changed themself is
  * known from here on, and what no longer applies is dropped, so that it cannot come back later.
- * Gives the same draft when nothing is to be done.
+ * `readAt` is when that state was read, which is another time also when nothing in it changed. Gives
+ * the same draft when nothing is to be done.
  */
-export function settleDraft(draft: LicenseDraft, license: LicenseDetailsView): LicenseDraft {
-  const { own, confirming } = draft;
-  const learned = own === null || own.shown === license ? draft : learnOwn(draft, license);
+export function settleDraft(
+  draft: LicenseDraft,
+  license: LicenseDetailsView,
+  readAt = 0,
+): LicenseDraft {
+  const { own, confirming, readBeforeEnd } = draft;
+  const isReadSince = readBeforeEnd !== null && readBeforeEnd !== readAt;
+  const isNew = own !== null && (own.shown !== license || isReadSince);
+  const known = isNew ? learnOwn(draft, license) : draft;
+  const learned = isReadSince ? unlock(known) : known;
   const isOld = confirming !== null && confirming.shown !== license;
   const current = isOld ? loseConfirmation(learned) : learned;
-  const terms = dropSaved(current.terms, license.terms);
+  // While a save is under way, what is saved is about to be another one. Who puts a value back then
+  // wants the old one, so it is still to be saved.
+  const isSaving = current.details?.isSending === true;
+  const terms = isSaving ? current.terms : dropSaved(current.terms, license.terms);
   const choices = dropOutdated(current.choices, license.uses);
-  const details = current.details && dropSavedFields(current.details, fieldsOf(license));
+  // Without those that say what is saved already, because they would undo a later edit (AC-U73).
+  const details = current.details && settle(current.details, fieldsOf(license));
   const isSame =
     terms === current.terms && choices === current.choices && details === current.details;
   return isSame ? current : { ...current, terms, choices, details };
 }
 
-/** Without those that say what is saved already, because they would undo a later edit (AC-U73). */
-function dropSavedFields(
-  details: EditDraft<LicenseFields>,
-  saved: LicenseFields,
-): EditDraft<LicenseFields> {
-  const typed = changedFields(details, saved);
-  const isSame = Object.keys(typed).length === Object.keys(details.typed).length;
-  return isSame ? details : { ...details, typed };
+/** The fields to save. */
+export function listFieldEdits(
+  { typed }: EditDraft<LicenseFields>,
+  license: LicenseDetailsView,
+): Partial<LicenseFields> {
+  const saved = fieldsOf(license);
+  const isEdited = ([name, text]: [string, string]): boolean => {
+    const key = name as keyof LicenseFields;
+    return !isSameText(key, text, saved[key]);
+  };
+  return Object.fromEntries(Object.entries(typed).filter(isEdited));
+}
+
+/** When the person left a field, so they are not typing in it any more. */
+export function leaveFields(draft: LicenseDraft, license: LicenseDetailsView): LicenseDraft {
+  return changeDetails(draft, (details) => {
+    const edits = listFieldEdits(details, license);
+    const fields = Object.keys(details.typed) as (keyof LicenseFields)[];
+    const same = fields.filter((key) => !(key in edits));
+    return settle(details, fieldsOf(license), same);
+  });
 }
 
 /** To be called when the page has read the license again after a change of the person's own. */
@@ -124,6 +161,26 @@ function leftToEdit(
   if (details === null || !hasSaved) return details;
   return (
     endSending(details, sent.details) ?? (Object.keys(terms).length === 0 ? null : emptyDraft())
+  );
+}
+
+/** Everything can be done again after a save. */
+function unlock(draft: LicenseDraft): LicenseDraft {
+  const details = draft.details && { ...draft.details, isSending: false };
+  return { ...draft, details, readBeforeEnd: null };
+}
+
+/**
+ * To be called when a save ended in a way that the page has to read the license for, with the time of
+ * the last read. A reason is given when there was no answer, so nobody knows whether it was done.
+ */
+export function endSave(
+  draft: LicenseDraft,
+  readBeforeEnd: number,
+  reason: Error | null = null,
+): LicenseDraft {
+  return changeDetails({ ...draft, readBeforeEnd }, (details) =>
+    reason === null ? details : { ...refuseEdit(details, reason, {}), isSending: true },
   );
 }
 
@@ -198,6 +255,29 @@ export function changeDetails(
   return draft.details === null ? draft : { ...draft, details: change(draft.details) };
 }
 
+type Sent = Pick<OwnChanges, "details" | "terms">;
+
+/**
+ * Nothing was saved, for another reason than that the page was out of date. What was changed since it
+ * was sent is not what was refused, so only the whole is told for it (AC-U177).
+ */
+export function refuseEdits(draft: LicenseDraft, error: Error, sent: Sent): LicenseDraft {
+  return changeDetails(draft, (details) => {
+    // The terms are fields of the same form, and the server names them beside the details.
+    const typed = { ...details.typed, ...draft.terms };
+    const refused = refuseEdit(details, error, { ...sent.details, ...sent.terms }, typed);
+    const isOtherName = refused.taken !== null && details.typed.name !== sent.details.name;
+    const left = isOtherName ? { ...refused, taken: null, problem: null } : refused;
+    const isTold = left.problem !== null || hasMarks(left);
+    return isTold ? left : { ...left, problem: "Nothing was saved." };
+  });
+}
+
+/** Whether a refusal is told at one of the fields. */
+export function hasMarks({ refusals, taken }: EditDraft<LicenseFields>): boolean {
+  return taken !== null || Object.keys(refusals).length > 0;
+}
+
 /** Changes the answer or the note of a term. What was refused was what it held before. */
 export function editTerm(
   draft: LicenseDraft,
@@ -207,12 +287,13 @@ export function editTerm(
   const terms = { ...draft.terms, [key]: { ...draft.terms[key], ...edit } };
   return changeDetails({ ...draft, terms }, (details) => {
     const { [key]: _, ...refusals } = details.refusals;
-    return { ...details, refusals };
+    return { ...details, refusals, problem: details.taken === null ? null : details.problem };
   });
 }
 
-/** Leaves everything as it was saved (AC-U176). */
+/** Leaves everything as it was saved (AC-U176). What is being saved cannot be taken back. */
 export function stopEditing(draft: LicenseDraft): LicenseDraft {
+  if (draft.details?.isSending === true) return draft;
   return { ...draft, details: null, terms: {} };
 }
 
@@ -224,7 +305,7 @@ export function dismissNews(draft: LicenseDraft, license: LicenseDetailsView): L
 
 /** The page was out of date, so nothing is confirmed until the person did something about it. */
 export function refuse(draft: LicenseDraft, refusal: string): LicenseDraft {
-  return { ...draft, refusal, decidedOn: null };
+  return { ...unlock(draft), refusal, decidedOn: null };
 }
 
 /**

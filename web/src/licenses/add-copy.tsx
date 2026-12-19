@@ -101,7 +101,7 @@ export function AddCopy(props: AddCopyProps) {
         onChange={(event) => edit({ text: event.target.value })}
       />
       <TextRow
-        label="Address"
+        label="Source"
         type="url"
         maxLength={MAX_ADDRESS}
         value={draft.address}

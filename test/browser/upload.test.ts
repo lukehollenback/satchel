@@ -11,7 +11,7 @@ import { type BadConnection, openBadConnection } from "../support/bad-connection
 import { openSite, type Site, type SiteOptions } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { dragOver, dropOn } from "../support/drop-files.ts";
-import { passUntil } from "../support/library-page.ts";
+import { boxOf, drawn, passUntil } from "../support/library-page.ts";
 import { sidecarJson } from "../support/sidecars.ts";
 import { tree } from "../support/workspace.ts";
 
@@ -50,7 +50,7 @@ const rowOf = (page: Page, list: "Files" | "Not Added", path: string) =>
     .getByRole("list", { name: list })
     .getByRole("listitem")
     .filter({ has: page.getByText(path, { exact: true }) });
-const told = (page: Page, text: string) =>
+const told = (page: Page, text: string | RegExp) =>
   upload(page).getByRole("status").getByText(text, { exact: true });
 const downloadsOf = ({ root }: Site): string => join(root, "library", "downloads");
 const visibleIn = async (site: Site): Promise<string[]> =>
@@ -813,6 +813,124 @@ test("AC-U116 two fast clicks do no more than one", TEST_TIMEOUT, async (t) => {
   assert.equal(await upload(page).getByRole("group").count(), 1);
   await partIn(page, "d.zip", "Added").waitFor();
 });
+
+test(
+  "AC-U116 AC-U118 a click on Cancel that comes too late closes nothing",
+  TEST_TIMEOUT,
+  async (t) => {
+    const { site, page } = await openInbox(t, {}, [CONFLICT]);
+    const next = await holdFiles(page);
+    const folder = await makeFiles(site, { "notes.txt": "n" });
+    const [archive = ""] = await makeArchives(site, ["a.zip"]);
+    await dropOn(page, [archive, join(folder, "notes.txt")]);
+    const { route } = await next("a.zip");
+    const cancel = await boxOf(button(upload(page), "Cancel"));
+    const [x, y] = [cancel.x + cancel.width / 2, cancel.y + cancel.height / 2];
+    await page.mouse.move(x, y);
+    await route.continue();
+    await told(page, "1 of 2 Added, 1 Refused").waitFor();
+    const close = await boxOf(button(upload(page), "Close"));
+    const isApart = close.y + close.height <= cancel.y || cancel.y + cancel.height <= close.y;
+    assert.ok(isApart, "Close is not where Cancel was.");
+    await page.mouse.click(x, y);
+    await drawn(page);
+    await told(page, "1 of 2 Added, 1 Refused").waitFor();
+  },
+);
+
+test("AC-U116 a row keeps its place while another one is sent again", TEST_TIMEOUT, async (t) => {
+  const { site, page } = await openInbox(t, {}, [/500 \(Internal/]);
+  const error = { code: "internal", message: "It went wrong." };
+  const fail = (route: Route) => route.fulfill({ status: 500, json: { error } });
+  await page.route(FILE, fail);
+  const names = ["a.zip", "b.zip", "c.zip", "d.zip"];
+  await dropOn(page, await makeArchives(site, names));
+  await told(page, "0 of 4 Added, 4 Failed").waitFor();
+  await page.unroute(FILE, fail);
+  const next = await holdFiles(page);
+
+  const again = (name: string) => button(rowOf(page, "Not Added", name), "Send Again");
+  // Those that were listed first are sent, so whatever they lose would move the others.
+  const [first = "", second = "", third = "", last = ""] = await upload(page)
+    .getByRole("list", { name: "Not Added" })
+    .locator("bdi")
+    .allTextContents();
+  const places = async () => [await boxOf(again(third)), await boxOf(again(last))];
+  const before = await places();
+  await again(first).click();
+  await rowOf(page, "Files", first).waitFor();
+  assert.deepEqual(await places(), before, "One file is on its way.");
+  await again(second).click();
+  await rowOf(page, "Files", second).waitFor();
+  assert.deepEqual(await places(), before, "Two files are on their way.");
+  for (const name of [first, second]) await (await next(name)).route.continue();
+  await told(page, "2 of 4 Added, 2 Failed").waitFor();
+  assert.deepEqual(await places(), before, "Both were added.");
+});
+
+test("AC-U118 one that is added after all leaves no empty row", TEST_TIMEOUT, async (t) => {
+  const { site, page } = await openInbox(t, {}, [/500 \(Internal/]);
+  const error = { code: "internal", message: "It went wrong." };
+  const fail = (route: Route) => route.fulfill({ status: 500, json: { error } });
+  await page.route(FILE, fail);
+  await dropOn(page, await makeArchives(site, ["a.zip"]));
+  await upload(page).getByText(error.message).waitFor();
+  await page.unroute(FILE, fail);
+  await button(upload(page), "Send Again").click();
+  await told(page, "Added").waitFor();
+  assert.equal(await upload(page).getByRole("listitem").count(), 0);
+});
+
+test("AC-U88 only the first 20 that were not added are listed", TEST_TIMEOUT, async (t) => {
+  const { site, page } = await openInbox(t, {}, [CONFLICT]);
+  const names = Array.from({ length: 25 }, (_, n) => `note-${n}.txt`);
+  const folder = await makeFiles(site, Object.fromEntries(names.map((name) => [name, "n"])));
+  await dropOn(
+    page,
+    names.map((name) => join(folder, name)),
+  );
+  await told(page, "0 of 25 Added, 25 Refused").waitFor();
+  const list = upload(page).getByRole("list", { name: "Not Added" });
+  assert.equal(await list.getByRole("listitem").count(), 20);
+  await upload(page).getByText("5 More Not Added", { exact: true }).waitFor();
+});
+
+test("AC-U115 the upload stops when 5 failed one after the other", TEST_TIMEOUT, async (t) => {
+  const { site, page } = await openInbox(t, {}, [/500 \(Internal/]);
+  const error = { code: "internal", message: "It went wrong." };
+  const fail = (route: Route) => route.fulfill({ status: 500, json: { error } });
+  await page.route(FILE, fail);
+  const names = Array.from({ length: 12 }, (_, n) => `pack-${n}.zip`);
+  await dropOn(page, await makeArchives(site, names));
+  const alert = upload(page).getByRole("alert");
+  const reason = "Several failed one after the other, so nothing more is sent.";
+  await alert.getByText(reason, { exact: true }).waitFor();
+  await partIn(page, "pack-0.zip and 11 More", "Stopped").waitFor();
+  await page.unroute(FILE, fail);
+  await button(alert, "Go On").click();
+  await told(page, /^\d of 12 Added, \d Failed$/).waitFor();
+  await button(upload(page), "Send All Again").click();
+  await told(page, "All 12 Added").waitFor();
+});
+
+test(
+  "AC-U117 a cancel by keyboard before anything is sent keeps the focus",
+  TEST_TIMEOUT,
+  async (t) => {
+    const { site, page } = await openInbox(t);
+    // The server never answers, so no upload is open.
+    await page.route(OPEN, () => {});
+    await dropOn(page, await makeArchives(site, ["a.zip"]));
+    await partIn(page, "a.zip", "Uploading").waitFor();
+    await button(upload(page), "Cancel").focus();
+    await page.keyboard.press("Enter");
+    // Nothing is lost by it, so nothing is asked.
+    await told(page, "Cancelled").waitFor();
+    assert.equal(await upload(page).getByText("Cancel what is not added yet?").count(), 0);
+    await upload(page).locator("[role=group]:focus").waitFor();
+    assert.deepEqual(await visibleIn(site), []);
+  },
+);
 
 test("AC-U88 many files show the total and no line for each", TEST_TIMEOUT, async (t) => {
   const { site, page } = await openInbox(t);

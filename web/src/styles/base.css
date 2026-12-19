@@ -549,6 +549,26 @@ main::-webkit-scrollbar-track {
   white-space: nowrap;
 }
 
+/* The beginning gives way, and the end stays. */
+.file-name {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.file-name > [data-text] {
+  white-space: pre;
+}
+
+.file-name > [data-text]:not(.cut) {
+  flex: none;
+}
+
+.file-name > [data-text]::before {
+  content: attr(data-text);
+}
+
 .quiet {
   color: var(--quiet);
 }
@@ -580,6 +600,19 @@ main::-webkit-scrollbar-track {
   padding: 4px 8px;
   border-radius: var(--pill);
   background: var(--slot);
+}
+
+/* No word is beside this one, so it has to be seen by itself. */
+.mark > .warn {
+  display: flex;
+  margin: -1px -3px -1px 0;
+  padding: 1px;
+  border-radius: 4px;
+  background: var(--tile-warn);
+}
+
+.mark > .warn > .glyph {
+  color: var(--tile-warn-ink);
 }
 
 /* An answer that comes at once shows no word about waiting. */

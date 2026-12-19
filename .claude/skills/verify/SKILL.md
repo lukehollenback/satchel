@@ -102,7 +102,7 @@ A request that changes something needs `Sec-Fetch-Site: same-origin` or the righ
 
 `node scripts/bench-serve.ts` measures AC-A18 with the real program and a pack of 20,000 files, in about 15 seconds. Run nothing else meanwhile. It starts requests at a fixed rate, because one that asks again only after an answer counts a long block once and shows nothing. For comparison, on an M-series Mac the 95th percentile is about 30 ms, and about 830 ms when `src/db/immediate-dialect.ts` does not give way.
 
-`node scripts/bench-edits.ts <folder>` measures AC-D12 on a new library of `node scripts/make-synthetic-library.ts <folder> 100000 600`, which it changes: a collection and a tag that every asset has are renamed, merged and removed while requests are asked for.
+`node scripts/bench-edits.ts <folder>` measures AC-D12 on a new library of `node scripts/make-synthetic-library.ts <folder> 100000 600`, which it changes: a collection and a tag that every asset has are renamed, merged and removed while requests are asked for. For comparison, on an M-series Mac each takes 14 to 18 seconds and the longest block is 310 to 430 ms, and 1.2 to 2 seconds when SQLite joins the parts of its index of words by itself.
 
 `node scripts/bench-pages.ts <folder>` measures AC-U1 with the real program and the browser of the tests, on a library that `node scripts/make-synthetic-library.ts <folder>` made. It scrolls the library and the largest pack to the end, moves the slider for the size, and prints how long the frames took and how many cells were in the page. Run nothing else meanwhile. The files of that library do not exist, so generated pictures stand for the previews.
 

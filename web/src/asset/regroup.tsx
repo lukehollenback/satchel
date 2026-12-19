@@ -6,10 +6,16 @@ import { keepEnterFromChoices } from "../keep-enter.ts";
 import { Problem } from "../licenses/problem.tsx";
 import { CopyPath } from "./copy-path.tsx";
 import { MergeForm } from "./merge-form.tsx";
+import {
+  closeRegroup,
+  type MergeDraft,
+  openRegroup,
+  type RegroupDraft,
+  type RegroupForm,
+  type SplitDraft,
+} from "./regroup-draft.ts";
 import type { Regrouped } from "./regrouped.tsx";
 import { SplitForm } from "./split-form.tsx";
-
-export type RegroupForm = "split" | "merge";
 
 interface RegroupSteps {
   readonly asset: AssetDetailsView;
@@ -17,16 +23,17 @@ interface RegroupSteps {
 }
 
 export interface RegroupProps extends RegroupSteps {
-  readonly open: RegroupForm | null;
-  readonly onOpen: (form: RegroupForm | null) => void;
+  /** The form that is open, with what was chosen and typed in it. */
+  readonly draft: RegroupDraft | undefined;
 }
 
 /** What is done with the files: copy their path, or correct which belong together (spec §5.4). */
-export function Regroup({ asset, onDone, open, onOpen }: RegroupProps) {
+export function Regroup({ asset, onDone, draft }: RegroupProps) {
   /** The form that was cancelled, whose button gets the focus back. */
-  const cancelled = useRef<typeof open>(null);
+  const cancelled = useRef<RegroupForm | null>(null);
   const split = useRef<HTMLButtonElement>(null);
   const merge = useRef<HTMLButtonElement>(null);
+  const open = draft?.form ?? null;
   useEffect(() => {
     if (open !== null || cancelled.current === null) return;
     (cancelled.current === "split" ? split : merge).current?.focus();
@@ -37,24 +44,34 @@ export function Regroup({ asset, onDone, open, onOpen }: RegroupProps) {
     asset,
     onCancel: () => {
       cancelled.current = open;
-      onOpen(null);
+      closeRegroup(asset.id);
     },
     onDone: (done: Regrouped) => {
-      onOpen(null);
+      closeRegroup(asset.id);
       onDone(done);
     },
   };
-  if (open === "split") return <SplitForm {...form} />;
-  if (open === "merge") return <MergeForm {...form} />;
+  if (draft?.form === "split") return <SplitForm {...form} draft={draft} />;
+  if (draft?.form === "merge") return <MergeForm {...form} draft={draft} />;
   return (
     <CopyPath path={asset.path}>
       {asset.files.length > 1 && (
-        <button ref={split} type="button" className="plain" onClick={() => onOpen("split")}>
+        <button
+          ref={split}
+          type="button"
+          className="plain"
+          onClick={() => openRegroup(asset.id, "split")}
+        >
           <Glyph name="split" />
           Split Asset
         </button>
       )}
-      <button ref={merge} type="button" className="plain" onClick={() => onOpen("merge")}>
+      <button
+        ref={merge}
+        type="button"
+        className="plain"
+        onClick={() => openRegroup(asset.id, "merge")}
+      >
         <Glyph name="merge" />
         Merge
       </button>
@@ -62,7 +79,8 @@ export function Regroup({ asset, onDone, open, onOpen }: RegroupProps) {
   );
 }
 
-export interface RegroupFormProps extends RegroupSteps {
+export interface RegroupFormProps<T extends SplitDraft | MergeDraft> extends RegroupSteps {
+  readonly draft: T;
   readonly onCancel: () => void;
 }
 
@@ -98,7 +116,7 @@ export function FormFrame({
   useEffect(() => form.current?.focus(), []);
   const submit = (event: SubmitEvent): void => {
     event.preventDefault();
-    if (canSend && !isForetelling) onSend();
+    if (canSend && !isForetelling && !isPending) onSend();
   };
   return (
     <form

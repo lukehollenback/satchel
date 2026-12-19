@@ -1,6 +1,6 @@
 import type { EditLicenseRequest, LicenseDetailsView } from "../../../src/api/contract.ts";
+import { line, MAX_LABEL, MAX_PROSE, prose } from "../../../src/rules/value-fields.ts";
 import type { GlyphName } from "../glyphs.ts";
-import { cleanNote } from "./term-drafts.ts";
 
 type FieldKey = keyof NonNullable<EditLicenseRequest["details"]>;
 
@@ -17,16 +17,14 @@ export interface LicenseField {
   readonly isLong?: boolean;
 }
 
-const MAX_LINE = 300;
-
 /** In the order of the form. */
 export const LICENSE_FIELDS: readonly LicenseField[] = [
-  { key: "name", label: "Name", glyph: "license", maxLength: MAX_LINE },
-  { key: "version", label: "Version", glyph: "license", maxLength: MAX_LINE },
-  { key: "publisher", label: "Publisher", glyph: "license", maxLength: MAX_LINE },
-  { key: "spdxId", label: "SPDX ID", glyph: "license", maxLength: MAX_LINE },
+  { key: "name", label: "Name", glyph: "license", maxLength: MAX_LABEL },
+  { key: "version", label: "Version", glyph: "license", maxLength: MAX_LABEL },
+  { key: "publisher", label: "Publisher", glyph: "license", maxLength: MAX_LABEL },
+  { key: "spdxId", label: "SPDX ID", glyph: "license", maxLength: MAX_LABEL },
   { key: "url", label: "Source", glyph: "external", maxLength: 2048 },
-  { key: "creditText", label: "Credit Text", glyph: "license", maxLength: 10_000, isLong: true },
+  { key: "creditText", label: "Credit Text", glyph: "license", maxLength: MAX_PROSE, isLong: true },
 ];
 
 /** With an empty text for what is not known. */
@@ -35,7 +33,22 @@ export function fieldsOf(license: LicenseDetailsView): LicenseFields {
   return Object.fromEntries(values) as LicenseFields;
 }
 
+/** Only white space around it is different, which is never saved (AC-U73). */
+export function isSameText(key: FieldKey, typed: string, saved: string): boolean {
+  return cleanField(key, typed) === saved;
+}
+
 /** As the server keeps them, so that white space around one is no news later. */
 export function cleanFields(fields: Partial<LicenseFields>): Partial<LicenseFields> {
-  return Object.fromEntries(Object.entries(fields).map(([key, text]) => [key, cleanNote(text)]));
+  return Object.fromEntries(
+    Object.entries(fields).map(([key, text]) => [key, cleanField(key as FieldKey, text)]),
+  );
+}
+
+const short = line(MAX_LABEL);
+
+function cleanField(key: FieldKey, text: string): string {
+  if (key === "url") return text.trim();
+  // One that is too long is refused, so it stays as it is.
+  return (key === "creditText" ? prose : short).safeParse(text).data ?? text;
 }

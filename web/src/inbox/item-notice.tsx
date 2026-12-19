@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import type { DecideRequest, DismissRequest, InboxItemView } from "../../../src/api/contract.ts";
 import type { Address } from "../address.ts";
 import { sendJson } from "../api.ts";
+import { FileName } from "../file-name.tsx";
 import { Link } from "../navigation.tsx";
 import { Notice, NoticeList, type NoticeSubject } from "../notice.tsx";
 import type { NoticeType } from "../notice-words.ts";
@@ -241,7 +242,7 @@ function HeldArchive({ item }: { readonly item: ItemOf<"possible-update"> }) {
   const overlap = describeOverlap(item);
   return (
     <span className="held-archive" title={item.path}>
-      <bdi className="cut">{nameOfFile(item.path)}</bdi>
+      <FileName>{nameOfFile(item.path)}</FileName>
       {overlap !== null && <span>{overlap}</span>}
     </span>
   );
@@ -396,6 +397,8 @@ function FileMissing({ item, on, tell }: NoticeOf<"file-missing">) {
 
 function ReadyForReview({ item, on, tell }: NoticeOf<"ready-for-review">) {
   const actions = useItemActions(item, "The review", tell);
+  // On the page of one pack, nobody expects to dismiss it for the others too.
+  const isForOthers = packOf(on) !== null && item.packCount > 1;
   return (
     <Notice
       type={item.type}
@@ -407,7 +410,9 @@ function ReadyForReview({ item, on, tell }: NoticeOf<"ready-for-review">) {
           <Link to={{ page: "library", filter: { status: ["analyzed"] } }} className="act">
             Review
           </Link>
-          <ActionButton label="Dismiss" actions={actions} action={dismissal(item)} />
+          {!isForOthers && (
+            <ActionButton label="Dismiss" actions={actions} action={dismissal(item)} />
+          )}
         </>
       }
     />

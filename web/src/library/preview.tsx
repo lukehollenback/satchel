@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type { AssetCardView } from "../../../src/api/contract.ts";
+import { Glyph } from "../glyph.tsx";
 import { isViewableModel, KIND_NAMES, nameOfFile } from "../words.ts";
 import { type PreviewSize, readPreview, type Size } from "./read-preview.ts";
 
@@ -81,7 +82,10 @@ export function useMoment(): boolean {
 function NoPreview({ card: { kind, path } }: { readonly card: AssetCardView }) {
   return (
     <span className="no-preview">
-      <b>{KIND_NAMES[kind]}</b>
+      <b>
+        <Glyph name={kind} />
+        {KIND_NAMES[kind]}
+      </b>
       <span dir="auto">{nameOfFile(path)}</span>
     </span>
   );

@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import type {
@@ -8,13 +9,14 @@ import type {
   EditLicenseRequest,
   LicenseDetailsView,
 } from "../../../src/api/contract.ts";
-import { ApiError, sendJson } from "../api.ts";
-import { beginSending, changedFields, refuse as refuseEdit } from "../edit-draft.ts";
+import { sendJson } from "../api.ts";
+import { beginSending } from "../edit-draft.ts";
 import { Glyph } from "../glyph.tsx";
 import { ItemNotices } from "../inbox/item-notice.tsx";
 import { keepEnterFromChoices } from "../keep-enter.ts";
 import { LicenseStateLabel } from "../license-state.tsx";
 import { go, readCurrentAddress } from "../navigation.tsx";
+import { keyOfRead } from "../queries.ts";
 import { formatCount } from "../words.ts";
 import { CopySection } from "./copy-section.tsx";
 import { changeDraft, moveDraft, useLicenseDraft } from "./draft-store.ts";
@@ -26,22 +28,27 @@ import {
   choosePacks,
   dismissNews,
   editTerm,
+  endSave,
+  hasMarks,
   keepChoices,
   learnOwn,
+  leaveFields,
+  listFieldEdits,
   loseConfirmation,
   noteOwn,
   refuse,
+  refuseEdits,
   startConfirmation,
   startEditing,
   stopEditing,
 } from "./license-draft.ts";
-import { fieldsOf, type LicenseFields } from "./license-fields.ts";
+import type { LicenseFields } from "./license-fields.ts";
 import { isChosen, type LicenseUse } from "./pack-choices.ts";
 import { describePacks, stateOf } from "./pack-counts.ts";
 import { PackList } from "./pack-list.tsx";
 import { listTermEdits, type TermDrafts } from "./term-drafts.ts";
 import { TermList } from "./term-list.tsx";
-import { problemOf, useChange } from "./use-change.ts";
+import { isOutdated, problemOf, useChange } from "./use-change.ts";
 import { WhatChanged } from "./what-changed.tsx";
 
 interface Edit {
@@ -50,17 +57,30 @@ interface Edit {
   readonly drafts: TermDrafts;
 }
 
+export interface LicenseViewProps {
+  readonly license: LicenseDetailsView;
+  /** When it was read. */
+  readonly readAt: number;
+}
+
 /** One license with all that a person decides about it (spec §11). */
-export function LicenseView({ license }: { readonly license: LicenseDetailsView }) {
+export function LicenseView({ license, readAt }: LicenseViewProps) {
   const { id, name, url, uses, packs } = license;
   const state = stateOf(packs);
-  const draft = useLicenseDraft(license);
+  // A notice says it already, except when only packs that are ignored wait for it.
+  const isToldByNotice = license.notices.some((notice) => notice.type === "confirm-license");
+  const draft = useLicenseDraft(license, readAt);
   const { known, decidedOn, confirming, choices, refusal, madeFrom, details } = draft;
   const isEditing = details !== null;
   const [result, setResult] = useState<string | null>(null);
   const news = useRef<HTMLElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const copyField = useRef<HTMLTextAreaElement>(null);
+  const hadFocus = useRef(false);
+  const client = useQueryClient();
+  const address = keyOfRead(`/licenses/${id}`);
+  /** Also when the page was left in the meantime. */
+  const lastRead = (): number => client.getQueryState(address)?.dataUpdatedAt ?? 0;
 
   const newTerms = useMemo(() => termNews(known, license), [known, license]);
   const hasEditNews = newTerms.size > 0 || describeDetails(known, license).length > 0;
@@ -86,20 +106,25 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
   };
 
   const save = useChange({
-    send: async ({ request }: Edit) => {
+    send: ({ request }: Edit) => {
       changeDraft(id, (before) => changeDetails(before, beginSending));
-      try {
-        return await sendJson<Created>("PATCH", `/licenses/${id}`, request);
-      } catch (error) {
-        changeDraft(id, (before) =>
-          changeDetails(before, (typed) => refuseEdit(typed, error as Error)),
-        );
-        throw error;
+      return sendJson<Created>("PATCH", `/licenses/${id}`, request);
+    },
+    onFailed: (isRefused, error, { request, drafts }) => {
+      // A page that is out of date waits for the new state, which `onConflict` tells.
+      if (isOutdated(error)) return;
+      if (isRefused) {
+        const sent = { details: request.details, terms: drafts };
+        changeDraft(id, (before) => refuseEdits(before, error, sent));
+        return;
       }
+      changeDraft(id, (before) => endSave(before, lastRead(), error));
+      // When that fails too, the page does it again as soon as Satchel answers (AC-U21).
+      void client.invalidateQueries({ queryKey: address });
     },
     onSent: (saved, { request, drafts }) => {
       const own = { details: request.details, terms: drafts };
-      changeDraft(id, (before) => noteOwn(before, license, own));
+      changeDraft(id, (before) => endSave(noteOwn(before, license, own), lastRead()));
       if (saved.id === id) return;
       moveDraft(license, saved.id);
       // Who opened another page in the meantime stays there (AC-U77).
@@ -138,22 +163,24 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
     [id, license],
   );
 
+  // The draft knows of a save that was sent before a look at another page.
+  const isSaving = save.isPending || details?.isSending === true || draft.readBeforeEnd !== null;
+  const isBusy = isSaving || confirm.isPending || confirming !== null;
   const edit = (): void => {
     clearResult();
     flushSync(() => changeDraft(id, startEditing));
     form.current?.querySelector("input")?.focus();
   };
   const cancel = (): void => {
+    if (isBusy) return;
     clearResult();
-    save.reset();
     changeDraft(id, stopEditing);
   };
-  const isBusy = save.isPending || confirm.isPending || confirming !== null;
   // It could go over something that the person did not read yet (AC-U70).
   const isSaveHeld = refusal !== null || hasEditNews;
   const saveEdits = (): void => {
     if (details === null || isBusy || isSaveHeld) return;
-    const fields = changedFields(details, fieldsOf(license));
+    const fields = listFieldEdits(details, license);
     const terms = listTermEdits(license.terms, draft.terms);
     // Nothing is written, so there is nothing to say either.
     if (Object.keys(fields).length + Object.keys(terms).length === 0) {
@@ -169,11 +196,10 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
   };
 
   // What is wrong with a field is told there, until the person changes it.
-  const isMarked =
-    isEditing && (details.taken !== null || Object.keys(details.refusals).length > 0);
-  const isAboutFields = save.error instanceof ApiError && save.error.fields !== undefined;
-  const otherProblem = isAboutFields ? null : problemOf(save.error);
-  const saveProblem = isMarked ? "Nothing was saved. Change what is marked." : otherProblem;
+  const saveProblem =
+    isEditing && hasMarks(details)
+      ? "Nothing was saved. Change what is marked."
+      : (details?.problem ?? null);
 
   return (
     <>
@@ -194,7 +220,7 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
         </div>
       </div>
       <p className="facts">
-        {state !== null && <LicenseStateLabel state={state} hasCopy={null} />}
+        {state !== null && !isToldByNotice && <LicenseStateLabel state={state} hasCopy={null} />}
         <span className="chip">
           <Glyph name="pack" />
           {describePacks(packs)}
@@ -236,6 +262,7 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
             clearResult();
             changeDraft(id, (before) => changeDetails(before, change));
           }}
+          onLeave={() => changeDraft(id, (before) => leaveFields(before, license))}
         />
         <TermList
           terms={license.terms}
@@ -249,7 +276,7 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
           }}
         />
         {/* Enter in a field does what "Save" in the bar does. */}
-        {isEditing && <button type="submit" hidden />}
+        {isEditing && <SubmitByEnter hadFocus={hadFocus} />}
       </form>
       <CopySection
         license={license}
@@ -263,9 +290,11 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
       <LicenseBar
         license={license}
         isEditing={isEditing}
+        hadFocus={hadFocus}
         chosenCount={chosen.length}
         isBusy={isBusy}
         isUnanswered={confirming !== null && !confirm.isPending}
+        isSaveUnanswered={isSaving && !save.isPending}
         isSaveHeld={isSaveHeld}
         hasNews={refusal !== null || changes.length > 0}
         isUndecided={isUndecided}
@@ -277,7 +306,6 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
         onCancel={cancel}
         onConfirm={() => {
           clearResult();
-          save.reset();
           changeDraft(id, (before) => startConfirmation(before, license, chosen));
           confirm.make({
             revision: license.revision,
@@ -287,4 +315,19 @@ export function LicenseView({ license }: { readonly license: LicenseDetailsView 
       />
     </>
   );
+}
+
+/**
+ * Lets Enter in a field send the form. It goes away with the fields, so it notes whether one of them
+ * had the focus, which the bar takes over then (AC-U130).
+ */
+function SubmitByEnter({ hadFocus }: { readonly hadFocus: RefObject<boolean> }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const form = button.current?.form;
+    return () => {
+      hadFocus.current = form?.contains(document.activeElement) === true;
+    };
+  }, [hadFocus]);
+  return <button ref={button} type="submit" hidden />;
 }

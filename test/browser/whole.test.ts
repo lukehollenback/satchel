@@ -187,7 +187,7 @@ test(
     await waitForPacks(page, ["Hill", "Meadow"]);
     await tabTo(page, cells.first());
     await keyboard.press("ArrowRight");
-    const oak = page.getByRole("link", { name: "Oak, license not confirmed" });
+    const oak = page.getByRole("link", { name: "Oak", exact: true });
     await untilFocused(oak, "the next asset");
     const oakId = await focusedCell(page);
 
@@ -263,15 +263,16 @@ test(
     await page.getByRole("link", { name: "Library", exact: true }).click();
     const all = ["Brook", "Dune", "Hill", "Lake", "Meadow"];
     await waitForPacks(page, all);
-    const licenseOn = async (name: string) =>
-      (await shelfOf(page, name).locator(".license").innerText()).split("\n");
     for (const [name, license] of [
       ["Meadow", "Field License"],
       ["Lake", "River License"],
     ] as const) {
-      const shown = await licenseOn(name);
-      assert.ok(shown.includes(license), `${name} has ${shown.join()}`);
-      assert.ok(shown.includes("Not Confirmed"), `${name} has ${shown.join()}`);
+      await shelfOf(page, name).getByRole("link", { name, exact: true }).click();
+      const facts = page.getByRole("main").locator(".facts").first();
+      await facts.getByRole("link", { name: license }).waitFor();
+      await facts.getByText("Not Confirmed", { exact: true }).waitFor();
+      await page.goBack();
+      await waitForPacks(page, all);
     }
     const filters = page.getByRole("complementary", { name: "Filters" });
     await filters.getByRole("button", { name: /^Water/ }).click();
@@ -325,7 +326,7 @@ test(
     const size = page.getByRole("slider", { name: "Size" });
     // The smallest cells, of which the most are in the view.
     await size.press("Home");
-    await wheelTo(page, page.getByRole("link", { name: /^Stone 4999,/ }));
+    await wheelTo(page, page.getByRole("link", { name: /^Stone 4999\b/ }));
     const [top = assert.fail()] = await seen(page, "whole");
     for (const key of ["End", "Home", ...Array.from({ length: 10 }, () => "ArrowRight")]) {
       await size.press(key);

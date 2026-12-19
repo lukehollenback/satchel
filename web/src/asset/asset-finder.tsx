@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useState } from "react";
+import type { KeyboardEvent } from "react";
 
 import type { AssetCardView, PackAssets } from "../../../src/api/contract.ts";
 import { LeavingButton } from "../leaving-button.tsx";
@@ -15,14 +15,16 @@ export interface AssetFinderProps {
   /** The one that is not offered, because it is chosen already. */
   readonly leftOutId: string;
   readonly chosenIds: ReadonlySet<string>;
+  /** What is looked for. */
+  readonly text: string;
+  readonly onType: (text: string) => void;
   readonly onAdd: (card: AssetCardView) => void;
   readonly onLeaveOut: (id: string) => void;
 }
 
 /** Finds assets of a pack by what is known of them, and lets a person choose some. */
 export function AssetFinder(props: AssetFinderProps) {
-  const { packId, leftOutId, chosenIds, onAdd, onLeaveOut } = props;
-  const [text, setText] = useState("");
+  const { packId, leftOutId, chosenIds, text, onType, onAdd, onLeaveOut } = props;
   const query = useSettled(text.trim(), SEARCH_DELAY_MS);
   const params = new URLSearchParams({ limit: String(FOUND_AT_ONCE) });
   if (query !== "") params.set("query", query);
@@ -44,7 +46,7 @@ export function AssetFinder(props: AssetFinderProps) {
         maxLength={MAX_SEARCH}
         value={text}
         onKeyDown={keepForm}
-        onChange={({ target }) => setText(target.value)}
+        onChange={({ target }) => onType(target.value)}
       />
       <ul className="choices">
         {cards.map((card) => (

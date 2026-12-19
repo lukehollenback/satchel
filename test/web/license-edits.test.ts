@@ -3,7 +3,8 @@ import { test } from "node:test";
 
 import type { LicenseDetailsView } from "../../src/api/contract.ts";
 import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
-import { changeField } from "../../web/src/edit-draft.ts";
+import { ApiError } from "../../web/src/api.ts";
+import { beginSending, changeField, emptyDraft, newsOf } from "../../web/src/edit-draft.ts";
 import { markDirections } from "../../web/src/licenses/direction-marks.ts";
 import { knownOf } from "../../web/src/licenses/known-license.ts";
 import { describeChanges, describeDetails } from "../../web/src/licenses/license-changes.ts";
@@ -11,6 +12,7 @@ import {
   changeDetails,
   choosePacks,
   dismissNews,
+  editTerm,
   firstDraft,
   keepChoices,
   type LicenseDraft,
@@ -19,6 +21,7 @@ import {
   loseConfirmation,
   noteOwn,
   refuse,
+  refuseEdits,
   settleDraft,
   startConfirmation,
   startEditing,
@@ -308,6 +311,11 @@ test("AC-U72 AC-U177 what is said about a license is known, and changes of it ar
   const sent = { version: "", name: " Other ", creditText: "New.\n" };
   const own = noteOwn(firstDraft(before), before, { details: sent });
   assert.deepEqual(textsOf(settleDraft(own, after), after), []);
+  // A break in a short field becomes a space there, and stays a break in a long one.
+  const lines = { name: "Other\t2", creditText: "a\tb" };
+  const named = license({ name: "Other 2", creditText: "a\tb", version: "1.0", url: before.url });
+  const ownLines = noteOwn(firstDraft(before), before, { details: lines });
+  assert.deepEqual(textsOf(settleDraft(ownLines, named), named), []);
 });
 
 test("AC-U31 AC-U73 the details stay open for what is not saved yet", () => {
@@ -333,6 +341,54 @@ test("AC-U31 AC-U73 the details stay open for what is not saved yet", () => {
   const back = settleDraft(type(draft, { version: "1.0" }), before);
   assert.deepEqual(back.details?.typed, { publisher: "Some" });
   assert.equal(stopEditing(back).details, null);
+  // What someone else saves then is what the next change begins with, and no news about it.
+  const newer = license({ version: "3.0" });
+  const again = changeDetails(settleDraft(back, newer), (details) =>
+    changeField(details, fieldsOf(newer), "version", "4.0"),
+  );
+  assert.equal(again.details && newsOf(again.details, fieldsOf(newer), "version"), undefined);
+});
+
+test("AC-U73 AC-U177 what is put back while it is being saved stays", () => {
+  const before = license({ version: "1.0" });
+  const typeVersion = (draft: LicenseDraft, version: string) =>
+    settleDraft(
+      changeDetails(draft, (details) => changeField(details, fieldsOf(before), "version", version)),
+      before,
+    );
+  const own = { details: { version: "2.0" }, terms: { ai_training: { value: "no" } } } as const;
+  const typed = { ...typeVersion(startEditing(firstDraft(before)), "2.0"), terms: own.terms };
+  const sending = changeDetails(typed, beginSending);
+  const back = editTerm(typeVersion(sending, "1.0"), "ai_training", { value: "unknown" });
+  const after = license({ version: "2.0", terms: terms({ ai_training: { value: "no" } }) });
+  const saved = settleDraft(noteOwn(settleDraft(back, before), before, own), after);
+  assert.deepEqual(saved.details?.typed, { version: "1.0" });
+  assert.deepEqual(saved.terms, { ai_training: { value: "unknown" } });
+  assert.equal(saved.details?.isSending, false);
+});
+
+test("AC-D17 AC-U177 a refusal is shown only for what was sent", () => {
+  const before = license();
+  const sent = {
+    details: { version: "2.0", url: "ftp://a" },
+    terms: { ai_training: { note: "a" }, seat_limited: { note: "b" } },
+  };
+  const sending: LicenseDraft = {
+    ...firstDraft(before),
+    terms: sent.terms,
+    details: beginSending({ ...emptyDraft<LicenseFields>(), typed: sent.details }),
+  };
+  const refusal = (more: Partial<ConstructorParameters<typeof ApiError>[3]>) =>
+    new ApiError(400, "bad_request", "No.", more);
+  const fields = { url: "Not this.", ai_training: "Too long.", seat_limited: "Too long." };
+  const changed = editTerm(sending, "seat_limited", { note: "c" });
+  const refused = refuseEdits(changed, refusal({ fields }), sent).details;
+  assert.deepEqual(refused?.refusals, { url: "Not this.", ai_training: "Too long." });
+  assert.equal(refused?.isSending, false);
+
+  // When all of it was changed, nothing is marked, and the person still learns of it.
+  const other = refuseEdits(changed, refusal({ fields: { seat_limited: "Too long." } }), sent);
+  assert.deepEqual([other.details?.refusals, other.details?.problem], [{}, "Nothing was saved."]);
 });
 
 test("AC-U75 characters that turn the direction of text are written as codes", () => {

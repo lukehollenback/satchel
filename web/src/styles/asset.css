@@ -44,9 +44,19 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  width: fit-content;
+  max-width: 100%;
   min-height: 24px;
   font-weight: 600;
   text-decoration: none;
+}
+
+.asset-pack > bdi {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .asset-pack:hover {
@@ -151,16 +161,6 @@
 /* The rows begin where the text above them begins. */
 .asset .kv {
   padding-inline: 0;
-}
-
-.applied-license {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 16px;
-}
-
-.applied-license > a {
-  min-width: 0;
 }
 
 .license-card > h2 {
@@ -362,6 +362,11 @@
 /* What is empty stays for a screen reader, and takes no room. */
 .asset > * + *:not(:empty) {
   margin-top: 10px;
+}
+
+/* It belongs to the lines above it. */
+.asset > .asset-pack {
+  margin-top: 0;
 }
 
 .asset > .stage-acts {
