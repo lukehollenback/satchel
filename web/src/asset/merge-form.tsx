@@ -1,25 +1,20 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useId } from "react";
 
-import type {
-  AssetCardView,
-  AssetDetailsView,
-  MergeAssetsRequest,
-  Merged,
-} from "../../../src/api/contract.ts";
+import type { AssetDetailsView, MergeAssetsRequest, Merged } from "../../../src/api/contract.ts";
 import { sendJson } from "../api.ts";
 import { Name } from "../inbox/item-frame.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
 import { keyOfRead, useReadAll } from "../queries.ts";
+import { useUnsaved } from "../use-edit.ts";
 import { formatCount } from "../words.ts";
 import { AssetFinder } from "./asset-finder.tsx";
 import { FormFrame, type RegroupFormProps } from "./regroup.tsx";
+import { changeMerge, type MergeChoice, type MergeDraft } from "./regroup-draft.ts";
 import { useRegroup } from "./use-regroup.ts";
 
 /** The files of one that are named in the list. The panel of the asset has all of them. */
 const FILES_SHOWN = 3;
-
-type Chosen = Pick<AssetCardView, "id" | "name">;
 
 interface MergeInput {
   readonly kept: AssetDetailsView;
@@ -36,38 +31,40 @@ async function sendMerge({ kept, others }: MergeInput) {
 }
 
 /** Puts the files of several assets of one pack into one of them. */
-export function MergeForm({ asset, onDone, onCancel }: RegroupFormProps) {
+export function MergeForm({ asset, draft, onDone, onCancel }: RegroupFormProps<MergeDraft>) {
   const client = useQueryClient();
-  const [added, setAdded] = useState<readonly Chosen[]>([]);
-  const [keptId, setKeptId] = useState(asset.id);
-  const chosen: readonly Chosen[] = [asset, ...added];
+  const { added, keptId, search, isSending, problem } = draft;
+  const chosen: readonly MergeChoice[] = [asset, ...added];
   // A card has no revision and no files, so each one is read as its own panel would.
   const read = useReadAll<AssetDetailsView>(added.map(({ id }) => `/assets/${id}`));
   const details = [asset, ...read.flatMap(({ data }) => data ?? [])];
   const kept = details.find(({ id }) => id === keptId);
   const others = details.filter(({ id }) => id !== keptId);
   const isRead = kept !== undefined && details.length === chosen.length;
-  const { make, isPending, problem } = useRegroup<MergeInput>({
+  const make = useRegroup<MergeInput>({
+    assetId: asset.id,
     send: sendMerge,
     shownIds: chosen.map(({ id }) => id),
     onDone,
   });
 
-  const add = (card: Chosen): void => {
+  const add = (card: MergeChoice): void => {
     // It may have been read long ago, and what is merged has to be what is there now.
     void client.invalidateQueries({ queryKey: keyOfRead(`/assets/${card.id}`) });
-    setAdded([...added, card]);
+    changeMerge(asset.id, { added: [...added, { id: card.id, name: card.name }] });
   };
   const leaveOut = (id: string): void => {
-    setAdded(added.filter((one) => one.id !== id));
-    if (keptId === id) setKeptId(asset.id);
+    changeMerge(asset.id, {
+      added: added.filter((one) => one.id !== id),
+      keptId: keptId === id ? asset.id : keptId,
+    });
   };
   return (
     <FormFrame
       title="Merge"
       action={added.length === 0 ? "Merge" : `Merge ${formatCount(chosen.length, "Asset")}`}
       canSend={added.length > 0 && isRead}
-      isPending={isPending}
+      isPending={isSending}
       problem={problem}
       onSend={() => {
         if (kept !== undefined) make({ kept, others });
@@ -77,6 +74,8 @@ export function MergeForm({ asset, onDone, onCancel }: RegroupFormProps) {
       <AssetFinder
         packId={asset.packId}
         leftOutId={asset.id}
+        text={search}
+        onType={(text) => changeMerge(asset.id, { search: text })}
         chosenIds={new Set(added.map(({ id }) => id))}
         onAdd={add}
         onLeaveOut={leaveOut}
@@ -87,7 +86,7 @@ export function MergeForm({ asset, onDone, onCancel }: RegroupFormProps) {
           details={details}
           problems={read.map(({ error }) => error?.message ?? null)}
           keptId={keptId}
-          onKeep={setKeptId}
+          onKeep={(id) => changeMerge(asset.id, { keptId: id })}
           onLeaveOut={leaveOut}
         />
       )}
@@ -122,7 +121,7 @@ function Foretold({ kept, others }: MergeInput) {
 }
 
 interface MergedAssetsProps {
-  readonly chosen: readonly Chosen[];
+  readonly chosen: readonly MergeChoice[];
   /** Of those that were read. */
   readonly details: readonly AssetDetailsView[];
   /** Why one could not be read, for each one after the first. */
@@ -135,6 +134,7 @@ interface MergedAssetsProps {
 function MergedAssets(props: MergedAssetsProps) {
   const { chosen, details, problems, keptId, onKeep, onLeaveOut } = props;
   const group = useId();
+  const unsaved = useUnsaved(chosen.map(({ id }) => id));
   return (
     <fieldset>
       <legend>Name to Keep</legend>
@@ -159,6 +159,9 @@ function MergedAssets(props: MergedAssetsProps) {
                 </LeavingButton>
               )}
               {one !== undefined && <FileNames files={one.files} />}
+              {id !== keptId && unsaved.includes(id) && (
+                <p className="no">Its changes are not saved and will be lost.</p>
+              )}
               {problem !== null && <p className="no">{problem}</p>}
             </li>
           );
