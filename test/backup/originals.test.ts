@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { listInbox } from "../../src/query/inbox.ts";
@@ -239,3 +239,37 @@ test("AC-S25 AC-S38 a save that only a hidden file has after a kill is kept", ()
     assert.deepEqual([await read(lib, ORIGINAL), await read(lib, SECOND)], [OLD, saved]);
     assert.ok(!(await namesIn(lib)).some((name) => name.startsWith(".")));
   }));
+
+test("AC-S25 AC-S38 nothing stays hidden after a kill when the folder was renamed since", async (t) => {
+  const saved = JSON.stringify(sidecarJson({ name: "Forest", description: "Saved just now." }));
+  for (const isSaved of [false, true]) {
+    await t.test(isSaved ? "with a late save" : "without one", { timeout: 60_000 }, () =>
+      withImportLibrary(async (lib) => {
+        const { ctx } = lib;
+        await mkdir(await lib.inDownloads("sorted"));
+        await writeZip(await lib.inDownloads("sorted/forest.zip"), { "a.dat": "a" });
+        await writeSidecar(lib, "sorted/forest.zip", OLD);
+        await scanAndImport(lib);
+        await exportAll(lib);
+        const { id } = await ctx.db.selectFrom("packs").select("id").executeTakeFirstOrThrow();
+        await editPackShown(ctx, id, { vendor: "Vendor" });
+        await requestExport(ctx);
+        const fails = (call: string, path: string) => call === "rm" && path.endsWith("-old");
+        const isKilled = await exportUntil(lib, fails);
+        assert.equal(isKilled, true);
+        const old = (await readdir(await lib.inDownloads("sorted"))).find((n) =>
+          n.endsWith("-old"),
+        );
+        assert.ok(old);
+        if (isSaved) await writeFile(await lib.inDownloads(`sorted/${old}`), saved);
+        await rename(await lib.inDownloads("sorted"), await lib.inDownloads("kept"));
+        await scan(lib);
+        await runJobs(lib);
+        assert.deepEqual((await readExport(ctx))?.leftOut, []);
+        const names = ["forest.zip", SIDECAR, ORIGINAL, ...(isSaved ? [SECOND] : [])].sort();
+        assert.deepEqual((await readdir(await lib.inDownloads("kept"))).sort(), names);
+        if (isSaved) assert.equal(await read(lib, `kept/${SECOND}`), saved);
+      }),
+    );
+  }
+});

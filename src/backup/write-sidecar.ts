@@ -69,7 +69,12 @@ async function tryExport(
   const left = first.sidecar_hidden ? hiddenFiles(join(downloadsDir, first.sidecar_hidden)) : null;
   if (left !== null) await removeUnfinished(left);
   const place = await findPlace(downloadsDir, first);
-  if (left !== null) await settleReplaced(left.old, place.sidecar, first.sidecar_replaced);
+  if (left !== null) {
+    // Both, because a folder that was renamed since took the hidden file along.
+    for (const old of [left.old, place.old]) {
+      await settleReplaced(old, place.sidecar, first.sidecar_replaced);
+    }
+  }
   await removeUnfinished(place);
   // Everything that the sidecar says is read in one snapshot. What changes after that is as if it
   // had changed after the export.
