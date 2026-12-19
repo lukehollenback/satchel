@@ -1,3 +1,5 @@
+import { sql } from "kysely";
+
 import { type ActorSource, auditStamp, type Context } from "../context.ts";
 import { foldName } from "../rules/words.ts";
 import { inChunks } from "./chunks.ts";
@@ -81,4 +83,77 @@ async function ensureTags(
       .execute();
   }
   return ids;
+}
+
+export interface TagSuggestion {
+  readonly name: string;
+  /** How many assets a filter by this tag finds. */
+  readonly count: number;
+}
+
+const MAX_SUGGESTED = 20;
+
+/**
+ * The tags that begin with what was typed so far, the most used first. Case and spaces do not
+ * count, as in the filter, so tags that differ only in those are one. Unused ones are left out.
+ */
+export async function suggestTags(ctx: Context, typed: string): Promise<readonly TagSuggestion[]> {
+  const start = foldName(typed);
+  if (start === "") return [];
+  const rows = await ctx.db.selectFrom("tags").select(["id", "name"]).orderBy("id").execute();
+  const groups = [...Map.groupBy(rows, (row) => foldName(row.name))]
+    .filter(([name]) => name.startsWith(start))
+    .map(([, same]) => ({ name: same[0]?.name ?? "", ids: same.map(({ id }) => id) }));
+  const counts = await countEach(
+    ctx,
+    groups.flatMap(({ ids }) => (ids.length === 1 ? ids : [])),
+  );
+  const found: TagSuggestion[] = [];
+  for (const { name, ids } of groups) {
+    const count = ids.length === 1 ? (counts.get(ids[0] ?? "") ?? 0) : await countAny(ctx, ids);
+    if (count > 0) found.push({ name, count });
+  }
+  return found
+    .sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : 1))
+    .slice(0, MAX_SUGGESTED);
+}
+
+/** How many assets have each of the tags, themselves or through their pack. */
+async function countEach(
+  ctx: Context,
+  tagIds: readonly string[],
+): Promise<ReadonlyMap<string, number>> {
+  const counts = new Map<string, number>();
+  for (const chunk of inChunks(tagIds)) {
+    const given = sql`(${sql.join(chunk)})`;
+    const { rows } = await sql<{ tagId: string; count: number }>`
+      SELECT pack_tags.tag_id AS "tagId", count(*) AS count
+      FROM pack_tags CROSS JOIN asset_search AS s ON s.pack_id = pack_tags.pack_id
+      WHERE pack_tags.tag_id IN ${given} AND s.status <> 'ignored'
+      GROUP BY pack_tags.tag_id
+      UNION ALL
+      SELECT asset_tags.tag_id, count(*)
+      FROM asset_tags CROSS JOIN asset_search AS s ON s.asset_id = asset_tags.asset_id
+      WHERE asset_tags.tag_id IN ${given} AND s.status <> 'ignored' AND NOT EXISTS (
+        SELECT 1 FROM pack_tags
+        WHERE pack_tags.pack_id = s.pack_id AND pack_tags.tag_id = asset_tags.tag_id
+      )
+      GROUP BY asset_tags.tag_id
+    `.execute(ctx.db);
+    for (const { tagId, count } of rows) counts.set(tagId, (counts.get(tagId) ?? 0) + count);
+  }
+  return counts;
+}
+
+/** How many assets have any of a few tags, each asset once. */
+async function countAny(ctx: Context, tagIds: readonly string[]): Promise<number> {
+  const given = sql`(${sql.join(tagIds)})`;
+  const { rows } = await sql<{ count: number }>`
+    SELECT count(*) AS count FROM asset_search AS s
+    WHERE s.status <> 'ignored' AND (
+      s.pack_id IN (SELECT pack_id FROM pack_tags WHERE tag_id IN ${given})
+      OR s.asset_id IN (SELECT asset_id FROM asset_tags WHERE tag_id IN ${given})
+    )
+  `.execute(ctx.db);
+  return rows[0]?.count ?? 0;
 }

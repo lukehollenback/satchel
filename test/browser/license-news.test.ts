@@ -653,7 +653,7 @@ test(
 
 for (const changed of ["the terms", "only a pack"] as const) {
   test(
-    `AC-L18 AC-U71 a click before the new state is read confirms nothing, after a change of ${changed}`,
+    `AC-L18 AC-U71 a click before the page learns of it confirms nothing, after a change of ${changed}`,
     TEST_TIMEOUT,
     async (t) => {
       const site = await openSite(t);
@@ -665,23 +665,13 @@ for (const changed of ["the terms", "only a pack"] as const) {
       await heading(page, "Licenses").waitFor();
       if (changed === "the terms") await editShown(site.ctx, id, { modification: { value: "no" } });
       else await changePack(site, "Forest", id);
-      await showChanges(page);
 
-      const gate = deferred();
-      t.after(gate.resolve);
-      const isAsked = deferred();
-      await page.route(`**/api/v1/licenses/${id}`, async (route) => {
-        isAsked.resolve();
-        await gate.promise;
-        await route.continue();
-      });
+      // What was read before is shown, and the page asks for nothing.
       await page.goBack();
-      await isAsked.promise;
       const confirmed = page.waitForResponse("**/confirmations");
       await button(page, "Confirm for 2 Packs").click();
       assert.equal((await confirmed).status(), 409);
       assert.ok(!Object.values(await statesOf(site, id)).includes("confirmed"));
-      gate.resolve();
 
       await news(page).getByText("nothing was confirmed").waitFor();
       const text = changed === "the terms" ? "Allows Changes is No now." : "so it is not selected";
@@ -693,3 +683,32 @@ for (const changed of ["the terms", "only a pack"] as const) {
     },
   );
 }
+
+test(
+  "AC-U71 AC-U106 nothing can be confirmed while the new state is read",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const id = await addEvidence(site);
+    const page = await site.open(`/licenses/${id}`);
+    await button(page, "Confirm for 2 Packs").waitFor();
+    await page.getByRole("link", { name: "Back to Licenses" }).click();
+    await heading(page, "Licenses").waitFor();
+    await changePack(site, "Forest", id);
+    await showChanges(page);
+
+    const gate = deferred();
+    t.after(gate.resolve);
+    await page.route(`**/api/v1/licenses/${id}`, async (route) => {
+      await gate.promise;
+      await route.continue();
+    });
+    await page.goBack();
+    await page.getByText("Loading…").waitFor();
+    assert.equal(await confirmButton(page).count(), 0);
+    gate.resolve();
+    await news(page).waitFor();
+    await assertChecked(pack(page, "Forest"), false, "Forest");
+    assert.ok(await confirmButton(page).isDisabled());
+  },
+);

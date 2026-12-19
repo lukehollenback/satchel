@@ -93,6 +93,18 @@ test("AC-U19 what a person changed on the page is shown and not offered", async 
   assert.equal(hasOutdatedLists(client), false);
 });
 
+test("AC-U106 what is not on the page is forgotten when a person changed something", async (t) => {
+  const { client, change } = await openPage(t);
+  const read = async () => "not confirmed";
+  await client.fetchQuery({ queryKey: ["shelves"], queryFn: read });
+  await client.fetchQuery({ queryKey: ["preview"], queryFn: read, meta: { isFixed: true } });
+  change();
+  await refreshAfterChange(client);
+  assert.equal(client.getQueryData(["shelves"]), undefined);
+  assert.equal(client.getQueryData(["preview"]), "not confirmed", "This never changes.");
+  assert.equal(client.getQueryData(["list"]), 2, "This is on the page.");
+});
+
 test("AC-U44 a list from before a change is offered, also when it arrives after it", async (t) => {
   const { client, change, hold } = await openPage(t);
   const arrive = hold("list");

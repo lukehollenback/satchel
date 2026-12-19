@@ -15,6 +15,7 @@ import {
   packAssetsSchema,
   packDetailsSchema,
   shelvesSchema,
+  tagsSchema,
 } from "../../src/api/contract.ts";
 import { inTransaction } from "../../src/db/database.ts";
 import { assertRefused, openTestApi } from "../support/api.ts";
@@ -50,6 +51,12 @@ test("shelves, facets and the assets of a pack are the same search", async (t) =
   const next = await api.read(`/shelves?limit=1&perShelf=2&cursor=${cursor}`, shelvesSchema);
   assert.deepEqual([next.items.map((shelf) => shelf.name), next.nextCursor], [["Sounds"], null]);
   await assertRefused(await api.send(`/shelves?query=door&cursor=${cursor}`), 400, "bad_request");
+
+  const tags = await api.read("/tags?query=o", tagsSchema);
+  assert.deepEqual(tags.items, [{ name: "old", count: 4 }]);
+  for (const query of ["", "?query=", `?query=${"a".repeat(301)}`]) {
+    await assertRefused(await api.send(`/tags${query}`), 400, "bad_request");
+  }
 
   const facets = await api.read("/facets?query=wall", facetsSchema);
   assert.deepEqual([facets.total, facets.packs], [4, 2]);

@@ -1,9 +1,8 @@
 import type { ApiError as ApiErrorBody } from "../../src/api/contract.ts";
 import { connection } from "./connection.ts";
+import { isGivenUp, withLimit } from "./time-limit.ts";
 
 const API = "/api/v1";
-/** The name that the platform has for an abort because of the time. */
-const TIMEOUT = "TimeoutError";
 
 export type RefusedNames = NonNullable<ApiErrorBody["error"]["names"]>;
 
@@ -57,17 +56,12 @@ async function read<T>(
   signal?: AbortSignal,
   limitMs = READ_LIMIT_MS,
 ): Promise<T> {
-  const limit = new AbortController();
-  const timer = setTimeout(() => {
-    limit.abort(new DOMException(`There was no answer in ${limitMs} ms.`, TIMEOUT));
-  }, limitMs);
-  const signals = signal === undefined ? [limit.signal] : [limit.signal, signal];
   try {
-    return await request(path, { signal: AbortSignal.any(signals) }, accept);
+    return await withLimit(limitMs, signal, (limited) =>
+      request(path, { signal: limited }, accept),
+    );
   } catch (error) {
     if (!isOfEarlierSession(error)) throw error;
-  } finally {
-    clearTimeout(timer);
   }
   return read(path, accept, signal, limitMs);
 }
@@ -155,11 +149,6 @@ export function readAnswer<T>(turn: number, status: number, text: string): T {
   if (error.code === "login_required") connection.needsLogin(turn);
   else connection.gotRefusal();
   throw new ApiError(status, error.code, error.message, { names: error.names });
-}
-
-/** Whether the page no longer wants the answer. That says nothing about the server. */
-function isGivenUp(signal: AbortSignal | null | undefined): boolean {
-  return signal?.aborted === true && (signal.reason as Error | undefined)?.name !== TIMEOUT;
 }
 
 /** Notes that Satchel cannot be reached, and gives the error that says so. */
