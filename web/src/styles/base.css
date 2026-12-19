@@ -448,6 +448,11 @@ main::-webkit-scrollbar-track {
   min-width: 0;
 }
 
+/* Without anything at its end, the field takes that column too. */
+.kv:not(:has(> .end)) > .field {
+  grid-column: 2 / -1;
+}
+
 .kv > .field > :is(input, select, textarea) {
   display: block;
   width: 100%;
@@ -500,6 +505,10 @@ main::-webkit-scrollbar-track {
 .form-acts > p {
   flex: 1 1 200px;
   margin: 0;
+}
+
+.form-acts > p:empty {
+  flex-basis: 0;
 }
 
 /* What is known about a license or a pack, side by side. */
