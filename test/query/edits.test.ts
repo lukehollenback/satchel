@@ -1,0 +1,331 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { type Context, IMPORTER, withActor } from "../../src/context.ts";
+import { getAsset } from "../../src/query/asset-details.ts";
+import { getCollection, renameCollection } from "../../src/query/collections.ts";
+import { editAsset } from "../../src/query/edit-asset.ts";
+import { editPack } from "../../src/query/edit-pack.ts";
+import { EditConflictError, FieldsRefusedError, NotFoundError } from "../../src/query/errors.ts";
+import { recordProvenance, writeFields } from "../../src/query/fields.ts";
+import { assignLicense, LicenseConflictError } from "../../src/query/license-admin.ts";
+import { editLicense } from "../../src/query/license-edit.ts";
+import { getPack } from "../../src/query/pack-details.ts";
+import { createStagedPack, refreshPackStatus } from "../../src/query/packs.ts";
+import { setAssetStatus } from "../../src/query/regroup.ts";
+import { getTagNamed, removeTag, renameTag } from "../../src/query/tag-edits.ts";
+import {
+  assetNamed,
+  contentOf,
+  editAssetShown,
+  editPackShown,
+  namesFound,
+  originsOf,
+  payloadsOf,
+} from "../support/edits.ts";
+import { openTestLibrary } from "../support/library.ts";
+import { confirmShown, licenseIdOf, PAGES_ALLOWED } from "../support/licenses.ts";
+import { addPack as addStagedPack } from "../support/searchable-packs.ts";
+
+/** The file that an asset is shown by. */
+async function mainFileOf(ctx: Context, assetId: string): Promise<string> {
+  const { files } = await getAsset(ctx, assetId);
+  return files.find((file) => file.isPrimary)?.id ?? "";
+}
+
+/** A pack whose import is over. */
+async function addPack(...given: Parameters<typeof addStagedPack>): Promise<string> {
+  const packId = await addStagedPack(...given);
+  await refreshPackStatus(given[0], packId);
+  return packId;
+}
+
+async function withContext(run: (ctx: Context) => Promise<void>): Promise<void> {
+  const lib = await openTestLibrary();
+  try {
+    await run(lib.ctx);
+  } finally {
+    await lib.close();
+  }
+}
+
+const TREES = [
+  { name: "Oak", paths: ["oak.png", "oak_dark.png"], tags: ["leaf", "old"] },
+  { name: "Pine", paths: ["pine.png"] },
+];
+
+test("AC-D6 AC-D8 AC-D11 an edit of an asset writes all of its fields at once", () =>
+  withContext(async (ctx) => {
+    await addPack(ctx, "Forest", TREES);
+    const id = await assetNamed(ctx, "Oak");
+    const before = await getAsset(ctx, id);
+    const dark = before.files.find((file) => file.path === "oak_dark.png");
+    const mit = await licenseIdOf(ctx, "mit");
+    await editAssetShown(ctx, id, {
+      name: "Great Oak",
+      kind: "icon",
+      description: "A wide crown.",
+      style: "painted",
+      tags: ["leaf", "Giant"],
+      licenseId: mit,
+      primaryFileId: dark?.id ?? "",
+    });
+    const after = await getAsset(ctx, id);
+    assert.deepEqual(
+      [after.name, after.kind, after.description, after.style, await mainFileOf(ctx, id)],
+      ["Great Oak", "icon", "A wide crown.", "painted", dark?.id],
+    );
+    assert.deepEqual(
+      after.tags.map((tag) => [tag.name, tag.source]),
+      [
+        ["Giant", "human"],
+        ["leaf", "importer"],
+      ],
+    );
+    assert.deepEqual([after.license?.id, after.license?.state], [mit, "proposed"]);
+    assert.notEqual(after.editRevision, before.editRevision);
+
+    for (const word of ["great", "crown", "giant"]) {
+      assert.deepEqual(await namesFound(ctx, word), ["Great Oak"], word);
+    }
+    assert.deepEqual(await namesFound(ctx, "old"), []);
+
+    const events = await payloadsOf(ctx, "asset.edited");
+    assert.deepEqual(
+      events.map((event) => event.fields),
+      [["name", "kind", "description", "style", "tags", "licenseId", "primaryFileId"]],
+    );
+    assert.deepEqual(events[0]?.changes.name, { from: "Oak", to: "Great Oak" });
+    assert.deepEqual(await payloadsOf(ctx, "metadata.changed", "license.assigned"), [
+      { fields: ["name"], protected: [] },
+    ]);
+  }));
+
+test("AC-D6 AC-D8 AC-D11 an edit of a pack writes all of its fields at once", () =>
+  withContext(async (ctx) => {
+    const id = await addPack(ctx, "Forest", TREES, { collection: "Nature", tags: ["green"] });
+    const mit = await licenseIdOf(ctx, "mit");
+    await editPackShown(ctx, id, {
+      name: "Deep Wood",
+      vendor: "Example Studio",
+      collection: "Outdoors",
+      description: "Trees.",
+      sourceUrl: "https://example.com/pack",
+      version: "2.1",
+      tags: ["moss"],
+      licenseId: mit,
+    });
+    const pack = await getPack(ctx, id);
+    assert.deepEqual(
+      [pack.name, pack.vendor, pack.collection?.name, pack.description, pack.sourceUrl],
+      ["Deep Wood", "Example Studio", "Outdoors", "Trees.", "https://example.com/pack"],
+    );
+    assert.deepEqual([pack.version, pack.tags.map((tag) => tag.name)], ["2.1", ["moss"]]);
+    assert.deepEqual([pack.license?.id, pack.license?.state], [mit, "proposed"]);
+    for (const word of ["deep", "outdoors", "moss"]) {
+      assert.deepEqual(await namesFound(ctx, word), ["Oak", "Pine"], word);
+    }
+    for (const word of ["forest", "nature", "green"]) {
+      assert.deepEqual(await namesFound(ctx, word), [], word);
+    }
+    const [event, ...others] = await payloadsOf(ctx, "pack.edited");
+    assert.deepEqual(others, []);
+    assert.equal(event?.fields.length, 8);
+    assert.deepEqual(event?.changes.collection, { from: "Nature", to: "Outdoors" });
+  }));
+
+test("AC-D9 the same values write nothing, and only a changed field gets another origin", () =>
+  withContext(async (ctx) => {
+    const packId = await addPack(ctx, "Forest", TREES, { collection: "Nature", tags: ["green"] });
+    const id = await assetNamed(ctx, "Oak");
+    const agent = withActor(ctx, { source: "agent", name: "indexer" });
+    await writeFields(agent, "asset", id, { style: "painted", description: "A tree." });
+    const asset = await getAsset(ctx, id);
+    const before = await contentOf(ctx);
+    const { name, kind, description, style } = asset;
+    const primaryFileId = await mainFileOf(ctx, id);
+    const same = { name, kind, description, style, tags: ["OLD", "Leaf"], licenseId: null };
+    await editAssetShown(ctx, id, { ...same, primaryFileId, isIgnored: false });
+    await editAssetShown(ctx, id, {});
+    await editPackShown(ctx, packId, { name: "Forest", collection: "nature", tags: ["green"] });
+    assert.deepEqual(await contentOf(ctx), before);
+
+    await editAssetShown(ctx, id, { ...same, description: "An oak." });
+    const origins = await originsOf(ctx, id);
+    assert.deepEqual(
+      [origins.description, origins.style, origins.name, origins.tags],
+      ["human", "agent", "importer", undefined],
+    );
+  }));
+
+test("AC-D7 an edit is refused after a change of a shown field, and only then", () =>
+  withContext(async (ctx) => {
+    const packId = await addPack(ctx, "Forest", TREES);
+    const id = await assetNamed(ctx, "Oak");
+    const { editRevision: revision } = await getAsset(ctx, id);
+    const shown = await getPack(ctx, packId);
+
+    // None of these is in the form.
+    await ctx.db.updateTable("files").set({ missing: 1 }).execute();
+    await setAssetStatus(ctx, [id], "reviewed");
+    assert.equal((await getAsset(ctx, id)).editRevision, revision);
+    assert.equal((await getPack(ctx, packId)).editRevision, shown.editRevision);
+    await editAsset(ctx, { assetId: id, revision, fields: { style: "painted" } }, PAGES_ALLOWED);
+
+    const before = await contentOf(ctx);
+    const late = { assetId: id, revision, fields: { name: "Lost" } };
+    await assert.rejects(editAsset(ctx, late, PAGES_ALLOWED), EditConflictError);
+    assert.deepEqual(await contentOf(ctx), before);
+    await editPackShown(ctx, packId, { version: "2" });
+    const latePack = { packId, revision: shown.editRevision, fields: { name: "Lost" } };
+    await assert.rejects(editPack(ctx, latePack, PAGES_ALLOWED), EditConflictError);
+    assert.equal((await getPack(ctx, packId)).name, "Forest");
+  }));
+
+test("AC-D7 AC-D17 an edit with fields that are not valid names them all and writes none", () =>
+  withContext(async (ctx) => {
+    const packId = await addPack(ctx, "Forest", TREES);
+    const id = await assetNamed(ctx, "Oak");
+    const primaryFileId = await mainFileOf(ctx, await assetNamed(ctx, "Pine"));
+    const before = await contentOf(ctx);
+    const refused = (fields: readonly string[]) => (error: unknown) => {
+      assert.ok(error instanceof FieldsRefusedError);
+      assert.deepEqual(Object.keys(error.fields).sort(), fields);
+      for (const message of Object.values(error.fields)) assert.match(message, /^[A-Z].*\.$/);
+      return true;
+    };
+    await assert.rejects(
+      editAssetShown(ctx, id, {
+        name: "Elm",
+        licenseId: "gone",
+        primaryFileId,
+      }),
+      refused(["licenseId", "primaryFileId"]),
+    );
+    await assert.rejects(
+      editPackShown(ctx, packId, { name: "Elms", licenseId: "gone", sourceUrl: "ftp://a.example" }),
+      refused(["licenseId", "sourceUrl"]),
+    );
+    const stagedId = await createStagedPack(withActor(ctx, IMPORTER), "Waiting", "waiting");
+    const staged = await contentOf(ctx);
+    await assert.rejects(editPackShown(ctx, stagedId, { isIgnored: true }), refused(["isIgnored"]));
+    const mit = await licenseIdOf(ctx, "mit");
+    await assert.rejects(editPackShown(ctx, stagedId, { licenseId: mit }), LicenseConflictError);
+    assert.deepEqual(await contentOf(ctx), staged);
+    await ctx.db.deleteFrom("provenance").where("entity_id", "=", stagedId).execute();
+    await ctx.db.deleteFrom("events").where("entity_id", "=", stagedId).execute();
+    await ctx.db.deleteFrom("packs").where("id", "=", stagedId).execute();
+    assert.deepEqual(await contentOf(ctx), before);
+  }));
+
+test("AC-D11 nobody but a person can edit", () =>
+  withContext(async (ctx) => {
+    const packId = await addPack(ctx, "Forest", TREES, { collection: "Nature" });
+    const assetId = await assetNamed(ctx, "Oak");
+    const tag = await getTagNamed(ctx, "leaf");
+    const collectionId = (await getPack(ctx, packId)).collection?.id ?? "";
+    const licenseId = await licenseIdOf(ctx, "mit");
+    const before = await contentOf(ctx);
+    for (const actor of [{ source: "agent", name: "indexer" } as const, IMPORTER]) {
+      const other = withActor(ctx, actor);
+      const revision = "x";
+      const name = "Other";
+      const edits = [
+        editAsset(other, { assetId, revision, fields: { name } }, PAGES_ALLOWED),
+        editPack(other, { packId, revision, fields: { name } }, PAGES_ALLOWED),
+        editLicense(other, { licenseId, revision, details: { name } }, PAGES_ALLOWED),
+        renameCollection(other, { id: collectionId, revision, name }),
+        renameTag(other, { id: tag.id, revision, name }),
+        removeTag(other, { id: tag.id, revision }),
+      ];
+      for (const edit of edits) await assert.rejects(edit, /^Error: Only a human can /);
+    }
+    assert.deepEqual(await contentOf(ctx), before);
+  }));
+
+test("AC-D15 a license of its own is proposed, and back at the pack it has the state there", () =>
+  withContext(async (ctx) => {
+    const packId = await addPack(ctx, "Forest", TREES);
+    const id = await assetNamed(ctx, "Oak");
+    const mit = await licenseIdOf(ctx, "mit");
+    const states = async () => {
+      const rows = await ctx.db.selectFrom("asset_search").select("license_state").execute();
+      const { license } = await getAsset(ctx, id);
+      return [license?.state, rows.map((row) => row.license_state).sort()];
+    };
+    await assignLicense(ctx, [packId], mit, PAGES_ALLOWED);
+    await confirmShown(ctx, mit, [packId]);
+    assert.deepEqual(await states(), ["confirmed", ["confirmed", "confirmed"]]);
+    await editAssetShown(ctx, id, { licenseId: mit });
+    assert.deepEqual(await states(), ["proposed", ["confirmed", "proposed"]]);
+    await editAssetShown(ctx, id, { licenseId: null });
+    assert.deepEqual(await states(), ["confirmed", ["confirmed", "confirmed"]]);
+
+    // Another license on the pack takes its confirmation away, and none leaves nothing known.
+    const other = await licenseIdOf(ctx, "cc0-1.0");
+    await editPackShown(ctx, packId, { licenseId: other });
+    assert.deepEqual(await states(), ["proposed", ["proposed", "proposed"]]);
+    await editPackShown(ctx, packId, { licenseId: null });
+    assert.deepEqual(await states(), [undefined, ["unknown", "unknown"]]);
+  }));
+
+test("AC-D16 a pack comes back with what was set aside with it", () =>
+  withContext(async (ctx) => {
+    const importer = withActor(ctx, IMPORTER);
+    const names = ["Oak", "Pine", "Elm", "Note"];
+    const packId = await addPack(
+      ctx,
+      "Forest",
+      names.map((name) => ({ name, status: name === "Note" ? "ignored" : "imported" })),
+    );
+    await editAssetShown(ctx, await assetNamed(ctx, "Elm"), { isIgnored: true });
+    const before = await namesFound(ctx, "forest");
+    assert.deepEqual(before, ["Oak", "Pine"]);
+    await editPackShown(ctx, packId, { isIgnored: true });
+    assert.deepEqual(await namesFound(ctx, "forest"), []);
+    assert.equal((await getPack(ctx, packId)).status, "ignored");
+    await editPackShown(ctx, packId, { isIgnored: false });
+    assert.deepEqual(await namesFound(ctx, "forest"), before);
+    assert.equal((await getPack(ctx, packId)).status, "imported");
+
+    // One by one gives the same status, and then those that the import left out stay out.
+    for (const name of before) {
+      await editAssetShown(ctx, await assetNamed(ctx, name), { isIgnored: true });
+    }
+    assert.equal((await getPack(ctx, packId)).status, "ignored");
+    await editPackShown(ctx, packId, { isIgnored: false });
+    assert.deepEqual(await namesFound(ctx, "forest"), ["Elm", "Oak", "Pine"]);
+
+    const notes = await addPack(importer, "Papers", [{ name: "Read Me", status: "ignored" }]);
+    await editPackShown(ctx, notes, { isIgnored: false });
+    assert.deepEqual(await namesFound(ctx, "papers"), ["Read Me"]);
+  }));
+
+test("AC-D13 a collection is gone with its last pack", () =>
+  withContext(async (ctx) => {
+    const one = await addPack(ctx, "Forest", TREES, { collection: "Nature" });
+    const two = await addPack(ctx, "Desert", [{ name: "Cactus" }], { collection: "Nature" });
+    const { id = "" } = (await getPack(ctx, one)).collection ?? {};
+    const folders = () => ctx.db.selectFrom("packs").select("root_path").orderBy("id").execute();
+    const before = await folders();
+    await editPackShown(ctx, one, { collection: null });
+    assert.equal((await getCollection(ctx, id)).packs, 1);
+    await editPackShown(ctx, two, { collection: "Dry Lands" });
+    await assert.rejects(getCollection(ctx, id), NotFoundError);
+    const names = await ctx.db.selectFrom("collections").select("name").execute();
+    assert.deepEqual(names, [{ name: "Dry Lands" }]);
+    assert.deepEqual(await folders(), before);
+  }));
+
+test("a value that a person accepted keeps its record when another field is edited", () =>
+  withContext(async (ctx) => {
+    await addPack(ctx, "Forest", TREES);
+    const id = await assetNamed(ctx, "Oak");
+    const agent = withActor(ctx, { source: "agent", name: "indexer" });
+    await writeFields(agent, "asset", id, { style: "painted" });
+    await recordProvenance(agent, "asset", [id], ["style"], { confidence: 0.7 });
+    await editAssetShown(ctx, id, { name: "Elm" });
+    const { provenance } = await getAsset(ctx, id);
+    const style = provenance.find((record) => record.field === "style");
+    assert.deepEqual([style?.source, style?.confidence], ["agent", 0.7]);
+  }));
