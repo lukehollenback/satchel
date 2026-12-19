@@ -19,6 +19,7 @@ import {
   seen,
   shelfOf,
   until,
+  untilFocused,
   waitForPacks,
 } from "../support/library-page.ts";
 import { addPack } from "../support/searchable-packs.ts";
@@ -41,6 +42,17 @@ const chosenIn = (place: Locator | Page): Promise<string | null> =>
 const resultIn = (place: Locator, result: "Allowed" | "Blocked"): Locator =>
   place.locator(".facts .state").getByText(result, { exact: true });
 const blockedIn = (place: Locator): Locator => place.locator('[aria-label$=", Blocked"]');
+
+/**
+ * To be called before another list is asked for. What it gives waits until that one took the place
+ * of the list on the page, because each look before that is one at the old list.
+ */
+async function noteList(page: Page): Promise<() => Promise<void>> {
+  const old = await page.locator("[data-asset]").first().elementHandle();
+  // The tests do not have the types of a page.
+  const isThere = (cell: unknown) => (cell as { readonly isConnected: boolean }).isConnected;
+  return () => until(async () => (await old?.evaluate(isThere)) === false, "the list");
+}
 
 async function policyNamed(ctx: Context, name: string): Promise<string> {
   const policy = (await listPolicies(ctx)).find((one) => one.name === name);
@@ -204,7 +216,9 @@ test("AC-U192 another policy keeps the place in a long list", TEST_TIMEOUT, asyn
   await scrollTo(page, 3000);
   const [first] = await seen(page, "whole");
   for (const name of [DEFAULT, "AI Training", "No Policy"]) {
+    const untilReplaced = await noteList(page);
     await switcherOf(page).selectOption(name);
+    await untilReplaced();
     const isMarked = name === "AI Training";
     await until(
       async () =>
@@ -252,15 +266,21 @@ test("AC-U4 a policy is chosen on a small window", TEST_TIMEOUT, async (t) => {
 test("AC-U192 the focus stays on its cell when the policy is deleted", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const { ctx } = site;
-  const castle = await addPack(ctx, "Castle", plainAssets(600), { license: "confirmed" });
-  for (const [path, name] of [
-    ["/", "Stone 1"],
-    [`/packs/${castle}`, "Stone 1"],
+  // The policy blocks the first one, so the list without it begins with another cell.
+  const gate = { name: "Gate", paths: ["gate.dat"], license: "proposed" } as const;
+  const castle = await addPack(ctx, "Castle", [gate, ...plainAssets(600)], {
+    license: "confirmed",
+  });
+  for (const [path, name, result] of [
+    ["/", "Stone 1", ""],
+    [`/packs/${castle}`, "Stone 1", ""],
     // Far down, where its cell is not drawn at first.
-    [`/packs/${castle}`, "Stone 450"],
+    [`/packs/${castle}`, "Stone 450", ""],
+    ["/", "Stone 1", "&policyResult=allowed"],
+    [`/packs/${castle}`, "Stone 450", "&policyResult=allowed"],
   ] as const) {
     const gone = await createPolicy(ctx, { name: "Gone", rules: {}, allowUnconfirmed: false });
-    const page = await site.open(`${path}?policy=${gone}`, {
+    const page = await site.open(`${path}?policy=${gone}${result}`, {
       viewport: DESKTOP,
       expected: [/404 \(Not Found\)/],
     });
@@ -283,14 +303,45 @@ test("AC-U192 the focus stays on its cell when the policy is deleted", TEST_TIME
       ));
     const [id, before] = [await focusedCell(page), await place()];
     assert.notEqual(id, null);
+    const untilReplaced = await noteList(page);
     await deletePolicy(ctx, gone, (await getPolicy(ctx, gone)).revision);
     await page.clock.fastForward(POLL_MS);
     await until(async () => !new URL(page.url()).searchParams.has("policy"), "the address");
-    await until(async () => (await focusedCell(page)) === id, `the focus on ${name} on ${path}`);
+    await untilReplaced();
+    await until(
+      async () => (await focusedCell(page)) === id,
+      `the focus on ${name} on ${path} ${result}`,
+    );
     for (let frames = 0; frames < 3; frames += 1) await drawn(page);
     assert.equal(await focusedCell(page), id);
     const after = await place();
-    assert.ok(Math.abs(after - before) <= 1, `${name} on ${path} from ${before} to ${after}`);
+    assert.ok(
+      Math.abs(after - before) <= 1,
+      `${name} on ${path} ${result} from ${before} to ${after}`,
+    );
     await page.close();
   }
+});
+
+test("AC-U192 a cell out of view does not get the focus back", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  const castle = await addPack(ctx, "Castle", plainAssets(600), { license: "confirmed" });
+  const gone = await createPolicy(ctx, { name: "Gone", rules: {}, allowUnconfirmed: false });
+  const page = await site.open(`/packs/${castle}?policy=${gone}`, {
+    viewport: DESKTOP,
+    expected: [/404 \(Not Found\)/],
+  });
+  await cellOf(page, "Stone 0").focus();
+  await scrollTo(page, 2000);
+  const [first] = await seen(page, "whole");
+  const untilReplaced = await noteList(page);
+  await deletePolicy(ctx, gone, (await getPolicy(ctx, gone)).revision);
+  await page.clock.fastForward(POLL_MS);
+  await until(async () => !new URL(page.url()).searchParams.has("policy"), "the address");
+  await untilReplaced();
+  await until(async () => (await seen(page, "whole"))[0] === first, "the same place");
+  await untilFocused(page.locator("main"), "the page");
+  for (let frames = 0; frames < 3; frames += 1) await drawn(page);
+  assert.equal(await focusedCell(page), null);
 });

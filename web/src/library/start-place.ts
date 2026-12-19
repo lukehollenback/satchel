@@ -1,13 +1,17 @@
 import { useState } from "react";
 
-/** Whether only the policy differs that the assets are judged by, so both lists have the same ones. */
-function hasSameAssets(one: string, other: string): boolean {
-  const [a, b] = [one, other].map((list) => {
-    const params = new URLSearchParams(list);
+/**
+ * Whether the next list has all assets of the last one, because only the policy differs that they are
+ * judged by. Without a policy, it also has what the last one left out by its result.
+ */
+function hasItsAssets(last: string, next: string): boolean {
+  const [before, now] = [new URLSearchParams(last), new URLSearchParams(next)];
+  if (now.has("policyResult") || (before.has("policyResult") && now.has("policy"))) return false;
+  for (const params of [before, now]) {
     params.delete("policy");
-    return params;
-  });
-  return a?.has("policyResult") === false && a.toString() === b?.toString();
+    params.delete("policyResult");
+  }
+  return before.toString() === now.toString();
 }
 
 /**
@@ -26,7 +30,7 @@ export function useStart<A>(
     start: isSamePlace ? lastPlace(list) : null,
   }));
   if (shown.list === list) return shown.start;
-  const from = isSamePlace ? list : hasSameAssets(shown.list, list) ? shown.list : null;
+  const from = isSamePlace ? list : hasItsAssets(shown.list, list) ? shown.list : null;
   const next = { list, start: from === null ? null : lastPlace(from) };
   setShown(next);
   return next.start;

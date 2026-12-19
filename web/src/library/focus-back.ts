@@ -14,8 +14,8 @@ export interface FocusBackOptions {
   readonly notePlace: () => void;
   /** Keeps the asset that had the focus for the list that takes the place of this one. */
   readonly lastFocus: RefObject<string | null>;
-  /** Whether the list begins at a place of its own, which nothing else may move. */
-  readonly hasPlace: boolean;
+  /** Whether the place where the list begins is still to be reached. */
+  readonly isSeeking: RefObject<boolean>;
   /** Where the cells are. Another one means that they were placed anew. */
   readonly placed: unknown;
 }
@@ -48,7 +48,7 @@ export function useFocusBack(options: FocusBackOptions): string | null {
 
 /** The asset whose cell gets the focus that it had in the last list, until that has happened. */
 function useHandedFocus(options: FocusBackOptions): string | null {
-  const { list, notePlace, lastFocus, hasPlace, placed } = options;
+  const { list, lastFocus, isSeeking, placed } = options;
   const [wantedId, setWantedId] = useState<string | null>(null);
   useLayoutEffect(() => {
     const element = list.current;
@@ -65,23 +65,19 @@ function useHandedFocus(options: FocusBackOptions): string | null {
   // The cells come one step after the list, and those far down with a later part of it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the cell can be there when they were placed.
   useEffect(() => {
-    if (wantedId === null || list.current === null) return;
+    // Until then, nobody can say which cells are in view.
+    if (wantedId === null || list.current === null || isSeeking.current) return;
     // Who went on with something else is not called back.
     if (!isFocusLost()) {
       setWantedId(null);
       return;
     }
     const cell = list.current.querySelector<HTMLElement>(`[data-asset="${wantedId}"]`);
-    if (cell === null) {
-      // It may come with a later part, but a list that begins at its top does not jump to it then.
-      if (!hasPlace && list.current.querySelector("[data-asset]") !== null) setWantedId(null);
-      return;
-    }
-    cell.focus({ preventScroll: true });
+    // Before they are placed, there is none at all.
+    if (cell === null && list.current.querySelector("[data-asset]") === null) return;
+    // The focus is never on what nobody sees (AC-U194), so out of view the page keeps it.
+    if (cell !== null && isSeen(cell)) cell.focus({ preventScroll: true });
     setWantedId(null);
-    if (hasPlace || isSeen(cell)) return;
-    cell.scrollIntoView({ block: "nearest" });
-    notePlace();
-  }, [list, wantedId, hasPlace, notePlace, placed]);
+  }, [list, wantedId, isSeeking, placed]);
   return wantedId;
 }

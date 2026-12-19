@@ -96,13 +96,22 @@ export function Shelves(props: ShelvesProps) {
   const isNearEnd = view !== null && view.bottom + AHEAD > height;
   const more = { hasMore, readMore, isNearEnd };
   const preferred = openId ?? "";
-  const notePlace = useKeptPlace({ list, placing, width, look, start, onMove, ...more, preferred });
+  const [notePlace, isSeeking] = useKeptPlace({
+    list,
+    placing,
+    width,
+    look,
+    start,
+    onMove,
+    ...more,
+    preferred,
+  });
   const keptId = useFocusBack({
     list,
     openId: address.asset,
     notePlace,
     lastFocus,
-    hasPlace: start !== null,
+    isSeeking,
     placed,
   });
 

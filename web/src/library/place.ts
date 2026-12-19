@@ -100,9 +100,12 @@ export interface KeptPlaceOptions<A> {
  * gone, the next one takes its place (AC-U102).
  *
  * Gives what notes the place at once, for after a scroll by a script. The browser tells that one only
- * with the next frame, and a list that changes before would put the last place back.
+ * with the next frame, and a list that changes before would put the last place back. Also gives
+ * whether the place of the beginning is still to be reached.
  */
-export function useKeptPlace<A>(options: KeptPlaceOptions<A>): () => void {
+export function useKeptPlace<A>(
+  options: KeptPlaceOptions<A>,
+): readonly [note: () => void, isSeeking: RefObject<boolean>] {
   const { list, placing, width, look, start, onMove, hasMore, readMore, isNearEnd } = options;
   const { preferred = "" } = options;
   const anchor = useRef(start);
@@ -185,7 +188,7 @@ export function useKeptPlace<A>(options: KeptPlaceOptions<A>): () => void {
     if (isNearEnd || isSeeking.current) readMore();
   }, [readMore, isNearEnd, width, placing]);
 
-  return useCallback(() => note.current(), []);
+  return [useCallback(() => note.current(), []), isSeeking];
 }
 
 /** Whether the focus goes to something outside of where this is listened to. */
