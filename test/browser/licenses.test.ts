@@ -6,6 +6,7 @@ import type { Page } from "playwright-core";
 import { PageRefusedError } from "../../src/licenses/read-page.ts";
 import { assignLicense, getLicense, savePersonCopy } from "../../src/query/license-admin.ts";
 import { editLicense } from "../../src/query/license-edit.ts";
+import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
 import { openSite } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { fakeReader } from "../support/license-copies.ts";
@@ -398,6 +399,59 @@ test("AC-U32 AC-U70 a refused save waits for the new state", TEST_TIMEOUT, async
   await button(page, "Save").click();
   await said(page, "Saved").waitFor();
   assert.deepEqual(changes, [`PATCH /licenses/${id}`, `PATCH /licenses/${id}`]);
+});
+
+test("AC-U130 the bar never covers the field that has the focus", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  const mit = await licenseIdOf(ctx, "mit");
+  await propose(ctx, await addPack(ctx, "Castle"), mit);
+  for (const [width, height] of [
+    [320, 568],
+    [390, 844],
+    [1280, 800],
+  ] as const) {
+    const where = `in ${width} × ${height}`;
+    const page = await site.open(`/licenses/${mit}`, { viewport: { width, height } });
+    const bar = page.locator(".license-bar");
+    const assertClear = async (): Promise<void> => {
+      const field = await page.locator(":focus").boundingBox();
+      const { y: top } = (await bar.boundingBox()) ?? assert.fail("The bar is there.");
+      const name = await page.locator(":focus").getAttribute("aria-label");
+      const bottom = field === null ? Number.NaN : field.y + field.height;
+      assert.ok(bottom <= top, `${name} ends at ${bottom}, and the bar begins at ${top} ${where}.`);
+    };
+    await startEditing(page);
+    await savePersonCopy(ctx, { licenseId: mit, text: `Text ${width}` });
+    await page.clock.fastForward(POLL_MS);
+    await button(page, "Show Changes").click();
+    await news(page).waitFor();
+    await page.getByLabel("Name", { exact: true }).focus();
+    const isField = () => page.evaluate("document.activeElement.form?.ariaLabel === 'License'");
+    let count = 0;
+    while (await isField()) {
+      await assertClear();
+      count += 1;
+      await page.keyboard.press("Tab");
+    }
+    assert.ok(count >= 6 + 2 * LICENSE_TERMS.length, "Every field had the focus.");
+
+    // Only one reason takes room at a time, and it is the one about the next thing to do.
+    const seen = async () =>
+      (await bar.locator(".bar-texts > :not(.unseen)").allInnerTexts()).filter(Boolean);
+    assert.deepEqual(await seen(), ["Saving makes a local copy, and the packs move to it."]);
+
+    // A bar that grows leaves the field in view.
+    const last = page.getByLabel(`Note on ${LICENSE_TERMS.at(-1)?.label}`);
+    await last.focus();
+    await page.evaluate(`{
+      const text = document.querySelector(".bar-texts");
+      text.style.minHeight = text.offsetHeight + 60 + "px";
+    }`);
+    await settle(page);
+    await assertClear();
+    await page.close();
+  }
 });
 
 test("AC-U177 typed details are still there after a login", TEST_TIMEOUT, async (t) => {

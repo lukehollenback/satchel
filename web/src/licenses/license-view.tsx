@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import type {
@@ -76,6 +76,7 @@ export function LicenseView({ license, readAt }: LicenseViewProps) {
   const news = useRef<HTMLElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const copyField = useRef<HTMLTextAreaElement>(null);
+  const hadFocus = useRef(false);
   const client = useQueryClient();
   const address = keyOfRead(`/licenses/${id}`);
   /** Also when the page was left in the meantime. */
@@ -275,7 +276,7 @@ export function LicenseView({ license, readAt }: LicenseViewProps) {
           }}
         />
         {/* Enter in a field does what "Save" in the bar does. */}
-        {isEditing && <button type="submit" hidden />}
+        {isEditing && <SubmitByEnter hadFocus={hadFocus} />}
       </form>
       <CopySection
         license={license}
@@ -289,6 +290,7 @@ export function LicenseView({ license, readAt }: LicenseViewProps) {
       <LicenseBar
         license={license}
         isEditing={isEditing}
+        hadFocus={hadFocus}
         chosenCount={chosen.length}
         isBusy={isBusy}
         isUnanswered={confirming !== null && !confirm.isPending}
@@ -313,4 +315,19 @@ export function LicenseView({ license, readAt }: LicenseViewProps) {
       />
     </>
   );
+}
+
+/**
+ * Lets Enter in a field send the form. It goes away with the fields, so it notes whether one of them
+ * had the focus, which the bar takes over then (AC-U130).
+ */
+function SubmitByEnter({ hadFocus }: { readonly hadFocus: RefObject<boolean> }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const form = button.current?.form;
+    return () => {
+      hadFocus.current = form?.contains(document.activeElement) === true;
+    };
+  }, [hadFocus]);
+  return <button ref={button} type="submit" hidden />;
 }

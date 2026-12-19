@@ -114,8 +114,10 @@ export function listFieldEdits(
   license: LicenseDetailsView,
 ): Partial<LicenseFields> {
   const saved = fieldsOf(license);
-  const isEdited = ([key, text]: [string, string]): boolean =>
-    !isSameText(text, saved[key as keyof LicenseFields]);
+  const isEdited = ([name, text]: [string, string]): boolean => {
+    const key = name as keyof LicenseFields;
+    return !isSameText(key, text, saved[key]);
+  };
   return Object.fromEntries(Object.entries(typed).filter(isEdited));
 }
 

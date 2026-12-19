@@ -311,6 +311,11 @@ test("AC-U72 AC-U177 what is said about a license is known, and changes of it ar
   const sent = { version: "", name: " Other ", creditText: "New.\n" };
   const own = noteOwn(firstDraft(before), before, { details: sent });
   assert.deepEqual(textsOf(settleDraft(own, after), after), []);
+  // A break in a short field becomes a space there, and stays a break in a long one.
+  const lines = { name: "Other\t2", creditText: "a\tb" };
+  const named = license({ name: "Other 2", creditText: "a\tb", version: "1.0", url: before.url });
+  const ownLines = noteOwn(firstDraft(before), before, { details: lines });
+  assert.deepEqual(textsOf(settleDraft(ownLines, named), named), []);
 });
 
 test("AC-U31 AC-U73 the details stay open for what is not saved yet", () => {
