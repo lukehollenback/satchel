@@ -11,10 +11,12 @@ import { mergeShown } from "../support/grouping.ts";
 import {
   boxOf,
   cellsIn,
+  drawn,
   focusedCell,
   NO_PREVIEW,
   panelOf,
   plainAssets,
+  seen,
   until,
 } from "../support/library-page.ts";
 import { confirmShown, editShown, insertCopy, propose } from "../support/licenses.ts";
@@ -28,15 +30,6 @@ const MARGIN = 400;
 
 const status = (page: Page, text: string) =>
   page.getByRole("main").getByRole("status").filter({ hasText: text });
-/**
- * Waits until the browser has drawn what was done last, and has told the page of a scroll. The clock
- * of the tests replaces `requestAnimationFrame` by a timer, and this is called in a real frame.
- */
-const drawn = (page: Page) =>
-  page.evaluate(`new Promise((done) => new ResizeObserver((_, observer) => {
-    observer.disconnect();
-    done();
-  }).observe(document.body))`);
 
 /**
  * Scrolls by a script, which no person can do. The page is told only with the next frame, and a part
@@ -52,20 +45,6 @@ async function scrollTo(page: Page, top: number): Promise<void> {
   }, `the scroll to ${top}`);
 }
 const assets = (page: Page) => cellsIn(page.getByRole("list", { name: /^Assets of / }));
-
-/** The assets that a person can see a part of, or all of, in the order of the page. */
-const seen = (page: Page, how: "part" | "whole" = "part") =>
-  page.evaluate<readonly string[]>(`(() => {
-    const view = document.querySelector("main").getBoundingClientRect();
-    // It stays over the first cells. Before the pack is there, it is not either.
-    const bar = document.querySelector(".bar")?.getBoundingClientRect().bottom ?? Infinity;
-    return [...document.querySelectorAll("[data-asset]")]
-      .filter((cell) => {
-        const { top, bottom } = cell.getBoundingClientRect();
-        return ${how === "part" ? "bottom > bar && top < view.bottom" : "top >= bar && bottom <= view.bottom"};
-      })
-      .map((cell) => cell.dataset.asset);
-  })()`);
 
 /** Opens the page of a pack, with what waits until every part that the page asks for is there. */
 async function openPack(site: Site, packId: string) {

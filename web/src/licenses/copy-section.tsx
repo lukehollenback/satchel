@@ -72,7 +72,7 @@ export function CopySection({ license, draft, onSaved }: CopySectionProps) {
   };
 
   return (
-    <section aria-labelledby="copy">
+    <section aria-labelledby="copy" tabIndex={-1}>
       <h2 id="copy">Copy</h2>
       <dl className="fields">
         <dt>Source</dt>
@@ -133,6 +133,7 @@ export function CopySection({ license, draft, onSaved }: CopySectionProps) {
             <AddCopy
               licenseId={license.id}
               draft={draft}
+              takesFocus={isAdding}
               onStart={() => setResult(null)}
               onSaved={saved}
             />
@@ -260,13 +261,16 @@ function Visits({
 }) {
   const { id, isVisitPending, lastVisit } = license;
   const check = useChange({ send: () => sendJson("POST", `/licenses/${id}/check`, {}) });
+  const isChecking = isVisitPending || check.isPending;
   return (
     <div className="visits">
       <button
         type="button"
         className="plain"
-        disabled={isVisitPending || check.isPending}
+        // A button that is disabled loses the focus, and it can be needed again.
+        aria-disabled={isChecking}
         onClick={() => {
+          if (isChecking) return;
           onCheck();
           check.make(undefined);
         }}

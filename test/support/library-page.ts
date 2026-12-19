@@ -37,9 +37,55 @@ export const panelOf = (page: Page): Locator => page.getByRole("complementary", 
 export const focusedCell = (page: Page): Promise<string | null> =>
   page.evaluate<string | null>("document.activeElement?.dataset.asset ?? null");
 
+/** Whether the keyboard is at this element itself. */
+export const hasFocus = async (place: Locator): Promise<boolean> =>
+  (await place.and(place.page().locator(":focus")).count()) === 1;
+
+/** Waits until something has the focus, without giving it. */
+export const untilFocused = (place: Locator, what: string): Promise<void> =>
+  until(() => hasFocus(place), `the focus on ${what}`);
+
 /** Assets that need no picture, so nothing is asked for that is not on the disk. */
 export const plainAssets = (count: number, name = "Stone"): AssetSpec[] =>
   Array.from({ length: count }, (_, n) => ({ name: `${name} ${n}`, paths: [`${name}-${n}.dat`] }));
+
+/** The assets that a person can see a part of, or all of, in the order of the page. */
+export const seen = (page: Page, how: "part" | "whole" = "part") =>
+  page.evaluate<readonly string[]>(`(() => {
+    const view = document.querySelector("main").getBoundingClientRect();
+    // It stays over the first cells. Before the pack is there, it is not either.
+    const bar = document.querySelector(".bar")?.getBoundingClientRect().bottom ?? Infinity;
+    return [...document.querySelectorAll("[data-asset]")]
+      .filter((cell) => {
+        const { top, bottom } = cell.getBoundingClientRect();
+        return ${how === "part" ? "bottom > bar && top < view.bottom" : "top >= bar && bottom <= view.bottom"};
+      })
+      .map((cell) => cell.dataset.asset);
+  })()`);
+
+/**
+ * Waits until the browser has drawn what was done last, and has told the page of a scroll. The clock
+ * of the tests replaces `requestAnimationFrame` by a timer, and this is called in a real frame.
+ */
+export const drawn = (page: Page) =>
+  page.evaluate(`new Promise((done) => new ResizeObserver((_, observer) => {
+    observer.disconnect();
+    done();
+  }).observe(document.body))`);
+
+/** An attribute of each of these elements that is in the page now. */
+export async function attributesOf(
+  places: Locator,
+  name: string,
+): Promise<readonly (string | null)[]> {
+  // In one step, because an element can leave the page between two.
+  // The tests do not have the types of a page.
+  type Named = { getAttribute(name: string): string | null };
+  return places.evaluateAll(
+    (all, name) => (all as unknown as Named[]).map((one) => one.getAttribute(name)),
+    name,
+  );
+}
 
 export async function boxOf(place: Locator) {
   return (await place.boundingBox()) ?? assert.fail("It is in the page.");
@@ -51,5 +97,14 @@ export async function until(holds: () => Promise<boolean>, what: string): Promis
   while (!(await holds())) {
     if (performance.now() > end) assert.fail(`Waited too long: ${what}`);
     await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+/** Moves the clock of the page on, a step at a time, until something is there. */
+export async function passUntil(page: Page, stepMs: number, found: Locator): Promise<number> {
+  for (let passed = 0; ; passed += stepMs) {
+    if ((await found.count()) > 0) return passed;
+    await page.clock.fastForward(stepMs);
+    await new Promise((done) => setTimeout(done, 50));
   }
 }

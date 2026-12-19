@@ -405,8 +405,6 @@
 }
 
 .license-bar [aria-disabled="true"] {
-  cursor: default;
-  opacity: 0.6;
   text-decoration: none;
 }
 

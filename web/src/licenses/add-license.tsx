@@ -1,4 +1,5 @@
 import { type SubmitEvent, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import type { Created, CreateLicenseRequest } from "../../../src/api/contract.ts";
 import { sendJson } from "../api.ts";
@@ -12,10 +13,16 @@ const MAX_ADDRESS = 2048;
 /** A button that opens the fields for a license that no sidecar brought. */
 export function AddLicense() {
   const [isOpen, setIsOpen] = useState(false);
-  if (isOpen) return <NewLicense onCancel={() => setIsOpen(false)} />;
+  const button = useRef<HTMLButtonElement>(null);
+  const close = (): void => {
+    // The button has to be there again before it can take the focus.
+    flushSync(() => setIsOpen(false));
+    button.current?.focus();
+  };
+  if (isOpen) return <NewLicense onCancel={close} />;
   return (
     <p>
-      <button type="button" className="plain" onClick={() => setIsOpen(true)}>
+      <button ref={button} type="button" className="plain" onClick={() => setIsOpen(true)}>
         Add License
       </button>
     </p>
@@ -74,7 +81,7 @@ function NewLicense({ onCancel }: { readonly onCancel: () => void }) {
         />
       </label>
       <div className="buttons">
-        <button type="submit" className="act" disabled={add.isPending}>
+        <button type="submit" className="act" aria-disabled={add.isPending}>
           Add License
         </button>
         <button type="button" className="plain" onClick={onCancel}>

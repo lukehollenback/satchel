@@ -1,6 +1,6 @@
 import type { MouseEvent, ReactNode } from "react";
 
-interface BarButtonProps {
+export interface BarButtonProps {
   readonly className: string;
   readonly isActive?: boolean;
   /** The text that says why it is not. */

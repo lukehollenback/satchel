@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { BarButton } from "../bar-button.tsx";
+import { useFocusHandedOn } from "../hand-on-focus.ts";
 import { formatCount, formatNumber, formatSize } from "../words.ts";
 import { draggedFiles, takeChosen, takeDropped } from "./chosen-files.ts";
 import { Name } from "./item-frame.tsx";
@@ -124,13 +125,7 @@ function UploadPart({ view, focusAfter }: UploadPartProps) {
   const canClose = view.kind === "empty" || (isDrop && view.phase === "ended");
   const canCancel = view.kind === "reading" || (isDrop && !canClose && !view.isCancelled);
   const isAsked = isAsking && canCancel;
-  useLayoutEffect(() => {
-    const leaving = part.current;
-    const next = focusAfter.current;
-    return () => {
-      if (leaving?.contains(document.activeElement)) next?.focus();
-    };
-  }, [focusAfter]);
+  useFocusHandedOn(part, focusAfter);
   // The button with the focus may be gone then, and the keyboard goes on from here.
   const keepFocus = (): void => part.current?.focus();
   useLayoutEffect(() => {
