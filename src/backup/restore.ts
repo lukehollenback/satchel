@@ -224,7 +224,8 @@ export async function requestRestore(
   }
   await inTransaction(ctx, async (tx) => {
     for (const { queued, archiveId } of ready) {
-      const payload = { ...queued, person: ctx.actor.name };
+      // The commands that run jobs tell whose restore it was by the archive.
+      const payload = { ...queued, archiveId, person: ctx.actor.name };
       const id = await enqueueJob(tx, RESTORE_JOB, payload, `${RESTORE_JOB}:${archiveId}`);
       // It can wait there since an earlier request, for what was shown then.
       await renewQueuedJob(tx, id, payload);
