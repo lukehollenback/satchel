@@ -12,7 +12,6 @@ import {
 } from "./command-output.ts";
 import type { Config } from "./config.ts";
 import type { Context } from "./context.ts";
-import type { Discovery } from "./import/discover.ts";
 import { countWarnings } from "./import/pack-findings.ts";
 import { lookAtDownloads } from "./import/scan.ts";
 import {
@@ -24,6 +23,7 @@ import {
 } from "./query/archives.ts";
 import { countDuplicateFiles } from "./query/assets.ts";
 import { countPacksByStatus, listPackNames } from "./query/packs.ts";
+import type { Discovery } from "./rules/find-packs.ts";
 
 export interface StatusSession {
   /** Null before anything was imported. It can only read, since `status` takes no lock. */

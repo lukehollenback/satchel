@@ -3,10 +3,10 @@ import type {
   OpenUploadRequest,
   UploadedFileView,
 } from "../../../src/api/contract.ts";
-import { normalizeRelPath, toSafeRelPath } from "../../../src/paths.ts";
+import { normalizeRelPath } from "../../../src/paths.ts";
 import { ApiError } from "../api.ts";
 import { type QueuedFile, type UnitEnd, type UnitState, UnitUpload } from "./unit-upload.ts";
-import { type ChosenFiles, splitIntoUnits, type UploadFile } from "./units.ts";
+import { type ChosenFiles, splitIntoUnits, type Unit, type UploadFile } from "./units.ts";
 
 // Everything that this page uploads (spec §11.3). It knows neither React nor the DOM, and gets the
 // requests and the clock from outside.
@@ -103,6 +103,8 @@ export interface DropView {
   /** Names that were in `downloads/` already. */
   readonly there: readonly string[];
   readonly renamed: readonly ChangedName[];
+  /** Whether something was in a folder that only organized, and goes to `downloads/` without it. */
+  readonly leavesFolders: boolean;
   readonly emptyFolders: number;
 }
 
@@ -140,6 +142,7 @@ class Drop {
   readonly key: number;
   readonly units: readonly UnitUpload[];
   readonly names: readonly string[];
+  readonly leavesFolders: boolean;
   readonly emptyFolders: number;
   /** Units that were not added, in that order. They stay in it when they are sent again. */
   listed: readonly UnitUpload[] = [];
@@ -148,21 +151,16 @@ class Drop {
   hasSent = false;
   isCancelled = false;
 
-  constructor(key: number, chosen: ChosenFiles) {
+  constructor(key: number, units: readonly Unit[], emptyFolders: number) {
     this.key = key;
-    this.units = splitIntoUnits(chosen).map((unit) => new UnitUpload(unit));
-    this.names = this.units.map(({ name }) => name);
-    this.emptyFolders = chosen.emptyFolders.length;
+    this.units = units.map((unit) => new UnitUpload(unit));
+    this.names = units.map(({ name }) => name);
+    this.leavesFolders = units.some(({ name, path }) => name !== path);
+    this.emptyFolders = emptyFolders;
   }
 
   get isFinished(): boolean {
     return this.units.every((unit) => unit.isFinished);
-  }
-
-  /** Whether another unit of this drop gets the same name, so that it is what is in the way. */
-  hasTwin(unit: UnitUpload): boolean {
-    const name = diskName(unit);
-    return this.units.some((other) => other !== unit && diskName(other) === name);
   }
 
   noteRenamed(changes: readonly ChangedName[]): void {
@@ -290,11 +288,12 @@ class UploadLine implements Uploads {
 
   async #read(key: number, read: ReadChosen, reading: AbortController): Promise<void> {
     const chosen = await read(reading.signal);
+    const units = await splitIntoUnits(chosen);
     if (reading.signal.aborted) return;
-    const isEmpty = chosen.files.length === 0 && chosen.unreadable.length === 0;
-    const drop = new Drop(key, chosen);
+    const isEmpty = units.length === 0;
+    const drop = new Drop(key, units, chosen.emptyFolders.length);
     for (const unit of drop.units) {
-      const error = explainUnreadable(unit.unit.unreadable);
+      const error = explainRefusal(unit.unit);
       if (error !== null) this.#end(unit, drop, "refused", error);
     }
     const entry: Entry = isEmpty ? { kind: "empty", key, reading } : { kind: "drop", key, drop };
@@ -472,7 +471,7 @@ class UploadLine implements Uploads {
         this.#beginAnew(unit, drop, error);
         return;
       case "names_refused":
-        this.#end(unit, drop, isThereAlready(unit, drop, error) ? "there" : "refused", error);
+        this.#end(unit, drop, isThereAlready(unit, error) ? "there" : "refused", error);
         return;
       default:
         this.#end(unit, drop, isRefusal(unit, error) ? "refused" : "failed", error);
@@ -604,6 +603,7 @@ class UploadLine implements Uploads {
       canSendAll: !drop.isCancelled && drop.listed.filter(canSend).length > 1,
       there: drop.there,
       renamed: drop.renamed,
+      leavesFolders: drop.leavesFolders,
       emptyFolders: drop.emptyFolders,
     };
   }
@@ -617,9 +617,9 @@ function isNotAdded({ state }: UnitUpload): boolean {
   return state === "refused" || state === "failed" || state === "unsure";
 }
 
-/** Nobody can tell whether an unsure one is there, and what was not read has to be chosen again. */
+/** Nobody can tell whether an unsure one is there, and what the page refuses is never sent. */
 function canSend({ state, unit }: UnitUpload): boolean {
-  return (state === "refused" || state === "failed") && unit.unreadable.length === 0;
+  return (state === "refused" || state === "failed") && explainRefusal(unit) === null;
 }
 
 function isNoAnswer(error: unknown): boolean {
@@ -631,21 +631,24 @@ function isRefusal({ id }: UnitUpload, { code }: ApiError): boolean {
   return code === "too_large" || (code === "bad_request" && id === null);
 }
 
-/** Whether all names of it are taken, and not by a unit of the same drop. */
-function isThereAlready(unit: UnitUpload, drop: Drop, { names }: ApiError): boolean {
+/** Whether all names of it are taken. */
+function isThereAlready({ unit }: UnitUpload, { names }: ApiError): boolean {
   if (names === undefined || names.more > 0) return false;
-  const tops = new Set(unit.unit.files.map(({ path }) => path.split("/", 1)[0]));
+  const tops = new Set(unit.files.map(({ path }) => path.split("/", 1)[0]));
   const isTaken = names.items.every(({ problem }) => problem === "exists");
-  return isTaken && names.items.length === tops.size && !drop.hasTwin(unit);
+  return isTaken && names.items.length === tops.size;
 }
 
-/** The name that it gets, as a disk compares names that ignores capital letters. */
-function diskName({ name }: UnitUpload): string {
-  return toSafeRelPath(name).toLowerCase();
-}
-
-function explainUnreadable(paths: readonly string[]): ApiError | null {
-  const [first, ...others] = paths;
+/** Why the page does not even ask Satchel to take a unit, or null. */
+function explainRefusal({ path, unreadable, sameNameAs }: Unit): ApiError | null {
+  if (sameNameAs !== null) {
+    return new ApiError(
+      0,
+      "same_name",
+      `"${path}" would get the same name in downloads as "${sameNameAs}". Rename one of them, and drop it again.`,
+    );
+  }
+  const [first, ...others] = unreadable;
   if (first === undefined) return null;
   const more = others.length === 0 ? "" : ` and ${others.length} more`;
   return new ApiError(

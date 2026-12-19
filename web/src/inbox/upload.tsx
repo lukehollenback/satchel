@@ -250,10 +250,15 @@ interface DetailsProps {
 }
 
 function Details({ view, keepFocus }: DetailsProps) {
-  const { phase, emptyFolders, renamed, there, units } = view;
+  const { phase, leavesFolders, emptyFolders, renamed, there, units } = view;
   return (
     <>
       {phase !== "ended" && <Progress view={view} />}
+      {leavesFolders && (
+        <p className="quiet">
+          The archives go to the top of downloads, without the folders that they were in.
+        </p>
+      )}
       {there.length > 0 && units.total > 1 && (
         <p className="quiet">
           {formatCount(there.length, "name")} {wasOrWere(there.length)} in downloads already:{" "}
@@ -279,7 +284,7 @@ function Details({ view, keepFocus }: DetailsProps) {
 
 function describeStatus(view: UploadView): string | null {
   if (view.kind === "reading") return null;
-  if (view.kind === "empty") return "Only files can be uploaded, and the folder has none.";
+  if (view.kind === "empty") return "It has no file that Satchel would import.";
   if (view.phase === "ended") return describeOutcome(view);
   return view.isRetrying ? "There was no answer. The page tries again by itself." : null;
 }

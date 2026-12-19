@@ -1,8 +1,13 @@
+import { splitPath } from "./rules/path-parts.ts";
+
 /** Archive types the importer recognizes by extension. */
 export const ARCHIVE_EXTENSIONS = [".zip", ".7z", ".rar"] as const;
 
 /** What the name of an archive or folder gets to name its sidecar (spec §6). */
 export const SIDECAR_SUFFIX = ".satchel.json";
+
+const PARTIAL_EXTENSIONS: ReadonlySet<string> = new Set(["part", "crdownload", "tmp"]);
+const SYSTEM_NAMES: ReadonlySet<string> = new Set(["__macosx", "thumbs.db", "desktop.ini"]);
 
 const FORBIDDEN_CHARACTERS = /[<>:"|?*\p{Cc}]/gu;
 const DEVICE_NAMES = /^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[1-9\u00b9\u00b2\u00b3])$/i;
@@ -14,6 +19,19 @@ export function normalizeRelPath(path: string): string {
   return result;
 }
 
+/** Hidden entries, downloads still in progress, and files an operating system leaves behind. */
+export function isIgnoredName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    name.startsWith(".") || PARTIAL_EXTENSIONS.has(splitPath(name).ext) || SYSTEM_NAMES.has(lower)
+  );
+}
+
+/** Whether a file has the name of an archive that the importer recognizes. */
+export function isArchiveName(name: string): boolean {
+  return (ARCHIVE_EXTENSIONS as readonly string[]).includes(`.${splitPath(name).ext}`);
+}
+
 /** The name in `downloads/` that a file is in, or that it has itself. */
 export function topNameOf(path: string): string {
   return normalizeRelPath(path).split("/", 1)[0] ?? "";
@@ -22,6 +40,14 @@ export function topNameOf(path: string): string {
 /** The archive or folder that a name belongs to, which is the name itself unless it is a sidecar. */
 export function packOf(name: string): string {
   return name.endsWith(SIDECAR_SUFFIX) ? name.slice(0, -SIDECAR_SUFFIX.length) : name;
+}
+
+/**
+ * The form in which names are compared. Going through both cases makes `ß` equal to `ss`, and all
+ * forms of sigma equal, as case-insensitive disks do.
+ */
+export function foldCase(name: string): string {
+  return name.normalize("NFD").toLowerCase().toUpperCase().normalize("NFC");
 }
 
 /** The folders that a stored path is in, from the outermost one. */

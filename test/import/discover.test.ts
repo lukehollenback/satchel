@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
-import { discoverCandidates, type RecordedPaths } from "../../src/import/discover.ts";
+import { discoverCandidates } from "../../src/import/discover.ts";
+import type { RecordedPaths } from "../../src/rules/find-packs.ts";
 import { allowReading, CAN_DENY_READING, denyReading } from "../support/access.ts";
 import { withFsHook } from "../support/fs-hook.ts";
 import { writeTree } from "../support/importing.ts";

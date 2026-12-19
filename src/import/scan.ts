@@ -24,13 +24,9 @@ import {
 } from "../query/archives.ts";
 import { listFilePresence, recordFilePresence } from "../query/assets.ts";
 import { listImportedPacks } from "../query/packs.ts";
+import type { Candidate, Discovery, RecordedPaths } from "../rules/find-packs.ts";
 import { readSidecarFile } from "../sidecar/sidecar-file.ts";
-import {
-  type Candidate,
-  type Discovery,
-  discoverCandidates,
-  type RecordedPaths,
-} from "./discover.ts";
+import { discoverCandidates } from "./discover.ts";
 import { markerName, removeMarker } from "./import-marker.ts";
 import { chooseSidecarAction, type SidecarAction, takeSidecarAction } from "./late-sidecar.ts";
 import { isInFlux, isSameSnapshot, matchesRow, takeSnapshot } from "./snapshot.ts";

@@ -239,7 +239,7 @@ test("AC-U82 each unit is added as soon as its own files are there", async () =>
 test("AC-U82 never more than two files are sent at once, whatever is dropped", async () => {
   const { server, drop, look } = open();
   server.held.add("send");
-  const first = await drop(chosen([...zips(5), ...zips(6, "forest/")]));
+  const first = await drop(chosen([...zips(5), "forest/a", "forest/b", "forest/c"]));
   const second = await drop(chosen(zips(4, "g")));
   while (server.waiting.length > 0) {
     assert.ok(server.waiting.length <= 2);
@@ -315,22 +315,82 @@ test("AC-U81 only what is there as a whole counts as there already", async () =>
   const { server, drop, look } = open();
   server.failWith = (what) => {
     if (what === "open a.zip a.zip.satchel.json") return refusedNames("exists", "a.zip");
-    // "what_.zip" has just been added in place of "what?.zip".
-    return what === "open what_.zip" ? refusedNames("exists", "what_.zip") : null;
+    return null;
   };
-  await drop(chosen(["a.zip", "a.zip.satchel.json", "what?.zip", "what_.zip"]));
+  await drop(chosen(["a.zip", "a.zip.satchel.json", "b.zip"]));
   const view = await look();
-  assert.deepEqual(ended(view), ["ended", 3, { added: 1, refused: 2 }]);
+  assert.deepEqual(ended(view), ["ended", 2, { added: 1, refused: 1 }]);
   assert.deepEqual(
     view.notAdded.map(({ name }) => name),
-    ["a.zip", "what_.zip"],
+    ["a.zip"],
+  );
+});
+
+test("AC-U124 the same folder dropped again sends only what is missing", async () => {
+  const { server, drop, look } = open();
+  const names = zips(6);
+  const folder = chosen(names.map((name, n) => `all/${n % 2 === 0 ? "north/" : ""}${name}`));
+  server.failWith = (what) => {
+    const [kind = "", ...paths] = what.split(" ");
+    // As the server has it: what was added once is there for good.
+    const isThere = kind === "open" && paths.every((path) => server.added.includes(path));
+    if (isThere) return refusedNames("exists", ...paths);
+    return /^send f[345]/.test(what) ? tooLarge() : null;
+  };
+  const first = await look(await drop(folder));
+  assert.deepEqual(ended(first), ["ended", 6, { added: 3, refused: 3 }]);
+  assert.equal(first.leavesFolders, true);
+  server.calls.length = 0;
+  const failWith = server.failWith;
+  server.failWith = (what) => (what.startsWith("send") ? null : failWith(what));
+  assert.deepEqual(ended(await look(await drop(folder))), ["ended", 6, { added: 3, there: 3 }]);
+  assert.deepEqual(server.calls.filter((call) => call.startsWith("send")).sort(), [
+    "send f3.zip",
+    "send f4.zip",
+    "send f5.zip",
+  ]);
+  assert.deepEqual([...server.added].sort(), names);
+});
+
+test("AC-U124 what was dropped without a folder has left none", async () => {
+  const { drop, look } = open();
+  await drop(chosen(["a.zip", "forest/a.png"]));
+  assert.equal((await look()).leavesFolders, false);
+});
+
+test("AC-U124 a folder of which nothing can be imported is nothing to upload", async () => {
+  const { server, drop, uploads } = open();
+  await drop(chosen(["all/.DS_Store"]));
+  assert.deepEqual(
+    uploads.get().map(({ kind }) => kind),
+    ["empty"],
+  );
+  assert.deepEqual(server.calls, []);
+});
+
+test("AC-U125 a name that comes twice is refused with both paths, and nothing of it is sent", async () => {
+  const { server, drop, look, uploads } = open();
+  const key = await drop(chosen(["north/walls.zip", "south/Walls.zip", "south/a.zip"]));
+  const view = await look();
+  assert.deepEqual(ended(view), ["ended", 3, { added: 2, refused: 1 }]);
+  assert.deepEqual(view.there, []);
+  const [row] = view.notAdded;
+  assert.match(row?.error?.message ?? "", /"south\/Walls\.zip".*"north\/walls\.zip"/);
+  assert.equal(row?.canSend, false);
+  uploads.sendAgain(key);
+  await settle();
+  assert.deepEqual(
+    server.calls.filter((call) => call.startsWith("open")),
+    ["open walls.zip", "open a.zip"],
   );
 });
 
 test("AC-U86 a folder that cannot be read is refused, and the others go on", async () => {
   const { server, drop, look, uploads } = open();
   const key = await drop(
-    chosen(["forest/a.png", "cave.zip"], { unreadable: ["forest/x", "forest/y"] }),
+    chosen(["forest/a.png", "cave.zip"], {
+      unreadable: ["forest/x", "forest/y"].map((path) => ({ path, isFolder: true })),
+    }),
   );
   const view = await look();
   assert.deepEqual(ended(view), ["ended", 2, { added: 1, refused: 1 }]);

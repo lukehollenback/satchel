@@ -1,4 +1,4 @@
-import type { UploadFile } from "./units.ts";
+import type { ChosenFiles, UploadFile } from "./units.ts";
 import type { ReadChosen } from "./uploads.ts";
 
 /** What is dragged when it is files, and null for a text or a link. */
@@ -41,7 +41,7 @@ export function takeChosen(chosen: FileList): ReadChosen {
 /** Reads entries and everything in them, and notes what it could not read. */
 class Reading {
   readonly emptyFolders: string[] = [];
-  readonly unreadable: string[] = [];
+  readonly unreadable: ChosenFiles["unreadable"][number][] = [];
   readonly #signal: AbortSignal;
 
   constructor(signal: AbortSignal) {
@@ -60,7 +60,7 @@ class Reading {
       // Everything in a folder notes its own failure, so this is about the entry itself.
       if (!(error instanceof DOMException)) throw error;
     }
-    this.unreadable.push(path);
+    this.unreadable.push({ path, isFolder: entry.isDirectory });
     return [];
   }
 

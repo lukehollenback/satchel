@@ -1,9 +1,9 @@
 import type { Context } from "./context.ts";
-import type { Discovery } from "./import/discover.ts";
 import type { ImportReport } from "./import/import-archive.ts";
 import { type ArchiveRow, getArchiveReport } from "./query/archives.ts";
 import type { MissingCopy } from "./query/license-copy-jobs.ts";
 import { listPackNames } from "./query/packs.ts";
+import type { Discovery } from "./rules/find-packs.ts";
 import type { SidecarReport } from "./sidecar/apply.ts";
 
 /** Prints one line. Whoever makes it also makes the text safe to print. */

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
 
 import type { FileChooser, Locator, Page, Request, Route } from "playwright-core";
@@ -67,7 +67,8 @@ async function makeArchives(site: Site, names: readonly string[]): Promise<reado
   return Promise.all(
     names.map(async (name) => {
       const path = join(folder, name);
-      await writeZip(path, { [`${name}.dat`]: name });
+      await mkdir(dirname(path), { recursive: true });
+      await writeZip(path, { [`${basename(name)}.dat`]: name });
       return path;
     }),
   );
@@ -289,6 +290,58 @@ test("AC-U81 dropping the same again brings only what is missing", TEST_TIMEOUT,
   const there = ["a.zip", "b.zip", "c.zip", "d.zip", "e.zip", "e.zip.satchel.json"];
   assert.deepEqual(await visibleIn(site), there);
 });
+
+test(
+  "AC-U124 AC-U125 a folder of archives is split, and can be sent again",
+  TEST_TIMEOUT,
+  async (t) => {
+    const { site, page } = await openInbox(t, {}, [CONFLICT]);
+    await makeArchives(site, ["All/north/walls.zip", "All/south/walls.zip", "All/south/doors.zip"]);
+    const folder = await makeFiles(site, {
+      "All/.DS_Store": "junk",
+      "All/south/doors.zip.satchel.json": JSON.stringify(sidecarJson({ name: "Old Doors" })),
+      "All/tiles/grass.dat": "g",
+      "All/tiles.satchel.json": JSON.stringify(sidecarJson({ name: "Tiles" })),
+    });
+    const all = join(folder, "All");
+    await choose(page, "Choose Folder", all);
+    await told(page, "3 of 4 were added, and 1 was not. Of those, 1 was refused.").waitFor();
+    await upload(page)
+      .getByText("The archives go to the top of downloads, without the folders that they were in.")
+      .waitFor();
+    const twice = rowOf(page, "Not Added", "walls.zip");
+    await twice
+      .getByText(/"All\/(north|south)\/walls\.zip".*"All\/(north|south)\/walls\.zip"/)
+      .waitFor();
+    assert.equal(await button(twice, "Send Again").count(), 0);
+    const there = [
+      "doors.zip",
+      "doors.zip.satchel.json",
+      "tiles",
+      "tiles.satchel.json",
+      "walls.zip",
+    ];
+    assert.deepEqual(await visibleIn(site), there);
+    await site.output.waitForCount(/^Imported/, 3);
+    const packs = await site.ctx.db.selectFrom("packs").select("name").orderBy("name").execute();
+    assert.deepEqual(
+      packs.map(({ name }) => name),
+      ["Old Doors", "Tiles", "Walls"],
+    );
+
+    await button(upload(page), "Close").click();
+    await makeArchives(site, ["All/deep/er/new.zip"]);
+    const changes = noteChanges(page);
+    await dropOn(page, [all]);
+    await told(
+      page,
+      "1 of 5 was added, and 4 were not. Of those, 3 were there already and 1 was refused.",
+    ).waitFor();
+    const sent = namesOf(changes).filter((name) => name.startsWith("PUT"));
+    assert.deepEqual(sent, ["PUT /uploads/:id/files new.zip"]);
+    assert.deepEqual(await visibleIn(site), [...there, "new.zip"].sort());
+  },
+);
 
 test("AC-U118 changed names and outcomes stay until they are closed", TEST_TIMEOUT, async (t) => {
   const { site, page } = await openInbox(t);
