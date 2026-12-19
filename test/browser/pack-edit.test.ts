@@ -339,6 +339,86 @@ test(
   },
 );
 
+/** Saves another version of the pack. The answer comes with `answer`, and then the form closes. */
+async function saveVersion(page: Page, version: string) {
+  const head = headOf(page);
+  const form = head.getByRole("form");
+  await button(head, "Edit").click();
+  await field(form, "Version").fill(version);
+  const held = deferred();
+  await page.route(/\/api\/v1\/packs\/[^/]+$/, async (route) => {
+    if (route.request().method() === "PATCH") await held.promise;
+    await route.continue();
+  });
+  await button(form, "Save").click();
+  const answer = async (): Promise<void> => {
+    held.resolve();
+    await form.waitFor({ state: "detached" });
+    await untilFocused(button(head, "Edit"), "Edit again");
+    await drawn(page);
+    await drawn(page);
+  };
+  return { form, answer };
+}
+
+test(
+  "AC-U130 a form that closes while the list is scrolled moves nothing",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(900));
+    for (const viewport of [DESKTOP, PHONE]) {
+      const page = await site.open(`/packs/${packId}`, { viewport });
+      const { answer } = await saveVersion(page, `At ${viewport.width}`);
+      await scrollTo(page, 1500);
+      // Before the next frame, so that the page is told of the scroll first and then of the sizes.
+      await page.evaluate(`{
+        const main = document.querySelector("main");
+        const changes = new MutationObserver(() => {
+          if (main.querySelector(".pack-head form") !== null) return;
+          changes.disconnect();
+          main.scrollTop += 40;
+        });
+        changes.observe(main, { childList: true, subtree: true });
+      }`);
+      const listTop = async () => (await boxOf(page.locator(".found > .cells"))).y;
+      const before = await listTop();
+      await answer();
+      const moved = before - (await listTop());
+      assert.ok(Math.abs(moved - 40) <= 1, `${moved} px instead of 40 at ${viewport.width} px`);
+      await page.close();
+    }
+  },
+);
+
+test(
+  "AC-U95 AC-U130 a list that has just begun in view stays when the form above it closes",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(900));
+    const faults: string[] = [];
+    for (const viewport of [DESKTOP, PHONE]) {
+      // Where the form ends. With the last one only the header is over it.
+      for (const end of [-60, -4, 20]) {
+        const page = await site.open(`/packs/${packId}`, { viewport });
+        const { form, answer } = await saveVersion(page, `${end} at ${viewport.width}`);
+        const { y, height } = await boxOf(form);
+        const top = await page.evaluate<number>(`document.querySelector("main").scrollTop`);
+        await scrollTo(page, Math.round(top + y + height - end));
+        const before = await placeOf(page);
+        await answer();
+        const after = await placeOf(page);
+        if (after.id !== before.id || Math.abs(after.y - before.y) > 1) {
+          faults.push(`${end} at ${viewport.width} px: from ${before.y} to ${after.y}`);
+        }
+        await page.close();
+      }
+    }
+    assert.deepEqual(faults, []);
+  },
+);
+
 test("AC-D16 AC-U175 a pack is set aside and taken back on its page", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const packId = await addPack(site.ctx, "Castle", plainAssets(2));
@@ -700,11 +780,15 @@ test(
     const stone = groupOf(page, "stone");
     await button(stone, "Edit").click();
     await button(stone, "Remove Tag").click();
-    await button(stone, "Remove From 3 Assets").waitFor();
+    const sure = button(stone, "Remove From 3 Assets");
+    const { x, y } = await boxOf(sure);
     await editPackShown(ctx, quarry, { tags: ["stone"] });
-    await button(stone, "Remove From 3 Assets").click();
-    await untilFocused(button(stone, "Remove From 8 Assets"), "the new number");
+    await page.mouse.click(x + 20, y + 10);
     await stone.getByRole("alert").getByText("is on 8 assets now").waitFor();
+    await untilFocused(button(stone, "Remove Tag"), "the first question");
+    // The second of two quick clicks, which was meant for the old number.
+    await page.mouse.click(x + 20, y + 10);
+    await untilFocused(button(stone, "Remove From 8 Assets"), "the new number");
     assert.equal((await getTagNamed(ctx, "stone")).assets, 8);
 
     // The library is filtered by one tag then, so all of them and any of them are the same.
@@ -712,6 +796,56 @@ test(
     await page.waitForURL(/\?tag=old$/);
     const tagsOf = async (id: string) => (await getPack(ctx, id)).tags.map((tag) => tag.name);
     assert.deepEqual([await tagsOf(castle), await tagsOf(quarry)], [["old"], []]);
+  },
+);
+
+test("AC-U191 a key that is held down answers no second question", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addPack(ctx, "Castle", plainAssets(3), { tags: ["stone"] });
+  const quarry = await addPack(ctx, "Quarry", plainAssets(5));
+  const page = await site.open("/?tag=stone", {
+    viewport: DESKTOP,
+    expected: [/409 \(Conflict\)/],
+  });
+  const changes = watchChanges(page);
+  const stone = groupOf(page, "stone");
+  await button(stone, "Edit").click();
+  await button(stone, "Remove Tag").focus();
+  const hold = async (): Promise<void> => {
+    for (let n = 0; n < 4; n += 1) {
+      await page.keyboard.down("Enter");
+      await drawn(page);
+    }
+  };
+  await hold();
+  await untilFocused(button(stone, "Remove From 3 Assets"), "the question");
+  assert.deepEqual(changes, []);
+  await page.keyboard.up("Enter");
+
+  await editPackShown(ctx, quarry, { tags: ["stone"] });
+  await hold();
+  await stone.getByRole("alert").getByText("is on 8 assets now").waitFor();
+  await untilFocused(button(stone, "Remove Tag"), "the first question");
+  await hold();
+  await untilFocused(button(stone, "Remove Tag"), "the first question, still");
+  assert.deepEqual(changes, ["removed"]);
+  assert.equal((await getTagNamed(ctx, "stone")).assets, 8);
+});
+
+test(
+  "AC-U191 a former name of a tag is followed on the page of a pack",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const { ctx } = site;
+    const packId = await addPack(ctx, "Castle", plainAssets(3), { tags: ["old", "wood"] });
+    const { id, revision } = await getTagNamed(ctx, "old");
+    await renameTag(ctx, { id, revision, name: "new" });
+    const page = await site.open(`/packs/${packId}?tag=old&tag=wood`, { viewport: DESKTOP });
+    await page.waitForURL(/\/packs\/[^/?]+\?tag=new&tag=wood$/);
+    await page.getByRole("status").filter({ hasText: "3 Assets" }).waitFor();
+    assert.equal(await page.locator("[data-asset]").count(), 3);
   },
 );
 

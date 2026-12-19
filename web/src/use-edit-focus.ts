@@ -1,4 +1,17 @@
-import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef } from "react";
+
+/** Whether any of it can be seen in what scrolls it, without what the bars over that cover. */
+function isInView(element: Element): boolean {
+  const { top, bottom } = element.getBoundingClientRect();
+  for (let around = element.parentElement; around !== null; around = around.parentElement) {
+    const { overflowY, scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(around);
+    if (overflowY !== "auto" && overflowY !== "scroll") continue;
+    const view = around.getBoundingClientRect();
+    const [above, below] = [scrollPaddingTop, scrollPaddingBottom].map(Number.parseFloat);
+    return bottom > view.top + (above || 0) && top < view.bottom - (below || 0);
+  }
+  return true;
+}
 
 /**
  * The first field when a person begins to edit, and "Edit" again when they are done. `inside` is in
@@ -13,18 +26,12 @@ export function useEditFocus(
   isEditing: boolean,
 ): void {
   const before = useRef({ id, isEditing });
-  const isFormSeen = useRef(true);
-  useLayoutEffect(() => {
+  const wasFormSeen = useRef(true);
+  if (before.current.isEditing && !isEditing) {
+    // It is still in the page now, and no effect comes before it is taken out.
     const form = inside.current?.closest(around)?.querySelector("form");
-    if (!isEditing || !form) return;
-    isFormSeen.current = true;
-    const views = new IntersectionObserver(([last]) => {
-      isFormSeen.current = last?.isIntersecting ?? true;
-    });
-    views.observe(form);
-    // At once, so that it does not tell that the form went away when it closes.
-    return () => views.disconnect();
-  }, [inside, around, isEditing]);
+    if (form) wasFormSeen.current = isInView(form);
+  }
   useEffect(() => {
     const last = before.current;
     before.current = { id, isEditing };
@@ -35,6 +42,6 @@ export function useEditFocus(
     if (focused !== document.body && !part?.contains(focused)) return;
     part
       ?.querySelector<HTMLElement>(isEditing ? "form input" : "[data-edit]")
-      ?.focus({ preventScroll: !isEditing && !isFormSeen.current });
+      ?.focus({ preventScroll: !isEditing && !wasFormSeen.current });
   }, [inside, around, id, isEditing]);
 }
