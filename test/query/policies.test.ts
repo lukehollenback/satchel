@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { getAsset } from "../../src/query/asset-details.ts";
+import { editPack, type PackEdit } from "../../src/query/edit-pack.ts";
 import { assignLicense, createLicense } from "../../src/query/license-admin.ts";
 import { LICENSE_STATES } from "../../src/query/licenses.ts";
 import { getPack } from "../../src/query/pack-details.ts";
@@ -205,6 +206,15 @@ test("AC-L32 AC-L7 AC-Q18 search, counts, cards and pages agree with the one fun
     await assertAllAgree(ctx, "after another license");
     await confirmShown(ctx, local, packs.slice(0, 5));
     await assertAllAgree(ctx, "after a confirmation");
+    const editNext = async (index: number, fields: PackEdit["fields"]) => {
+      const packId = packs[index] ?? assert.fail();
+      const { editRevision: revision } = await getPack(ctx, packId);
+      await editPack(ctx, { packId, revision, fields }, PAGES_ALLOWED);
+    };
+    await editNext(6, { licenseId: null });
+    await editNext(7, { licenseId: local });
+    await editNext(8, { isIgnored: true });
+    await assertAllAgree(ctx, "after edits of packs");
     for (const { id, allowUnconfirmed } of await listPolicies(ctx)) {
       const rules: PolicyRules = { commercial_use: [pick(random, ["yes", "no"] as const)] };
       await editNow(ctx, id, { rules, allowUnconfirmed: !allowUnconfirmed });
