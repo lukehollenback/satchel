@@ -4,18 +4,22 @@ import { test } from "node:test";
 import { type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { inTransaction } from "../../src/db/database.ts";
 import { insertEvidence } from "../../src/query/assets.ts";
-import { InvalidInputError, NotFoundError } from "../../src/query/errors.ts";
+import {
+  EditConflictError,
+  InvalidInputError,
+  NameTakenError,
+  NotFoundError,
+} from "../../src/query/errors.ts";
 import {
   assignLicense,
   confirmLicense,
   createLicense,
-  editLicenseTerms,
   getLicense,
   type LicenseConfirmation,
   LicenseConflictError,
-  type LicenseEdit,
   listLicenses,
 } from "../../src/query/license-admin.ts";
+import { editLicense, type LicenseEdit } from "../../src/query/license-edit.ts";
 import { ensureLicense } from "../../src/query/licenses.ts";
 import { createStagedPack } from "../../src/query/packs.ts";
 import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
@@ -123,11 +127,7 @@ test("AC-L4 only a person can create, edit, assign or confirm a license", () =>
       const refused = { message: /^Only a human can .*, but the actor is (agent|importer):/ };
       await assert.rejects(createLicense(other, { name: "Example License" }), refused);
       await assert.rejects(
-        editLicenseTerms(
-          other,
-          { ...request, terms: { ai_training: { value: "yes" } } },
-          PAGES_ALLOWED,
-        ),
+        editLicense(other, { ...request, terms: { ai_training: { value: "yes" } } }, PAGES_ALLOWED),
         refused,
       );
       await assert.rejects(assignLicense(other, [packId], mit, PAGES_ALLOWED), refused);
@@ -634,6 +634,8 @@ test("AC-L6 editing a curated license leaves it unchanged and moves its packs to
         actor: "tester",
         payload: {
           copiedFrom: mit,
+          fields: ["ai_training"],
+          details: {},
           terms: {
             ai_training: {
               from: { value: "unknown", note: null, sourceText: null },
@@ -686,8 +688,8 @@ test("AC-L6 every local copy has a name of its own, and sidecars still find the 
 /** Saves terms from a page that is out of date, which must change nothing. */
 async function assertEditRefused(ctx: Context, request: LicenseEdit) {
   const before = await contentOf(ctx);
-  await assert.rejects(editLicenseTerms(ctx, request, PAGES_ALLOWED), (error) => {
-    assert.ok(error instanceof LicenseConflictError);
+  await assert.rejects(editLicense(ctx, request, PAGES_ALLOWED), (error) => {
+    assert.ok(error instanceof EditConflictError);
     assert.match(error.message, /changed since the page was opened.*nothing was saved/);
     return true;
   });
@@ -699,9 +701,9 @@ test("AC-L21 AC-L6 a second edit from an old page of a curated license is refuse
     const licenseId = await licenseIdOf(ctx, "mit");
     const packId = await addPack(ctx, "Forest");
     await propose(ctx, packId, licenseId);
-    const { revision } = await getLicense(ctx, licenseId);
+    const { editRevision: revision } = await getLicense(ctx, licenseId);
     const page = { licenseId, revision };
-    const local = await editLicenseTerms(
+    const local = await editLicense(
       ctx,
       { ...page, terms: { ai_training: { value: "no" } } },
       PAGES_ALLOWED,
@@ -720,7 +722,7 @@ test("AC-L21 an old page of a local license cannot undo a newer edit", () =>
     const old = await getLicense(ctx, licenseId);
     await editShown(ctx, licenseId, { ai_training: { value: "no" } });
     const form = Object.fromEntries(old.terms.map(({ key, value }) => [key, { value }]));
-    await assertEditRefused(ctx, { licenseId, revision: old.revision, terms: form });
+    await assertEditRefused(ctx, { licenseId, revision: old.editRevision, terms: form });
     assert.equal((await termOf(ctx, licenseId, "ai_training")).value, "no");
   }));
 
@@ -795,7 +797,7 @@ test("saving the same terms writes nothing, also for a curated license", () =>
     }
     assert.deepEqual(await contentOf(ctx), before);
     await assert.rejects(
-      editLicenseTerms(ctx, { licenseId: "nothing", revision: "", terms: {} }, PAGES_ALLOWED),
+      editLicense(ctx, { licenseId: "nothing", revision: "", terms: {} }, PAGES_ALLOWED),
       new NotFoundError("license", "nothing"),
     );
   }));
@@ -826,8 +828,8 @@ test("a new license is local, and its name is not one that a sidecar would alrea
     assert.equal((await ensureLicense(ctx, { name: "Example License" })).licenseId, id);
 
     const before = await contentOf(ctx);
-    for (const name of ["Example License", "MIT License", "MIT"]) {
-      await assert.rejects(createLicense(ctx, { name }), LicenseConflictError);
+    for (const name of ["Example License", "example  LICENSE", "MIT License", "MIT"]) {
+      await assert.rejects(createLicense(ctx, { name }), NameTakenError);
     }
     assert.deepEqual(await contentOf(ctx), before);
   }));
@@ -910,11 +912,16 @@ test("the catalog counts a pack as confirmed only when all of it is, and says wh
         ["ofl-1.1", { confirmed: 0, proposed: 0 }, false],
       ],
     );
-    const { uses: revised, copies, ...summary } = await getLicense(ctx, mit);
+    const { uses: revised, copies, editRevision, ...summary } = await getLicense(ctx, mit);
+    assert.notEqual(editRevision, summary.revision);
     assert.equal(new Set(revised.map((use) => use.revision)).size, 3);
     const uses = revised.map(({ revision, ...use }) => use);
     assert.deepEqual(summary, {
       ...licenses.find((license) => license.id === mit),
+      version: null,
+      publisher: null,
+      spdxId: "MIT",
+      creditText: null,
       lastVisit: null,
       isVisitPending: false,
     });

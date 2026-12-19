@@ -1,8 +1,16 @@
-import { type ChangeEvent, type SubmitEvent, useEffect, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type RefObject,
+  type SubmitEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import type { SaveCopyRequest, SavedCopy } from "../../../src/api/contract.ts";
 import { isBlank } from "../../../src/rules/plain-text.ts";
 import { sendJson } from "../api.ts";
+import { TextRow } from "../edit-form.tsx";
 import { useFocusHandedOn } from "../hand-on-focus.ts";
 import { changeDraft } from "./draft-store.ts";
 import type { LicenseDraft } from "./license-draft.ts";
@@ -15,6 +23,7 @@ const MAX_ADDRESS = 2048;
 export interface AddCopyProps {
   readonly licenseId: string;
   readonly draft: LicenseDraft;
+  readonly field: RefObject<HTMLTextAreaElement | null>;
   /** Whether a person asked for it with a button, which is gone now. */
   readonly takesFocus: boolean;
   readonly onStart: () => void;
@@ -27,13 +36,13 @@ const requestOf = ({ text, address }: LicenseDraft): SaveCopyRequest => ({
 });
 
 /** Takes a text that a person pastes, or that of a file, with its address (AC-L17, AC-U33). */
-export function AddCopy({ licenseId, draft, takesFocus, onStart, onSaved }: AddCopyProps) {
+export function AddCopy(props: AddCopyProps) {
+  const { licenseId, draft, field, takesFocus, onStart, onSaved } = props;
   const form = useRef<HTMLFormElement>(null);
   useFocusHandedOn(form);
-  const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (takesFocus) field.current?.focus();
-  }, [takesFocus]);
+  }, [field, takesFocus]);
   const [problem, setProblem] = useState<string | null>(null);
   const edit = (typed: Partial<Pick<LicenseDraft, "text" | "address">>): void =>
     changeDraft(licenseId, (before) => ({ ...before, ...typed }));
@@ -84,37 +93,34 @@ export function AddCopy({ licenseId, draft, takesFocus, onStart, onSaved }: AddC
     <form ref={form} className="add-copy" onSubmit={submit}>
       <textarea
         ref={field}
-        aria-label="License text"
-        placeholder="Paste the license text here"
-        rows={9}
+        aria-label="License Text"
+        placeholder="Paste Text"
+        rows={6}
         dir="auto"
         value={draft.text}
         onChange={(event) => edit({ text: event.target.value })}
       />
-      <label>
-        Address of This Text
-        <input
-          type="url"
-          placeholder="https://, if you have it from a page"
-          maxLength={MAX_ADDRESS}
-          value={draft.address}
-          onChange={(event) => edit({ address: event.target.value })}
-        />
-      </label>
-      <div className="buttons">
-        <button type="submit" className="act" aria-disabled={save.isPending}>
-          Save Copy
-        </button>
+      <TextRow
+        label="Address"
+        type="url"
+        maxLength={MAX_ADDRESS}
+        value={draft.address}
+        onChange={(address) => edit({ address })}
+      />
+      <div className="form-acts">
+        <Problem text={problem ?? problemOf(save.error)} />
         <label className="plain choose-file">
-          Choose a File
+          Choose File
           <input
             type="file"
             accept=".txt,.md,text/plain,text/markdown"
             onChange={(event) => void chooseFile(event)}
           />
         </label>
+        <button type="submit" className="act" aria-disabled={save.isPending}>
+          Save Copy
+        </button>
       </div>
-      <Problem text={problem ?? problemOf(save.error)} />
     </form>
   );
 }

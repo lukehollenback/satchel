@@ -21,7 +21,7 @@ export function Comparison({ title, before, after }: ComparisonProps) {
     <section className="comparison" aria-labelledby="comparison">
       <h3 id="comparison">{title}</h3>
       {isSame ? (
-        <p className="quiet">No line is different.</p>
+        <p className="quiet">No Changes</p>
       ) : (
         // The blocks of a comparison never change their places.
         // biome-ignore lint/suspicious/noArrayIndexKey: The place is all that tells them apart.
@@ -33,11 +33,7 @@ export function Comparison({ title, before, after }: ComparisonProps) {
 
 function Block({ block: { kind, lines } }: { readonly block: LineBlock }) {
   if (kind === "same") {
-    return (
-      <p className="quiet">
-        {lines.length === 1 ? "1 line is" : `${formatCount(lines.length, "line")} are`} the same
-      </p>
-    );
+    return <p className="quiet">{formatCount(lines.length, "Same Line")}</p>;
   }
   const text = lines.join("\n");
   return (

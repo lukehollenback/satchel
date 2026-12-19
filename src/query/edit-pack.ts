@@ -1,0 +1,92 @@
+import { assertHuman, type Context } from "../context.ts";
+import { inTransaction } from "../db/database.ts";
+import { assignCollection } from "./collections.ts";
+import { checkLicense } from "./edit-asset.ts";
+import { editRevisionOf, loadPackForm, type PackForm } from "./edit-forms.ts";
+import {
+  areSameTags,
+  assertNoProblems,
+  assertSeen,
+  describeEdit,
+  findChanges,
+  isSameName,
+  pickColumns,
+} from "./edits.ts";
+import { recordProvenance, storeFields } from "./fields.ts";
+import { assertImported, describeAddressProblem } from "./license-admin.ts";
+import { enqueueNewLicenseCopies, type PageReading } from "./license-copy-jobs.ts";
+import { setPackLicense } from "./licenses.ts";
+import { hasAssets, setPackAside, takePackBack } from "./pack-aside.ts";
+import { refreshAssetSearch, refreshStates } from "./search-index.ts";
+import { editTags } from "./tags.ts";
+
+/** Changes to the form of a pack, as a person saw it. */
+export interface PackEdit {
+  readonly packId: string;
+  /** The `editRevision` of the pack that was shown. */
+  readonly revision: string;
+  /** Only what changes. */
+  readonly fields: { readonly [K in keyof PackForm]?: PackForm[K] | undefined };
+}
+
+const COLUMNS = {
+  name: "name",
+  vendor: "vendor",
+  description: "description",
+  sourceUrl: "source_url",
+  version: "version",
+} as const;
+
+/** What the assets of a pack are found by, apart from what they have themselves. */
+const SEARCHED = ["name", "collection", "tags"] as const;
+
+/**
+ * Writes what a person changed about a pack, and nothing else (spec §3.1). It can queue a visit to
+ * the page of a license, so the caller must wake the runner afterwards.
+ */
+export async function editPack(
+  ctx: Context,
+  { packId: id, revision, fields }: PackEdit,
+  reading: PageReading,
+): Promise<string> {
+  assertHuman(ctx, "edit a pack");
+  return inTransaction(ctx, async (tx) => {
+    const form = await loadPackForm(tx, id);
+    assertSeen(`The pack "${form.name}"`, editRevisionOf(form), revision);
+    const changes = findChanges(form, fields, { tags: areSameTags, collection: isSameName });
+    if (changes.size === 0) return id;
+    const { tags, collection, licenseId, isIgnored, sourceUrl } = fields;
+    const urlProblem = changes.has("sourceUrl") ? describeAddressProblem(sourceUrl) : null;
+    assertNoProblems({
+      ...(urlProblem === null ? {} : { sourceUrl: urlProblem }),
+      ...(changes.has("licenseId") ? await checkLicense(tx, licenseId) : {}),
+      ...(changes.has("isIgnored") && !(await hasAssets(tx, id))
+        ? { isIgnored: "This pack has no assets yet, so there is nothing to set aside." }
+        : {}),
+    });
+
+    const columns = pickColumns(changes, COLUMNS);
+    if (Object.keys(columns).length > 0) await storeFields(tx, "pack", id, columns);
+    if (changes.has("collection") && collection !== undefined) {
+      await assignCollection(tx, id, collection);
+      await recordProvenance(tx, "pack", [id], ["collection"]);
+    }
+    if (changes.has("tags") && tags) await editTags(tx, "pack", id, tags);
+    if (changes.has("licenseId") && licenseId !== undefined) {
+      await assertImported(tx, [id]);
+      await setPackLicense(tx, id, licenseId, licenseId === null ? "unknown" : "proposed");
+      await recordProvenance(tx, "pack", [id], ["license"]);
+      if (licenseId !== null) await enqueueNewLicenseCopies(tx, { licenseId }, reading);
+    }
+    if (changes.has("isIgnored")) await (isIgnored ? setPackAside : takePackBack)(tx, id);
+    if (SEARCHED.some((field) => changes.has(field))) await refreshAssetSearch(tx, id);
+    else await refreshStates(tx, [id]);
+    await tx.events.record(tx, {
+      type: "pack.edited",
+      entity: "pack",
+      entityId: id,
+      payload: describeEdit(changes),
+    });
+    return id;
+  });
+}

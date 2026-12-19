@@ -1,11 +1,28 @@
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
+import { Glyph } from "../glyph.tsx";
 
-export function TagList({ tags }: { readonly tags: AssetDetailsView["tags"] }) {
+type Tags = AssetDetailsView["tags"];
+
+/** The tags of an asset or a pack. Those that an asset has from its pack stand apart (spec §3.1). */
+export function TagList({ tags }: { readonly tags: Tags }) {
+  const own = tags.filter(({ isFromPack }) => !isFromPack);
+  const inherited = tags.filter(({ isFromPack }) => isFromPack);
   return (
-    <ul className="tags" aria-label="Tags">
-      {tags.map(({ name }) => (
-        <li key={name} dir="auto">
-          {name}
+    <>
+      <Tags label="Tags" tags={own} />
+      <Tags label="Tags of the Pack" tags={inherited} />
+    </>
+  );
+}
+
+function Tags({ label, tags }: { readonly label: string; readonly tags: Tags }) {
+  if (tags.length === 0) return null;
+  return (
+    <ul className="tags" aria-label={label}>
+      {tags.map(({ name, isFromPack }) => (
+        <li key={name}>
+          <Glyph name={isFromPack ? "pack" : "tag"} label={isFromPack ? "From Pack" : undefined} />
+          <bdi>{name}</bdi>
         </li>
       ))}
     </ul>

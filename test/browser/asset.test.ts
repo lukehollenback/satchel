@@ -68,7 +68,9 @@ test(
         await page.reload();
         await panel.getByRole("heading", { level: 1, name: "Stone 4" }).waitFor();
         assert.equal(new URL(page.url()).searchParams.get("asset"), id);
-        assert.equal(await isInPanel(), false, "A reload leaves the focus alone.");
+        // On a phone nothing beside the sheet can be used.
+        const isSheet = viewport === PHONE;
+        assert.equal(await isInPanel(), isSheet, "A reload leaves the focus alone.");
         await panel.getByRole("button", { name: "Close" }).click();
         await panel.waitFor({ state: "detached" });
         assert.equal(await focusedCell(page), id);
@@ -94,7 +96,7 @@ test("the panel follows from one asset to the next", TEST_TIMEOUT, async (t) => 
   await panel.getByText("Stone-2.dat").first().waitFor();
   assert.equal(await panel.getByText("Stone-0.dat").count(), 0);
   assert.equal(await page.locator("[data-asset][aria-current]").count(), 1);
-  await panel.getByRole("link", { name: "Castle" }).click();
+  await panel.getByRole("link", { name: "Pack Castle", exact: true }).click();
   await page.waitForURL(/\/packs\/\w{26}\?asset=\w{26}$/);
   await panel.getByRole("heading", { level: 1, name: "Stone 2" }).waitFor();
 });
@@ -122,7 +124,7 @@ test("AC-U93 pixel art is enlarged by whole numbers on every ground", TEST_TIMEO
       await page.evaluate(`getComputedStyle(document.querySelector(".stage img")).imageRendering`),
       "pixelated",
     );
-    await panel.getByText("Sprite, 16 × 24 pixels").waitFor();
+    await panel.getByText("16 × 24").waitFor();
 
     const grounds = new Set<string>();
     for (const ground of ["Light", "Dark", "Checks", "Grey"]) {
@@ -240,7 +242,7 @@ test("AC-U94 Copy Path copies the path, also without https", TEST_TIMEOUT, async
   }
 });
 
-test("AC-U94 a name that an agent chose is marked", TEST_TIMEOUT, async (t) => {
+test("AC-U94 AC-U162 a name that an agent chose is marked", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   await addPack(site.ctx, "Castle", plainAssets(2));
   const id = await assetNamed(site, "Stone 1");
@@ -248,9 +250,9 @@ test("AC-U94 a name that an agent chose is marked", TEST_TIMEOUT, async (t) => {
   await recordProvenance(agent, "asset", [id], ["name"]);
   const page = await site.open("/", { viewport: DESKTOP });
   const named = await openAsset(page, "Stone 1");
-  await named.getByText("An agent chose this name").waitFor();
+  await named.getByText("Name Not Checked").waitFor();
   const other = await openAsset(page, "Stone 0");
-  assert.equal(await other.getByText("An agent chose this name").count(), 0);
+  assert.equal(await other.getByText("Name Not Checked").count(), 0);
 });
 
 test("the files of an asset are listed with their sizes", TEST_TIMEOUT, async (t) => {
@@ -268,7 +270,7 @@ test("the files of an asset are listed with their sizes", TEST_TIMEOUT, async (t
   const files = panel.locator(".file-list > li");
   assert.equal(await files.count(), 50);
   assert.match(await files.first().innerText(), /000\.dat.*1 B/s);
-  await files.nth(1).getByText("Gone from the disk").waitFor();
+  await files.nth(1).getByText("Missing", { exact: true }).waitFor();
   assert.equal(await files.nth(1).getByRole("link").count(), 0);
   await panel.getByRole("button", { name: "Show All 120 Files" }).click();
   await files.nth(119).waitFor();
@@ -320,7 +322,7 @@ test(
     });
     const page = await site.open("/", { viewport: DESKTOP, expected: [NO_PREVIEW] });
     const panel = await openAsset(page, "Door Slam");
-    await panel.getByText("Sound, 0:03 long").waitFor();
+    await panel.getByText("0:03", { exact: true }).waitFor();
     const audio = 'document.querySelector("audio")';
     assert.equal(await page.evaluate(`${audio}.controls`), true);
     await page.evaluate(`${audio}.muted = true`);
@@ -377,4 +379,53 @@ test("AC-U144 a sound that cannot be read says why and comes back", TEST_TIMEOUT
     () => page.evaluate<boolean>('document.querySelector("audio")?.duration > 2.9'),
     "the sound after the login",
   );
+});
+
+test("AC-U178 the pack stands at the top and can be opened", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", plainAssets(3));
+  for (const viewport of [DESKTOP, PHONE]) {
+    const page = await site.open("/", { viewport });
+    const panel = await openAsset(page, "Stone 1");
+    const link = panel.getByRole("link", { name: "Pack Castle", exact: true });
+    const [pack, stage] = [await boxOf(link), await boxOf(panel.locator(".stage"))];
+    assert.ok(pack.y < stage.y, "It is above the picture.");
+    await link.click();
+    await page.waitForURL((url) => url.pathname === `/packs/${packId}`);
+    await page.getByRole("heading", { level: 1, name: "Castle" }).waitFor();
+    // A sheet would lie over the pack.
+    if (viewport === PHONE) await panel.waitFor({ state: "detached" });
+    else await panel.getByRole("heading", { level: 1, name: "Stone 1" }).waitFor();
+    await page.close();
+  }
+});
+
+test("AC-U170 the asset is a sheet from the bottom on a phone", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", [{ name: "Gate", paths: ["gate.dat", "gate-open.dat"] }]);
+  const page = await site.open("/", { viewport: PHONE });
+  const panel = await openAsset(page, "Gate");
+  const { y, height } = await boxOf(panel);
+  assert.equal(Math.round(y + height), PHONE.height);
+  assert.ok(y > 0, "What is below it can be touched to close it.");
+  // What was chosen in a form is not lost with a tap or a key.
+  await panel.getByRole("button", { name: "Split Asset" }).click();
+  const box = panel.getByRole("checkbox", { name: "gate-open.dat" });
+  await box.check();
+  await page.mouse.click(PHONE.width / 2, 5);
+  await page.keyboard.press("Escape");
+  assert.ok(await box.isChecked());
+  await panel.getByRole("button", { name: "Cancel" }).click();
+  await page.mouse.click(PHONE.width / 2, 5);
+  await panel.waitFor({ state: "detached" });
+});
+
+test("AC-U94 the path of a file begins below the folder of all", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", [
+    { name: "Gate", paths: ["walls/gate/open.dat", "walls/gate/old/shut.dat"] },
+  ]);
+  const page = await site.open("/", { viewport: DESKTOP });
+  const files = (await openAsset(page, "Gate")).locator(".file-list bdi");
+  assert.deepEqual((await files.allInnerTexts()).sort(), ["old/shut.dat", "open.dat"]);
 });

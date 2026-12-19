@@ -14,7 +14,7 @@ import { loadWholeAssets, type WholeAsset } from "./asset-revision.ts";
 import { insertAssets } from "./assets.ts";
 import { inChunks } from "./chunks.ts";
 import { InvalidInputError, NotFoundError } from "./errors.ts";
-import { copyProvenance, recordProvenance } from "./fields.ts";
+import { copyProvenance, dropProvenance, recordProvenance } from "./fields.ts";
 import { carryLicense, carryStatus, getPackLicense, isDecided } from "./group-heritage.ts";
 import { listLicenseNames } from "./licenses.ts";
 import { lowestStatus, refreshPackStatus } from "./packs.ts";
@@ -106,6 +106,14 @@ export async function splitAsset(
       ...listMoves(files, left.files, asset.id),
     ]);
     await writeDerived(withActor(tx, IMPORTER), asset, { mainId: left.mainId, ...changes });
+    if (isDecided(asset, "primary_file")) {
+      // The file that a person chose goes with its part, and the rules chose for the other one.
+      const part = { entity: "asset", id: asset.id } as const;
+      if (taken.mainId === before.mainId) await copyProvenance(tx, part, newId, "primary_file");
+      if (left.mainId !== before.mainId) {
+        await dropProvenance(tx, "asset", asset.id, "primary_file");
+      }
+    }
     await finish(tx, asset.packId, [asset.id, newId]);
     await tx.events.record(tx, {
       type: "asset.split",
@@ -197,7 +205,18 @@ export async function mergeAssets(
       license: await getPackLicense(tx, packId),
     });
     const otherIds = others.map((other) => other.asset.id);
-    await moveTags(tx, otherIds, asset.id, ["human", "agent", "importer"]);
+    // Nobody else may add to a list that a person edited, so it only takes what is a person's.
+    const isListEdited = isDecided(asset, "tags");
+    await moveTags(
+      tx,
+      otherIds,
+      asset.id,
+      isListEdited ? ["human"] : ["human", "agent", "importer"],
+    );
+    const edited = others.find((other) => isDecided(other.asset, "tags"));
+    if (edited && !isListEdited) {
+      await copyProvenance(tx, { entity: "asset", id: edited.asset.id }, asset.id, "tags");
+    }
     await removeAssets(tx, otherIds);
     await finish(tx, packId, [asset.id]);
 
@@ -311,7 +330,9 @@ function joinFiles(assets: NonEmpty<WholeAsset>): readonly PackFile[] {
   const joined = series?.map((file, frameIndex) => ({ ...file, frameIndex })) ?? arrange(all);
   // An animation is shown by its first frame, which can be another one now, unless somebody chose.
   const main = target.files.find((file) => file.isPrimary);
-  const isChosen = isAnimation(target.files) && main?.frameIndex !== 0;
+  const isChosen =
+    isDecided(target.asset, "primary_file") ||
+    (isAnimation(target.files) && main?.frameIndex !== 0);
   const keepsMain = isChosen || !isAnimation(joined);
   return joined.map((file) => ({ ...file, isPrimary: keepsMain && file.id === main?.id }));
 }
@@ -417,7 +438,7 @@ async function insertPart(
   await ctx.db.updateTable("assets").set({ description, style }).where("id", "=", id).execute();
   await recordProvenance(ctx, "asset", [id], ["name"]);
   const from = { entity: "asset", id: asset.id } as const;
-  for (const field of ["description", "style", "status", ...(keepsKind ? ["kind"] : [])]) {
+  for (const field of ["description", "style", "status", "tags", ...(keepsKind ? ["kind"] : [])]) {
     await copyProvenance(importer, from, id, field);
   }
   const pack = { id: asset.packId, license };
@@ -458,8 +479,10 @@ async function inheritTexts(
   for (const field of TEXT_FIELDS) {
     if (isDecided(target, field)) continue;
     const given = others.filter((other) => other[field] !== null);
+    // A person can also have said that there is none, which counts more than what others wrote.
     const source =
       given.find((other) => isDecided(other, field)) ??
+      others.find((other) => isDecided(other, field)) ??
       (target[field] === null ? given[0] : undefined);
     if (!source) continue;
     texts[field] = source[field];

@@ -1,8 +1,8 @@
 import { type Context, IMPORTER, withActor } from "../context.ts";
 import { type AssetDraft, planAssets, toNewAsset } from "../plan-assets.ts";
 import { insertAssets } from "../query/assets.ts";
-import { writeFields } from "../query/fields.ts";
-import { carryLicense, carryStatus } from "../query/group-heritage.ts";
+import { dropProvenance, writeFields } from "../query/fields.ts";
+import { carryLicense, carryStatus, isDecided } from "../query/group-heritage.ts";
 import {
   absorbAsset,
   type FilePlace,
@@ -219,8 +219,14 @@ async function continueAsset(
   const { draft, existing } = placement;
   if (!existing) return;
   const main = contents.fileAt(draft.group.primary);
-  if (!main.isPrimary || main.assetId !== existing.id) {
+  const shown = contents.filesIn(existing).find((file) => file.isPrimary);
+  const isChosen = isDecided(existing, "primary_file");
+  const isChosenHere = isChosen && shown && memberPaths(draft).includes(shown.path);
+  if (!isChosenHere && shown?.id !== main.id) {
     await setPrimaryFile(importer, existing.id, main.id);
+  }
+  if (isChosen && !isChosenHere) {
+    await dropProvenance(importer, "asset", existing.id, "primary_file");
   }
   if (isSameAsset(placement, contents)) return;
   const derived = Object.entries({ name: draft.name, kind: draft.kind }).filter(
