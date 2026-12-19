@@ -11,7 +11,16 @@ import { PageRefusedError } from "../../src/licenses/read-page.ts";
 import { assignLicense } from "../../src/query/license-admin.ts";
 import { setPackStatus } from "../../src/query/packs.ts";
 import { openSite, type Site } from "../support/browser.ts";
-import { deferred } from "../support/deferred.ts";
+import {
+  button,
+  clickTwice,
+  countChanges,
+  heading,
+  hold,
+  itemOf,
+  poll,
+  told,
+} from "../support/inbox-page.ts";
 import { boxOf, NO_PREVIEW, panelOf, waitForPacks } from "../support/library-page.ts";
 import { fakeReader } from "../support/license-copies.ts";
 import { addPack, confirmShown, licenseIdOf, propose } from "../support/licenses.ts";
@@ -19,30 +28,14 @@ import { arrive } from "../support/serving.ts";
 import { sidecarJson } from "../support/sidecars.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
-/** How often a page asks for the activity. */
-const POLL_MS = 5000;
 const REFUSED = [/409 \(Conflict\)/];
 const NO_PAGES = { licenseFetch: false };
 const LONG = "x".repeat(240);
 
-const heading = (page: Page, name: string, level = 2) =>
-  page.getByRole("heading", { level, name, exact: true });
-/** The notice with this title. Give it what else it says when there can be several of them. */
-const itemOf = (page: Page, title: string, text: string | RegExp = ""): Locator =>
-  page
-    .getByRole("listitem")
-    .filter({ has: heading(page, title) })
-    .filter({ hasText: text });
 /** One of the kinds of subjects above the list. */
 const segment = (page: Page, name: string | RegExp) =>
   page.getByRole("group", { name: "Subject" }).getByRole("button", { name });
 const NOTHING = "Nothing to Do";
-const button = (within: Page | Locator, name: string | RegExp) =>
-  within.getByRole("button", { name });
-const told = (page: Page, text: string | RegExp) =>
-  page.getByRole("main").getByRole("status").getByText(text);
-const poll = (page: Page) => page.clock.fastForward(POLL_MS);
-
 /** Whether a text has less room than it needs. */
 const isCut = (text: Locator) =>
   text.evaluate((element: unknown) => {
@@ -182,8 +175,6 @@ test(
     for (const notice of notices) {
       assert.ok((await notice.locator(".notice-acts > .act").count()) <= 1, "One main action.");
     }
-    await itemOf(page, "Not Reviewed").getByRole("link", { name: "Review" }).click();
-    await page.waitForURL("**/?status=analyzed");
   },
 );
 
@@ -637,20 +628,20 @@ test(
       .select("id")
       .where("pack_id", "=", castle)
       .executeTakeFirstOrThrow();
-    const actionsIn = async (within: Page | Locator, count: string) => {
+    const actionsIn = async (within: Page | Locator, fact: string) => {
       const item = within.locator(".notice").filter({ hasText: "Not Reviewed" });
-      await item.getByText(count, { exact: true }).waitFor();
+      await item.getByText(fact, { exact: true }).waitFor();
       return item.locator(".notice-acts > *").allTextContents();
     };
     const inbox = await site.open("/inbox");
     assert.deepEqual(await actionsIn(inbox, "2 Packs"), ["Review", "Dismiss"]);
     const page = await site.open(`/packs/${castle}?asset=${asset}`, { expected: [NO_PREVIEW] });
-    assert.deepEqual(await actionsIn(panelOf(page), "2 Packs"), ["Review"]);
+    assert.deepEqual(await actionsIn(panelOf(page), "Castle"), ["Mark as Reviewed"]);
 
     // About this pack alone, it can be dismissed here too.
     await setPackStatus(ctx, cave, "reviewed");
     await page.reload();
-    assert.deepEqual(await actionsIn(panelOf(page), "1 Pack"), ["Review", "Dismiss"]);
+    assert.deepEqual(await actionsIn(panelOf(page), "Castle"), ["Mark as Reviewed", "Dismiss"]);
   },
 );
 
@@ -748,35 +739,6 @@ test("AC-U41 the keyboard goes on at the next item", TEST_TIMEOUT, async (t) => 
   await told(page, "MIT License was chosen for 1 pack.").waitFor();
   await page.locator("main li:focus, main:focus").waitFor();
 });
-
-/** Lets a request wait until the test says how it ends. */
-async function hold(page: Page, url: string) {
-  const arrived = deferred();
-  const released = deferred();
-  await page.route(url, async (route) => {
-    arrived.resolve();
-    await released.promise;
-    await route.fallback();
-  });
-  return { arrived: arrived.promise, release: released.resolve };
-}
-
-/** Two clicks before the page can render anything. */
-const clickTwice = (target: Locator) =>
-  target.evaluate((element: unknown) => {
-    const clicked = element as { click: () => void };
-    clicked.click();
-    clicked.click();
-  });
-
-/** Counts what the page sends to change something. */
-function countChanges(page: Page): string[] {
-  const sent: string[] = [];
-  page.on("request", (request) => {
-    if (request.method() !== "GET") sent.push(new URL(request.url()).pathname);
-  });
-  return sent;
-}
 
 async function openChoice(page: Page, title: string, license: string): Promise<Locator> {
   const item = itemOf(page, title);

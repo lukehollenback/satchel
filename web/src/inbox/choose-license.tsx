@@ -17,15 +17,14 @@ import { describeProblem, isConflict, readItem, refreshInbox, type Tell } from "
 import { Name } from "./item-frame.tsx";
 import {
   type ChooseItem,
-  changeChoice,
-  closeChoice,
-  idOfChoice,
   idsOf,
   type LicenseChoice,
   type LicenseName,
-  openChoice,
-  tryChoice,
+  licenseChoices,
+  selectIn,
 } from "./license-choices.ts";
+import { idOfForm } from "./notice-forms.ts";
+import { PackChoices } from "./pack-choices.tsx";
 
 /** The choice that is not a license of the catalog. No id looks like it. */
 const NEW_LICENSE = "new";
@@ -43,16 +42,16 @@ export interface ChooseLicenseProps {
   readonly onlyPackId: string | null;
   readonly subject: NoticeSubject | undefined;
   readonly tell: Tell;
-  /** What the person chose so far, or undefined while the form is closed. */
-  readonly choice: LicenseChoice | undefined;
 }
 
 /** Packs of one vendor without a license. The choice opens in the notice (AC-U37). */
 export function ChooseLicense(props: ChooseLicenseProps) {
-  const { item, place, onlyPackId, subject, tell, choice } = props;
+  const { item, place, onlyPackId, subject, tell } = props;
   const client = useQueryClient();
   const toggle = useRef<HTMLButtonElement>(null);
-  const id = idOfChoice(place, item.key);
+  const id = idOfForm(place, item.key);
+  /** What the person chose so far, or undefined while the form is closed. */
+  const choice = licenseChoices.useOpen(place).get(item.key);
   const own =
     onlyPackId === null
       ? item
@@ -63,11 +62,19 @@ export function ChooseLicense(props: ChooseLicenseProps) {
   const open = (): void => {
     // Another page may have read the catalog long ago.
     void client.invalidateQueries({ queryKey: ["/licenses"] });
-    openChoice(place, own);
+    licenseChoices.open({
+      place,
+      item: own,
+      selected: idsOf(own.packs),
+      license: "",
+      name: "",
+      url: "",
+      added: null,
+    });
   };
   const cancel = (): void => {
     toggle.current?.focus();
-    closeChoice(id);
+    licenseChoices.close(id);
   };
 
   return (
@@ -117,7 +124,7 @@ function ChoiceForm({ id, item: { key, packs }, tell, choice, toggle }: ChoiceFo
   const chosen = packs.filter((pack) => selected.has(pack.id));
 
   const choose = (): Promise<void> =>
-    tryChoice(id, async ({ isCancelled, change }) => {
+    licenseChoices.attempt(id, async ({ isCancelled, change }) => {
       tell(null);
       const packIds = chosen.map((pack) => pack.id);
       const isNew = licenseId === NEW_LICENSE;
@@ -150,7 +157,7 @@ function ChoiceForm({ id, item: { key, packs }, tell, choice, toggle }: ChoiceFo
         throw new Error(describeProblem(error as Error, ONLY_ADDED), { cause: error });
       }
       // Before the item leaves, so that the focus is on it and goes on from there.
-      closeChoice(id);
+      licenseChoices.close(id);
       await refreshInbox(client);
       tell(
         <>
@@ -164,54 +171,30 @@ function ChoiceForm({ id, item: { key, packs }, tell, choice, toggle }: ChoiceFo
     const request: CreateLicenseRequest = { name, url: url || null };
     const created = await sendJson<Created>("POST", "/licenses", request);
     const license = { id: created.id, name };
-    changeChoice(id, { added: license, license: license.id });
+    licenseChoices.change(id, { added: license, license: license.id });
     return license;
   };
 
-  const select = (packId: string, isSelected: boolean): void => {
-    const others = [...selected].filter((other) => other !== packId);
-    changeChoice(id, { selected: new Set(isSelected ? [...others, packId] : others) });
-  };
   const submit = (event: SubmitEvent): void => {
     event.preventDefault();
     void choose();
   };
-  const isAllSelected = chosen.length === packs.length;
 
   return (
-    <form ref={form} className="choose-license" onKeyDown={keepEnterFromChoices} onSubmit={submit}>
-      <fieldset>
-        <legend>Packs</legend>
-        {packs.length > 1 && (
-          <button
-            type="button"
-            className="plain"
-            onClick={() => changeChoice(id, { selected: isAllSelected ? new Set() : idsOf(packs) })}
-          >
-            {isAllSelected ? "Select None" : "Select All"}
-          </button>
-        )}
-        <ul>
-          {packs.map((pack) => (
-            <li key={pack.id}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={selected.has(pack.id)}
-                  onChange={(event) => select(pack.id, event.target.checked)}
-                />
-                <Name>{pack.name}</Name>
-              </label>
-            </li>
-          ))}
-        </ul>
-      </fieldset>
+    <form ref={form} className="notice-form" onKeyDown={keepEnterFromChoices} onSubmit={submit}>
+      <PackChoices
+        packs={packs}
+        isSelected={(pack) => selected.has(pack.id)}
+        onSelect={(changed, isSelected) =>
+          licenseChoices.change(id, { selected: selectIn(selected, changed, isSelected) })
+        }
+      />
       <label htmlFor={`${fieldId}license`}>License</label>
       <select
         id={`${fieldId}license`}
         required
         value={licenseId}
-        onChange={(event) => changeChoice(id, { license: event.target.value })}
+        onChange={(event) => licenseChoices.change(id, { license: event.target.value })}
       >
         <option value="">Select License</option>
         <option value={NEW_LICENSE}>New License</option>
@@ -229,14 +212,14 @@ function ChoiceForm({ id, item: { key, packs }, tell, choice, toggle }: ChoiceFo
             required
             maxLength={MAX_NAME}
             value={name}
-            onChange={(event) => changeChoice(id, { name: event.target.value })}
+            onChange={(event) => licenseChoices.change(id, { name: event.target.value })}
           />
           <label htmlFor={`${fieldId}url`}>Source</label>
           <input
             id={`${fieldId}url`}
             type="url"
             value={url}
-            onChange={(event) => changeChoice(id, { url: event.target.value })}
+            onChange={(event) => licenseChoices.change(id, { url: event.target.value })}
           />
         </>
       )}
