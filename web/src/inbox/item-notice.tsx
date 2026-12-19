@@ -6,7 +6,7 @@ import { sendJson } from "../api.ts";
 import { Link } from "../navigation.tsx";
 import { Notice, NoticeList, type NoticeSubject } from "../notice.tsx";
 import type { NoticeType } from "../notice-words.ts";
-import { formatCount, formatNumber } from "../words.ts";
+import { formatCount, formatNumber, nameOfFile, type SubjectKind } from "../words.ts";
 import { ChooseLicense } from "./choose-license.tsx";
 import { type ItemAction, type Tell, useItemActions } from "./item-actions.tsx";
 import { ActionButton, Name } from "./item-frame.tsx";
@@ -14,7 +14,6 @@ import { type LicenseChoice, useLicenseChoices } from "./license-choices.ts";
 import "./item-notice.css";
 
 type ItemOf<T extends InboxItemView["type"]> = Extract<InboxItemView, { readonly type: T }>;
-type About = InboxItemView["about"];
 
 /** The page that shows the notices. Null is the Inbox. */
 export type NoticePage =
@@ -32,7 +31,7 @@ export interface ItemNoticesProps {
   readonly items: readonly InboxItemView[];
   readonly on: NoticePage | null;
   /** Shows only those about one kind of subject. `items` still has all of them. */
-  readonly about?: About | undefined;
+  readonly about?: SubjectKind | undefined;
   /** Notices that only this page has. They come first in the same list. */
   readonly children?: ReactNode;
 }
@@ -214,7 +213,7 @@ function PossibleUpdate({ item, on, tell }: NoticeOf<"possible-update">) {
     <Notice
       type={item.type}
       subject={subjectOf(item, on)}
-      fact={describeOverlap(item)}
+      fact={<HeldArchive item={item} />}
       problem={actions.problem}
       actions={
         <>
@@ -232,6 +231,17 @@ function PossibleUpdate({ item, on, tell }: NoticeOf<"possible-update">) {
         </>
       }
     />
+  );
+}
+
+/** Several archives can wait for one pack, so each has its name (AC-U38). */
+function HeldArchive({ item }: { readonly item: ItemOf<"possible-update"> }) {
+  const overlap = describeOverlap(item);
+  return (
+    <span className="held-archive" title={item.path}>
+      <bdi className="cut">{nameOfFile(item.path)}</bdi>
+      {overlap !== null && <span>{overlap}</span>}
+    </span>
   );
 }
 

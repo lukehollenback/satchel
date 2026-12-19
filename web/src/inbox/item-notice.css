@@ -26,11 +26,13 @@
   display: contents;
 }
 
-.choose-license :is(fieldset > *, p, .act) {
+.choose-license :is(ul, p, .act) {
   grid-column: 1 / -1;
 }
 
+/* Only a legend that floats can stand in the same line as the button beside it. */
 .choose-license legend {
+  float: left;
   padding: 0;
 }
 
@@ -73,10 +75,6 @@
 }
 
 .choose-license button {
-  justify-self: start;
-}
-
-.choose-license > .act {
   justify-self: end;
 }
 
@@ -98,7 +96,11 @@
 
 @container (width < 420px) {
   .choose-license {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .choose-license > :is(label, input, select) {
+    grid-column: 1 / -1;
   }
 
   .choose-license,
@@ -116,4 +118,15 @@
   .kept-folders summary {
     padding-block: 10px;
   }
+}
+
+/* Where there is no room, the name is cut off and not the number (AC-U38). */
+.held-archive {
+  display: flex;
+  gap: 0 10px;
+  min-width: 0;
+}
+
+.held-archive > span {
+  flex: none;
 }

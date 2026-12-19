@@ -36,7 +36,7 @@ function PageAt({ address }: { readonly address: Address }) {
     case "pack":
       return <PackPage key={id} id={id} address={address} />;
     case "inbox":
-      return <InboxPage />;
+      return <InboxPage address={address} />;
     case "licenses":
       return <LicensesPage />;
     case "license":
