@@ -1,14 +1,15 @@
 import { useEffect, useRef } from "react";
 
-import type { AssetDetailsView, Created, Licenses } from "../../../src/api/contract.ts";
+import type { AssetDetailsView, Created } from "../../../src/api/contract.ts";
 import { MAX_LABEL, MAX_PROSE } from "../../../src/rules/value-fields.ts";
 import { sendJson } from "../api.ts";
-import { ChipsRow, ChoiceRow, EditForm, TextRow } from "../edit-form.tsx";
-import { useRead } from "../queries.ts";
-import { type Edit, useEdit } from "../use-edit.ts";
+import { fieldsToSend } from "../common-form.ts";
+import { ChoiceRow, EditForm, TextRow } from "../edit-form.tsx";
+import { LicenseRow, labelOf, StateRow, TagsRow } from "../edit-rows.tsx";
+import { useEdit } from "../use-edit.ts";
 import { useOffers } from "../use-offers.ts";
-import { KIND_NAMES, STATUS_LABELS } from "../words.ts";
-import { type AssetForm, fieldsToSend, formOf } from "./asset-form.ts";
+import { KIND_NAMES } from "../words.ts";
+import { type AssetForm, formOf } from "./asset-form.ts";
 import { sharedFolder } from "./files.ts";
 
 const KINDS = (Object.keys(KIND_NAMES) as AssetForm["kind"][]).map((value) => ({
@@ -18,7 +19,7 @@ const KINDS = (Object.keys(KIND_NAMES) as AssetForm["kind"][]).map((value) => ({
 
 /** Everything about an asset that a person can change, as fields (spec §3.1, AC-U175). */
 export function AssetEdit({ asset }: { readonly asset: AssetDetailsView }) {
-  const { id, files, status } = asset;
+  const { id, files, status, license } = asset;
   const edit = useEdit<AssetForm>({
     id,
     saved: formOf(asset),
@@ -34,11 +35,6 @@ export function AssetEdit({ asset }: { readonly asset: AssetDetailsView }) {
   const { field } = edit;
   const style = field("style");
   const styles = useOffers("style", style.value);
-  const licenses = useLicenses(asset);
-  const states = [
-    { value: "used", label: STATUS_LABELS[status === "ignored" ? "imported" : status] },
-    { value: "ignored", label: STATUS_LABELS.ignored },
-  ] as const;
   const folder = sharedFolder(files.map(({ path }) => path));
   const mainFiles = files.map((file) => ({
     value: file.id,
@@ -54,13 +50,9 @@ export function AssetEdit({ asset }: { readonly asset: AssetDetailsView }) {
     >
       <TextRow label="Name" maxLength={MAX_LABEL} isRequired {...field("name")} />
       <ChoiceRow label="Kind" choices={KINDS} {...field("kind", (kind) => KIND_NAMES[kind])} />
-      <TagsRow edit={edit} />
+      <TagsRow names={edit.names("tags")} />
       <TextRow label="Style" maxLength={MAX_LABEL} offers={styles} {...style} />
-      <ChoiceRow
-        label="License"
-        choices={licenses}
-        {...field("licenseId", (value) => labelOf(licenses, value))}
-      />
+      <LicenseRow license={license} none="Same as Pack" read={(say) => field("licenseId", say)} />
       <TextRow label="Description" maxLength={MAX_PROSE} isLong {...field("description")} />
       {files.length > 1 && (
         <ChoiceRow
@@ -69,39 +61,9 @@ export function AssetEdit({ asset }: { readonly asset: AssetDetailsView }) {
           {...field("primaryFileId", (value) => labelOf(mainFiles, value))}
         />
       )}
-      <ChoiceRow
-        label="Status"
-        choices={states}
-        {...field("state", (value) => labelOf(states, value))}
-      />
+      <StateRow status={status} read={(say) => field("state", say)} />
     </EditForm>
   );
-}
-
-function TagsRow({ edit }: { readonly edit: Edit<AssetForm> }) {
-  const tags = edit.names("tags");
-  const offers = useOffers("tag", tags.text);
-  return (
-    <ChipsRow label="Tags" addLabel="Add Tag" maxLength={MAX_LABEL} offers={offers} {...tags} />
-  );
-}
-
-interface Choice {
-  readonly value: string;
-  readonly label: string;
-}
-
-const labelOf = (choices: readonly Choice[], value: string): string =>
-  choices.find((choice) => choice.value === value)?.label ?? "";
-
-/** The one that the asset has is there at once, before the others were read. */
-function useLicenses({ license }: AssetDetailsView): readonly Choice[] {
-  const catalog = useRead<Licenses>("/licenses", undefined, { isLive: true });
-  const listed = catalog.data?.items ?? (license === null ? [] : [license]);
-  return [
-    { value: "", label: "Same as Pack" },
-    ...listed.map(({ id, name }) => ({ value: id, label: name })),
-  ];
 }
 
 export interface UnsavedProps {

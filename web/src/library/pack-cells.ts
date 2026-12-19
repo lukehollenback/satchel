@@ -1,5 +1,6 @@
 import type { AssetCardView } from "../../../src/api/contract.ts";
-import { type Cell, cellsBetween, type Packed, packCells } from "./layout.ts";
+import { type Cell, cellsBetween, type Packed, packCells, type Shape, withRows } from "./layout.ts";
+import type { Grid } from "./shelf-places.ts";
 
 // Where the assets of one pack are, however many there are, and what stays in view when all of them
 // get another place (AC-U95).
@@ -9,37 +10,69 @@ export interface PackPart {
 }
 
 interface PlacedPart {
-  readonly columns: number;
+  readonly shape: Shape;
   /** What was placed before this part. Null for the first one. */
   readonly before: PackPart | null;
   /** All cells up to the end of this part. */
   readonly packed: Packed;
 }
 
-const placed = new WeakMap<PackPart, PlacedPart>();
+type PlacedParts = WeakMap<PackPart, PlacedPart>;
 
-/** How many of the parts are placed already, one after the other and for as many columns. */
-function countPlaced(parts: readonly PackPart[], columns: number): number {
+/** Without the panel and with it, so that opening and closing it places nothing twice. */
+const withoutPanel: PlacedParts = new WeakMap();
+const withPanel: PlacedParts = new WeakMap();
+
+const isSame = (one: Shape, other: Shape): boolean =>
+  one.columns === other.columns &&
+  one.widest === other.widest &&
+  one.held?.card.id === other.held?.card.id &&
+  one.held?.x === other.held?.x;
+
+/** How many of the parts are placed already, one after the other and in the same shape. */
+function countPlaced(placed: PlacedParts, parts: readonly PackPart[], shape: Shape): number {
   for (let count = parts.length; count > 0; count -= 1) {
     const part = parts[count - 1];
     const known = part && placed.get(part);
-    if (known?.columns === columns && known.before === (parts[count - 2] ?? null)) return count;
+    const isKnown = known !== undefined && isSame(known.shape, shape);
+    if (isKnown && known.before === (parts[count - 2] ?? null)) return count;
   }
   return 0;
 }
 
 /** Places the parts of a list. One more part does not begin again (AC-U24). */
-export function packParts(parts: readonly PackPart[], columns: number): Packed {
-  const count = countPlaced(parts, columns);
+function packParts(parts: readonly PackPart[], shape: Shape, placed: PlacedParts): Packed {
+  const count = countPlaced(placed, parts, shape);
   const last = parts.at(-1);
   const from = parts[count - 1];
   const before = (from && placed.get(from)?.packed) ?? null;
-  if (last === undefined || count === parts.length) return before ?? packCells(null, [], columns);
+  if (last === undefined || count === parts.length) return before ?? packCells(null, [], shape);
   // All at once, because each call copies what is there.
   const cards = parts.slice(count).flatMap(({ items }) => items);
-  const packed = packCells(before, cards, columns);
-  placed.set(last, { columns, before: parts.at(-2) ?? null, packed });
+  const packed = packCells(before, cards, shape);
+  placed.set(last, { shape, before: parts.at(-2) ?? null, packed });
   return packed;
+}
+
+/**
+ * The parts in a grid. `openedId` is the asset whose opening brought the panel. It keeps its column
+ * when the panel takes some (AC-U165).
+ */
+export function packGrid(
+  parts: readonly PackPart[],
+  { columns, allColumns, widest }: Pick<Grid, "columns" | "allColumns" | "widest">,
+  openedId: string | null = null,
+): Packed {
+  const all = packParts(parts, { columns: allColumns, widest, held: null }, withoutPanel);
+  if (columns === allColumns) return all;
+  // Both lists have all assets in the same order.
+  const index = all.cells.findIndex(({ card }) => card.id === openedId);
+  const held = all.cells[index] ?? null;
+  const packed = packParts(parts, { columns, widest, held }, withPanel);
+  const now = packed.cells[index];
+  if (held === null || now === undefined) return packed;
+  // At the end there must be as much below it as before, or the view could not scroll far enough.
+  return withRows(packed, now.y + all.rows - held.y);
 }
 
 /** The cells and how large they are. */

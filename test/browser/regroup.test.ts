@@ -9,7 +9,7 @@ import { setAssetStatus } from "../../src/query/regroup.ts";
 import { openSite } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { mergeShown, splitShown } from "../support/grouping.ts";
-import { endSessionAt, panelOf, until } from "../support/library-page.ts";
+import { cellOf, endSessionAt, panelOf, until } from "../support/library-page.ts";
 import { type AssetSpec, addPack } from "../support/searchable-packs.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -33,7 +33,7 @@ async function idsIn({ db }: Context, packId: string): Promise<ReadonlyMap<strin
 }
 
 async function open(page: Page, name: string): Promise<Locator> {
-  await page.locator(`[data-asset][aria-label^="${name},"]`).click();
+  await cellOf(page, name).click();
   const panel = panelOf(page);
   await panel.getByRole("heading", { level: 1, name }).waitFor();
   return panel;
@@ -88,7 +88,7 @@ test("AC-I10 AC-U99 a split and a merge show at once", TEST_TIMEOUT, async (t) =
     page.evaluate<boolean>('document.activeElement.closest(".asset") !== null');
   assert.ok(await isInPanel());
   assert.equal(openAssetOf(page), gate, "The asset that stays is open.");
-  await page.locator('[data-asset][aria-label^="Gate Parts,"]').waitFor();
+  await cellOf(page, "Gate Parts").waitFor();
   assert.equal(changes.length, 1, "A double-click splits once.");
 
   // Now the new one is merged into the one that it came from, which keeps its name.

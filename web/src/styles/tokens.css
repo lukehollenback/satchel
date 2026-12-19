@@ -33,6 +33,8 @@
   --raised: light-dark(rgb(255 255 255 / 42%), rgb(200 232 240 / 5.5%));
   /* Something that is let in: a field, a cell, a tag. */
   --slot: light-dark(rgb(20 60 75 / 7%), rgb(4 16 22 / 36%));
+  /* Below a picture of any color. It is between light and dark, and the same wherever it is. */
+  --art: light-dark(#93a9b1, #34484f);
   /* Bars and sheets, with pages and pictures of any color below them. A bar has the fields of light
      of its own, so that it looks like glass and lets only little shine through. */
   --float: light-dark(rgb(236 245 247 / 90%), rgb(20 43 53 / 90%));

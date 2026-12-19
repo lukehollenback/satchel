@@ -30,6 +30,8 @@ const TEXT_COLORS = ["ink", "quiet", "act", "ok", "no"] as const;
 const FILLS: Readonly<Record<string, string>> = { act: "act-ink", amber: "amber-ink" };
 /** What text stands on in the pages, each of which is measured with what shines through it. */
 const SURFACES = ["glass", "raised", "slot", "float", "bar", "sheet"];
+/** The ground of the pictures in the library, with only the darkest or lightest text on it. */
+const ART = { surface: "art", color: "ink", contrast: 2 };
 /** The tile of a notice has a glyph and no text. */
 const TILE = { surface: "tile-warn", color: "tile-warn-ink" };
 /**
@@ -252,7 +254,20 @@ test("AC-U120, AC-U172 text has enough contrast in both themes, whatever shines 
       for (const [name, surfaces] of surfacesOf(token)) {
         for (const text of TEXT_COLORS) check(text, name, surfaces);
       }
+      check(ART.color, ART.surface, [token(ART.surface).color]);
       for (const [fill, text] of Object.entries(FILLS)) check(text, fill, [token(fill).color]);
+    }
+  }
+});
+
+test("AC-U190 light and dark art can be told from its ground in both themes", async () => {
+  for (const theme of THEMES) {
+    const { color, alpha } = (await readTheme(theme, false))(ART.surface);
+    assert.equal(alpha, 1, "Nothing that shines through changes it.");
+    for (const [name, art] of Object.entries({ white: WHITE, black: BLACK })) {
+      const contrast = contrastOf(color, art);
+      const what = `${name} has ${contrast.toFixed(2)} in the ${theme} theme.`;
+      assert.ok(contrast >= ART.contrast, what);
     }
   }
 });
@@ -284,7 +299,7 @@ test("AC-U120 the pages use no color that was not measured", async () => {
       const isOfGlyph = glyphColors.has(color) && /\.(glyph|tile)/.test(selector);
       assert.ok(known.has(color) || isOfGlyph, `${where} has text in ${color}.`);
       const isSurface =
-        ["none", "base", "shade", TILE.surface].includes(surface) ||
+        ["none", "base", "shade", TILE.surface, ART.surface].includes(surface) ||
         surface in FILLS ||
         SURFACES.includes(surface);
       // The fill of a bar or a mark, which nobody reads text on.
@@ -293,7 +308,7 @@ test("AC-U120 the pages use no color that was not measured", async () => {
         isSurface || isMark || PICTURE_GROUND.test(selector),
         `${where} stands on ${surface}.`,
       );
-      const fill = FILLS[surface];
+      const fill = surface === ART.surface ? ART.color : FILLS[surface];
       if (fill !== undefined && !isMark) assert.equal(color, fill, `The text of ${where}.`);
     }
   }

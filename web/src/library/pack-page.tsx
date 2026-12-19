@@ -6,11 +6,13 @@ import { type ReactNode, useCallback, useState } from "react";
 import type { FacetsView, PackAssets, PackDetailsView } from "../../../src/api/contract.ts";
 import { type Address, filterParams, type LibraryFilter } from "../address.ts";
 import { AssetPanel } from "../asset/asset-panel.tsx";
+import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
 import { cameFromHistory, go, Link } from "../navigation.tsx";
 import { Failed, Loaded, Page } from "../page.tsx";
 import { useRead, useReadParts } from "../queries.ts";
-import { formatCount } from "../words.ts";
+import { formatCount, STATUS_LABELS } from "../words.ts";
+import { type Beside, classOfLibrary, useBeside } from "./beside.ts";
 import { useCellSize } from "./cell-size.ts";
 import { Filters } from "./filters.tsx";
 import { useLibraryKeys } from "./keys.ts";
@@ -47,14 +49,18 @@ export function PackPage({ id, address }: PackPageProps) {
   // Asked for here and not where they are shown, so that they do not wait for the pack.
   const assets = useAssets(id, address.filter);
   useLibraryKeys(address);
+  const beside = useBeside(address.asset);
   const back = (
     <Link to={{ page: "library", filter: address.filter }} className="back">
-      Back to Library
+      ← Library
     </Link>
   );
   return (
     <>
-      <Page title={pack.data?.name ?? "Pack"} className={pack.data ? "library" : "page"}>
+      <Page
+        title={pack.data?.name ?? "Pack"}
+        className={pack.data ? classOfLibrary(beside) : "page"}
+      >
         {pack.data === undefined && back}
         <Loaded query={pack}>
           {(details) => (
@@ -66,6 +72,7 @@ export function PackPage({ id, address }: PackPageProps) {
                   address={address}
                   all={facets}
                   assets={assets}
+                  beside={beside}
                 />
               )}
             </Loaded>
@@ -84,9 +91,10 @@ interface OpenPackProps {
   /** What the pack has without any filter. */
   readonly all: FacetsView;
   readonly assets: ReturnType<typeof useAssets>;
+  readonly beside: Beside;
 }
 
-function OpenPack({ pack, back, address, all, assets }: OpenPackProps) {
+function OpenPack({ pack, back, address, all, assets, beside }: OpenPackProps) {
   const { filter } = address;
   const params = filterParams(filter);
   const isFiltered = params.size > 0;
@@ -116,18 +124,18 @@ function OpenPack({ pack, back, address, all, assets }: OpenPackProps) {
         size={size}
         onSize={setSize}
       >
-        {({ total }) => <strong>{formatCount(total, "asset")}</strong>}
+        {({ total }) => <strong>{formatCount(total, "Asset")}</strong>}
       </ListBar>
       <div className="found">
         {all.total === 0 ? (
           <div className="nothing">
-            <h2>No Assets</h2>
-            <p>This pack has no assets that can be shown.</p>
+            <Glyph name="asset" size={48} />
+            <h2>{pack.status === "ignored" ? STATUS_LABELS.ignored : "No Assets"}</h2>
           </div>
         ) : isNothing ? (
-          <NothingMatches total={all.total} onClear={clear} />
+          <NothingMatches onClear={clear} />
         ) : (
-          <FoundAssets pack={pack} address={address} assets={assets} size={size} />
+          <FoundAssets pack={pack} address={address} assets={assets} beside={beside} size={size} />
         )}
       </div>
     </>
@@ -138,10 +146,11 @@ interface FoundAssetsProps {
   readonly pack: PackDetailsView;
   readonly address: Address;
   readonly assets: ReturnType<typeof useAssets>;
+  readonly beside: Beside;
   readonly size: number;
 }
 
-function FoundAssets({ pack: { id, name }, address, assets, size }: FoundAssetsProps) {
+function FoundAssets({ pack: { id, name }, address, assets, beside, size }: FoundAssetsProps) {
   const { query, isSamePlace } = assets;
   // Until the new list is there the last one is shown, and it stays at its own place.
   const list = query.data?.pages[0]?.list ?? "";
@@ -164,6 +173,7 @@ function FoundAssets({ pack: { id, name }, address, assets, size }: FoundAssetsP
             name={name}
             parts={pages}
             address={address}
+            beside={beside}
             size={size}
             start={isSamePlace ? (lastPlaces.get(key) ?? null) : null}
             onMove={remember}
