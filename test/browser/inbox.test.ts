@@ -547,6 +547,21 @@ test(
   },
 );
 
+test("AC-U161 a sidecar that does not fit has the number of its paths", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const missing = ["oak.dat", "elm.dat"].map((path) => ({ name: path, files: [path] }));
+  await drop(site, "forest.zip.satchel.json", JSON.stringify(sidecarJson({}, missing)));
+  await site.add("forest.zip", { "a.dat": "a" });
+  const page = await site.open("/inbox");
+  const item = itemOf(page, "Sidecar Mismatch", "forest.zip");
+  await item.getByText("2 Paths", { exact: true }).waitFor();
+  assert.deepEqual(await item.locator(".notice-acts > *").allTextContents(), ["Dismiss"]);
+  const paths = item.getByText(/"oak\.dat"/);
+  assert.equal(await paths.isVisible(), false);
+  await item.getByText("Show Paths").click();
+  await paths.waitFor();
+});
+
 test("AC-U40 the activity shows work and how the last imports ended", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   await site.add("castle.zip", { "Wall.dat": "a", "Door.dat": "b" });

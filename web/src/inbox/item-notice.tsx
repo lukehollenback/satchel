@@ -281,7 +281,7 @@ function FailedImport({ item, on, tell }: NoticeOf<"failed-import">) {
 /** Folders in the library that a person may have used, so no import touches them (spec §5.3). */
 function KeptFolders({ folders }: { readonly folders: readonly string[] }) {
   return (
-    <details className="kept-folders">
+    <details className="notice-more">
       <summary>{formatCount(folders.length, "Folder")} Left in Place</summary>
       <ul>
         {folders.map((folder) => (
@@ -314,14 +314,14 @@ interface SidecarProblemProps extends NoticeOf<"sidecar"> {
 }
 
 function SidecarProblem({ item, on, tell, isHeld }: SidecarProblemProps) {
-  const { path, problem, detail } = item;
+  const { path, problem, detail, paths } = item;
   const actions = useItemActions(item, <Phrase start="The sidecar of" name={path} />, tell);
   const main = isHeld ? null : SIDECAR_ACTIONS[problem];
   return (
     <Notice
       type={SIDECAR_NOTICES[problem]}
       subject={subjectOf(item, on)}
-      fact={detail}
+      fact={paths === null ? detail : formatCount(paths, "Path")}
       problem={actions.problem}
       actions={
         <>
@@ -335,6 +335,14 @@ function SidecarProblem({ item, on, tell, isHeld }: SidecarProblemProps) {
           )}
           <ActionButton label="Dismiss" actions={actions} action={dismissal(item)} />
         </>
+      }
+      form={
+        paths !== null && (
+          <details className="notice-more">
+            <summary>Show Paths</summary>
+            <p>{detail}</p>
+          </details>
+        )
       }
     />
   );

@@ -9,7 +9,7 @@
 }
 
 .choose-license,
-.kept-folders {
+.notice-more {
   flex: 0 0 100%;
   min-width: 0;
 }
@@ -37,7 +37,7 @@
 }
 
 .choose-license ul,
-.kept-folders ul {
+.notice-more ul {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -78,18 +78,19 @@
   justify-self: end;
 }
 
-.kept-folders {
+.notice-more {
   padding-left: 38px;
   color: var(--quiet);
   font-size: 12px;
 }
 
-.kept-folders summary {
+.notice-more summary {
   width: fit-content;
   cursor: pointer;
 }
 
-.kept-folders li {
+.notice-more :is(li, p) {
+  margin: 0;
   padding: 3px 0;
   overflow-wrap: anywhere;
 }
@@ -104,18 +105,18 @@
   }
 
   .choose-license,
-  .kept-folders {
+  .notice-more {
     padding-left: 0;
   }
 }
 
 @media (max-width: 900px) {
   .choose-license li label,
-  .kept-folders summary {
+  .notice-more summary {
     min-height: 40px;
   }
 
-  .kept-folders summary {
+  .notice-more summary {
     padding-block: 10px;
   }
 }
