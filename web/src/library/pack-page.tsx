@@ -15,6 +15,7 @@ import { formatCount, STATUS_LABELS } from "../words.ts";
 import { type Beside, classOfLibrary, useBeside } from "./beside.ts";
 import { useCellSize } from "./cell-size.ts";
 import { Filters } from "./filters.tsx";
+import { FollowedTags } from "./group-head.tsx";
 import { useLibraryKeys } from "./keys.ts";
 import { countsOf, ListBar, NothingMatches } from "./list-bar.tsx";
 import type { CellAnchor } from "./pack-cells.ts";
@@ -65,6 +66,7 @@ export function PackPage({ id, address }: PackPageProps) {
   );
   return (
     <>
+      <FollowedTags filter={address.filter} />
       <Page
         title={pack.data?.name ?? "Pack"}
         className={pack.data ? classOfLibrary(beside) : "page"}

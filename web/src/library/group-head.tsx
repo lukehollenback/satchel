@@ -73,13 +73,28 @@ function useFollow(group: Group): (left: NamedGroup) => void {
   };
 }
 
-function GroupHead({ group }: { readonly group: Group }) {
+/** Reads the group, and puts the present name of a tag into an address with a former one (§3.1). */
+function useGroup(group: Group): NamedGroup | undefined {
   const { data } = useRead<NamedGroup>(...readingOf(group));
   const goOn = useFollow(group);
   useEffect(() => {
-    // The address has a former name of the tag (spec §3.1).
     if (group.kind === "tag" && data !== undefined && data.name !== group.name) goOn(data);
   });
+  return data;
+}
+
+function FollowedTag({ name }: { readonly name: string }) {
+  useGroup({ kind: "tag", name });
+  return null;
+}
+
+/** For a page that is filtered by tags and has no heading for them. */
+export function FollowedTags({ filter: { tag = [] } }: GroupHeadsProps) {
+  return tag.map((name) => <FollowedTag key={name} name={name} />);
+}
+
+function GroupHead({ group }: { readonly group: Group }) {
+  const data = useGroup(group);
   const place = useRef<HTMLElement>(null);
   const hadFocus = useRef(false);
   const { isOpen, open } = useEditState(data?.id ?? "");
@@ -149,6 +164,7 @@ function GroupEdit({ group, saved, hadFocus }: GroupEditProps) {
     },
     onSent: () => goOn(left.current),
   });
+  const [question, setQuestion] = useState<Question>("none");
   const removal = useChange<void, void>({
     send: () => {
       const shown = new URLSearchParams({ revision, count: String(saved.assets) });
@@ -158,6 +174,8 @@ function GroupEdit({ group, saved, hadFocus }: GroupEditProps) {
       edit.cancel();
       follow(group, null);
     },
+    // Another number is another question, also for who pressed twice.
+    onFailed: () => setQuestion("refused"),
   });
   const field = edit.field("name");
   const { taken } = edit;
@@ -194,28 +212,51 @@ function GroupEdit({ group, saved, hadFocus }: GroupEditProps) {
             </button>
           </div>
         )}
-        {kind === "tag" && <RemoveTag assets={saved.assets} isBusy={isBusy} removal={removal} />}
+        {kind === "tag" && (
+          <RemoveTag
+            assets={saved.assets}
+            isBusy={isBusy}
+            question={question}
+            onAsk={() => setQuestion("asked")}
+            removal={removal}
+          />
+        )}
       </EditForm>
     </div>
   );
 }
 
+/** Whether the person was asked about a removal. A refusal ends that. */
+type Question = "none" | "asked" | "refused";
+
+const focusWhenLost = (button: HTMLElement | null): void => {
+  if (document.activeElement === document.body) button?.focus();
+};
+
 interface RemoveTagProps {
   /** How many lose the tag. */
   readonly assets: number;
   readonly isBusy: boolean;
+  readonly question: Question;
+  readonly onAsk: () => void;
   readonly removal: Change<void>;
 }
 
 /**
  * The first press only asks, with the number of assets. When that is another one by now, nothing is
- * removed, and the button has the new one for a press of its own (AC-D22).
+ * removed, and it begins again (AC-D22).
  */
-function RemoveTag({ assets, isBusy, removal: { make, error } }: RemoveTagProps) {
-  const [isAsking, setIsAsking] = useState(false);
+function RemoveTag(props: RemoveTagProps) {
+  const { assets, isBusy, question, onAsk, removal } = props;
   return (
-    <div className="group-acts">
-      {isAsking ? (
+    // biome-ignore lint/a11y/noStaticElementInteractions: It only leaves out what a held key repeats.
+    <div
+      className="group-acts"
+      onKeyDown={(event) => {
+        if (event.repeat && event.key === "Enter") event.preventDefault();
+      }}
+    >
+      {question === "asked" ? (
         <button
           key="sure"
           // It takes the place of the one that had the focus.
@@ -224,20 +265,30 @@ function RemoveTag({ assets, isBusy, removal: { make, error } }: RemoveTagProps)
           className="plain"
           aria-disabled={isBusy}
           onClick={() => {
-            if (!isBusy) make();
+            if (!isBusy) removal.make();
           }}
         >
           <Glyph name="close" />
           Remove From {formatCount(assets, "Asset")}
         </button>
       ) : (
-        <button key="ask" type="button" className="plain" onClick={() => setIsAsking(true)}>
+        <button
+          key="ask"
+          // After a refusal it takes the place of the other one.
+          ref={question === "refused" ? focusWhenLost : undefined}
+          type="button"
+          className="plain"
+          aria-disabled={isBusy}
+          onClick={() => {
+            if (!isBusy) onAsk();
+          }}
+        >
           <Glyph name="close" />
           Remove Tag
         </button>
       )}
       <p className="no" role="alert">
-        {error?.message}
+        {removal.error?.message}
       </p>
     </div>
   );
