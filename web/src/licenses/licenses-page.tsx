@@ -5,7 +5,7 @@ import { LicenseStateLabel } from "../license-state.tsx";
 import { Link } from "../navigation.tsx";
 import { Loaded, Page } from "../page.tsx";
 import { useRead } from "../queries.ts";
-import { TermFlags } from "../term-flags.tsx";
+import { TermMarks } from "../term-marks.tsx";
 import { AddLicense } from "./add-license.tsx";
 import { describePacks, stateOf } from "./pack-counts.ts";
 
@@ -41,7 +41,7 @@ function LicenseRow({ license }: { readonly license: Licenses["items"][number] }
           <span className="quiet">{describePacks(packs)}</span>
           <LicenseStateLabel state={stateOf(packs)} hasCopy={hasCopy} />
         </p>
-        <TermFlags terms={terms} />
+        <TermMarks terms={terms} />
       </div>
       <Link to={{ page: "license", id, filter: {} }} className="act" aria-describedby={nameId}>
         Open License

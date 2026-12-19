@@ -10,6 +10,7 @@ import {
   type ProvenanceView,
   type TagView,
 } from "./detail-parts.ts";
+import { editRevisionOf, ownTagNames } from "./edit-forms.ts";
 import { NotFoundError } from "./errors.ts";
 import { type InboxItem, type Notices, readNotices } from "./inbox.ts";
 import type { PackStatus } from "./packs.ts";
@@ -49,6 +50,8 @@ export interface AssetDetails extends AssetCard {
   readonly files: readonly AssetFileView[];
   /** A split and a merge name the one that the person saw, see `WholeAsset`. */
   readonly revision: string;
+  /** An edit names this one, see `editRevisionOf`. */
+  readonly editRevision: string;
   /** Its own, and then those of its pack and of its license (spec §11.1). */
   readonly notices: readonly InboxItem[];
 }
@@ -80,6 +83,7 @@ async function readAsset(
   const whole = (await loadWholeAssets(ctx, [id])).get(id);
   if (!asset || !card || !whole) throw new NotFoundError("asset", id);
   const licenseId = asset.license_id ?? asset.packLicenseId;
+  const tags = await listAssetTags(ctx, id, card.packId);
   return {
     ...card,
     packName: asset.packName,
@@ -89,10 +93,20 @@ async function readAsset(
     license: await loadAppliedLicense(ctx, licenseId, card.licenseState),
     policy: policy && { id: policy.id, name: policy.name, blockedBy: card.blockedBy ?? [] },
     hasOwnLicense: asset.license_id !== null,
-    tags: await listAssetTags(ctx, id, card.packId),
+    tags,
     provenance: await listProvenance(ctx, "asset", id),
     files: await listAssetFiles(ctx, id, asset.primary_file_id),
     revision: whole.revision,
+    editRevision: editRevisionOf({
+      name: card.name,
+      kind: card.kind,
+      description: asset.description,
+      style: asset.style,
+      tags: ownTagNames(tags),
+      licenseId: asset.license_id,
+      primaryFileId: asset.primary_file_id,
+      isIgnored: asset.status === "ignored",
+    }),
     notices: notices.ofAsset({
       packId: card.packId,
       licenseId,

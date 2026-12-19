@@ -176,7 +176,7 @@ test("a pack that is unknown or not imported yet refuses the whole request", () 
     for (const change of [reviewPacks, sendPacksBack]) {
       await assert.rejects(change(ctx, [trees, "gone"]), { name: "NotFoundError" });
       await assert.rejects(change(ctx, [trees, staged]), {
-        name: "ConflictError",
+        name: "EditConflictError",
         message: 'These packs are not imported yet, so nothing was changed: "Doors".',
       });
       const agent = withActor(ctx, AGENT);

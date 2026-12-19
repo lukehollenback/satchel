@@ -10,7 +10,7 @@ import {
 } from "../rules/policy.ts";
 import { sortNaturally } from "../rules/search-words.ts";
 import { foldName } from "../rules/words.ts";
-import { ConflictError } from "./errors.ts";
+import { EditConflictError, NameTakenError } from "./errors.ts";
 import {
   PolicyJudge,
   readPolicies,
@@ -144,7 +144,7 @@ export async function deletePolicy(ctx: Context, id: string, revision: string): 
     const policy = await readPolicy(tx, id);
     const { name, rules, allowUnconfirmed } = policy;
     if (policy.isDefault) {
-      throw new ConflictError(
+      throw new EditConflictError(
         `The policy "${name}" is the default, so it was not deleted. Make another policy the default first.`,
       );
     }
@@ -190,15 +190,12 @@ async function assertNameIsFree(ctx: Context, name: string, ownId?: string): Pro
   const taken = (await readPolicies(ctx)).find(
     (policy) => policy.id !== ownId && foldName(policy.name) === key,
   );
-  if (!taken) return;
-  throw new ConflictError(
-    `The name "${name}" already means the policy "${taken.name}". Choose another name.`,
-  );
+  if (taken) throw new NameTakenError("policy", name, taken);
 }
 
 function assertRevision(policy: StoredPolicy, shown: string, outcome: string): void {
   if (revisionFor(policy) === shown) return;
-  throw new ConflictError(
+  throw new EditConflictError(
     `The policy "${policy.name}" changed since the page was opened, so ${outcome}. Look at it again.`,
   );
 }

@@ -1,6 +1,6 @@
 import { ID_PATTERN } from "./ids.ts";
 
-export type Page = "library" | "pack" | "inbox" | "licenses" | "license" | "settings";
+export type Page = "library" | "pack" | "inbox" | "licenses" | "license" | "settings" | "icons";
 
 export interface PagePath {
   readonly page: Page;
@@ -16,6 +16,7 @@ const PATHS: Readonly<Record<Page, string>> = {
   licenses: "/licenses",
   license: "/licenses/",
   settings: "/settings",
+  icons: "/icons",
 };
 const PAGES = Object.keys(PATHS) as readonly Page[];
 

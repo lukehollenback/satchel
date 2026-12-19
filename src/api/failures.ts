@@ -2,7 +2,13 @@ import { CaptureOutdatedError, CaptureRefusedError } from "../previews/preview-s
 import { FileChangedError } from "../previews/read-file.ts";
 import { ArchiveStateError } from "../query/archives.ts";
 import { InvalidCursorError } from "../query/cursors.ts";
-import { ConflictError, InvalidInputError, NotFoundError } from "../query/errors.ts";
+import {
+  EditConflictError,
+  FieldsRefusedError,
+  InvalidInputError,
+  NameTakenError,
+  NotFoundError,
+} from "../query/errors.ts";
 import { GroupingConflictError } from "../query/grouping-decisions.ts";
 import { InboxConflictError } from "../query/inbox.ts";
 import { LicenseConflictError } from "../query/license-admin.ts";
@@ -19,27 +25,29 @@ import type { ApiError, ErrorCode } from "./contract.ts";
 export type FailureStatus =
   400 | 401 | 403 | 404 | 409 | 410 | 413 | 415 | 416 | 421 | 422 | 429 | 500 | 507;
 
+/** What an answer can say apart from the message. The contract has what each of them means. */
+type FailureDetails = Pick<ApiError["error"], "names" | "fields" | "taken">;
+
 /** A request that is answered with an error. The message is a sentence for the person who asked. */
 export class RequestFailure extends Error {
   readonly status: FailureStatus;
   readonly code: ErrorCode;
   readonly headers: Readonly<Record<string, string>>;
-  /** Names of an upload that cannot be taken. */
-  readonly names: ApiError["error"]["names"];
+  readonly details: FailureDetails;
 
   constructor(
     status: FailureStatus,
     code: ErrorCode,
     message: string,
     headers: Readonly<Record<string, string>> = {},
-    options: ErrorOptions & { readonly names?: ApiError["error"]["names"] } = {},
+    { details = {}, ...options }: ErrorOptions & { readonly details?: FailureDetails } = {},
   ) {
     super(message, options);
     this.name = "RequestFailure";
     this.status = status;
     this.code = code;
     this.headers = headers;
-    this.names = options.names;
+    this.details = details;
   }
 }
 
@@ -50,7 +58,7 @@ const KNOWN: readonly (readonly [ErrorClass, FailureStatus, ErrorCode])[] = [
   [NotFoundError, 404, "not_found"],
   [InvalidInputError, 400, "bad_request"],
   [InvalidCursorError, 400, "bad_request"],
-  [ConflictError, 409, "conflict"],
+  [EditConflictError, 409, "conflict"],
   [LicenseConflictError, 409, "conflict"],
   [InboxConflictError, 409, "conflict"],
   [GroupingConflictError, 409, "conflict"],
@@ -72,7 +80,24 @@ export function toFailure(error: unknown): RequestFailure | null {
   if (error instanceof NamesRefusedError) {
     const { message, items, more } = error;
     const names = { items, more };
-    return new RequestFailure(409, "names_refused", message, {}, { names, cause: error });
+    return new RequestFailure(
+      409,
+      "names_refused",
+      message,
+      {},
+      {
+        details: { names },
+        cause: error,
+      },
+    );
+  }
+  if (error instanceof FieldsRefusedError) {
+    const details = { fields: error.fields };
+    return new RequestFailure(400, "bad_request", error.message, {}, { details, cause: error });
+  }
+  if (error instanceof NameTakenError) {
+    const details = { taken: error.taken };
+    return new RequestFailure(409, "conflict", error.message, {}, { details, cause: error });
   }
   for (const [type, status, code] of KNOWN) {
     if (error instanceof type) {

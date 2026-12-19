@@ -103,7 +103,7 @@ test("AC-L37 a purchase is refused without a license, and when it is another one
     for (const entitlement of [{ store: "Third" }, null]) {
       for (const old of [revision, null]) {
         await assert.rejects(savePackEntitlement(ctx, { packId, revision: old, entitlement }), {
-          name: "ConflictError",
+          name: "EditConflictError",
           message:
             "The purchase changed since the page was opened, so nothing was saved. Look at it again.",
         });

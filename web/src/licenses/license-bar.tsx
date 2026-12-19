@@ -59,7 +59,7 @@ export function LicenseBar(props: LicenseBarProps) {
       <div className="bar-texts">
         {hasNews && (
           <p>
-            <span className="warn">There is unread news about this license.</span>{" "}
+            <strong>There is unread news about this license.</strong>{" "}
             <button type="button" className="plain" onClick={onShowNews}>
               Show What Changed
             </button>
@@ -71,7 +71,7 @@ export function LicenseBar(props: LicenseBarProps) {
         <p id={`${id}packs`} className="quiet">
           {canConfirm && describeConfirmation(props)}
         </p>
-        <p role="status" className="good">
+        <p role="status" className="ok">
           {result}
         </p>
         <Problem text={problem} />

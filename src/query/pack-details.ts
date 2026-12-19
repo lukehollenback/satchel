@@ -9,6 +9,7 @@ import {
   type ProvenanceView,
   type TagView,
 } from "./detail-parts.ts";
+import { editRevisionOf, ownTagNames } from "./edit-forms.ts";
 import { type EntitlementView, loadEntitlement } from "./entitlements.ts";
 import { NotFoundError } from "./errors.ts";
 import { type InboxItem, readNotices } from "./inbox.ts";
@@ -47,6 +48,8 @@ export interface PackDetails extends PackDocuments {
   readonly tags: readonly TagView[];
   readonly provenance: readonly ProvenanceView[];
   readonly archives: readonly PackArchiveView[];
+  /** An edit names this one, see `editRevisionOf`. */
+  readonly editRevision: string;
   /** Its own and those of its license (spec §11.1). */
   readonly notices: readonly InboxItem[];
 }
@@ -68,6 +71,7 @@ export async function getPack(ctx: Context, id: string, policyId?: string): Prom
     pack.license_state as LicenseState,
   );
   const policy = policyId === undefined ? null : await openPolicy(ctx, policyId);
+  const tags = await listPackTags(ctx, id);
   return {
     id,
     name: pack.name,
@@ -86,10 +90,22 @@ export async function getPack(ctx: Context, id: string, policyId?: string): Prom
       name: policy.name,
       blockedBy: policy.judge.judge(pack.license_id, pack.license_state),
     },
-    entitlement: await loadEntitlement(ctx, pack.entitlement_id),
-    tags: await listPackTags(ctx, id),
+    // It is kept without a license, and shows again when the pack gets one (spec §7).
+    entitlement: await loadEntitlement(ctx, pack.license_id && pack.entitlement_id),
+    tags,
     provenance: await listProvenance(ctx, "pack", id),
     archives: await listPackArchives(ctx, id),
+    editRevision: editRevisionOf({
+      name: pack.name,
+      vendor: pack.vendor,
+      collection: collectionName,
+      description: pack.description,
+      sourceUrl: pack.source_url,
+      version: pack.version,
+      tags: ownTagNames(tags),
+      licenseId: pack.license_id,
+      isIgnored: pack.status === "ignored",
+    }),
     notices: (await readNotices(ctx)).ofPack(id),
     ...((await listPackDocuments(ctx, [id])).get(id) ?? NO_DOCUMENTS),
   };

@@ -36,6 +36,7 @@ const VIEWS: Readonly<Record<Page, View>> = {
   licenses: { path: () => "/licenses", ready: "Example License" },
   license: { path: ({ license }) => `/licenses/${license}`, ready: "The Same License File" },
   settings: { path: () => "/settings", ready: "BLENDER_PATH" },
+  icons: { path: () => "/icons", ready: "Attribution Required" },
 };
 
 /** What a person operates or looks at. Without a name, a screen reader says only what it is. */

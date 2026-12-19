@@ -1,7 +1,7 @@
 import { assertHuman, type Context, IMPORTER, withActor } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
 import { inChunks } from "./chunks.ts";
-import { ConflictError, NotFoundError } from "./errors.ts";
+import { EditConflictError, NotFoundError } from "./errors.ts";
 import { acceptValues } from "./fields.ts";
 import { namePacks, type PackStatus, refreshPackStatus } from "./packs.ts";
 import { setAssetStatus } from "./regroup.ts";
@@ -121,7 +121,7 @@ async function assertImported({ db }: Context, ids: readonly string[]): Promise<
   if (missing !== undefined) throw new NotFoundError("pack", missing);
   const staged = [...packs.values()].filter((pack) => pack.status === "staged");
   if (staged.length === 0) return;
-  throw new ConflictError(
+  throw new EditConflictError(
     `These packs are not imported yet, so nothing was changed: ${namePacks(staged)}.`,
   );
 }

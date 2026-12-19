@@ -241,14 +241,14 @@ test("an unconfirmed license is marked on the shelf and on each cell", TEST_TIME
     };
   };
   const asked = await look("Asked");
-  assert.equal(asked.line, "Not confirmed");
+  assert.equal(asked.line, "Not Confirmed");
   assert.deepEqual(asked.cells, [
     "Stone 0, license not confirmed, license copy missing",
     "Stone 1, license not confirmed, license copy missing",
   ]);
   assert.deepEqual(asked.corners, [true, true]);
   const bare = await look("Bare");
-  assert.equal(bare.line, "No license found");
+  assert.equal(bare.line, "No License");
   assert.deepEqual([bare.cells, bare.corners], [["Stone 0, no license found"], [true]]);
   const clear = await look("Clear");
   assert.equal(clear.line, "Confirmed");
@@ -277,7 +277,7 @@ test("AC-U27 clearing search and filters shows all again", TEST_TIMEOUT, async (
   assert.ok(await choice("Sprites 3").isEnabled());
   await choice("Buildings 0").waitFor();
   assert.ok(await choice("Buildings 0").isDisabled());
-  assert.ok(await choice("No license found 0").isDisabled());
+  assert.ok(await choice("No License 0").isDisabled());
   await choice("Sprites 3").click();
   await waitForPacks(page, ["Castle", "Jewels"]);
   await choice("Treasure 4").click();
@@ -386,7 +386,7 @@ test("AC-U29 a hostile name is text and stays inside its box", TEST_TIMEOUT, asy
     for (const name of names) {
       const shelf = page.locator("[data-shelf]").filter({ hasText: name });
       const outer = await boxOf(shelf);
-      const state = shelf.getByText("No license found", { exact: true });
+      const state = shelf.getByText("No License", { exact: true });
       for (const inner of [
         shelf.getByRole("heading"),
         shelf.locator(".total"),

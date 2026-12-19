@@ -38,25 +38,27 @@ export async function refreshPackSearch(ctx: Context, packId: string): Promise<v
 }
 
 /**
- * Makes the licenses and their states in the index right again for these packs. A change of licenses
- * and nothing else calls this in its transaction instead of `refreshPackSearch`, because it can be
- * about many packs, and the text of all their assets stays the same.
+/**
+ * Makes the licenses, their states and the statuses in the index right again for these packs. A
+ * change of these and nothing else calls this in its transaction instead of `refreshPackSearch`,
+ * because it can be about many packs, and the text of all their assets stays the same.
  */
-export async function refreshLicenses(ctx: Context, packIds: readonly string[]): Promise<void> {
+export async function refreshStates(ctx: Context, packIds: readonly string[]): Promise<void> {
   const { updated_at, updated_by } = touchStamp(ctx);
   for (const chunk of inChunks(packIds, PACKS_PER_UPDATE)) {
     await sql`
       UPDATE asset_search
-      SET license_id = applied.license_id, license_state = applied.state,
+      SET license_id = applied.license_id, license_state = applied.state, status = applied.status,
         updated_at = ${updated_at}, updated_by = ${updated_by}
       FROM (
-        SELECT assets.id, ${APPLIED_LICENSE_ID} AS license_id, ${APPLIED_LICENSE_STATE} AS state
+        SELECT assets.id, assets.status, ${APPLIED_LICENSE_ID} AS license_id,
+          ${APPLIED_LICENSE_STATE} AS state
         FROM assets JOIN packs ON packs.id = assets.pack_id
         WHERE assets.pack_id IN (${sql.join(chunk)})
       ) AS applied
       WHERE asset_search.asset_id = applied.id AND (
         asset_search.license_id IS NOT applied.license_id
-        OR asset_search.license_state <> applied.state
+        OR asset_search.license_state <> applied.state OR asset_search.status <> applied.status
       )
     `.execute(ctx.db);
   }
@@ -122,12 +124,74 @@ async function removePack(ctx: Context, packId: string): Promise<void> {
 
 /** Adds the assets of a pack that has none in the index. */
 async function indexPack(ctx: Context, packId: string): Promise<void> {
-  const pack = await ctx.db
+  const ids = await listAssetIds(ctx, packId);
+  if (ids.length === 0) return;
+  const pack = await loadPackWords(ctx, packId);
+  // The rows of a pack are numbered without a gap, so that a search inside it can skip the rest.
+  let rowNo = await nextRowNumber(ctx);
+  for (const chunk of inChunks(ids)) {
+    await insertRows(ctx, pack, new Map(chunk.map((id, index) => [id, rowNo + index])));
+    rowNo += chunk.length;
+  }
+}
+
+/**
+ * Makes the index right again for assets that only got other words, kinds or statuses, or for all
+ * of a pack when none are named. It is for a change of things that many packs have, or of a few
+ * assets in a large pack. Every asset keeps its row, so a pack stays in one piece, and no statement
+ * is about more than a few hundred of them, so other requests are answered in between (AC-D12).
+ */
+export async function refreshAssetSearch(
+  ctx: Context,
+  packId: string,
+  assetIds?: readonly string[],
+): Promise<void> {
+  await inTransaction(ctx, async (tx) => {
+    const pack = await loadPackWords(tx, packId);
+    for (const chunk of inChunks(assetIds ?? (await listAssetIds(tx, packId)))) {
+      const rows = await tx.db
+        .selectFrom("asset_search")
+        .select(["asset_id", "row_no"])
+        .where("asset_id", "in", chunk)
+        .execute();
+      const rowNumbers = rows.map((row) => row.row_no);
+      await tx.db.deleteFrom("assets_fts").where("rowid", "in", rowNumbers).execute();
+      await tx.db.deleteFrom("asset_search").where("asset_id", "in", chunk).execute();
+      await insertRows(tx, pack, new Map(rows.map((row) => [row.asset_id, row.row_no])));
+    }
+  });
+}
+
+async function listAssetIds({ db }: Context, packId: string): Promise<readonly string[]> {
+  const assets = db.selectFrom("assets").select("id").where("pack_id", "=", packId);
+  return (await assets.orderBy("id").execute()).map((asset) => asset.id);
+}
+
+/** What every asset of a pack is found by. */
+interface PackWords {
+  readonly id: string;
+  readonly words: string;
+  readonly tags: readonly string[];
+}
+
+async function loadPackWords(ctx: Context, id: string): Promise<PackWords> {
+  const { name, collection } = await ctx.db
     .selectFrom("packs")
     .leftJoin("collections", "collections.id", "packs.collection_id")
     .select(["packs.name", "collections.name as collection"])
-    .where("packs.id", "=", packId)
+    .where("packs.id", "=", id)
     .executeTakeFirstOrThrow();
+  const words = searchWords(`${name} ${collection ?? ""}`);
+  return { id, words, tags: await listPackTags(ctx, id) };
+}
+
+/** Writes assets that are not in the index, each with the number that its row gets. */
+async function insertRows(
+  ctx: Context,
+  pack: PackWords,
+  rowNumbers: ReadonlyMap<string, number>,
+): Promise<void> {
+  const ids = [...rowNumbers.keys()];
   const assets = await ctx.db
     .selectFrom("assets")
     .innerJoin("packs", "packs.id", "assets.pack_id")
@@ -141,60 +205,51 @@ async function indexPack(ctx: Context, packId: string): Promise<void> {
       APPLIED_LICENSE_ID.as("license_id"),
       APPLIED_LICENSE_STATE.as("license_state"),
     ])
-    .where("assets.pack_id", "=", packId)
+    .where("assets.id", "in", ids)
     .orderBy("assets.id")
     .execute();
-  if (assets.length === 0) return;
-  const files = await listFilesByAsset(ctx, packId);
-  const tags = await listTagsByAsset(ctx, packId);
-  const packTags = await listPackTags(ctx, packId);
-  const packWords = searchWords(`${pack.name} ${pack.collection ?? ""}`);
-  // The rows of a pack are numbered without a gap, so that a search inside it can skip the rest.
-  const firstRow = await nextRowNumber(ctx);
+  const files = await listFilesByAsset(ctx, ids);
+  const tags = await listTagsByAsset(ctx, ids);
   const stamp = auditStamp(ctx);
-
-  let rowNo = firstRow;
-  for (const chunk of inChunks(assets)) {
-    const rows = chunk.map((asset) => {
-      const members = files.get(asset.id) ?? [];
-      const preview = choosePreviewFile(
-        members.map(({ id, path }) => ({ path, isPrimary: id === asset.primary_file_id })),
-      );
-      const row_no = rowNo;
-      rowNo += 1;
-      return {
-        facts: {
-          row_no,
-          id: ctx.newId(),
-          asset_id: asset.id,
-          pack_id: packId,
-          kind: asset.kind,
-          status: asset.status,
-          license_id: asset.license_id,
-          license_state: asset.license_state,
-          name_key: naturalSortKey(asset.name),
-          has_preview: preview === null ? 0 : 1,
-          ...stamp,
-        },
-        text: {
-          rowid: row_no,
-          name: searchWords(asset.name),
-          tags: searchWords([...(tags.get(asset.id) ?? []), ...packTags].join(" ")),
-          description: searchWords(asset.description ?? ""),
-          pack: packWords,
-          paths: searchWordsOfPaths(members.map((file) => file.path)),
-        },
-      };
-    });
-    await ctx.db
-      .insertInto("asset_search")
-      .values(rows.map((row) => row.facts))
-      .execute();
-    await ctx.db
-      .insertInto("assets_fts")
-      .values(rows.map((row) => row.text))
-      .execute();
-  }
+  const rows = assets.map((asset) => {
+    const members = files.get(asset.id) ?? [];
+    const preview = choosePreviewFile(
+      members.map(({ id, path }) => ({ path, isPrimary: id === asset.primary_file_id })),
+    );
+    const row_no = rowNumbers.get(asset.id);
+    if (row_no === undefined) throw new Error(`The asset "${asset.id}" has no row in the index.`);
+    return {
+      facts: {
+        row_no,
+        id: ctx.newId(),
+        asset_id: asset.id,
+        pack_id: pack.id,
+        kind: asset.kind,
+        status: asset.status,
+        license_id: asset.license_id,
+        license_state: asset.license_state,
+        name_key: naturalSortKey(asset.name),
+        has_preview: preview === null ? 0 : 1,
+        ...stamp,
+      },
+      text: {
+        rowid: row_no,
+        name: searchWords(asset.name),
+        tags: searchWords([...(tags.get(asset.id) ?? []), ...pack.tags].join(" ")),
+        description: searchWords(asset.description ?? ""),
+        pack: pack.words,
+        paths: searchWordsOfPaths(members.map((file) => file.path)),
+      },
+    };
+  });
+  await ctx.db
+    .insertInto("asset_search")
+    .values(rows.map((row) => row.facts))
+    .execute();
+  await ctx.db
+    .insertInto("assets_fts")
+    .values(rows.map((row) => row.text))
+    .execute();
 }
 
 async function nextRowNumber(ctx: Context): Promise<number> {
@@ -212,12 +267,12 @@ interface MemberFile {
 
 async function listFilesByAsset(
   ctx: Context,
-  packId: string,
+  assetIds: readonly string[],
 ): Promise<ReadonlyMap<string | null, readonly MemberFile[]>> {
   const rows = await ctx.db
     .selectFrom("files")
     .select(["id", "asset_id", "rel_path as path"])
-    .where("pack_id", "=", packId)
+    .where("asset_id", "in", assetIds)
     .orderBy("rel_path")
     .execute();
   return Map.groupBy(rows, (row) => row.asset_id);
@@ -225,23 +280,18 @@ async function listFilesByAsset(
 
 async function listTagsByAsset(
   ctx: Context,
-  packId: string,
+  assetIds: readonly string[],
 ): Promise<ReadonlyMap<string, readonly string[]>> {
   const rows = await ctx.db
-    .selectFrom("assets")
-    .innerJoin("asset_tags", "asset_tags.asset_id", "assets.id")
+    .selectFrom("asset_tags")
     .innerJoin("tags", "tags.id", "asset_tags.tag_id")
-    .select(["assets.id", "tags.name"])
-    .where("assets.pack_id", "=", packId)
+    .select(["asset_tags.asset_id as id", "tags.name"])
+    .where("asset_tags.asset_id", "in", assetIds)
     .orderBy("tags.name")
     .execute();
-  const names = new Map<string, string[]>();
-  for (const { id, name } of rows) {
-    const list = names.get(id);
-    if (list) list.push(name);
-    else names.set(id, [name]);
-  }
-  return names;
+  return new Map(
+    [...Map.groupBy(rows, (row) => row.id)].map(([id, own]) => [id, own.map(({ name }) => name)]),
+  );
 }
 
 async function listPackTags(ctx: Context, packId: string): Promise<readonly string[]> {

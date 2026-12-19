@@ -1,6 +1,6 @@
 import { assertHuman, type Context, touchStamp } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
-import { ConflictError, InvalidInputError } from "./errors.ts";
+import { EditConflictError, InvalidInputError } from "./errors.ts";
 import { recordProvenance } from "./fields.ts";
 import { setPackEntitlement } from "./licenses.ts";
 import { assertPackExists, getPackLicensing } from "./packs.ts";
@@ -64,15 +64,16 @@ export async function savePackEntitlement(
   await inTransaction(ctx, async (tx) => {
     await assertPackExists(tx, packId);
     const { licenseId, entitlementId, isEntitlementDecided } = await getPackLicensing(tx, packId);
-    const from = await loadEntitlement(tx, entitlementId);
+    // Without a license it is kept and not shown, so a person cannot mean it.
+    const from = await loadEntitlement(tx, licenseId && entitlementId);
     if ((from?.revision ?? null) !== revision) {
-      throw new ConflictError(
+      throw new EditConflictError(
         "The purchase changed since the page was opened, so nothing was saved. Look at it again.",
       );
     }
     const to = entitlement && fill(entitlement);
     if (to === null) {
-      if (entitlementId === null) return;
+      if (from === null || entitlementId === null) return;
       await tx.db
         .updateTable("packs")
         .set({ entitlement_id: null, ...touchStamp(tx) })

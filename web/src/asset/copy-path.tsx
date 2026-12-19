@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 /**
  * Copies what is selected. A browser keeps its newer way for pages with `https`, and most people
@@ -20,7 +20,13 @@ function copySelected(element: HTMLElement, text: string): boolean {
 
 type Outcome = "none" | "copied" | "refused";
 
-export function CopyPath({ path }: { readonly path: string }) {
+export interface CopyPathProps {
+  readonly path: string;
+  /** Other buttons in the same line. */
+  readonly children: ReactNode;
+}
+
+export function CopyPath({ path, children }: CopyPathProps) {
   const text = useRef<HTMLElement>(null);
   const [outcome, setOutcome] = useState<Outcome>("none");
   const copy = (): void => {
@@ -32,13 +38,13 @@ export function CopyPath({ path }: { readonly path: string }) {
       <p className="quiet">
         <bdi ref={text}>{path}</bdi>
       </p>
-      <button type="button" className="plain" onClick={copy}>
-        {outcome === "copied" ? "Copied Path" : "Copy Path"}
-      </button>
-      <p role="status">
-        {outcome === "refused" &&
-          "The browser did not let Satchel copy it. The path is selected, so copy it with the keyboard."}
-      </p>
+      <div className="asset-acts">
+        <button type="button" className="act" onClick={copy}>
+          {outcome === "copied" ? "Copied Path" : "Copy Path"}
+        </button>
+        {children}
+      </div>
+      <p role="status">{outcome === "refused" && "Copy the selected path with the keyboard."}</p>
     </div>
   );
 }

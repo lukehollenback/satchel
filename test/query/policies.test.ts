@@ -374,7 +374,7 @@ test("AC-L33 there is always one default policy, and it cannot be deleted", () =
       (await listPolicies(ctx)).filter((policy) => policy.isDefault).map(({ name }) => name);
     const game = await policyNamed(ctx, "Commercial Game");
     await assert.rejects(deletePolicy(ctx, game.id, game.revision), {
-      name: "ConflictError",
+      name: "EditConflictError",
       message:
         'The policy "Commercial Game" is the default, so it was not deleted. Make another policy the default first.',
     });
@@ -402,7 +402,7 @@ test("AC-L34 a policy that changed since is neither saved nor deleted", () =>
     assert.deepEqual(saved.rules, rules);
     const old = { id, revision, name: "Mine", rules: {}, allowUnconfirmed };
     await assert.rejects(editPolicy(ctx, old), {
-      name: "ConflictError",
+      name: "EditConflictError",
       message:
         'The policy "AI Training" changed since the page was opened, so nothing was saved. Look at it again.',
     });
@@ -419,7 +419,7 @@ test("AC-L34 a name that is taken is refused, whatever its case and spacing", ()
   withLibrary(async (ctx) => {
     const input = { rules: {}, allowUnconfirmed: false };
     await assert.rejects(createPolicy(ctx, { name: "ai  training", ...input }), {
-      name: "ConflictError",
+      name: "NameTakenError",
       message:
         'The name "ai  training" already means the policy "AI Training". Choose another name.',
     });

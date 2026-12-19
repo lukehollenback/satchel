@@ -56,14 +56,39 @@ function SplitNote(props: SplitDone & { readonly address: Address }) {
         </Link>
         .
       </p>
-      {remaining.name !== asset.name && (
-        <p>
-          The asset that stays is called <Name>{remaining.name}</Name> now, and was{" "}
-          <Name>{asset.name}</Name> before.
-        </p>
-      )}
-      {remaining.kind !== asset.kind && <p>Its kind is {KIND_NAMES[remaining.kind]} now.</p>}
+      <Renamed asset={asset} remaining={remaining} />
     </>
+  );
+}
+
+export type RenamedProps = Pick<SplitDone, "asset" | "remaining">;
+
+/** What a split changes at the asset that stays, when it loses its main file (AC-U142). */
+export function Renamed({ asset, remaining }: RenamedProps) {
+  const isRenamed = remaining.name !== asset.name;
+  const hasNewKind = remaining.kind !== asset.kind;
+  if (!isRenamed && !hasNewKind) return null;
+  return (
+    <dl className="rows">
+      {isRenamed && (
+        <>
+          <div className="kv">
+            <dt>Old Name</dt>
+            <dd dir="auto">{asset.name}</dd>
+          </div>
+          <div className="kv">
+            <dt>New Name</dt>
+            <dd dir="auto">{remaining.name}</dd>
+          </div>
+        </>
+      )}
+      {hasNewKind && (
+        <div className="kv">
+          <dt>New Kind</dt>
+          <dd>{KIND_NAMES[remaining.kind]}</dd>
+        </div>
+      )}
+    </dl>
   );
 }
 
@@ -91,9 +116,7 @@ function MergeNote({
       )}
       {dropped.length > 0 && (
         <>
-          <p>
-            What a person had written and <Name>{name}</Name> does not have:
-          </p>
+          <h2>Not Kept</h2>
           <dl className="dropped">
             {dropped.map(({ assetName, field, value }, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: The list never changes, and two assets can have the same name.
@@ -105,7 +128,7 @@ function MergeNote({
               </div>
             ))}
           </dl>
-          {moreDropped > 0 && <p>And {formatCount(moreDropped, "more value")}.</p>}
+          {moreDropped > 0 && <p>{formatCount(moreDropped, "More Value")}</p>}
         </>
       )}
     </>

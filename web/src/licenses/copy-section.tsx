@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import type { LicenseDetailsView } from "../../../src/api/contract.ts";
 import { sendJson } from "../api.ts";
+import { CopyMissing } from "../license-state.tsx";
 import { formatTime } from "../words.ts";
 import { AddCopy } from "./add-copy.tsx";
 import { Comparison } from "./comparison.tsx";
@@ -83,8 +84,7 @@ export function CopySection({ license, draft, onSaved }: CopySectionProps) {
         <dd>
           {copy === undefined ? (
             <p>
-              <span className="warn">Copy missing</span>{" "}
-              <span className="quiet">{adviceFor(license)}</span>
+              <CopyMissing /> <span className="quiet">{adviceFor(license)}</span>
             </p>
           ) : (
             <>
@@ -151,7 +151,7 @@ export function CopySection({ license, draft, onSaved }: CopySectionProps) {
               </button>
             </p>
           )}
-          <p role="status" className="good">
+          <p role="status" className="ok">
             {isResultOld ? null : result?.text}
           </p>
           {license.url !== null && <Visits license={license} onCheck={() => setResult(null)} />}

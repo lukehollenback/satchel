@@ -12,9 +12,14 @@ export interface View {
   readonly bottom: number;
 }
 
-/** How far the view begins below the top of the element. Negative while that is not reached. */
+/**
+ * How far the view begins below the top of the element. Negative while that is not reached. The view
+ * begins below the bars that lie over the page.
+ */
 export function scrolledInto(element: HTMLElement): number {
-  return mainOf(element).getBoundingClientRect().top - element.getBoundingClientRect().top;
+  const main = mainOf(element);
+  const covered = Number.parseFloat(getComputedStyle(main).scrollPaddingTop) || 0;
+  return main.getBoundingClientRect().top + covered - element.getBoundingClientRect().top;
 }
 
 /** Every page scrolls inside its `main`. */

@@ -89,9 +89,9 @@ for (const width of WIDTHS) {
       const id = await addEvidence(site);
       const page = await site.open(`/licenses/${id}`, { viewport: { width, height: 800 } });
       const changes = noteChanges(page);
-      const save = `PATCH /licenses/${id}/terms`;
+      const save = `PATCH /licenses/${id}`;
 
-      await answer(page, "Allows AI Training", "No").click();
+      await answer(page, "AI Training", "No").click();
       const saving = await placeOf(button(page, "Save Terms"));
       await page.mouse.click(...saving);
       await page.getByText("The terms are saved.").waitFor();
@@ -99,7 +99,7 @@ for (const width of WIDTHS) {
       await settle(page);
       assert.deepEqual(changes, [save]);
 
-      await answer(page, "Allows AI Training", "Yes").click();
+      await answer(page, "AI Training", "Yes").click();
       assert.ok(await confirmButton(page).isVisible(), "It stays visible.");
       assert.ok(await confirmButton(page).isDisabled());
       await reason(page)
@@ -113,7 +113,7 @@ for (const width of WIDTHS) {
       assert.deepEqual(changes, [save]);
       assert.ok(!Object.values(await statesOf(site, id)).includes("confirmed"));
       // Nothing else was pressed either.
-      await assertChecked(answer(page, "Allows AI Training", "No"), true, "Saved");
+      await assertChecked(answer(page, "AI Training", "No"), true, "Saved");
       await assertChecked(pack(page, "Castle"), true, "Still selected");
       // Two clicks before the page can show that the first one is on its way.
       await page.evaluate(`{
@@ -162,7 +162,7 @@ test(
     await editShown(ctx, id, { modification: { value: "no" } });
     const place = await placeOf(confirm);
     await page.mouse.click(...place);
-    await news(page).getByText("Allows Changes is No now.").waitFor();
+    await news(page).getByText("Changes is No now.").waitFor();
     await page.mouse.click(...place);
     await settle(page);
     assert.deepEqual(changes, [confirmation]);
@@ -178,12 +178,12 @@ test(
     await confirm.click();
     await page.getByText("Confirmed for 2 packs.").waitFor();
     assert.deepEqual(changes, [confirmation, confirmation]);
-    await news(page).getByText("Allows Changes is No now.").waitFor();
+    await news(page).getByText("Changes is No now.").waitFor();
     await button(page, "Dismiss").click();
 
     // The same for terms, which would go over the answer of someone else.
     changes.length = 0;
-    await answer(page, "Allows Changes", "Yes").click();
+    await answer(page, "Changes", "Yes").click();
     await editShown(ctx, id, { modification: { value: "unknown", note: "Ask first." } });
     const save = button(page, "Save Terms");
     const saving = await placeOf(save);
@@ -191,7 +191,7 @@ test(
     await news(page).getByText("nothing was saved").waitFor();
     await page.mouse.click(...saving);
     await settle(page);
-    assert.deepEqual(changes, [`PATCH /licenses/${id}/terms`]);
+    assert.deepEqual(changes, [`PATCH /licenses/${id}`]);
     assert.ok(await save.isDisabled());
     await button(page, "Dismiss").click();
     await save.click();
@@ -248,11 +248,11 @@ test(
     await showChanges(page);
     await page.goBack();
     // Until it is read, the page shows the license as it was.
-    await news(page).getByText("Allows AI Training is No now.").waitFor();
+    await news(page).getByText("AI Training is No now.").waitFor();
     for (const name of ["Castle", "Forest"]) await assertChecked(pack(page, name), false, name);
     assert.ok(await confirmButton(page).isDisabled());
     await lookElsewhere(page);
-    await news(page).getByText("Allows AI Training is No now.").waitFor();
+    await news(page).getByText("AI Training is No now.").waitFor();
   },
 );
 
@@ -295,7 +295,7 @@ test(
     await pack(page, "Castle").waitFor();
     await addLicensed(site, "Lake", { "LICENSE.txt": TERMS });
     // Saving reads the page again, so the pack appears with the person's own change.
-    await answer(page, "Allows AI Training", "No").click();
+    await answer(page, "AI Training", "No").click();
     await button(page, "Save Terms").click();
     await page.getByText("The terms are saved.").waitFor();
     await news(page).getByText("This pack has the license now:").waitFor();
@@ -357,7 +357,7 @@ test("AC-U72 a change of someone else is told also after an own one", TEST_TIMEO
   const { ctx } = site;
   const id = await addEvidence(site);
   const page = await site.open(`/licenses/${id}`);
-  await answer(page, "Allows AI Training", "No").click();
+  await answer(page, "AI Training", "No").click();
   await button(page, "Save Terms").click();
   await page.getByText("The terms are saved.").waitFor();
   assert.equal(await news(page).count(), 0, "An own change is no news.");
@@ -365,13 +365,13 @@ test("AC-U72 a change of someone else is told also after an own one", TEST_TIMEO
   // Back to what it was when the page was opened.
   await editShown(ctx, id, { ai_training: { value: "unknown" } });
   await showChanges(page);
-  await news(page).getByText("Allows AI Training is Not stated now.").waitFor();
+  await news(page).getByText("AI Training is Not Stated now.").waitFor();
   assert.ok(await confirmButton(page).isDisabled());
   await button(page, "Dismiss").click();
   // To what the person saved themself before.
   await editShown(ctx, id, { ai_training: { value: "no" } });
   await showChanges(page);
-  await news(page).getByText("Allows AI Training is No now.").waitFor();
+  await news(page).getByText("AI Training is No now.").waitFor();
   await button(page, "Dismiss").click();
 
   await button(page, "Confirm for 2 Packs").click();
@@ -396,9 +396,7 @@ test("AC-U72 a change of someone else is told also after an own one", TEST_TIMEO
   await page.getByText("Confirmed for 1 pack.").waitFor();
   await lookElsewhere(page);
   await news(page).waitFor();
-  assert.deepEqual(await news(page).getByRole("listitem").allInnerTexts(), [
-    "Allows Changes is No now.",
-  ]);
+  assert.deepEqual(await news(page).getByRole("listitem").allInnerTexts(), ["Changes is No now."]);
 });
 
 test("AC-U73 an answer that was put back undoes nothing", TEST_TIMEOUT, async (t) => {
@@ -407,10 +405,10 @@ test("AC-U73 an answer that was put back undoes nothing", TEST_TIMEOUT, async (t
   await addLicensed(site, "Castle", { "LICENSE.txt": TERMS });
   const id = await licenseIdOf(ctx, "example-license");
   const page = await site.open(`/licenses/${id}`);
-  const note = page.getByLabel("Note on Allows Commercial Use");
-  await answer(page, "Allows AI Training", "Yes").click();
-  await answer(page, "Allows AI Training", "Not stated").click();
-  await button(page, "Edit Note on Allows Commercial Use").click();
+  const note = page.getByLabel("Note on Commercial Use");
+  await answer(page, "AI Training", "Yes").click();
+  await answer(page, "AI Training", "Not Stated").click();
+  await button(page, "Edit Note on Commercial Use").click();
   await note.fill("Section 2.");
   await page.getByText("1 answer is not saved.").waitFor();
   await note.fill("Section 1.");
@@ -423,21 +421,21 @@ test("AC-U73 an answer that was put back undoes nothing", TEST_TIMEOUT, async (t
     commercial_use: { value: "yes", note: "Section 9." },
   });
   await showChanges(page);
-  await news(page).getByText("Allows AI Training is No now.").waitFor();
-  await assertChecked(answer(page, "Allows AI Training", "No"), true, "The new answer");
+  await news(page).getByText("AI Training is No now.").waitFor();
+  await assertChecked(answer(page, "AI Training", "No"), true, "The new answer");
   await section(page, "What It Allows").getByText("Section 9.").waitFor();
   assert.equal(await page.getByText("not saved").count(), 0);
   assert.equal(await button(page, "Save Terms").count(), 0);
 
   // One that someone else saved in the same way is none any more either.
-  await answer(page, "Allows Changes", "Yes").click();
+  await answer(page, "Changes", "Yes").click();
   await editShown(ctx, id, { modification: { value: "yes" } });
   await showChanges(page);
-  await news(page).getByText("Allows Changes is Yes now.").waitFor();
+  await news(page).getByText("Changes is Yes now.").waitFor();
   await editShown(ctx, id, { modification: { value: "no" } });
   await showChanges(page);
-  await news(page).getByText("Allows Changes is No now.").waitFor();
-  await assertChecked(answer(page, "Allows Changes", "No"), true, "The newest answer");
+  await news(page).getByText("Changes is No now.").waitFor();
+  await assertChecked(answer(page, "Changes", "No"), true, "The newest answer");
 });
 
 test(
@@ -451,7 +449,7 @@ test(
     await insertCopy(ctx, mit, { text: "Old.", takenAt: "2026-01-01T00:00:00.000Z" });
     const page = await site.open(`/licenses/${mit}`);
     await pack(page, "Castle").check();
-    await answer(page, "Allows AI Training", "No").click();
+    await answer(page, "AI Training", "No").click();
     await propose(ctx, await addPack(ctx, "Lake"), mit);
     await savePersonCopy(ctx, { licenseId: mit, text: "New." });
     await showChanges(page);
@@ -482,7 +480,7 @@ test("AC-U72 a logout clears what was known and chosen", TEST_TIMEOUT, async (t)
   await logIn();
   await pack(page, "Castle").uncheck();
   await pack(page, "Jungle").check();
-  await answer(page, "Allows AI Training", "No").click();
+  await answer(page, "AI Training", "No").click();
   await editShown(site.ctx, id, { modification: { value: "no" } });
   await button(page, "Log Out").click();
   await logIn();
@@ -508,10 +506,10 @@ test(
     const page = await site.open(`/licenses/${id}`);
     const changes = noteChanges(page);
     const save = button(page, "Save Terms");
-    const path = `PATCH /licenses/${id}/terms`;
+    const path = `PATCH /licenses/${id}`;
 
     // Packs can arrive every few seconds, so they hold nothing up.
-    await answer(page, "Limited per Person", "Yes").click();
+    await answer(page, "Seat Limit", "Yes").click();
     await addLicensed(site, "Lake", { "LICENSE.txt": TERMS });
     await showChanges(page);
     await news(page).getByText("This pack has the license now:").waitFor();
@@ -520,13 +518,13 @@ test(
     await news(page).getByText("This pack has the license now:").waitFor();
     assert.deepEqual(changes, [path]);
 
-    await answer(page, "Allows Changes", "Yes").click();
+    await answer(page, "Changes", "Yes").click();
     await editShown(ctx, id, { modification: { value: "no" } });
     // The person's own copy makes the page read the newer answer, so nothing would be refused.
     await button(page, "Add Another Text").click();
     await page.getByLabel("License text").fill("Another text.");
     await button(page, "Save Copy").click();
-    await news(page).getByText("Allows Changes is No now.").waitFor();
+    await news(page).getByText("Changes is No now.").waitFor();
     changes.length = 0;
     await page.mouse.click(...(await placeOf(save)));
     await settle(page);
@@ -536,10 +534,10 @@ test(
     // A pack is no answer about the terms.
     await pack(page, "Jungle").check();
     assert.ok(await save.isDisabled());
-    await news(page).getByText("Allows Changes is No now.").waitFor();
+    await news(page).getByText("Changes is No now.").waitFor();
 
     await button(page, "Dismiss").click();
-    await assertChecked(answer(page, "Allows Changes", "Yes"), true, "Still typed");
+    await assertChecked(answer(page, "Changes", "Yes"), true, "Still typed");
     await save.click();
     await page.getByText("The terms are saved.").waitFor();
     assert.deepEqual(changes, [path]);
@@ -627,7 +625,7 @@ test(
     const page = await site.open(`/licenses/${mit}`);
     await assertChecked(pack(page, "Castle"), true, "The same license file");
     await pack(page, "Castle").uncheck();
-    await answer(page, "Allows AI Training", "No").click();
+    await answer(page, "AI Training", "No").click();
     await button(page, "Save Terms").click();
     await heading(page, "MIT License (local copy)").waitFor();
 
@@ -673,8 +671,8 @@ for (const changed of ["the terms", "only a pack"] as const) {
       assert.equal((await confirmed).status(), 409);
       assert.ok(!Object.values(await statesOf(site, id)).includes("confirmed"));
 
-      await news(page).getByText("nothing was confirmed").waitFor();
-      const text = changed === "the terms" ? "Allows Changes is No now." : "so it is not selected";
+      await news(page).getByText("Nothing was confirmed").waitFor();
+      const text = changed === "the terms" ? "Changes is No now." : "so it is not selected";
       await news(page).getByText(text).waitFor();
       await reason(page).getByText("Read it or select a pack before you confirm.").waitFor();
       assert.ok(await confirmButton(page).isDisabled());

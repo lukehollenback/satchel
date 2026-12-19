@@ -23,7 +23,7 @@ export function createGuard(publicBaseUrl: string, api: string): MiddlewareHandl
       throw new RequestFailure(
         421,
         "wrong_host",
-        "Satchel does not know the name that it was reached by. Use its IP address, or set PUBLIC_BASE_URL to the address that you use.",
+        "Satchel does not know the name in this address. Use its IP address, or set PUBLIC_BASE_URL.",
       );
     }
     const site = c.req.header("sec-fetch-site");
@@ -44,7 +44,7 @@ export function createGuard(publicBaseUrl: string, api: string): MiddlewareHandl
         throw new RequestFailure(
           403,
           "wrong_origin",
-          "Only the page of Satchel itself can change something. If this is that page, set PUBLIC_BASE_URL to its address.",
+          "The request did not come from the page of Satchel. If it did, set PUBLIC_BASE_URL to its address.",
         );
       }
       if (!BODY_TYPES.has(mediaTypeOf(c.req.header("content-type")))) {

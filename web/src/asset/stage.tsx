@@ -41,7 +41,7 @@ function PreviewStage({ asset }: StageProps) {
   const { kind } = asset;
   const { data, error } = usePreview(asset, chooseSize(asset, STAGE_SIDE));
   if (!canHavePreview(asset)) {
-    return <Unseen kind={kind}>There is no picture of this kind of file.</Unseen>;
+    return <Unseen kind={kind}>This kind of file has no picture.</Unseen>;
   }
   if (data?.blob === null) return <Unseen kind={kind}>{data.reason}</Unseen>;
   if (data !== undefined) return <PictureStage asset={asset} preview={data} />;
