@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import type { SidecarExportView } from "../../src/api/contract.ts";
 import { ApiError, isToldAbove, sendJson } from "./api.ts";
 import { describeCause, type LeftOutPack } from "./export-causes.ts";
@@ -24,24 +26,30 @@ export function ExportSettings() {
     isOfServer: true,
     everyMs: (data) => (isRunning(data) ? RUNNING_MS : IDLE_MS),
   });
-  const { data: last, error: unread } = query;
+  const { data: last, error: unread, dataUpdatedAt: readAt } = query;
+  /** When nobody could say whether the last start began. Null for every other error. */
+  const [lostAt, setLostAt] = useState<number | null>(null);
   const { make, isPending, error } = useChange<void, void>({
     // It is under way until the page knows of it, or the button could start a second one (AC-U208).
     send: async () => {
-      const before = last?.startedAt;
+      setLostAt(null);
       try {
         await sendJson("POST", PATH, {});
       } catch (error) {
         const { data: now } = await query.refetch();
-        const isLost = error instanceof ApiError && error.code === "offline";
-        // Nobody heard that it began, but it did.
-        if (isLost && now && now.startedAt !== before) return;
+        if (error instanceof ApiError && error.code === "offline") {
+          // Nobody heard that it began, but it did. Without knowing the last one, nothing says so.
+          if (last !== undefined && now && now.startedAt !== last?.startedAt) return;
+          setLostAt(Date.now());
+        }
         throw error;
       }
       await query.refetch();
     },
   });
   const isBusy = isPending || isRunning(last);
+  // Satchel is read again at once when it is back, which is too soon to take the error away.
+  const isOver = lostAt !== null && readAt >= lostAt + RUNNING_MS;
   return (
     <Group title="Backup">
       <dl className="rows">
@@ -58,7 +66,7 @@ export function ExportSettings() {
           </button>
           <span role="alert" className="no">
             {/* That Satchel is gone or asks for the password is told for the whole page. */}
-            {problemOf(error) ?? (isToldAbove(unread) ? null : problemOf(unread))}
+            {(isOver ? null : problemOf(error)) ?? (isToldAbove(unread) ? null : problemOf(unread))}
           </span>
         </Setting>
         {last === null && <Setting name="Last Export">None</Setting>}

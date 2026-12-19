@@ -10,7 +10,7 @@ import { requestExport } from "../../src/query/sidecar-exports.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { button, countChanges, drop, itemOf, poll } from "../support/inbox-page.ts";
-import { drawn, NO_PREVIEW } from "../support/library-page.ts";
+import { boxOf, drawn, NO_PREVIEW, until } from "../support/library-page.ts";
 import { sidecarJson } from "../support/sidecars.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -96,19 +96,26 @@ test("AC-U208 a running export is followed and not started again", TEST_TIMEOUT,
     left(1, "Castle", "gone"),
     left(2, "Cave", "other", "Nobody expected this."),
     left(3, "Desert", "gone"),
+    left(4, "Forest", "claims"),
   ];
   last = { ...last, finishedAt: "2026-01-01T10:02:00.000Z", leftOut, moreLeftOut: 1200 };
   await page.clock.fastForward(1000);
-  await backup(page).getByText("1,203 Left Out", { exact: true }).waitFor();
+  await backup(page).getByText("1,204 Left Out", { exact: true }).waitFor();
   // Each reason once and short, with its packs. Only what has no short one has its sentence.
   const reasons = backup(page).getByRole("region", { name: "Left Out" });
   assert.deepEqual(await reasons.getByRole("heading", { level: 4 }).allTextContents(), [
     "Archive Missing or Changed",
     "Nobody expected this.",
+    "Sidecar Not Trusted",
   ]);
   const gone = reasons.getByRole("region", { name: "Archive Missing or Changed" });
   assert.deepEqual(await gone.getByRole("listitem").allTextContents(), ["Castle", "Desert"]);
   assert.equal(await reasons.getByText("It is why.").count(), 0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await drawn(page);
+  for (const link of await reasons.getByRole("link").all()) {
+    assert.ok((await boxOf(link)).height >= 40, `A finger hits ${await link.textContent()}.`);
+  }
   await backup(page).getByText("1,200 More", { exact: true }).waitFor();
   assert.equal(await bar.count(), 0);
   assert.equal(await exportButton(page).getAttribute("aria-disabled"), "false");
@@ -125,6 +132,9 @@ test("AC-U208 an export that cannot be started says why", TEST_TIMEOUT, async (t
   );
   await exportButton(page).click();
   await backup(page).getByRole("alert").getByText("Satchel cannot be reached.").waitFor();
+  // The next look for news says what there is.
+  await poll(page);
+  await until(async () => (await backup(page).getByRole("alert").textContent()) === "", "no error");
   await page.unroute(EXPORT);
   await exportButton(page).click();
   await backup(page).getByText("1 Written", { exact: true }).waitFor();
@@ -198,4 +208,40 @@ test("AC-U208 a start whose answer is lost is looked up", TEST_TIMEOUT, async (t
   await exportButton(page).click();
   await backup(page).getByText("1 Written", { exact: true }).waitFor();
   assert.equal(await backup(page).getByRole("alert").textContent(), "");
+});
+
+test("AC-U208 a start without any answer is told until the next one", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const page = await site.open("/settings", { expected: [/ERR_FAILED/] });
+  await backup(page).getByText("None", { exact: true }).waitFor();
+  await page.route(EXPORT, (route) => route.abort());
+  await exportButton(page).click();
+  const alert = backup(page).getByRole("alert");
+  await alert.getByText("Satchel cannot be reached.").waitFor();
+  await page.unroute(EXPORT);
+  await poll(page);
+  await until(async () => (await alert.textContent()) === "", "no error");
+});
+
+test("AC-U208 an old export is not taken for a lost start", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site, "castle");
+  const page = await site.open("/settings", { expected: [/ERR_FAILED/] });
+  await exportButton(page).click();
+  await backup(page).getByText("1 Written", { exact: true }).waitFor();
+
+  // The page does not know of it yet when the button is pressed.
+  const released = deferred();
+  await page.route(EXPORT, async (route) => {
+    if (route.request().method() !== "GET") return route.abort();
+    await released.promise;
+    await route.fallback();
+  });
+  await page.reload();
+  const lost = page.waitForEvent("requestfailed", (request) => request.method() === "POST");
+  await exportButton(page).click();
+  await lost;
+  released.resolve();
+  await backup(page).getByText("1 Written", { exact: true }).waitFor();
+  await backup(page).getByRole("alert").getByText("Satchel cannot be reached.").waitFor();
 });
