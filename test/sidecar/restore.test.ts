@@ -11,7 +11,7 @@ import { replaceTags } from "../../src/query/tags.ts";
 import { restoreSidecar } from "../../src/sidecar/restore.ts";
 import { parseSidecar } from "../../src/sidecar/schema.ts";
 import { writeZip } from "../support/archives.ts";
-import { editDetailsShown } from "../support/edits.ts";
+import { editAssetShown, editDetailsShown } from "../support/edits.ts";
 import { mergeShown } from "../support/grouping.ts";
 import {
   archiveRows,
@@ -88,6 +88,22 @@ test("AC-S3 an entry gets exactly its files, also from an asset that a person me
       [a.id, "Three in one.", true],
     );
     assert.equal((await assetOf("d.dat")).values.name, "Pair");
+  }));
+
+test("AC-S3 a main file that a person chose is nobody's choice once it is in another asset", () =>
+  withPack(async ({ ctx, restore, assetOf }) => {
+    const [a, b, c] = [await assetOf("a.dat"), await assetOf("b.dat"), await assetOf("c.dat")];
+    await mergeShown(ctx, a.id, [b.id, c.id]);
+    const chosen = b.files[0]?.id ?? assert.fail();
+    await editAssetShown(ctx, a.id, { primaryFileId: chosen });
+    const read = async () => {
+      const { primaryPath, provenance } = await assetOf("a.dat");
+      return [primaryPath, provenance.get("primary_file")?.source];
+    };
+    await restore(sidecarJson({}, [{ files: ["d.dat", "e.dat"] }]));
+    assert.deepEqual(await read(), ["b.dat", "human"]);
+    await restore(sidecarJson({}, [{ files: ["b.dat", "d.dat"] }]));
+    assert.deepEqual(await read(), ["a.dat", undefined]);
   }));
 
 test("AC-S3 an entry with one file describes the group of the rules, unless it stands alone", () =>

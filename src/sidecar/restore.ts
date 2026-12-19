@@ -201,15 +201,17 @@ type Inherited = Pick<
  * looked at the others (AC-S11), and its first name and kind are derived again.
  */
 function continueAsset(
-  { origins, draft }: RestoredGroup,
+  { origins, draft, primaryPath }: RestoredGroup,
   pack: PackRecord,
   now: string,
 ): Inherited & { values: Record<string, string | null> } {
   const [origin] = origins;
   const values = { ...origin.values };
-  if (draft === null) return { ...origin, values };
-
   const provenance = new Map(origin.provenance);
+  // Nobody chose the file that is the main one now.
+  if (primaryPath !== origin.primaryPath) provenance.delete("primary_file");
+  if (draft === null) return { ...origin, values, provenance };
+
   const take = (field: string, from: AssetRecord): void => {
     const record = from.provenance.get(field);
     if (record) provenance.set(field, record);
