@@ -14,6 +14,7 @@ import { addFileRoutes } from "./routes/files.ts";
 import { addInboxRoutes } from "./routes/inbox.ts";
 import { addLibraryRoutes } from "./routes/library.ts";
 import { addLicenseRoutes } from "./routes/licenses.ts";
+import { addPackRoutes } from "./routes/packs.ts";
 import { addPolicyRoutes } from "./routes/policies.ts";
 import { addSessionRoutes } from "./routes/session.ts";
 import { addSettingsRoutes } from "./routes/settings.ts";
@@ -86,6 +87,7 @@ export function createApp(options: ApiOptions): Hono {
   addFileRoutes(api, options);
   addLicenseRoutes(api, options);
   addPolicyRoutes(api, options);
+  addPackRoutes(api, options);
   addInboxRoutes(api, options);
   addArchiveRoutes(api, options);
   addSettingsRoutes(api, options);

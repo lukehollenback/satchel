@@ -287,7 +287,7 @@ async function describePack(
       warnings.push(
         "The entitlement was left out, because it needs a license and the pack does not have the one in the sidecar.",
       );
-    } else if (current.entitlementId === null || current.hasImportedEntitlement) {
+    } else if (!current.isEntitlementDecided) {
       await setPackEntitlement(ctx, packId, licenseId, pack.entitlement, current.entitlementId);
       await recordProvenance(ctx, "pack", [packId], ["entitlement"], origin);
     }

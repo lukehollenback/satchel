@@ -105,6 +105,7 @@ test("an unknown id is 404 and a malformed one is 400", async (t) => {
     if (path.endsWith("/merge")) {
       return { revision: "x", others: [{ assetId: OTHER_ID, revision: "x" }] };
     }
+    if (path.endsWith("/entitlement")) return { revision: null, entitlement: null };
     if (path.endsWith("/policies/:id")) {
       return { revision: "x", name: "Mine", rules: {}, allowUnconfirmed: false };
     }

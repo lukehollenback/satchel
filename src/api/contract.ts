@@ -14,6 +14,7 @@ import { webAddressSchema } from "../rules/web-address.ts";
 const MAX_QUERY = 300;
 const MAX_LABEL = 300;
 const MAX_NOTE = 10_000;
+const MAX_RECEIPT = 2048;
 const MAX_TAGS = 20;
 const MAX_PASSWORD = 1000;
 /** Far more packs than any library seen, and still less than the body of a request may have. */
@@ -177,6 +178,22 @@ export const editPolicyRequestSchema = createPolicyRequestSchema.extend({
 });
 export const deletePolicyQuerySchema = z.strictObject({ revision: once(revisionSchema) });
 
+export const saveEntitlementRequestSchema = z.strictObject({
+  /** Of the one that was shown, or null when there was none. */
+  revision: revisionSchema.nullable(),
+  /** Null removes it. One in which nothing is filled in does too. */
+  entitlement: z
+    .strictObject({
+      store: oneLine(MAX_LABEL).nullish(),
+      account: oneLine(MAX_LABEL).nullish(),
+      orderRef: oneLine(MAX_LABEL).nullish(),
+      purchasedAt: oneLine(MAX_LABEL).nullish(),
+      seats: z.int().min(1).nullish(),
+      receipt: oneLine(MAX_RECEIPT).nullish(),
+      notes: noteSchema.nullish(),
+    })
+    .nullable(),
+});
 const shownAssetSchema = z.strictObject({ assetId: idSchema, revision: revisionSchema });
 
 export const splitAssetRequestSchema = z.strictObject({
@@ -228,6 +245,7 @@ export const uploadFileQuerySchema = z.strictObject({
 export type ForetellPolicyRequest = z.input<typeof foretellPolicyRequestSchema>;
 export type CreatePolicyRequest = z.input<typeof createPolicyRequestSchema>;
 export type EditPolicyRequest = z.input<typeof editPolicyRequestSchema>;
+export type SaveEntitlementRequest = z.input<typeof saveEntitlementRequestSchema>;
 export type OpenUploadRequest = z.input<typeof openUploadRequestSchema>;
 export type SaveCopyRequest = z.input<typeof saveCopyRequestSchema>;
 export type DismissRequest = z.input<typeof dismissRequestSchema>;
@@ -477,6 +495,8 @@ export const packDetailsSchema = z.strictObject({
       seats: maybeCount,
       receipt: maybeText,
       notes: maybeText,
+      /** For an edit, which is refused when it is another one by then. */
+      revision: revisionSchema,
     })
     .nullable(),
   tags: z.array(tagSchema).readonly(),

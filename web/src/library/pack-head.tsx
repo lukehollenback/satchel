@@ -10,7 +10,9 @@ import { formatSize } from "../words.ts";
 type Entitlement = NonNullable<PackDetailsView["entitlement"]>;
 type Archive = PackDetailsView["archives"][number];
 
-const ENTITLEMENT_LABELS: Readonly<Record<keyof Entitlement, string>> = {
+type EntitlementField = Exclude<keyof Entitlement, "revision">;
+
+const ENTITLEMENT_LABELS: Readonly<Record<EntitlementField, string>> = {
   store: "Store",
   account: "Account",
   orderRef: "Order",
@@ -117,7 +119,7 @@ function About({ pack }: { readonly pack: PackDetailsView }) {
 }
 
 function Purchase({ entitlement }: { readonly entitlement: Entitlement }) {
-  const fields = Object.keys(ENTITLEMENT_LABELS) as (keyof Entitlement)[];
+  const fields = Object.keys(ENTITLEMENT_LABELS) as EntitlementField[];
   return (
     <section>
       <h2>Purchase</h2>

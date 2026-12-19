@@ -126,8 +126,8 @@ export interface PackLicensing {
   /** True when a person chose or confirmed the license. */
   readonly isLicenseDecided: boolean;
   readonly entitlementId: string | null;
-  /** True when the entitlement came from a sidecar and no person took it over. */
-  readonly hasImportedEntitlement: boolean;
+  /** True when a person wrote, accepted or removed the entitlement. */
+  readonly isEntitlementDecided: boolean;
 }
 
 export async function getPackLicensing(ctx: Context, packId: string): Promise<PackLicensing> {
@@ -152,7 +152,7 @@ export async function getPackLicensing(ctx: Context, packId: string): Promise<Pa
     confirmedCopyId: pack.confirmed_copy_id,
     isLicenseDecided: decided.get("license") === true,
     entitlementId: pack.entitlement_id,
-    hasImportedEntitlement: decided.get("entitlement") === false,
+    isEntitlementDecided: decided.get("entitlement") === true,
   };
 }
 

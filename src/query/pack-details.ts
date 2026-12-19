@@ -9,21 +9,12 @@ import {
   type ProvenanceView,
   type TagView,
 } from "./detail-parts.ts";
+import { type EntitlementView, loadEntitlement } from "./entitlements.ts";
 import { NotFoundError } from "./errors.ts";
 import type { LicenseState } from "./licenses.ts";
 import { listPackDocuments, NO_DOCUMENTS, type PackDocuments } from "./pack-documents.ts";
 import type { PackStatus } from "./packs.ts";
 import { openPolicy, type PolicyResult } from "./policy-judge.ts";
-
-export interface EntitlementView {
-  readonly store: string | null;
-  readonly account: string | null;
-  readonly orderRef: string | null;
-  readonly purchasedAt: string | null;
-  readonly seats: number | null;
-  readonly receipt: string | null;
-  readonly notes: string | null;
-}
 
 export interface PackArchiveView {
   readonly id: string;
@@ -107,19 +98,6 @@ async function countPackFiles({ db }: Context, packId: string): Promise<number> 
     .where("pack_id", "=", packId)
     .executeTakeFirstOrThrow();
   return total;
-}
-
-async function loadEntitlement(
-  { db }: Context,
-  id: string | null,
-): Promise<EntitlementView | null> {
-  if (id === null) return null;
-  return db
-    .selectFrom("entitlements")
-    .select(["store", "account", "order_ref as orderRef", "purchased_at as purchasedAt"])
-    .select(["seats", "receipt", "notes"])
-    .where("id", "=", id)
-    .executeTakeFirstOrThrow();
 }
 
 async function listPackArchives(
