@@ -8,7 +8,7 @@ import {
   PACK_GROUP_TABLES,
   renamePackGroup,
 } from "../../query/pack-groups.ts";
-import { suggestValues } from "../../query/suggestions.ts";
+import { suggestNamed, suggestValues } from "../../query/suggestions.ts";
 import { getTagNamed, removeTag, renameTag } from "../../query/tag-edits.ts";
 import type { RouteOptions } from "../app.ts";
 import {
@@ -16,6 +16,7 @@ import {
   editAssetRequestSchema,
   editPackRequestSchema,
   type NamedGroup,
+  type NamedSuggestions,
   noQuerySchema,
   type PackGroup,
   removeTagQuerySchema,
@@ -86,6 +87,11 @@ export function addEditRoutes(
 
   api.get("/suggestions", async (c) => {
     const { field, query } = readQuery(c, suggestionsQuerySchema);
+    if (field === "pack" || field === "license") {
+      return c.json({
+        items: await suggestNamed(reading, field, query),
+      } satisfies NamedSuggestions);
+    }
     return c.json({ items: await suggestValues(reading, field, query) } satisfies Suggestions);
   });
 }

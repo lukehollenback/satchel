@@ -445,19 +445,20 @@ test("AC-R8 what a review does not accept keeps no pack out of it", () =>
     await replaceTags(agent, "pack", [
       { id: trees, tags: ["forest"], source: "agent", confidence: null },
     ]);
-    await editPackShown(ctx, trees, { collection: "Nature" });
-    await editPackShown(ctx, doors, { collection: "Houses" });
+    await editPackShown(ctx, trees, { collection: "Nature", vendor: "Blue Sky" });
+    await editPackShown(ctx, doors, { collection: "Houses", vendor: "Red Rock" });
     const shown = await shownPacks(ctx, [trees]);
     await renameTag(ctx, { ...(await getTagNamed(ctx, "forest")), name: "woods" });
-    const collection = async () =>
-      getPackGroup(ctx, "collection", (await getPack(ctx, trees)).collection?.id ?? "");
-    await renamePackGroup(ctx, "collection", { ...(await collection()), name: "Outdoors" });
-    const mergeInto = (await getPack(ctx, doors)).collection?.id;
-    await renamePackGroup(ctx, "collection", {
-      ...(await collection()),
-      name: "Houses",
-      mergeInto,
-    });
+    for (const [kind, name] of [
+      ["collection", "Houses"],
+      ["vendor", "Red Rock"],
+    ] as const) {
+      const group = async () =>
+        getPackGroup(ctx, kind, (await getPack(ctx, trees))[kind]?.id ?? "");
+      await renamePackGroup(ctx, kind, { ...(await group()), name: "Something Else" });
+      const mergeInto = (await getPack(ctx, doors))[kind]?.id;
+      await renamePackGroup(ctx, kind, { ...(await group()), name, mergeInto });
+    }
     await propose(ctx, trees, await licenseIdOf(ctx, "mit"));
     await propose(ctx, trees, await licenseIdOf(ctx, "mit"), ["Oak"]);
     await writeFields(agent, "pack", doors, { description: "Of another pack." });

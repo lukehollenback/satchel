@@ -21,7 +21,7 @@ import {
 } from "./policy-judge.ts";
 import { readConsistently } from "./remembered.ts";
 import { revisionOf } from "./revision.ts";
-import { countAssetsByLicense, type LicenseCount } from "./search.ts";
+import { type AssetCount, countAssets } from "./search.ts";
 
 /** How many assets pass, of all that are not ignored. */
 export interface PolicyCounts {
@@ -48,7 +48,7 @@ export function listPolicies(ctx: Context): Promise<readonly PolicySummary[]> {
 
 async function readSummaries(ctx: Context): Promise<readonly PolicySummary[]> {
   const policies = await readPolicies(ctx);
-  const counts = await countAssetsByLicense(ctx);
+  const counts = await countAssets(ctx);
   const terms = await readTermsByLicense(ctx);
   return sortNaturally(
     policies.map((policy) => {
@@ -72,11 +72,11 @@ export function foretellPolicy(ctx: Context, conditions: PolicyConditions): Prom
 }
 
 async function readEffect(ctx: Context, conditions: PolicyConditions): Promise<PolicyEffect> {
-  const counts = await countAssetsByLicense(ctx);
+  const counts = await countAssets(ctx);
   return addUp(new PolicyJudge(conditions, await readTermsByLicense(ctx)), counts);
 }
 
-function addUp(judge: PolicyJudge, counts: readonly LicenseCount[]): PolicyEffect {
+function addUp(judge: PolicyJudge, counts: readonly AssetCount[]): PolicyEffect {
   let passing = 0;
   let total = 0;
   const blocked = new Map<BlockReason, number>();
