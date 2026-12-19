@@ -87,6 +87,9 @@ export async function openSite(
     });
     context.on("weberror", (error) => note(String(error.error())));
     const page = await context.newPage();
+    // Playwright takes over the dialog for files only while somebody listens, and begins that without
+    // telling when it is done. A key that is pressed right after it would open a real one.
+    page.on("filechooser", () => {});
     // Time goes on as usual, and a test can also move it: `page.clock.fastForward(5000)`.
     await page.clock.install();
     await page.goto(path);
