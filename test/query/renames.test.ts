@@ -108,7 +108,13 @@ test("AC-D10 a collection takes a name that is taken only by a merge", () =>
       return true;
     });
     assert.deepEqual(await contentOf(ctx), before);
-    assert.equal(await renameCollection(ctx, { ...renaming, merge: true }), target.id);
+    await assert.rejects(
+      renameCollection(ctx, { ...renaming, name: "Deserts", mergeInto: target.id }),
+      EditConflictError,
+    );
+    await assert.rejects(renameCollection(ctx, { ...renaming, mergeInto: one }), NameTakenError);
+    assert.deepEqual(await contentOf(ctx), before);
+    assert.equal(await renameCollection(ctx, { ...renaming, mergeInto: target.id }), target.id);
     assert.deepEqual(
       [(await collectionOf(ctx, one)).name, (await collectionOf(ctx, one)).packs],
       ["Dry Lands", 2],
@@ -139,7 +145,11 @@ test("AC-D8 AC-D10 a tag is renamed and merged on packs and assets, each has it 
     const before = await contentOf(ctx);
     await assert.rejects(renameTag(ctx, merging), NameTakenError);
     assert.deepEqual(await contentOf(ctx), before);
-    assert.equal(await renameTag(ctx, { ...merging, merge: true }), plant.id);
+    const gone = { ...merging, name: "bush", mergeInto: plant.id };
+    await assert.rejects(renameTag(ctx, gone), EditConflictError);
+    await assert.rejects(renameTag(ctx, { ...merging, mergeInto: timber.id }), NameTakenError);
+    assert.deepEqual(await contentOf(ctx), before);
+    assert.equal(await renameTag(ctx, { ...merging, mergeInto: plant.id }), plant.id);
     assert.deepEqual(await ownTags(ctx), {
       Boat: "wood:importer",
       Ivy: "climber:human plant:importer",
@@ -155,7 +165,8 @@ test("AC-D10 a tag that a person gave stays theirs after a merge", () =>
     await addPack(ctx, "Forest", [{ name: "Oak", tags: ["tree"] }]);
     await editAssetShown(ctx, await assetNamed(ctx, "Oak"), { tags: ["tree", "plant"] });
     const { id, revision } = await getTagNamed(ctx, "plant");
-    await renameTag(ctx, { id, revision, name: "tree", merge: true });
+    const { id: mergeInto } = await getTagNamed(ctx, "tree");
+    await renameTag(ctx, { id, revision, name: "tree", mergeInto });
     assert.deepEqual(await ownTags(ctx), { Oak: "tree:human" });
   }));
 
@@ -240,9 +251,9 @@ test("AC-D14 former names lead to the present one, however often it changed", ()
 test("AC-U191 a tag is found by a former name, unless another one has that name now", () =>
   withContext(async (ctx) => {
     const forest = await addPack(ctx, "Forest", [{ name: "Oak" }], { tags: ["tree", "plant"] });
-    const rename = async (from: string, name: string, merge = false) => {
+    const rename = async (from: string, name: string, mergeInto?: string) => {
       const { id, revision } = await getTagNamed(ctx, from);
-      return renameTag(ctx, { id, revision, name, merge });
+      return renameTag(ctx, { id, revision, name, mergeInto });
     };
     const id = await rename("tree", "timber");
     await rename("timber", "wood");
@@ -256,7 +267,7 @@ test("AC-U191 a tag is found by a former name, unless another one has that name 
     assert.notEqual((await getTagNamed(ctx, "tree")).id, id);
     assert.equal((await getTagNamed(ctx, "timber")).id, id);
 
-    const plant = await rename("timber", "plant", true);
+    const plant = await rename("timber", "plant", (await getTagNamed(ctx, "plant")).id);
     assert.equal((await getTagNamed(ctx, "wood")).id, plant);
     await editPackShown(ctx, forest, { tags: [] });
     for (const name of ["plant", "wood"]) {

@@ -5,9 +5,9 @@ import { inTransaction } from "../db/database.ts";
 import { formatCount } from "../format.ts";
 import { foldName } from "../rules/words.ts";
 import { inChunks } from "./chunks.ts";
-import type { NamedGroup, Renaming } from "./collections.ts";
+import { assertMergeable, type NamedGroup, type Renaming } from "./collections.ts";
 import { assertSeen } from "./edits.ts";
-import { EditConflictError, NameTakenError, NotFoundError } from "./errors.ts";
+import { EditConflictError, NotFoundError } from "./errors.ts";
 import { dropFormerName, keepFormerName, passFormerNames } from "./former-names.ts";
 import { revisionOf } from "./revision.ts";
 import { refreshAssetSearch } from "./search-index.ts";
@@ -89,7 +89,7 @@ export async function getTagNamed(ctx: Context, name: string): Promise<NamedGrou
  */
 export async function renameTag(
   ctx: Context,
-  { id: shownId, revision, name, merge = false }: Renaming,
+  { id: shownId, revision, name, mergeInto }: Renaming,
 ): Promise<string> {
   assertHuman(ctx, "rename a tag");
   return inTransaction(ctx, async (tx) => {
@@ -101,7 +101,7 @@ export async function renameTag(
       (group) => group.id !== tag.id && foldName(group.name) === key,
     );
     const target = holder && (await isUsed(tx, holder)) ? holder : null;
-    if (target && !merge) throw new NameTakenError("tag", name, target);
+    assertMergeable("tag", { name, mergeInto }, target);
     const keptId = target?.id ?? tag.id;
     if (holder && !target) {
       // A name that nothing has any more is free, and what led to it leads to this tag now.

@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import type { Created, NamedGroup } from "../../../src/api/contract.ts";
+import type { Created, NamedGroup, RenameRequest } from "../../../src/api/contract.ts";
 import { MAX_LABEL } from "../../../src/rules/value-fields.ts";
 import { type LibraryFilter, withTags } from "../address.ts";
 import { sendJson } from "../api.ts";
@@ -121,6 +121,8 @@ function GroupHead({ group }: { readonly group: Group }) {
   );
 }
 
+type Taken = NonNullable<ReturnType<typeof useEdit>["taken"]>;
+
 interface GroupEditProps {
   readonly group: Group;
   readonly saved: NamedGroup;
@@ -143,7 +145,7 @@ function GroupEdit({ group, saved, hadFocus }: GroupEditProps) {
   const { id, name, revision } = saved;
   const { kind } = group;
   /** What the person agreed to merge it with, under the name that was typed. */
-  const merge = useRef<{ readonly typed: string; readonly into: string } | null>(null);
+  const merge = useRef<{ readonly typed: string; readonly into: Taken } | null>(null);
   /** What became of it. The answer of the server has only the id. */
   const left = useRef(saved);
   const edit = useEdit<{ readonly name: string }>({
@@ -153,13 +155,14 @@ function GroupEdit({ group, saved, hadFocus }: GroupEditProps) {
     send: async ({ name: typed = name }, shown) => {
       const into = merge.current?.typed === typed ? merge.current.into : null;
       merge.current = null;
-      const body =
+      // By its id, because somebody can have given that name to another one since (AC-D10).
+      const body: RenameRequest =
         into === null
           ? { revision: shown, name: typed }
-          : { revision: shown, name: into, merge: true };
+          : { revision: shown, name: into.name, mergeInto: into.id };
       const path = kind === "tag" ? "/tags" : "/collections";
       const result = await sendJson<Created>("PATCH", `${path}/${id}`, body);
-      left.current = { ...saved, id: result.id, name: into ?? typed.trim() };
+      left.current = { ...saved, id: result.id, name: into?.name ?? typed.trim() };
       return result;
     },
     onSent: () => goOn(left.current),
@@ -201,7 +204,7 @@ function GroupEdit({ group, saved, hadFocus }: GroupEditProps) {
                 if (isBusy) return;
                 // The button goes away, so the keyboard goes on in the name.
                 currentTarget.form?.querySelector("input")?.focus();
-                merge.current = { typed: field.value, into: taken.name };
+                merge.current = { typed: field.value, into: taken };
                 edit.save();
               }}
             >

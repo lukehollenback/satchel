@@ -194,8 +194,11 @@ export const editPackRequestSchema = z.strictObject({
 export const renameRequestSchema = z.strictObject({
   revision: revisionSchema,
   name: label,
-  /** Puts it together with the one that has the name already. Without it, that is a 409. */
-  merge: z.boolean().optional(),
+  /**
+   * The id of the one that has the name already, to put both together. Without it, a name that is
+   * taken is a 409, and so is a merge with one that is called something else by now.
+   */
+  mergeInto: idSchema.optional(),
 });
 export const editLicenseRequestSchema = z.strictObject({
   revision: revisionSchema,

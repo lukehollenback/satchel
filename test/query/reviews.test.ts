@@ -452,7 +452,8 @@ test("AC-R8 what a review does not accept keeps no pack out of it", () =>
     const collection = async () =>
       getCollection(ctx, (await getPack(ctx, trees)).collection?.id ?? "");
     await renameCollection(ctx, { ...(await collection()), name: "Outdoors" });
-    await renameCollection(ctx, { ...(await collection()), name: "Houses", merge: true });
+    const mergeInto = (await getPack(ctx, doors)).collection?.id;
+    await renameCollection(ctx, { ...(await collection()), name: "Houses", mergeInto });
     await propose(ctx, trees, await licenseIdOf(ctx, "mit"));
     await propose(ctx, trees, await licenseIdOf(ctx, "mit"), ["Oak"]);
     await writeFields(agent, "pack", doors, { description: "Of another pack." });

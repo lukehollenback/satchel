@@ -168,7 +168,12 @@ test("AC-D10 AC-D17 collections and tags are renamed, merged and removed", async
   const renaming = { revision: shown.revision, name: "dry lands" };
   const refused = await errorOf(await api.post(path, renaming, "PATCH"));
   assert.deepEqual([refused.status, refused.taken?.name], [409, "Dry Lands"]);
-  const merged = await api.post(path, { ...renaming, merge: true }, "PATCH");
+  const mergeInto = refused.taken?.id;
+  // Somebody renamed it meanwhile, so nothing has that name any more.
+  const late = await api.post(path, { ...renaming, name: "wet lands", mergeInto }, "PATCH");
+  await assertRefused(late, 409, "conflict");
+  assert.equal((await api.read(path, namedGroupSchema)).name, "Nature");
+  const merged = await api.post(path, { ...renaming, mergeInto }, "PATCH");
   assert.deepEqual([merged.status, await merged.json()], [200, { id: refused.taken?.id }]);
   await assertRefused(await api.send(path), 404, "not_found");
 
