@@ -43,7 +43,7 @@
   list-style: none;
 }
 
-.notice-form ul {
+.notice-form .pack-choices {
   max-height: 260px;
   overflow: auto;
 }
@@ -154,4 +154,60 @@
 
 .held-archive > span {
   flex: none;
+}
+
+/* What a restore would change, pack by pack. */
+.restore-preview {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 8px;
+  min-width: 0;
+}
+
+.restore-preview h4 {
+  margin: 10px 0 2px;
+  font: 600 12px / 1.4 var(--sans);
+}
+
+.change {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 26px;
+}
+
+.change :is(bdi, .change-values) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.change-of {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 210px;
+  flex-direction: column;
+}
+
+.change-values {
+  flex: 1 1 220px;
+}
+
+/* A long description stays in its row, and the rest of it can be scrolled to. */
+.change-value {
+  display: block;
+  max-height: 9em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.restore-end {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 14px;
 }

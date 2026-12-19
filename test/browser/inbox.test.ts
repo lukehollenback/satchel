@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 
 import type { Locator, Page } from "playwright-core";
@@ -15,6 +13,7 @@ import {
   button,
   clickTwice,
   countChanges,
+  drop,
   heading,
   hold,
   itemOf,
@@ -89,12 +88,6 @@ const linesOf = (name: Locator): Promise<string[]> =>
     read(element as Parent);
     return [...lines.values()];
   });
-
-/** Puts a file into `downloads/` as a whole, so that no scan finds half of it. */
-async function drop(site: Site, name: string, content: string): Promise<void> {
-  await writeFile(join(site.root, name), content);
-  await rename(join(site.root, name), join(site.root, "library", "downloads", name));
-}
 
 async function dropBroken(site: Site, name: string, content = "no zip"): Promise<void> {
   const ended = new RegExp(`^Failed → .*${name.replace(/\W/g, "\\$&")}`);

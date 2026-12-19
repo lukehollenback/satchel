@@ -12,24 +12,13 @@ import { Link } from "../navigation.tsx";
 import { TermMarks } from "../term-marks.tsx";
 import { useEditState } from "../use-edit.ts";
 import { useEditFocus } from "../use-edit-focus.ts";
-import { formatSize, STATUS_LABELS } from "../words.ts";
+import { ENTITLEMENT_LABELS, type EntitlementField, formatSize, STATUS_LABELS } from "../words.ts";
 import { PackEdit } from "./pack-edit.tsx";
+import { PackRestore } from "./pack-restore.tsx";
 import { PackReview } from "./pack-review.tsx";
 
 type Entitlement = NonNullable<PackDetailsView["entitlement"]>;
 type Archive = PackDetailsView["archives"][number];
-
-type EntitlementField = Exclude<keyof Entitlement, "revision" | "licenseId" | "licenseName">;
-
-const ENTITLEMENT_LABELS: Readonly<Record<EntitlementField, string>> = {
-  store: "Seller",
-  account: "Account",
-  orderRef: "Order",
-  purchasedAt: "Bought",
-  seats: "Seats",
-  receipt: "Receipt",
-  notes: "Notes",
-};
 
 const ARCHIVE_STATE_LABELS: Readonly<Record<Archive["state"], string>> = {
   queued: "Waiting",
@@ -164,6 +153,7 @@ function About({ pack }: { readonly pack: PackDetailsView }) {
               </li>
             ))}
           </ul>
+          <PackRestore pack={pack} />
         </section>
       )}
       {entitlement !== null && <Purchase entitlement={entitlement} />}

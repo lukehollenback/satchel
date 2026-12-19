@@ -5,6 +5,7 @@ import { ASSET_KINDS } from "../rules/kinds.ts";
 import { LICENSE_TERMS } from "../rules/license-terms.ts";
 import { isBlank } from "../rules/plain-text.ts";
 import { BLOCK_REASONS, POLICY_VALUES } from "../rules/policy.ts";
+import { MAX_RESTORED_PACKS } from "../rules/restores.ts";
 import { label, MAX_LABEL, optionalLine, prose } from "../rules/value-fields.ts";
 import { webAddressSchema } from "../rules/web-address.ts";
 
@@ -1069,9 +1070,6 @@ export type Settings = z.infer<typeof settingsSchema>;
 
 /** It names each license of the pack, of which there can be a hundred. */
 const MAX_RESTORE_REVISION = 50_000;
-
-/** How many packs one request can restore, so that a person can look at what would change. */
-export const MAX_RESTORED_PACKS = 20;
 
 const differentPacks = <T>(idOf: (pack: T) => string) =>
   [

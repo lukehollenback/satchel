@@ -46,13 +46,15 @@ export function LicenseCard({ license, isOwn }: LicenseCardProps) {
 export interface LicenseTermsProps {
   readonly terms: readonly Term[];
   readonly hasNotes: boolean;
+  /** Whether the words of the license are shown that an answer goes back to. */
+  readonly hasQuotes?: boolean;
 }
 
 /** Every term, also those that the license does not state (AC-L16). */
-export function LicenseTerms({ terms, hasNotes }: LicenseTermsProps) {
+export function LicenseTerms({ terms, hasNotes, hasQuotes = false }: LicenseTermsProps) {
   return (
     <dl className="all-terms">
-      {terms.map(({ key, label, value, note }) => (
+      {terms.map(({ key, label, value, note, sourceText }) => (
         <div key={key}>
           <dt>
             <Glyph name={key} />
@@ -65,6 +67,11 @@ export function LicenseTerms({ terms, hasNotes }: LicenseTermsProps) {
           {hasNotes && note !== null && (
             <dd className="term-note quiet" dir="auto">
               {note}
+            </dd>
+          )}
+          {hasQuotes && sourceText !== null && (
+            <dd className="term-note quiet" dir="auto">
+              <q>{sourceText}</q>
             </dd>
           )}
         </div>

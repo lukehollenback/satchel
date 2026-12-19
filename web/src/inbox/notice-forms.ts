@@ -11,8 +11,11 @@ export interface Attempt {
   readonly isChanging: boolean;
 }
 
+/** A notice, or something that opens the same form without one. */
+type FormItem = Pick<InboxItemView, "key">;
+
 /** What a person chose in a notice that opens in place. The form is open as long as there is one. */
-export interface NoticeForm<I extends InboxItemView = InboxItemView> {
+export interface NoticeForm<I extends FormItem = FormItem> {
   /** The page on which the form is open. The page of a pack decides for that pack alone. */
   readonly place: string;
   /** As it was when the form was opened, for when it is settled elsewhere. */

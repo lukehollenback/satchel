@@ -68,6 +68,21 @@ export const STATUS_LABELS: Readonly<Record<PackStatus, string>> = {
   ignored: "Ignored",
 };
 
+export type EntitlementField = Exclude<
+  keyof NonNullable<PackDetailsView["entitlement"]>,
+  "revision" | "licenseId" | "licenseName"
+>;
+
+export const ENTITLEMENT_LABELS: Readonly<Record<EntitlementField, string>> = {
+  store: "Seller",
+  account: "Account",
+  orderRef: "Order",
+  purchasedAt: "Bought",
+  seats: "Seats",
+  receipt: "Receipt",
+  notes: "Notes",
+};
+
 /** In the order in which the Inbox offers them. Each has a glyph of the same name. */
 export const SUBJECT_LABELS: Readonly<Record<SubjectKind, string>> = {
   license: "License",

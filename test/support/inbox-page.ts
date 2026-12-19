@@ -1,5 +1,9 @@
+import { rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
 import type { Locator, Page } from "playwright-core";
 
+import type { Site } from "./browser.ts";
 import { deferred } from "./deferred.ts";
 
 // What the browser tests of the notices share.
@@ -48,4 +52,10 @@ export function countChanges(page: Page): string[] {
     if (request.method() !== "GET") sent.push(new URL(request.url()).pathname);
   });
   return sent;
+}
+
+/** Puts a file into `downloads/` as a whole, so that no scan finds half of it. */
+export async function drop(site: Site, name: string, content: string): Promise<void> {
+  await writeFile(join(site.root, name), content);
+  await rename(join(site.root, name), join(site.root, "library", "downloads", name));
 }
