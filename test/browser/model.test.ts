@@ -80,7 +80,13 @@ test(
     await openModel(page, "Notes");
     assert.equal(countOf(/viewer/), 0, "The viewer is loaded only for a model.");
 
-    const sent = page.waitForResponse((response) => response.request().method() === "PUT");
+    const told: string[] = [];
+    page.on("console", (message) => told.push(message.text()));
+    const sent = page
+      .waitForResponse((response) => response.request().method() === "PUT")
+      .catch((cause: unknown) => {
+        throw new Error(`No picture was sent. The page told: ${told.join(" ")}`, { cause });
+      });
     await waitForColor((await openModel(page, "House")).locator("model-viewer"), [0, 0, 255]);
     assert.ok(countOf(/viewer/) > 0);
     assert.equal((await sent).status(), 204);

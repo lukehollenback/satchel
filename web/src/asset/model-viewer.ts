@@ -200,6 +200,8 @@ export async function takePicture(viewer: ModelViewerElement): Promise<Blob | nu
     if (!(await isEmpty(picture))) return picture;
     await nextFrame();
   }
+  // Who closed the model does not miss it.
+  if (viewer.isConnected) console.warn(`Nothing was drawn for a picture of ${viewer.alt}.`);
   return null;
 }
 
