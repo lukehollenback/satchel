@@ -24,6 +24,10 @@
   gap: 4px;
 }
 
+.free-place {
+  visibility: hidden;
+}
+
 .pack-title > p {
   flex: 0 0 100%;
   margin: 0;

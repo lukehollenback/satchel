@@ -17,6 +17,7 @@ import {
 } from "../support/inbox-page.ts";
 import {
   boxOf,
+  drawn,
   endSessionAt,
   NO_PREVIEW,
   panelOf,
@@ -233,29 +234,35 @@ test("AC-U203 the page of a pack reviews what it shows", TEST_TIMEOUT, async (t)
   assert.deepEqual((await asked).postDataJSON(), { packs: [{ id: castle, revision: shown }] });
 });
 
-test("AC-U203 a double click in the head does one thing", TEST_TIMEOUT, async (t) => {
-  const site = await openSite(t);
-  const castle = await addPack(site.ctx, "Castle");
-  const page = await site.open(`/packs/${castle}`, { expected: [NO_PREVIEW] });
-  const changes = countChanges(page);
-  const head = page.locator(".pack-title");
-  for (const [name, other, status] of [
-    ["Mark as Reviewed", "Send Back to Agents", "reviewed"],
-    ["Send Back to Agents", "Mark as Reviewed", "imported"],
-  ] as const) {
-    const { x, y, height } = await boxOf(button(head, name));
-    await page.mouse.move(x + 20, y + height / 2);
-    await page.mouse.down({ clickCount: 1 });
-    await page.mouse.up({ clickCount: 1 });
-    // The other one is under the pointer by now, which the browser still calls a double click.
-    await button(head, other).waitFor();
-    await page.mouse.down({ clickCount: 2 });
-    await page.mouse.up({ clickCount: 2 });
-    await Promise.all([page.waitForResponse("**/api/v1/activity"), poll(page)]);
-    assert.equal((await statuses(site)).Castle, status);
-  }
-  assert.equal(changes.length, 2);
-});
+for (const width of [1440, 390]) {
+  test(
+    `AC-U203 a second click in the head of a pack does nothing, ${width} wide`,
+    TEST_TIMEOUT,
+    async (t) => {
+      const site = await openSite(t);
+      const castle = await addPack(site.ctx, "Castle");
+      const viewport = { width, height: 844 };
+      const page = await site.open(`/packs/${castle}`, { viewport, expected: [NO_PREVIEW] });
+      const changes = countChanges(page);
+      const head = page.locator(".pack-title");
+      for (const [name, other, status] of [
+        ["Mark as Reviewed", "Send Back to Agents", "reviewed"],
+        ["Send Back to Agents", "Mark as Reviewed", "imported"],
+      ] as const) {
+        const box = await boxOf(button(head, name));
+        // Two clicks and no double click, as from a finger that is slow.
+        const place = [box.x + box.width / 2, box.y + box.height / 2] as const;
+        await page.mouse.click(...place);
+        await button(head, other).waitFor();
+        await page.mouse.click(...place);
+        await Promise.all([page.waitForResponse("**/api/v1/activity"), poll(page)]);
+        await drawn(page);
+        assert.equal((await statuses(site)).Castle, status);
+      }
+      assert.equal(changes.length, 2);
+    },
+  );
+}
 
 test("AC-U130 the focus stays in a review that left a pack", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
@@ -297,6 +304,29 @@ test("AC-U201 a review without any answer says what may be done", TEST_TIMEOUT, 
   await told(page, "Some packs may be marked as reviewed already.").waitFor();
 });
 
+test("AC-U201 a review that was answered in the end is no longer lost", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const castle = await addReady(site, "Castle");
+  await addReady(site, "Cave");
+  const page = await site.open("/inbox", { expected: LOST });
+  const item = itemOf(page, TITLE);
+  await button(item, "Review").click();
+  let tries = 0;
+  await page.route(REVIEWED, (route) => {
+    tries += 1;
+    return tries === 1 ? route.abort() : route.fallback();
+  });
+  const lost = page.waitForEvent("requestfailed");
+  await button(item, "Mark 2 Packs as Reviewed").click();
+  await lost;
+  await rename(site, castle, "Old Castle");
+  await poll(page);
+  await item.getByRole("alert").getByText("1 pack changed meanwhile").waitFor();
+  await button(item, "Cancel").click();
+  await button(item, "Review").waitFor();
+  await told(page, "1 pack was marked as reviewed.").waitFor();
+});
+
 test("AC-U203 the head of a pack marks it and sends it back", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const castle = await addPack(site.ctx, "Castle");
@@ -336,7 +366,7 @@ test("AC-U203 the head of a pack marks it and sends it back", TEST_TIMEOUT, asyn
   assert.deepEqual(await names(), ["Edit", "Send Back to Agents"]);
   await button(itemOf(page, TITLE), "Dismiss").click();
   await mark.waitFor();
-  assert.deepEqual(await names(), ["Edit", "Mark as Reviewed", "Send Back to Agents"]);
+  assert.deepEqual(await names(), ["Edit", "Send Back to Agents", "Mark as Reviewed"]);
   await button(head, "Edit").click();
   assert.equal(await mark.count(), 0);
 });
