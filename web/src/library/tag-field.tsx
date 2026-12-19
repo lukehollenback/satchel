@@ -1,8 +1,9 @@
-import { type KeyboardEvent, useEffect, useId, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 
 import type { TagsView } from "../../../src/api/contract.ts";
 import { foldName } from "../../../src/rules/words.ts";
 import { MAX_TAG } from "../address.ts";
+import { useFocusHandedOn } from "../hand-on-focus.ts";
 import { useRead } from "../queries.ts";
 import { formatCount, formatNumber } from "../words.ts";
 
@@ -18,6 +19,8 @@ export interface TagFieldProps {
 /** A field for a tag. It offers those that begin with the typed text, and takes any other (AC-U109). */
 export function TagField({ given, onAdd }: TagFieldProps) {
   const listId = useId();
+  const form = useRef<HTMLFormElement>(null);
+  useFocusHandedOn(form);
   const [text, setText] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   /** The name that the arrow keys are at. */
@@ -58,6 +61,7 @@ export function TagField({ given, onAdd }: TagFieldProps) {
   };
   return (
     <form
+      ref={form}
       onSubmit={(event) => {
         event.preventDefault();
         add(offered[at]?.name ?? text.trim());

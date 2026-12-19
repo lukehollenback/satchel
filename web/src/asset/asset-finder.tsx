@@ -1,6 +1,7 @@
 import { type KeyboardEvent, useEffect, useState } from "react";
 
 import type { AssetCardView, PackAssets } from "../../../src/api/contract.ts";
+import { LeavingButton } from "../leaving-button.tsx";
 import { useReadParts } from "../queries.ts";
 
 const FOUND_AT_ONCE = 50;
@@ -65,16 +66,9 @@ export function AssetFinder(props: AssetFinderProps) {
         <p className="quiet">No other asset of this pack matches.</p>
       )}
       {found.hasNextPage && (
-        <button
-          type="button"
-          className="plain"
-          aria-disabled={found.isFetching}
-          onClick={() => {
-            if (!found.isFetching) void found.fetchNextPage();
-          }}
-        >
+        <LeavingButton isWaiting={found.isFetching} onClick={() => void found.fetchNextPage()}>
           Show More Assets
-        </button>
+        </LeavingButton>
       )}
     </fieldset>
   );

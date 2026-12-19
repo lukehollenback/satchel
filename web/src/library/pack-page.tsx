@@ -6,6 +6,7 @@ import { type ReactNode, useCallback, useState } from "react";
 import type { FacetsView, PackAssets, PackDetailsView } from "../../../src/api/contract.ts";
 import { type Address, filterParams, type LibraryFilter } from "../address.ts";
 import { AssetPanel } from "../asset/asset-panel.tsx";
+import { LeavingButton } from "../leaving-button.tsx";
 import { cameFromHistory, go, Link } from "../navigation.tsx";
 import { Failed, Loaded, Page } from "../page.tsx";
 import { useRead, useReadParts } from "../queries.ts";
@@ -172,9 +173,7 @@ function FoundAssets({ pack: { id, name }, address, assets, size }: FoundAssetsP
           {isFetchNextPageError && (
             <p role="alert">
               The next assets could not be read.{" "}
-              <button type="button" className="plain" onClick={readNext}>
-                Try Again
-              </button>
+              <LeavingButton onClick={readNext}>Try Again</LeavingButton>
             </p>
           )}
         </>

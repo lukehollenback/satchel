@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
+import { LeavingButton } from "../leaving-button.tsx";
 import { formatCount, formatNumber, formatSize, nameOfFile } from "../words.ts";
 import { Download } from "./download.tsx";
 
@@ -14,9 +15,9 @@ export function useFirstFiles(files: Files): { readonly shown: Files; readonly m
   const [isWhole, setIsWhole] = useState(false);
   const shown = isWhole ? files : files.slice(0, SHOWN_AT_FIRST);
   const more = shown.length < files.length && (
-    <button type="button" className="plain" onClick={() => setIsWhole(true)}>
+    <LeavingButton onClick={() => setIsWhole(true)}>
       Show All {formatNumber(files.length)} Files
-    </button>
+    </LeavingButton>
   );
   return { shown, more };
 }
