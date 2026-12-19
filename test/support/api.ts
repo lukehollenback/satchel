@@ -144,6 +144,11 @@ export async function openTestApi(
   };
 }
 
+/** The error of an answer, which has to be one of the contract. */
+export async function errorOf(response: Response) {
+  return { status: response.status, ...errorSchema.parse(await response.json()).error };
+}
+
 /** Checks that a request was refused, and gives the message for a person. */
 export async function assertRefused(
   response: Response,

@@ -16,6 +16,7 @@ import {
   drawn,
   plainAssets,
   seen,
+  tabTo,
   until,
   untilFocused,
   waitForPacks,
@@ -33,15 +34,6 @@ const headOf = (page: Page): Locator => page.locator(".pack-head");
 /** The heading of a collection or a tag above the shelves. */
 const groupOf = (page: Page, name: string): Locator =>
   page.locator(".group-head").filter({ has: page.getByRole("heading", { name, exact: true }) });
-
-/** Goes on with the Tab key alone, as a person without a mouse does. */
-async function tabTo(page: Page, target: Locator): Promise<void> {
-  for (let n = 0; n < 60; n += 1) {
-    if ((await target.and(page.locator(":focus")).count()) === 1) return;
-    await page.keyboard.press("Tab");
-  }
-  assert.fail(`The keyboard does not reach ${target}.`);
-}
 
 /** The requests that changed something, with what they say. */
 function watchChanges(page: Page): unknown[] {
@@ -643,6 +635,7 @@ test(
     const site = await openSite(t);
     const castle = await addPack(site.ctx, "Castle", plainAssets(2), { tags: ["stone"] });
     await addPack(site.ctx, "Forest", plainAssets(2), { tags: ["Wood"] });
+    const { id: mergeInto } = await getTagNamed(site.ctx, "Wood");
     const page = await site.open("/?tag=stone", {
       viewport: DESKTOP,
       expected: [/409 \(Conflict\)/],
@@ -675,10 +668,40 @@ test(
     await groupOf(page, "Wood").waitFor();
     await form.waitFor({ state: "detached" });
     const { revision: _, ...sent } = bodies.at(-1) as Record<string, unknown>;
-    assert.deepEqual(sent, { name: "Wood", merge: true }, "What the button says.");
+    assert.deepEqual(sent, { name: "Wood", mergeInto }, "What the button says.");
     assert.deepEqual(
       (await getPack(site.ctx, castle)).tags.map((tag) => tag.name),
       ["Wood"],
+    );
+  },
+);
+
+test(
+  "AC-D10 AC-U191 a merge with what has another name by now is refused",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const { ctx } = site;
+    const castle = await addPack(ctx, "Castle", plainAssets(2), { tags: ["stone"] });
+    await addPack(ctx, "Forest", plainAssets(2), { tags: ["Wood"] });
+    const page = await site.open("/?tag=stone", {
+      viewport: DESKTOP,
+      expected: [/409 \(Conflict\)/],
+    });
+    const form = page.getByRole("form", { name: "Edit Tag" });
+    const merge = button(form, "Merge With Wood");
+    await button(page.locator(".group-head"), "Edit").click();
+    await field(form, "Name").fill("wood");
+    await button(form, "Save").click();
+    await merge.waitFor();
+    await renameTag(ctx, { ...(await getTagNamed(ctx, "Wood")), name: "Timber" });
+    await merge.click();
+    await form.getByRole("alert").getByText("nothing was merged").waitFor();
+    assert.equal(await merge.count(), 0);
+    assert.equal(await field(form, "Name").inputValue(), "wood");
+    assert.deepEqual(
+      (await getPack(ctx, castle)).tags.map((tag) => tag.name),
+      ["stone"],
     );
   },
 );

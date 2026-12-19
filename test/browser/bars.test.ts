@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import type { Locator, Page } from "playwright-core";
 
+import { listPolicies } from "../../src/query/policies.ts";
 import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
 import { GLYPHS } from "../../web/src/glyphs.ts";
 import { openSite } from "../support/browser.ts";
@@ -58,8 +59,10 @@ test("AC-U169 no page is wider than a small window", TEST_TIMEOUT, async (t) => 
   const license = await addEvidence(site);
   const pack = await site.ctx.db.selectFrom("packs").select("id").executeTakeFirstOrThrow();
   const page = await site.open("/", { viewport: NARROW, expected: [NO_PREVIEW] });
+  const [policy] = await listPolicies(site.ctx);
   const paths = ["/", `/packs/${pack.id}`, "/inbox", "/licenses", `/licenses/${license}`];
-  for (const path of [...paths, "/settings", "/icons"]) {
+  const policies = [`/?policy=${policy?.id}`, `/policies/${policy?.id}`, "/policies/new"];
+  for (const path of [...paths, ...policies, "/settings", "/icons"]) {
     await page.goto(path, { waitUntil: "networkidle" });
     await page.getByRole("heading", { level: 1 }).waitFor({ state: "attached" });
     const widths = await page.evaluate<readonly number[]>(
@@ -206,11 +209,13 @@ test("AC-U120 no text stands on a raised part right on the ground", TEST_TIMEOUT
     .select(["id", "pack_id"])
     .executeTakeFirstOrThrow();
   const pack = `/packs/${asset.pack_id}`;
-  const paths = ["/", pack, `${pack}?asset=${asset.id}`, "/inbox", "/licenses"];
+  const [policy] = await listPolicies(site.ctx);
+  const paths = ["/", pack, `${pack}?asset=${asset.id}`, "/inbox", "/licenses", "/policies/new"];
   for (const viewport of [DESKTOP, PHONE]) {
     const page = await site.open("/", { viewport, expected: [NO_PREVIEW] });
     let count = 0;
-    for (const path of [...paths, `/licenses/${license}`, "/settings", "/icons"]) {
+    const policies = [`${pack}?asset=${asset.id}&policy=${policy?.id}`, `/policies/${policy?.id}`];
+    for (const path of [...paths, ...policies, `/licenses/${license}`, "/settings", "/icons"]) {
       await page.goto(path, { waitUntil: "networkidle" });
       await page.getByRole("heading", { level: 1 }).first().waitFor({ state: "attached" });
       type Found = { readonly count: number; readonly onGround: readonly string[] };

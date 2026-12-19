@@ -115,19 +115,21 @@ await measure(
   write,
 );
 const all = await collectionNamed("All of It");
+const other = await collectionNamed("Other");
 await measure(
   "Merge a collection",
   reading,
-  () => renameCollection(ctx, { ...all, name: "Other", merge: true }),
+  () => renameCollection(ctx, { ...all, name: other.name, mergeInto: other.id }),
   write,
 );
 const tag = await getTagNamed(ctx, "everywhere");
 await measure("Rename a tag", reading, () => renameTag(ctx, { ...tag, name: "anywhere" }), write);
 const renamed = await getTagNamed(ctx, "anywhere");
+const elsewhere = await getTagNamed(ctx, "elsewhere");
 await measure(
   "Merge a tag",
   reading,
-  () => renameTag(ctx, { ...renamed, name: "elsewhere", merge: true }),
+  () => renameTag(ctx, { ...renamed, name: elsewhere.name, mergeInto: elsewhere.id }),
   write,
 );
 const merged = await getTagNamed(ctx, "elsewhere");

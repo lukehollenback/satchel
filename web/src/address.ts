@@ -6,6 +6,7 @@ import { type Page, readPagePath, writePagePath } from "../../src/rules/page-pat
 import {
   KIND_LABELS,
   LICENSE_STATE_LABELS,
+  POLICY_RESULT_LABELS,
   STATUS_LABELS,
   SUBJECT_LABELS,
   type SubjectKind,
@@ -25,7 +26,7 @@ export type LibraryFilter = {
 
 export interface Address {
   readonly page: Page;
-  /** Of the pack or the license. */
+  /** Of the pack, the license or the policy. */
   readonly id?: string;
   /** The asset that is open beside the library or a pack. */
   readonly asset?: string;
@@ -85,7 +86,36 @@ export function filterParams(filter: LibraryFilter): URLSearchParams {
   ] as const) {
     for (const value of [filter[name] ?? []].flat()) params.append(name, value);
   }
+  const { policy, policyResult } = filter;
+  if (policy !== undefined) {
+    params.append("policy", policy);
+    if (policyResult !== undefined) params.append("policyResult", policyResult);
+  }
   return params;
+}
+
+/** The policy alone, for one pack or one asset, which then say what it makes of them. */
+export function policyParams({ policy }: LibraryFilter): URLSearchParams {
+  return filterParams(policy === undefined ? {} : { policy });
+}
+
+/** Whether something is left out. A policy only marks what it blocks. */
+export function isNarrowed(filter: LibraryFilter): boolean {
+  const params = filterParams(filter);
+  params.delete("policy");
+  return params.size > 0;
+}
+
+/** What is left after "Clear" (AC-U192). */
+export function clearFilter(filter: LibraryFilter): LibraryFilter {
+  return withPolicy({}, filter.policy);
+}
+
+/** The filter with this policy or without one. What it allows and blocks can be another thing now. */
+export function withPolicy(filter: LibraryFilter, policy: string | undefined): LibraryFilter {
+  const { policy: _, policyResult, ...others } = filter;
+  if (policy === undefined) return others;
+  return { ...others, policy, ...(policyResult === undefined ? {} : { policyResult }) };
 }
 
 /** The filter with these tags. With one tag, all and any are the same. */
@@ -103,6 +133,8 @@ function readFilter(params: URLSearchParams): LibraryFilter {
     .slice(0, MAX_TAGS);
   const licenseState = readChoices(params, "licenseState", LICENSE_STATE_LABELS);
   const status = readChoices(params, "status", STATUS_LABELS);
+  const policy = readId(params, "policy");
+  const [policyResult] = readChoices(params, "policyResult", POLICY_RESULT_LABELS);
   return {
     ...(query ? { query } : {}),
     ...(kind.length > 0 ? { kind } : {}),
@@ -111,6 +143,8 @@ function readFilter(params: URLSearchParams): LibraryFilter {
     ...(params.get("tagMode") === "any" ? { tagMode: "any" } : {}),
     ...(licenseState.length > 0 ? { licenseState } : {}),
     ...(status.length > 0 ? { status } : {}),
+    ...(policy === undefined ? {} : { policy }),
+    ...(policy === undefined || policyResult === undefined ? {} : { policyResult }),
   };
 }
 

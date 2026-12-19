@@ -16,12 +16,17 @@ export interface EditFormProps {
   /** Why it could not be saved, when that is about no single field. */
   readonly problem: string | null;
   readonly isSaving: boolean;
+  /** What the button says that saves it. */
+  readonly saveLabel?: string;
+  /** What is told beside the buttons all the time. */
+  readonly status?: ReactNode;
   readonly onSave: () => void;
   readonly onCancel: () => void;
 }
 
 export function EditForm(props: EditFormProps) {
   const { label, children, problem, isSaving, onSave, onCancel } = props;
+  const { saveLabel = "Save", status } = props;
   const submit = (event: SubmitEvent): void => {
     event.preventDefault();
     if (!isSaving) onSave();
@@ -30,6 +35,7 @@ export function EditForm(props: EditFormProps) {
     <form aria-label={label} onSubmit={submit} onKeyDown={keepEnterFromChoices}>
       {children}
       <div className="form-acts">
+        {status}
         {/* Always there, so that a screen reader says what appears in it. */}
         <p className="no" role="alert">
           {problem}
@@ -46,7 +52,7 @@ export function EditForm(props: EditFormProps) {
           Cancel
         </button>
         <button type="submit" className="act" aria-disabled={isSaving}>
-          Save
+          {saveLabel}
         </button>
       </div>
     </form>

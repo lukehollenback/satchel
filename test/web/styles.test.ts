@@ -17,7 +17,7 @@ const SHARED = [
 const PAGES: Readonly<Record<string, readonly string[]>> = {
   library: ["library.css", "pack.css", "asset.css"],
   inbox: ["inbox.css", "upload.css"],
-  licenses: ["licenses.css"],
+  licenses: ["licenses.css", "policies.css"],
   settings: ["settings.css"],
   icons: ["icons.css"],
 };
@@ -316,7 +316,8 @@ test("AC-U120 the pages use no color that was not measured", async () => {
 
 /** Text that lets its ground through has less contrast than what was measured. */
 test("AC-U120 no text is made pale, also not that of an inactive button", async () => {
-  const isWithoutText = /\.glyph|::before/;
+  // The picture of a blocked asset is dimmed, and not the name in place of one (AC-U192).
+  const isWithoutText = /\.glyph|::before|\.blocked :is\(img, canvas\)$/;
   const inactive: string[] = [];
   for (const [name, sheet] of await readSheets()) {
     for (const rule of rulesOf(sheet)) {

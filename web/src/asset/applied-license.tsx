@@ -2,8 +2,9 @@ import type { AssetDetailsView } from "../../../src/api/contract.ts";
 import { Glyph } from "../glyph.tsx";
 import { LicenseStateLabel } from "../license-state.tsx";
 import { Link } from "../navigation.tsx";
+import { PolicyResult, type PolicyVerdict } from "../policies/policy-result.tsx";
 import { toneOf } from "../term-tone.ts";
-import { TERM_VALUE_LABELS } from "../words.ts";
+import { POLICY_RESULT_LABELS, TERM_VALUE_LABELS } from "../words.ts";
 
 type License = AssetDetailsView["license"];
 type Term = NonNullable<License>["terms"][number];
@@ -21,10 +22,13 @@ export interface LicenseCardProps {
   readonly license: License;
   /** Whether it is the asset's own and not that of its pack. */
   readonly isOwn: boolean;
+  /** Null without a policy. */
+  readonly policy: PolicyVerdict | null;
 }
 
 /** The license that applies with its terms, as one thing (spec §11, "License"). */
-export function LicenseCard({ license, isOwn }: LicenseCardProps) {
+export function LicenseCard({ license, isOwn, policy }: LicenseCardProps) {
+  const isUnconfirmed = policy?.blockedBy.includes("license_unconfirmed");
   return (
     <section className="inset license-card">
       <h2>
@@ -38,7 +42,16 @@ export function LicenseCard({ license, isOwn }: LicenseCardProps) {
         )}
       </h2>
       {isOwn && <p className="quiet">Only This Asset</p>}
-      {license !== null && <LicenseTerms terms={license.terms} hasNotes={false} />}
+      {policy !== null && (
+        <p className="facts">
+          <PolicyResult policy={policy} />
+          {/* No term says this one. */}
+          {isUnconfirmed && <LicenseStateLabel state="proposed" hasCopy={null} />}
+        </p>
+      )}
+      {license !== null && (
+        <LicenseTerms terms={license.terms} hasNotes={false} blockedBy={policy?.blockedBy} />
+      )}
     </section>
   );
 }
@@ -46,10 +59,12 @@ export function LicenseCard({ license, isOwn }: LicenseCardProps) {
 export interface LicenseTermsProps {
   readonly terms: readonly Term[];
   readonly hasNotes: boolean;
+  /** What the policy objects to. Those that are terms are marked (AC-U180). */
+  readonly blockedBy?: PolicyVerdict["blockedBy"] | undefined;
 }
 
 /** Every term, also those that the license does not state (AC-L16). */
-export function LicenseTerms({ terms, hasNotes }: LicenseTermsProps) {
+export function LicenseTerms({ terms, hasNotes, blockedBy = [] }: LicenseTermsProps) {
   return (
     <dl className="all-terms">
       {terms.map(({ key, label, value, note }) => (
@@ -57,6 +72,11 @@ export function LicenseTerms({ terms, hasNotes }: LicenseTermsProps) {
           <dt>
             <Glyph name={key} />
             {label}
+            {blockedBy.includes(key) && (
+              <span className="no">
+                <Glyph name="blocked" label={POLICY_RESULT_LABELS.blocked} />
+              </span>
+            )}
           </dt>
           <dd className={toneOf(key, value)}>
             {TERM_VALUE_LABELS[value]}

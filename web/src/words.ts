@@ -1,4 +1,6 @@
 import type { AssetCardView, InboxItemView, PackDetailsView } from "../../src/api/contract.ts";
+import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
+import type { BlockReason } from "../../src/rules/policy.ts";
 
 export { formatCount, formatNumber, formatSize } from "../../src/format.ts";
 
@@ -82,6 +84,27 @@ export const TERM_VALUE_LABELS: Readonly<Record<TermValue, string>> = {
   no: "No",
   unknown: "Not Stated",
 };
+
+/** What a policy says about an asset. */
+export const POLICY_RESULT_LABELS = { allowed: "Allowed", blocked: "Blocked" } as const;
+
+/** Why a policy blocks an asset: the state of its license, or a term of it. */
+export const BLOCK_REASON_LABELS = Object.fromEntries([
+  ["license_missing", LICENSE_STATE_LABELS.unknown],
+  ["license_unconfirmed", LICENSE_STATE_LABELS.proposed],
+  ...LICENSE_TERMS.map(({ key, label }) => [key, label]),
+]) as Readonly<Record<BlockReason, string>>;
+
+/** What a policy asks of a term, in the order in which it is offered. */
+export const RULE_LABELS = {
+  any: "Any",
+  yes: TERM_VALUE_LABELS.yes,
+  no: TERM_VALUE_LABELS.no,
+  either: "Yes or No",
+} as const;
+
+/** The switch of a policy, and its mark in the list. */
+export const ALLOW_UNCONFIRMED = "Allow Unconfirmed Licenses";
 
 /** In the order in which they are offered. */
 export const THEME_LABELS = { system: "System", light: "Light", dark: "Dark" } as const;

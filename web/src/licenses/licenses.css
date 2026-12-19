@@ -6,7 +6,7 @@
   gap: 4px;
 }
 
-.license-head > h1 {
+.license-head > :is(h1, h2) {
   flex: 1;
   min-width: min(100%, 200px);
 }
@@ -34,7 +34,7 @@
   min-width: 0;
 }
 
-.license-text > h2 {
+.license-text > :is(h2, h3) {
   font: 600 13px / 1.35 var(--sans);
 }
 
@@ -378,21 +378,33 @@
 /* ---- The bar ---- */
 
 /* The buttons are at its lower edge, so they stay in their places when the texts above change. */
-.license-bar {
+.license-bar,
+.policy-page .form-acts {
   position: sticky;
   /* It is counted from the padding of the page, so this leaves a gap of 8 px above the bars. */
   bottom: -24px;
   z-index: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 4px 12px;
   padding: 8px 12px;
   background: var(--sheet);
   border: 1px solid var(--edge);
   border-radius: var(--panel);
   box-shadow: var(--shadow);
   backdrop-filter: var(--frost);
+}
+
+/*
+ * It is always in view, in the room that the page keeps for it. The browser counts that room as
+ * covered, and would scroll the page for nothing when one of its buttons gets the focus.
+ */
+:is(.license-bar, .policy-page .form-acts) button {
+  scroll-margin-block-end: -100vh;
+}
+
+.license-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 4px 12px;
 }
 
 .license-bar.empty {

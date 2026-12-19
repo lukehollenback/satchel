@@ -22,7 +22,12 @@ interface Held {
   readonly thing: Element;
   readonly place: number;
   readonly scrollTop: number;
+  /** How many forms were open above the list. */
+  readonly forms: number;
 }
+
+const formsAbove = (main: HTMLElement): NodeListOf<Element> =>
+  main.querySelectorAll(`${EDITED} form`);
 
 /**
  * What a person looks at: the first thing in view that is above the list, or else the list. It is the
@@ -33,15 +38,22 @@ function heldNow(list: HTMLElement): Held | null {
   const main = mainOf(list);
   const { scrollTop } = main;
   if (scrollTop <= 0) return null;
-  const form = main.querySelector(`${EDITED} form`);
-  const hasLeftForm = form !== null && !isSeen(form);
+  const forms = formsAbove(main);
+  const hasLeftForm = forms.length > 0 && ![...forms].some(isSeen);
   const thing = hasLeftForm ? list : (firstAbove(list) ?? list);
-  return { thing, place: placeInPage(thing), scrollTop };
+  return { thing, place: placeInPage(thing), scrollTop, forms: forms.length };
+}
+
+/** Whether a person has just opened a form above the list, and so looks at that and not at the list. */
+function hasOpenedForm(held: Held): boolean {
+  const forms = formsAbove(mainOf(held.thing));
+  if (forms.length <= held.forms) return false;
+  return [...forms].some((form) => form.contains(document.activeElement));
 }
 
 /** Whether the page was scrolled so that what is held stays in its place. */
 function keepHeld(held: Held | null): boolean {
-  if (held === null || !held.thing.isConnected) return false;
+  if (held === null || !held.thing.isConnected || hasOpenedForm(held)) return false;
   const moved = placeInPage(held.thing) - held.place;
   if (Math.abs(moved) < 1) return false;
   const main = mainOf(held.thing);

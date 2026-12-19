@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import type { Address } from "../address.ts";
 import { Glyph } from "../glyph.tsx";
 import { Link } from "../navigation.tsx";
-import { formatCount, formatNumber } from "../words.ts";
+import { formatCount, formatNumber, POLICY_RESULT_LABELS } from "../words.ts";
 import { type Beside, useSide } from "./beside.ts";
 import { AssetCell } from "./cells.tsx";
 import { useFocusBack } from "./focus-back.ts";
@@ -206,7 +206,7 @@ const Shelf = memo(function Shelf(props: ShelfProps) {
   const { place, index, packs, unit, columns, head, from, to, address } = props;
   const { hasFocus, active, keptId } = props;
   const { shelf, rows, hasMore, top, height } = place;
-  const { packId, name, vendor, collection, total, notices } = shelf;
+  const { packId, name, vendor, collection, total, allowed, notices } = shelf;
   const pack: Address = { page: "pack", id: packId, filter: address.filter };
   // Tab has to lead to a cell of a shelf that has the focus, however far it is scrolled away.
   const focused = hasFocus ? (active ?? place.cells[0]?.card.id) : null;
@@ -241,6 +241,12 @@ const Shelf = memo(function Shelf(props: ShelfProps) {
           {formatNumber(total)}
           <span className="unseen"> {total === 1 ? "Asset" : "Assets"}</span>
         </span>
+        {allowed !== null && (
+          <span className="chip allowed">
+            <Glyph name="allowed" />
+            {formatNumber(allowed)} {POLICY_RESULT_LABELS.allowed}
+          </span>
+        )}
         {notices > 0 && (
           <span className="state warn open-notices" title={formatCount(notices, "Notice")}>
             <Glyph name="action" />

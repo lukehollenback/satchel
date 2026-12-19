@@ -4,22 +4,16 @@ import { test } from "node:test";
 import {
   assetDetailsSchema,
   createdSchema,
-  errorSchema,
   facetsSchema,
   licenseDetailsSchema,
   namedGroupSchema,
   packDetailsSchema,
   suggestionsSchema,
 } from "../../src/api/contract.ts";
-import { assertRefused, openTestApi } from "../support/api.ts";
+import { assertRefused, errorOf, openTestApi } from "../support/api.ts";
 import { assetNamed, contentOf, editPackShown } from "../support/edits.ts";
 import { addPack as addImportedPack, licenseIdOf } from "../support/licenses.ts";
 import { addPack } from "../support/searchable-packs.ts";
-
-/** The error of an answer, which has to be one of the contract. */
-async function errorOf(response: Response) {
-  return { status: response.status, ...errorSchema.parse(await response.json()).error };
-}
 
 test("AC-D6 AC-D7 assets, packs and licenses are edited through the API", async (t) => {
   const api = await openTestApi(t);
@@ -168,7 +162,12 @@ test("AC-D10 AC-D17 collections and tags are renamed, merged and removed", async
   const renaming = { revision: shown.revision, name: "dry lands" };
   const refused = await errorOf(await api.post(path, renaming, "PATCH"));
   assert.deepEqual([refused.status, refused.taken?.name], [409, "Dry Lands"]);
-  const merged = await api.post(path, { ...renaming, merge: true }, "PATCH");
+  const mergeInto = refused.taken?.id;
+  // Somebody renamed it meanwhile, so nothing has that name any more.
+  const late = await api.post(path, { ...renaming, name: "wet lands", mergeInto }, "PATCH");
+  await assertRefused(late, 409, "conflict");
+  assert.equal((await api.read(path, namedGroupSchema)).name, "Nature");
+  const merged = await api.post(path, { ...renaming, mergeInto }, "PATCH");
   assert.deepEqual([merged.status, await merged.json()], [200, { id: refused.taken?.id }]);
   await assertRefused(await api.send(path), 404, "not_found");
 

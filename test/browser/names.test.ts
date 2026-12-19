@@ -5,6 +5,7 @@ import { type TestContext, test } from "node:test";
 
 import type { Page as BrowserPage } from "playwright-core";
 
+import { listPolicies } from "../../src/query/policies.ts";
 import type { Page } from "../../src/rules/page-paths.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
@@ -21,9 +22,11 @@ const TEST_TIMEOUT = { timeout: 60_000 };
 const MODEL_TIMEOUT = { timeout: 120_000 };
 const PASSWORD = "correct horse";
 
+type Ids = Readonly<Record<"license" | "pack" | "policy", string>>;
+
 interface View {
-  /** The address, for a site whose license and packs have these ids. */
-  readonly path: (ids: { readonly license: string; readonly pack: string }) => string;
+  /** The address, for a site whose license, packs and policies have these ids. */
+  readonly path: (ids: Ids) => string;
   /** A text that is there once the page has read what it shows. */
   readonly ready: string | RegExp;
 }
@@ -35,6 +38,8 @@ const VIEWS: Readonly<Record<Page, View>> = {
   inbox: { path: () => "/inbox", ready: "Example License" },
   licenses: { path: () => "/licenses", ready: "Example License" },
   license: { path: ({ license }) => `/licenses/${license}`, ready: "Same License File" },
+  "new-policy": { path: () => "/policies/new", ready: "Save Policy" },
+  policy: { path: ({ policy }) => `/policies/${policy}`, ready: "Allow Unconfirmed Licenses" },
   settings: { path: () => "/settings", ready: "BLENDER_PATH" },
   icons: { path: () => "/icons", ready: "Attribution Required" },
 };
@@ -72,9 +77,7 @@ async function assertNamed(page: BrowserPage, where: string): Promise<void> {
   assert.equal(await page.evaluate(LOOSE_PICTURES), 0, `${where} has a picture without a name.`);
 }
 
-async function openFull(
-  t: TestContext,
-): Promise<{ site: Site; ids: Record<"license" | "pack", string> }> {
+async function openFull(t: TestContext): Promise<{ site: Site; ids: Ids }> {
   const site = await openSite(t);
   const license = await addEvidence(site);
   const images = await Promise.all(
@@ -84,7 +87,9 @@ async function openFull(
     ]),
   );
   await site.add("walls.zip", Object.fromEntries(images));
-  return { site, ids: { license, pack: await packIdOf(site, "Castle") } };
+  const [policy] = await listPolicies(site.ctx);
+  const pack = await packIdOf(site, "Castle");
+  return { site, ids: { license, pack, policy: policy?.id ?? "" } };
 }
 
 test("a missing name is found", TEST_TIMEOUT, async (t) => {

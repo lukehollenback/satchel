@@ -1,0 +1,147 @@
+/* The policies below the licenses, and the page of one. */
+.page > .policies-head {
+  margin-top: 28px;
+}
+
+/* As large as the heading of the licenses, which are on the same page. */
+.policies-head > h2 {
+  font-size: 18px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+/* A policy can ask for every term, so its marks take more than one line. */
+.policy-row > .marks {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 55%;
+}
+
+/* What has the focus is never below the buttons, which stay in view. */
+.policy-page {
+  scroll-padding-block: calc(var(--above) + 10px) calc(var(--below) + 100px);
+}
+
+.policy-page form > * + * {
+  margin-top: 12px;
+}
+
+.make-default {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.rules {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rules > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  min-height: 32px;
+  padding: 3px 8px;
+  border-radius: var(--inner);
+}
+
+.rules > li:hover {
+  background: var(--raised);
+}
+
+.rules .term-name {
+  flex: none;
+  width: 220px;
+}
+
+.rule-switch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+}
+
+/* It begins where the text of an answer begins. */
+.rule-switch > input {
+  width: 15px;
+  height: 15px;
+  margin: 0 0 0 11px;
+}
+
+/* The reasons are the terms above, and their numbers begin where the answers begin. */
+.blocked-by {
+  --label: 220px;
+}
+
+.rule-news {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.answers > label {
+  position: relative;
+  cursor: pointer;
+}
+
+.answers > label:has(:checked) {
+  background: var(--glass);
+  border-color: var(--edge);
+  color: var(--ink);
+}
+
+.answers > label:has(:focus-visible) {
+  outline: 2px solid var(--act);
+  outline-offset: -2px;
+}
+
+.counted {
+  display: flex;
+  flex: 1 1 200px;
+  flex-wrap: wrap;
+  gap: 0 10px;
+}
+
+/* A number that comes at once shows no word about waiting. */
+.counting {
+  animation: appear 0s 150ms backwards;
+}
+
+@media (max-width: 900px) {
+  .rules > li {
+    min-height: 40px;
+  }
+
+  .rule-switch {
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 520px) {
+  /* The answers are below each other, and the choices below their term. */
+  .rules .term-name {
+    flex: 1;
+    width: auto;
+  }
+
+  .rules .state {
+    min-width: 92px;
+  }
+
+  .rules .answers {
+    flex-basis: 100%;
+  }
+
+  .counted {
+    flex-basis: 100%;
+  }
+
+  .policy-row > .marks {
+    justify-content: flex-start;
+    max-width: none;
+  }
+}

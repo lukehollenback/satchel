@@ -10,8 +10,8 @@ import { TEST_FONT, TEST_INDEX, TEST_SCRIPT, writeTestPages } from "../support/p
 
 const ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const PAGE_PATHS = [
-  ...["/", "/inbox", "/licenses", "/settings", "/icons"],
-  ...[`/packs/${ID}`, `/licenses/${ID}`],
+  ...["/", "/inbox", "/licenses", "/settings", "/icons", "/policies/new"],
+  ...[`/packs/${ID}`, `/licenses/${ID}`, `/policies/${ID}`],
 ];
 const POLICY =
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";

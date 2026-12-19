@@ -5,7 +5,7 @@ import { inTransaction } from "../db/database.ts";
 import { foldName } from "../rules/words.ts";
 import { inChunks } from "./chunks.ts";
 import { assertSeen } from "./edits.ts";
-import { NameTakenError, NotFoundError } from "./errors.ts";
+import { EditConflictError, NameTakenError, NotFoundError } from "./errors.ts";
 import {
   dropFormerName,
   findByFormerName,
@@ -111,8 +111,22 @@ export interface Renaming {
   readonly id: string;
   readonly revision: string;
   readonly name: string;
-  /** Put it together with the one that has the name already, instead of refusing that. */
-  readonly merge?: boolean | undefined;
+  /** The one that has the name already, to put both together instead of refusing that. */
+  readonly mergeInto?: string | undefined;
+}
+
+/** A merge is only with the one that the person saw under that name (AC-D10). */
+export function assertMergeable(
+  entity: "collection" | "tag",
+  { name, mergeInto }: Pick<Renaming, "name" | "mergeInto">,
+  target: { readonly id: string; readonly name: string } | null,
+): void {
+  if (target !== null && target.id !== mergeInto) throw new NameTakenError(entity, name, target);
+  if (target === null && mergeInto !== undefined) {
+    throw new EditConflictError(
+      `No other ${entity} is called "${name}" any more, so nothing was merged. Look at it again.`,
+    );
+  }
 }
 
 async function getCollectionRow({ db }: Context, id: string) {
@@ -139,7 +153,7 @@ export async function getCollection(ctx: Context, id: string): Promise<NamedGrou
  */
 export async function renameCollection(
   ctx: Context,
-  { id, revision, name, merge = false }: Renaming,
+  { id, revision, name, mergeInto }: Renaming,
 ): Promise<string> {
   assertHuman(ctx, "rename a collection");
   return inTransaction(ctx, async (tx) => {
@@ -147,8 +161,8 @@ export async function renameCollection(
     assertSeen(`The collection "${collection.name}"`, collection.revision, revision);
     if (name === collection.name) return id;
     const others = (await listCollections(tx)).filter((row) => row.id !== id);
-    const target = others.find((row) => foldName(row.name) === foldName(name));
-    if (target && !merge) throw new NameTakenError("collection", name, target);
+    const target = others.find((row) => foldName(row.name) === foldName(name)) ?? null;
+    assertMergeable("collection", { name, mergeInto }, target);
     const packs = await tx.db
       .selectFrom("packs")
       .select("id")

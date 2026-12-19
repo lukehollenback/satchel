@@ -1,4 +1,4 @@
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import type { PackDetailsView } from "../../../src/api/contract.ts";
 import { LicenseTerms } from "../asset/applied-license.tsx";
@@ -9,26 +9,15 @@ import { ItemNotices } from "../inbox/item-notice.tsx";
 import { LicenseStateLabel } from "../license-state.tsx";
 import { DocumentLinks } from "../licenses/document-links.tsx";
 import { Link } from "../navigation.tsx";
+import { PolicyResult } from "../policies/policy-result.tsx";
 import { TermMarks } from "../term-marks.tsx";
 import { useEditState } from "../use-edit.ts";
 import { useEditFocus } from "../use-edit-focus.ts";
 import { formatSize, STATUS_LABELS } from "../words.ts";
 import { PackEdit } from "./pack-edit.tsx";
+import { Purchase, purchaseIdOf } from "./purchase.tsx";
 
-type Entitlement = NonNullable<PackDetailsView["entitlement"]>;
 type Archive = PackDetailsView["archives"][number];
-
-type EntitlementField = Exclude<keyof Entitlement, "revision" | "licenseId" | "licenseName">;
-
-const ENTITLEMENT_LABELS: Readonly<Record<EntitlementField, string>> = {
-  store: "Seller",
-  account: "Account",
-  orderRef: "Order",
-  purchasedAt: "Bought",
-  seats: "Seats",
-  receipt: "Receipt",
-  notes: "Notes",
-};
 
 const ARCHIVE_STATE_LABELS: Readonly<Record<Archive["state"], string>> = {
   queued: "Waiting",
@@ -59,18 +48,13 @@ export function PackHead({ pack, back }: PackHeadProps) {
       </div>
       {isEditing ? <PackEdit key={id} pack={pack} /> : <Facts pack={pack} />}
       <ItemNotices items={pack.notices} on={{ type: "pack", id }} />
-      {!isEditing && (
-        <details>
-          <summary>About This Pack</summary>
-          <About pack={pack} />
-        </details>
-      )}
+      {!isEditing && <About pack={pack} />}
     </div>
   );
 }
 
 function Facts({ pack }: { readonly pack: PackDetailsView }) {
-  const { vendor, version, collection, sourceUrl, license, status } = pack;
+  const { vendor, version, collection, sourceUrl, license, status, policy } = pack;
   return (
     <div className="facts">
       {status === "ignored" && (
@@ -111,6 +95,7 @@ function Facts({ pack }: { readonly pack: PackDetailsView }) {
       {/* The notice about a missing copy is right below. */}
       <LicenseStateLabel state={license?.state ?? "unknown"} hasCopy={null} />
       {license !== null && <TermMarks terms={license.terms} />}
+      {policy !== null && <PolicyResult policy={policy} />}
       {sourceUrl !== null && (
         <a className="chip" href={sourceUrl} target="_blank" rel="noreferrer">
           <Glyph name="external" />
@@ -122,7 +107,19 @@ function Facts({ pack }: { readonly pack: PackDetailsView }) {
 }
 
 function About({ pack }: { readonly pack: PackDetailsView }) {
-  const { description, license, documents, moreDocuments, archives, entitlement, tags } = pack;
+  // What was typed there before a look at another page is seen again.
+  const [isOpen] = useState(useEditState(purchaseIdOf(pack.id)).isOpen);
+  return (
+    <details open={isOpen}>
+      <summary>About This Pack</summary>
+      <Details pack={pack} />
+    </details>
+  );
+}
+
+function Details({ pack }: { readonly pack: PackDetailsView }) {
+  const { description, license, documents, moreDocuments, archives, tags } = pack;
+  const { policy } = pack;
   return (
     <div className="glass about-pack">
       {description !== null && (
@@ -136,7 +133,7 @@ function About({ pack }: { readonly pack: PackDetailsView }) {
       {license !== null && (
         <section>
           <h2>License Terms</h2>
-          <LicenseTerms terms={license.terms} hasNotes />
+          <LicenseTerms terms={license.terms} hasNotes blockedBy={policy?.blockedBy} />
         </section>
       )}
       {documents.length > 0 && (
@@ -161,7 +158,7 @@ function About({ pack }: { readonly pack: PackDetailsView }) {
           </ul>
         </section>
       )}
-      {entitlement !== null && <Purchase entitlement={entitlement} />}
+      {license !== null && <Purchase pack={pack} license={license} />}
       {tags.length > 0 && (
         <section>
           <h2>Tags</h2>
@@ -169,24 +166,5 @@ function About({ pack }: { readonly pack: PackDetailsView }) {
         </section>
       )}
     </div>
-  );
-}
-
-function Purchase({ entitlement }: { readonly entitlement: Entitlement }) {
-  const fields = Object.keys(ENTITLEMENT_LABELS) as EntitlementField[];
-  return (
-    <section>
-      <h2>Purchase</h2>
-      <dl className="purchase">
-        {fields
-          .filter((field) => entitlement[field] !== null)
-          .map((field) => (
-            <div key={field}>
-              <dt>{ENTITLEMENT_LABELS[field]}</dt>
-              <dd dir="auto">{entitlement[field]}</dd>
-            </div>
-          ))}
-      </dl>
-    </section>
   );
 }

@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import type { Created, NamedGroup } from "../../../src/api/contract.ts";
+import type { Created, NamedGroup, RenameRequest } from "../../../src/api/contract.ts";
 import { MAX_LABEL } from "../../../src/rules/value-fields.ts";
 import { type LibraryFilter, withTags } from "../address.ts";
 import { sendJson } from "../api.ts";
@@ -9,9 +9,10 @@ import { EditButton } from "../edit-button.tsx";
 import { EditForm, TextRow } from "../edit-form.tsx";
 import { Glyph } from "../glyph.tsx";
 import { useFocusHandedOn } from "../hand-on-focus.ts";
-import { type Change, useChange } from "../licenses/use-change.ts";
+import { useChange } from "../licenses/use-change.ts";
 import { go, readCurrentAddress } from "../navigation.tsx";
 import { keyOfRead, useRead } from "../queries.ts";
+import { type Question, TwoPresses } from "../two-presses.tsx";
 import { useEdit, useEditState } from "../use-edit.ts";
 import { useEditFocus } from "../use-edit-focus.ts";
 import { formatCount } from "../words.ts";
@@ -99,6 +100,10 @@ function GroupHead({ group }: { readonly group: Group }) {
   const hadFocus = useRef(false);
   const { isOpen, open } = useEditState(data?.id ?? "");
   useFocusHandedOn(place);
+  useLayoutEffect(() => {
+    // No form took the place of the last one, so the next one is opened by a person.
+    if (!isOpen) hadFocus.current = false;
+  }, [isOpen]);
   useEditFocus(place, ".group-head", "", isOpen);
   return (
     <section ref={place} className="group-head" hidden={data === undefined}>
@@ -120,6 +125,8 @@ function GroupHead({ group }: { readonly group: Group }) {
     </section>
   );
 }
+
+type Taken = NonNullable<ReturnType<typeof useEdit>["taken"]>;
 
 interface GroupEditProps {
   readonly group: Group;
@@ -143,7 +150,7 @@ function GroupEdit({ group, saved, hadFocus }: GroupEditProps) {
   const { id, name, revision } = saved;
   const { kind } = group;
   /** What the person agreed to merge it with, under the name that was typed. */
-  const merge = useRef<{ readonly typed: string; readonly into: string } | null>(null);
+  const merge = useRef<{ readonly typed: string; readonly into: Taken } | null>(null);
   /** What became of it. The answer of the server has only the id. */
   const left = useRef(saved);
   const edit = useEdit<{ readonly name: string }>({
@@ -153,13 +160,14 @@ function GroupEdit({ group, saved, hadFocus }: GroupEditProps) {
     send: async ({ name: typed = name }, shown) => {
       const into = merge.current?.typed === typed ? merge.current.into : null;
       merge.current = null;
-      const body =
+      // By its id, because somebody can have given that name to another one since (AC-D10).
+      const body: RenameRequest =
         into === null
           ? { revision: shown, name: typed }
-          : { revision: shown, name: into, merge: true };
+          : { revision: shown, name: into.name, mergeInto: into.id };
       const path = kind === "tag" ? "/tags" : "/collections";
       const result = await sendJson<Created>("PATCH", `${path}/${id}`, body);
-      left.current = { ...saved, id: result.id, name: into ?? typed.trim() };
+      left.current = { ...saved, id: result.id, name: into?.name ?? typed.trim() };
       return result;
     },
     onSent: () => goOn(left.current),
@@ -192,7 +200,7 @@ function GroupEdit({ group, saved, hadFocus }: GroupEditProps) {
       >
         <TextRow label="Name" maxLength={MAX_LABEL} isRequired {...field} />
         {taken !== null && (
-          <div className="group-acts">
+          <div className="more-acts">
             <button
               type="button"
               className="plain"
@@ -201,7 +209,7 @@ function GroupEdit({ group, saved, hadFocus }: GroupEditProps) {
                 if (isBusy) return;
                 // The button goes away, so the keyboard goes on in the name.
                 currentTarget.form?.querySelector("input")?.focus();
-                merge.current = { typed: field.value, into: taken.name };
+                merge.current = { typed: field.value, into: taken };
                 edit.save();
               }}
             >
@@ -213,83 +221,17 @@ function GroupEdit({ group, saved, hadFocus }: GroupEditProps) {
           </div>
         )}
         {kind === "tag" && (
-          <RemoveTag
-            assets={saved.assets}
+          <TwoPresses
+            ask="Remove Tag"
+            confirm={`Remove From ${formatCount(saved.assets, "Asset")}`}
             isBusy={isBusy}
             question={question}
             onAsk={() => setQuestion("asked")}
-            removal={removal}
+            onConfirm={() => removal.make()}
+            problem={removal.error?.message ?? null}
           />
         )}
       </EditForm>
-    </div>
-  );
-}
-
-/** Whether the person was asked about a removal. A refusal ends that. */
-type Question = "none" | "asked" | "refused";
-
-const focusWhenLost = (button: HTMLElement | null): void => {
-  if (document.activeElement === document.body) button?.focus();
-};
-
-interface RemoveTagProps {
-  /** How many lose the tag. */
-  readonly assets: number;
-  readonly isBusy: boolean;
-  readonly question: Question;
-  readonly onAsk: () => void;
-  readonly removal: Change<void>;
-}
-
-/**
- * The first press only asks, with the number of assets. When that is another one by now, nothing is
- * removed, and it begins again (AC-D22).
- */
-function RemoveTag(props: RemoveTagProps) {
-  const { assets, isBusy, question, onAsk, removal } = props;
-  return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: It only leaves out what a held key repeats.
-    <div
-      className="group-acts"
-      onKeyDown={(event) => {
-        if (event.repeat && event.key === "Enter") event.preventDefault();
-      }}
-    >
-      {question === "asked" ? (
-        <button
-          key="sure"
-          // It takes the place of the one that had the focus.
-          ref={(button) => button?.focus()}
-          type="button"
-          className="plain"
-          aria-disabled={isBusy}
-          onClick={() => {
-            if (!isBusy) removal.make();
-          }}
-        >
-          <Glyph name="close" />
-          Remove From {formatCount(assets, "Asset")}
-        </button>
-      ) : (
-        <button
-          key="ask"
-          // After a refusal it takes the place of the other one.
-          ref={question === "refused" ? focusWhenLost : undefined}
-          type="button"
-          className="plain"
-          aria-disabled={isBusy}
-          onClick={() => {
-            if (!isBusy) onAsk();
-          }}
-        >
-          <Glyph name="close" />
-          Remove Tag
-        </button>
-      )}
-      <p className="no" role="alert">
-        {removal.error?.message}
-      </p>
     </div>
   );
 }

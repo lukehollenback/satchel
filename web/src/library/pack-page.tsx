@@ -4,12 +4,20 @@ import "../styles/pack.css";
 import { type ReactNode, useCallback, useState } from "react";
 
 import type { FacetsView, PackAssets, PackDetailsView } from "../../../src/api/contract.ts";
-import { type Address, filterParams, type LibraryFilter } from "../address.ts";
+import {
+  type Address,
+  clearFilter,
+  filterParams,
+  isNarrowed,
+  type LibraryFilter,
+  policyParams,
+} from "../address.ts";
 import { AssetPanel } from "../asset/asset-panel.tsx";
 import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
 import { cameFromHistory, go, Link } from "../navigation.tsx";
 import { Failed, Loaded, Page } from "../page.tsx";
+import { FollowedPolicy } from "../policies/use-policies.ts";
 import { useRead, useReadParts } from "../queries.ts";
 import { formatCount, STATUS_LABELS } from "../words.ts";
 import { type Beside, classOfLibrary, useBeside } from "./beside.ts";
@@ -21,6 +29,7 @@ import { countsOf, ListBar, NothingMatches } from "./list-bar.tsx";
 import type { CellAnchor } from "./pack-cells.ts";
 import { PackGrid } from "./pack-grid.tsx";
 import { PackHead } from "./pack-head.tsx";
+import { useStart } from "./start-place.ts";
 
 const ASSETS_AT_ONCE = 200;
 
@@ -31,6 +40,7 @@ export interface PackPageProps {
 
 /** Where a person was in each list, for when they come back (AC-U26). */
 const lastPlaces = new Map<string, CellAnchor | null>();
+const keyOfPlace = (packId: string, list: string): string => `${packId} ${list}`;
 
 /**
  * What narrows the assets of one pack. All of them are in its collection, which is only in the
@@ -53,7 +63,9 @@ function useAssets(id: string, filter: LibraryFilter) {
 
 /** One pack with all of its assets (spec §11, AC-U95). */
 export function PackPage({ id, address }: PackPageProps) {
-  const pack = useRead<PackDetailsView>(`/packs/${id}`);
+  const pack = useRead<PackDetailsView>(`/packs/${id}`, policyParams(address.filter), {
+    keepsLast: true,
+  });
   const all = useRead<FacetsView>("/facets", new URLSearchParams({ packId: id }));
   // Asked for here and not where they are shown, so that they do not wait for the pack.
   const assets = useAssets(id, filterOfAssets(address));
@@ -67,6 +79,7 @@ export function PackPage({ id, address }: PackPageProps) {
   return (
     <>
       <FollowedTags filter={address.filter} />
+      <FollowedPolicy filter={address.filter} />
       <Page
         title={pack.data?.name ?? "Pack"}
         className={pack.data ? classOfLibrary(beside) : "page"}
@@ -107,8 +120,8 @@ interface OpenPackProps {
 function OpenPack({ pack, back, address, all, assets, beside }: OpenPackProps) {
   const filter = filterOfAssets(address);
   const { collectionId } = address.filter;
+  const isFiltered = isNarrowed(filter);
   const params = filterParams(filter);
-  const isFiltered = params.size > 0;
   params.set("packId", pack.id);
   const found = useRead<FacetsView>("/facets", params, { keepsLast: true });
   const [size, setSize] = useCellSize();
@@ -118,7 +131,7 @@ function OpenPack({ pack, back, address, all, assets, beside }: OpenPackProps) {
       filter: { ...next, ...(collectionId === undefined ? {} : { collectionId }) },
     });
   const clear = (): void => {
-    change({});
+    change(clearFilter(filter));
     // The button is gone now, so the keyboard goes on at the start of the page.
     document.querySelector("main")?.focus();
   };
@@ -169,7 +182,8 @@ function FoundAssets({ pack: { id, name }, address, assets, beside, size }: Foun
   const { query, isSamePlace } = assets;
   // Until the new list is there the last one is shown, and it stays at its own place.
   const list = query.data?.pages[0]?.list ?? "";
-  const key = `${id} ${list}`;
+  const key = keyOfPlace(id, list);
+  const start = useStart(list, isSamePlace, (from) => lastPlaces.get(keyOfPlace(id, from)) ?? null);
   const remember = useCallback(
     (anchor: CellAnchor | null) => void lastPlaces.set(key, anchor),
     [key],
@@ -190,7 +204,7 @@ function FoundAssets({ pack: { id, name }, address, assets, beside, size }: Foun
             address={address}
             beside={beside}
             size={size}
-            start={isSamePlace ? (lastPlaces.get(key) ?? null) : null}
+            start={start}
             onMove={remember}
             hasMore={hasNextPage}
             readMore={canReadOn ? readNext : null}

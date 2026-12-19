@@ -1,6 +1,11 @@
 import { LICENSE_TERMS, type LicenseTermKey } from "../../src/rules/license-terms.ts";
 import { NOTICES } from "./notice-words.ts";
-import { KIND_NAMES, LICENSE_STATE_LABELS, TERM_VALUE_LABELS } from "./words.ts";
+import {
+  KIND_NAMES,
+  LICENSE_STATE_LABELS,
+  POLICY_RESULT_LABELS,
+  TERM_VALUE_LABELS,
+} from "./words.ts";
 
 // One drawing for one meaning, on a grid of 12 × 12 (spec §11.4, AC-U163). Every drawing is in the
 // middle of its grid. The page "Icon Key" shows all of them, in this order.
@@ -386,6 +391,24 @@ const DRAWINGS = {
       "..#....#####",
       "..######.###",
       ".......#...#",
+      "............",
+    ],
+  },
+  policy: {
+    group: "Things",
+    meaning: "Policy",
+    art: [
+      "............",
+      ".....##.....",
+      ".##########.",
+      ".##..##..##.",
+      "#..#.##.#..#",
+      "#..#.##.#..#",
+      "####.##.####",
+      ".##..##..##.",
+      ".....##.....",
+      ".....##.....",
+      "...######...",
       "............",
     ],
   },
@@ -819,6 +842,42 @@ const DRAWINGS = {
       "...#....#...",
       "....#..#....",
       ".....##.....",
+    ],
+  },
+  allowed: {
+    group: "Answers and States",
+    meaning: POLICY_RESULT_LABELS.allowed,
+    art: [
+      "....####....",
+      "..##....##..",
+      ".#........#.",
+      ".#......#.#.",
+      "#......##..#",
+      "#.#...##...#",
+      "#.##.##....#",
+      "#..###.....#",
+      ".#..#.....#.",
+      ".#........#.",
+      "..##....##..",
+      "....####....",
+    ],
+  },
+  blocked: {
+    group: "Answers and States",
+    meaning: POLICY_RESULT_LABELS.blocked,
+    art: [
+      "....####....",
+      "..########..",
+      ".##########.",
+      ".##########.",
+      "############",
+      "##........##",
+      "##........##",
+      "############",
+      ".##########.",
+      ".##########.",
+      "..########..",
+      "....####....",
     ],
   },
   action: {
