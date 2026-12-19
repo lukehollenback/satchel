@@ -6,7 +6,9 @@ import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import type { Context } from "../../src/context.ts";
+import { createContext, openDatabaseForReading } from "../../src/db/database.ts";
 import {
+  CaptureOutdatedError,
   CaptureRefusedError,
   createPreviewStore,
   type PreviewFile,
@@ -18,14 +20,19 @@ import type { RenderRequest } from "../../src/previews/render.ts";
 import { createRenderer, type Renderer } from "../../src/previews/renderer.ts";
 import { insertPackContents } from "../../src/query/assets.ts";
 import { createStagedPack } from "../../src/query/packs.ts";
+import { refreshPackSearch } from "../../src/query/search-index.ts";
 import { replaceTags } from "../../src/query/tags.ts";
 import type { AssetKind } from "../../src/rules/kinds.ts";
+import { openTestApi } from "../support/api.ts";
+import { writeZip } from "../support/archives.ts";
 import { deferred } from "../support/deferred.ts";
 import { makeFont } from "../support/fonts.ts";
 import { withFsHook } from "../support/fs-hook.ts";
-import { filesUnder } from "../support/importing.ts";
-import { openTestLibrary } from "../support/library.ts";
+import { mergeShown, shownAsset, splitShown } from "../support/grouping.ts";
+import { filesUnder, scanAndImport } from "../support/importing.ts";
+import { openTestLibrary, TEST_PERSON } from "../support/library.ts";
 import { makeGlb, makeLyingPng, makePng, readPicture } from "../support/media.ts";
+import { withQueryHook } from "../support/query-hook.ts";
 
 const never = new AbortController().signal;
 const nextTurn = () => new Promise<void>((done) => setImmediate(done));
@@ -109,6 +116,7 @@ async function openStore(t: TestContext, overrides: Partial<PreviewStoreOptions>
       .where("pack_id", "=", packId)
       .executeTakeFirstOrThrow();
     await replaceTags(ctx, "asset", [{ id, tags, source: "importer", confidence: null }]);
+    await refreshPackSearch(ctx, packId);
     return id;
   }
 
@@ -450,13 +458,13 @@ test("what a stop left in the cache is gone after the next start", async (t) => 
 });
 
 test("AC-Q15 a captured preview is drawn again at both sizes and kept", async (t) => {
-  const { addAsset, get, store } = await openStore(t);
+  const { addAsset, ctx, get, store } = await openStore(t);
   const files = { "a.glb": makeGlb({ images: [] }) };
   const model = { kind: "model", side: null } as const;
   const [id, equal] = [await addAsset(files, model), await addAsset(files, model)];
   assert.deepEqual(await get(id), { failed: "None of its files can be shown as a picture." });
   const png = await makePng(1200, 600, "red");
-  await store.putCaptured(id, png);
+  await store.putCaptured(await shownAsset(ctx, id), png);
   for (const [size, height] of [
     [256, 128],
     [1024, 512],
@@ -467,17 +475,17 @@ test("AC-Q15 a captured preview is drawn again at both sizes and kept", async (t
     assert.deepEqual([picture.format, picture.width, picture.height], ["webp", size, height]);
     assert.deepEqual(await get(equal, size), file);
     // The first one stays.
-    await store.putCaptured(equal, await makePng(1200, 600, "blue"));
+    await store.putCaptured(await shownAsset(ctx, equal), await makePng(1200, 600, "blue"));
     assert.deepEqual(await readFile(file.path), bytes);
   }
 });
 
 test("AC-Q15 a captured preview goes before a texture, and the texture is there until then", async (t) => {
-  const { addAsset, get, store } = await openStore(t);
+  const { addAsset, ctx, get, store } = await openStore(t);
   const files = { "a.glb": makeGlb({}), "a.png": await makePng(300, 300, "blue") };
   const id = await addAsset(files, { kind: "model", side: null });
   const texture = fileOf(await get(id));
-  await store.putCaptured(id, await makePng(300, 300, "red"));
+  await store.putCaptured(await shownAsset(ctx, id), await makePng(300, 300, "red"));
   assert.notEqual(fileOf(await get(id)).path, texture.path);
 });
 
@@ -495,11 +503,75 @@ test("AC-Q15 only a PNG of at most 2 MiB is taken, and only for a model", async 
     [model, png.subarray(0, 40), /./],
     [model, await makeLyingPng(50_000, 50_000), /too many/],
   ] as const) {
-    await assert.rejects(store.putCaptured(id, bytes), (error) => {
+    const shown = await shownAsset(ctx, id);
+    await assert.rejects(store.putCaptured(shown, bytes), (error) => {
       assert.ok(error instanceof CaptureRefusedError, String(error));
       assert.match(error.message, reason);
       return true;
     });
   }
   assert.deepEqual([await filesUnder(cacheDir), await failures(ctx)], [[], []]);
+});
+
+test("AC-U147 a captured preview of another revision is refused before it is drawn", async (t) => {
+  const { addAsset, cacheDir, ctx, requests, store } = await openStore(t);
+  const files = { "a.glb": makeGlb({}), "a.png": await makePng(30, 30, "blue") };
+  const id = await addAsset(files, { kind: "model", side: null });
+  const shown = await shownAsset(ctx, id);
+  await splitShown(ctx, id, ["a.png"]);
+  await assert.rejects(
+    store.putCaptured(shown, await makePng(30, 30, "red")),
+    CaptureOutdatedError,
+  );
+  assert.deepEqual([requests, await filesUnder(cacheDir)], [[], []]);
+  assert.equal(await store.wantsCapture(id), true);
+});
+
+test("AC-U147 a split between two reads does not give a picture to other files", async (t) => {
+  const lib = await openTestApi(t);
+  await writeZip(join(lib.config.downloadsDir, "pack.zip"), {
+    "wall.glb": makeGlb({ asset: { version: "2.0" } }),
+    "wall.png": await makePng(30, 30, "blue"),
+  });
+  await scanAndImport(lib);
+  const { id } = await lib.ctx.db
+    .selectFrom("assets")
+    .select("id")
+    .where("kind", "=", "model")
+    .executeTakeFirstOrThrow();
+  const png = await makePng(30, 30, "red");
+  const readingDb = await openDatabaseForReading(join(lib.config.dataDir, "satchel.sqlite"));
+  assert.ok(readingDb);
+  t.after(() => readingDb.destroy());
+  const open = (reading: Context, cacheDir: string) =>
+    createPreviewStore(lib.ctx, {
+      libraryRoot: lib.config.libraryRoot,
+      cacheDir,
+      concurrency: 1,
+      reading,
+    });
+  const readingCtx = createContext(readingDb, TEST_PERSON);
+  // The split comes after the first read, then after the second one, until there are no more.
+  let splitAfter = 1;
+  for (; ; splitAfter += 1) {
+    const cacheDir = join(lib.config.dataDir, `previews-${splitAfter}`);
+    const shown = await shownAsset(lib.ctx, id);
+    let reads = 0;
+    let part: string | null = null;
+    const hooked = withQueryHook(readingCtx, {
+      after: async () => {
+        reads += 1;
+        if (reads === splitAfter) part = await splitShown(lib.ctx, id, ["wall.png"]);
+      },
+    });
+    await open(hooked, cacheDir)
+      .putCaptured(shown, png)
+      .catch((error: unknown) => {
+        assert.ok(error instanceof CaptureOutdatedError, String(error));
+      });
+    assert.equal(await open(readingCtx, cacheDir).wantsCapture(id), part !== null, `${splitAfter}`);
+    if (part === null) break;
+    await mergeShown(lib.ctx, id, [part]);
+  }
+  assert.ok(splitAfter > 2, "There was a read before the last one to split after.");
 });

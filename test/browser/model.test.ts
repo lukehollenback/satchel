@@ -7,6 +7,7 @@ import sharp from "sharp";
 
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
+import { mergeShown, splitShown } from "../support/grouping.ts";
 import { NO_PREVIEW, panelOf, until } from "../support/library-page.ts";
 import { makeGlb, makePng } from "../support/media.ts";
 import {
@@ -321,6 +322,56 @@ test("AC-U140 a failure that has passed is gone with the next try", TEST_TIMEOUT
   await logIn();
   await waitForColor(panelOf(page).locator("model-viewer"), [255, 0, 0]);
 });
+
+test(
+  "AC-U147 a late picture of a model that was split off is not kept for the one that stays",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t, {
+      archives: {
+        "shapes.zip": { "Red.glb": plainModel(), "Sky.glb": basisModel([0, 0, 255]) },
+      },
+    });
+    const id = await assetNamed(site, "Red");
+    await mergeShown(site.ctx, id, [await assetNamed(site, "Sky")]);
+    const page = await site.open("about:blank", {
+      viewport: DESKTOP,
+      expected: [NO_PREVIEW, /409 \(Conflict\).*\/preview/],
+    });
+    const statuses: number[] = [];
+    page.on("response", (response) => {
+      if (response.request().method() === "PUT") statuses.push(response.status());
+    });
+    const { promise: answered, resolve: answer } = deferred();
+    await page.route("**/Red.glb", async (route) => {
+      await answered;
+      await route.continue();
+    });
+    await page.goto("/");
+    const asked = page.waitForRequest("**/Red.glb");
+    const panel = await openModel(page, "Red");
+    const stage = panel.locator(".stage");
+    await asked;
+    const red = await splitShown(site.ctx, id, ["Red.glb"], "Red Part");
+    const late = page.waitForResponse((response) => response.request().method() === "PUT");
+    answer();
+    assert.equal((await late).status(), 409);
+    // Nothing is said about it, and the model is shown all the same.
+    await panel.getByText("Loading the model…").waitFor({ state: "detached" });
+    await waitForColor(stage.locator("model-viewer"), [255, 0, 0]);
+    assert.equal(await stage.innerText(), "");
+
+    // Who opens it next sees the files that it has now, and sends their picture.
+    const next = page.waitForResponse((response) => response.request().method() === "PUT");
+    await page.reload();
+    assert.equal((await next).status(), 204);
+    await waitForColor(panelOf(page).locator("model-viewer"), [0, 0, 255]);
+    const other = await site.open("/", { viewport: DESKTOP, expected: [NO_PREVIEW] });
+    await waitForColor(other.locator(`[data-asset="${id}"] img`), [0, 0, 255]);
+    assert.equal(await other.locator(`[data-asset="${red}"] img`).count(), 0);
+    assert.deepEqual(statuses, [409, 204]);
+  },
+);
 
 test("AC-U141 a model that claims far too much is told at once", TEST_TIMEOUT, async (t) => {
   const huge = (count: number) =>

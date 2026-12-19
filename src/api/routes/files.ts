@@ -4,7 +4,12 @@ import type { Hono } from "hono";
 
 import { findFileByPath, getFile } from "../../query/pack-files.ts";
 import type { RouteOptions } from "../app.ts";
-import { noQuerySchema, packFilePathSchema, previewQuerySchema } from "../contract.ts";
+import {
+  capturedPreviewQuerySchema,
+  noQuerySchema,
+  packFilePathSchema,
+  previewQuerySchema,
+} from "../contract.ts";
 import { RequestFailure } from "../failures.ts";
 import { mediaTypeOf, PNG_TYPE } from "../guard.ts";
 import { check, readId, readQuery } from "../requests.ts";
@@ -37,12 +42,12 @@ export function addFileRoutes(api: Hono, { config, reading, previews }: RouteOpt
   });
 
   api.put("/assets/:id/preview", async (c) => {
-    const id = readId(c);
-    readQuery(c, noQuerySchema);
+    const assetId = readId(c);
+    const { revision } = readQuery(c, capturedPreviewQuerySchema);
     if (mediaTypeOf(c.req.header("content-type")) !== PNG_TYPE) {
       throw new RequestFailure(415, "unsupported_type", "The preview has to be a PNG.");
     }
-    await previews.putCaptured(id, Buffer.from(await c.req.arrayBuffer()));
+    await previews.putCaptured({ assetId, revision }, Buffer.from(await c.req.arrayBuffer()));
     return c.body(null, 204);
   });
 }

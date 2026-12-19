@@ -5,9 +5,10 @@ import { type TestContext, test } from "node:test";
 
 import { type AssetDetailsView, assetDetailsSchema } from "../../src/api/contract.ts";
 import type { Renderer } from "../../src/previews/renderer.ts";
+import type { ShownAsset } from "../../src/query/grouping-decisions.ts";
 import { assertRefused, openTestApi, type TestApi } from "../support/api.ts";
 import { writeZip, type ZipEntries } from "../support/archives.ts";
-import { mergeShown, splitShown } from "../support/grouping.ts";
+import { mergeShown, shownAsset, splitShown } from "../support/grouping.ts";
 import { scanAndImport } from "../support/importing.ts";
 import { makeGlb, makeLyingPng, makePng, makeWav, readPicture } from "../support/media.ts";
 
@@ -301,6 +302,20 @@ async function assetIds({ ctx }: TestApi): Promise<Record<string, string>> {
   return Object.fromEntries(rows.map(({ id, kind }) => [name(kind), id]));
 }
 
+/** Sends the picture of a model as the page does that showed it. */
+function putPicture(
+  api: TestApi,
+  { assetId, revision }: ShownAsset,
+  body: Buffer,
+  type = "image/png",
+): Promise<Response> {
+  return api.send(`/assets/${assetId}/preview?revision=${revision}`, {
+    method: "PUT",
+    headers: { "content-type": type },
+    body: Uint8Array.from(body),
+  });
+}
+
 test("AC-Q15 a browser sends the picture of a model when one is wanted", async (t) => {
   const { api } = await openWith(t, {
     "wall.glb": makeGlb({ asset: { version: "2.0" } }),
@@ -309,12 +324,12 @@ test("AC-Q15 a browser sends the picture of a model when one is wanted", async (
   const { model = "", picture = "" } = await assetIds(api);
   const wants = async (id: string) =>
     ((await api.read(`/assets/${id}`, assetDetailsSchema)) as AssetDetailsView).wantsCapture;
+  const revisions = new Map([[UNKNOWN_ID, "none"]]);
+  for (const id of [model, picture]) {
+    revisions.set(id, (await shownAsset(api.ctx, id)).revision);
+  }
   const put = (id: string, body: Buffer, type = "image/png") =>
-    api.send(`/assets/${id}/preview`, {
-      method: "PUT",
-      headers: { "content-type": type },
-      body: Uint8Array.from(body),
-    });
+    putPicture(api, { assetId: id, revision: revisions.get(id) ?? "" }, body, type);
   assert.deepEqual([await wants(model), await wants(picture)], [true, false]);
 
   const refused = [422, "capture_refused"] as const;
@@ -353,11 +368,8 @@ test("AC-Q17 a split and a merge never leave the picture of other files", async 
     assert.equal(response.status, 200);
     return response.headers.get("etag");
   };
-  const capture = await api.send(`/assets/${model}/preview`, {
-    method: "PUT",
-    headers: { "content-type": "image/png" },
-    body: Uint8Array.from(await makePng(600, 600, "#ff0000")),
-  });
+  const red = await makePng(600, 600, "#ff0000");
+  const capture = await putPicture(api, await shownAsset(api.ctx, model), red);
   assert.equal(capture.status, 204);
   const [captured, animation] = [await etagOf(model), await etagOf(picture)];
 
@@ -374,6 +386,34 @@ test("AC-Q17 a split and a merge never leave the picture of other files", async 
   assert.equal(new Set([animation, rest, single]).size, 3);
   await mergeShown(api.ctx, picture, [frame]);
   assert.equal(await etagOf(picture), animation);
+});
+
+test("AC-U147 a picture of a model that changed meanwhile is refused and not kept", async (t) => {
+  const { api } = await openWith(t, {
+    "wall.glb": makeGlb({ asset: { version: "2.0" } }),
+    "wall.png": await makePng(300, 300, "#0000ff"),
+  });
+  const { model = "" } = await assetIds(api);
+  const wants = async () =>
+    ((await api.read(`/assets/${model}`, assetDetailsSchema)) as AssetDetailsView).wantsCapture;
+  const red = await makePng(600, 600, "#ff0000");
+  const shown = await shownAsset(api.ctx, model);
+  await splitShown(api.ctx, model, ["wall.png"]);
+  await assertRefused(await putPicture(api, shown, red), 409, "conflict", /changed/);
+  assert.equal(await wants(), true);
+  await assertRefused(await api.send(`/assets/${model}/preview`), 404, "no_preview");
+
+  // Without the revision nobody can tell what the picture is of.
+  const unnamed = await api.send(`/assets/${model}/preview`, {
+    method: "PUT",
+    headers: { "content-type": "image/png" },
+    body: Uint8Array.from(red),
+  });
+  await assertRefused(unnamed, 400, "bad_request", /revision/);
+
+  const now = await shownAsset(api.ctx, model);
+  assert.equal((await putPicture(api, now, red)).status, 204);
+  assert.equal(await wants(), false);
 });
 
 test("a browser that goes away stops the drawing of its preview", async (t) => {

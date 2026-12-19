@@ -119,7 +119,8 @@ test("an unknown id is 404 and a malformed one is 400", async (t) => {
       if (method === "GET") return api.send(asked);
       if (method !== "PUT") return api.post(full, body(path), method);
       const headers = { "content-type": isUpload ? "application/octet-stream" : "image/png" };
-      return api.send(asked, { method, headers, body: "png" });
+      const sent = path.endsWith("/preview") ? `${full}?revision=x` : asked;
+      return api.send(sent, { method, headers, body: "png" });
     };
     await assertRefused(await ask(UNKNOWN_ID), 404, "not_found");
     await assertRefused(await ask("nonsense"), 400, "bad_request", /id/);

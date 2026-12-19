@@ -75,7 +75,7 @@ interface DrawnModelProps {
 }
 
 function DrawnModel({ asset, address, content }: DrawnModelProps) {
-  const { id, name, kind, wantsCapture } = asset;
+  const { name, kind, wantsCapture } = asset;
   const client = useQueryClient();
   const place = useRef<HTMLDivElement>(null);
   const [viewer, setViewer] = useState<ModelViewerElement | null>(null);
@@ -84,7 +84,7 @@ function DrawnModel({ asset, address, content }: DrawnModelProps) {
 
   const show = useEffectEvent(async (shown: ModelViewerElement): Promise<void> => {
     // Before it moves, so that the picture is the same each time.
-    if (wantsCapture) await capture(client, id, shown);
+    if (wantsCapture) await capture(client, asset, shown);
     if (!shown.isConnected) return;
     setViewer(shown);
     if (shown.availableAnimations.length > 0 && !lessMotion.matches) {
@@ -136,21 +136,27 @@ function DrawnModel({ asset, address, content }: DrawnModelProps) {
   );
 }
 
-/** Sends a picture of a model that has none yet, and lets the cells show it (AC-U97). */
-async function capture(client: QueryClient, id: string, viewer: ModelViewerElement): Promise<void> {
+/**
+ * Sends a picture of a model that has none yet, and lets the cells show it (AC-U97). It names the
+ * revision that was shown, because the asset may have other files by then (AC-U147).
+ */
+async function capture(
+  client: QueryClient,
+  { id, revision }: AssetDetailsView,
+  viewer: ModelViewerElement,
+): Promise<void> {
   const { takePicture } = await import("./model-viewer.ts");
   const picture = await takePicture(viewer);
   if (picture === null) return;
   try {
-    await sendPicture(`/assets/${id}/preview`, picture);
+    await sendPicture(`/assets/${id}/preview?${new URLSearchParams({ revision })}`, picture);
   } catch (error) {
     // The model is shown all the same, and the next one who opens it sends a picture.
     if (error instanceof ApiError) return;
     throw error;
   }
-  client.setQueryData<AssetDetailsView>(
-    keyOfRead(`/assets/${id}`),
-    (last) => last && { ...last, wantsCapture: false },
+  client.setQueryData<AssetDetailsView>(keyOfRead(`/assets/${id}`), (last) =>
+    last?.revision === revision ? { ...last, wantsCapture: false } : last,
   );
   await client.invalidateQueries({ queryKey: previewsOf(id) });
 }

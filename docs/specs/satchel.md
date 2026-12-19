@@ -628,7 +628,7 @@ Full-text search covers asset name, description, tags, pack and collection names
 - **Untrusted files** → previews are drawn in processes of their own, which get the content of the files and never their place, so an SVG cannot read another file or an address. An image has at most 100 million pixels, the files of one preview have at most 128 MiB, and drawing takes at most 30 seconds and 1 GB of memory. Beyond either, the process is ended and the preview fails. The limit of memory is what holds back a picture inside an SVG, whose size cannot be seen before. A file that crashes it does not stop Satchel. A process draws several previews, and what one file left in it can harm the next. So when a process that has drawn before needs too much memory or crashes, the file is drawn once more in a new process, with the same limits again, and only that result counts. A file that ran out of time is not drawn again.
 - **Failures** → a file that cannot be drawn is recorded with the reason under the key of the preview, and is not tried again until the recipe changes. What says nothing about the file is not recorded, and is tried again when somebody asks: a disk error, a lack of memory on the machine, a file that is missing, is a link, or no longer has the content that was imported, and a request that was given up. Error codes and the fixed wording of the libraries tell which it is, and never text that a file can put into a message.
 - **Requests** → requests for the same preview share one drawing, and only a set number are drawn at once. A request that is given up leaves the queue, and a drawing that nobody waits for any more is ended.
-- **Captured previews** → for a model, the browser sends a PNG of at most 2 MiB. Satchel draws it again at both sizes and keeps the first one for the same files. A model without one is shown by its texture, if it has any.
+- **Captured previews** → for a model, the browser sends a PNG of at most 2 MiB. Satchel draws it again at both sizes and keeps the first one for the same files. The browser names the `revision` of the asset that it showed, and a picture of another revision is refused before it is drawn, because the asset may have other files by then (AC-U147). A model without one is shown by its texture, if it has any.
 
 ### 8.1 Acceptance criteria
 
@@ -773,7 +773,7 @@ The API is JSON under `/api/v1`, uses the query layer and zod schemas that MCP u
 - **Split and merge** → an asset has a `revision`. `POST /assets/:id/split` takes it with the ids of the files and the name, and answers with the id of the new asset and with the name and kind of the one that stays (`remaining`). `POST /assets/:id/split/foretold` takes the same without the name, changes nothing, and answers with that name and kind. `POST /assets/:id/merge` takes it with the id and revision of each other asset, at most 10,000, and answers with the values of a person that were not kept, and with `needsReview` and `needsConfirmation` when a review or a confirmation was taken back (§5.4).
 - **Evidence** → a license and a pack name the license files and readmes of each pack with the ids of the files, at most 50 for one pack and how many more there are. Licenses come first, so a person can read them before confirming.
 - **Copies** → shelves, packs and assets say whether the license that applies has a saved copy, or that there is no license.
-- **Captures** → an asset says when a picture of it is wanted from the browser, which is when it is a glTF model and no browser has sent one yet (§8).
+- **Captures** → an asset says when a picture of it is wanted from the browser, which is when it is a glTF model and no browser has sent one yet (§8). `PUT /assets/:id/preview?revision=` takes it with the `revision` of the asset that was shown, and gets 409 when the asset has another one. The page says nothing about that, and the next one that opens the model sends a picture.
 - **Settings** → has the paths, whether a password is set, and each optional tool with the variable that names it and whether it was found as a program.
 
 Without `UI_PASSWORD`, anyone who can reach the port can take human-only actions, including an agent with network access. Settings and the deployment docs say so.
@@ -977,6 +977,7 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U144** A sound whose file could not be read says why, and not that the browser cannot play it. After a login it can be played without a reload.
 - **AC-U145** Escape does not close the open asset while a split or a merge is filled in, wherever the focus is.
 - **AC-U146** A picture that arrives does not make the page look through everything that it keeps, so a pack of 50,000 assets stays quick when all of it was scrolled through.
+- **AC-U147** A picture of a model that was split, merged or changed while it was loaded gets 409 and is not stored. The page says nothing about it, a picture is still wanted, and the next one that opens the model sends it.
 
 ### 11.3 Uploads
 
