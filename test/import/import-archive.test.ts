@@ -1379,6 +1379,20 @@ test("AC-I21 a corrupt image or sound is cataloged with a warning inside a good 
     );
   }));
 
+test("AC-U200 the reason of a failed import does not repeat the name of the archive", () =>
+  withImportLibrary(async (lib) => {
+    await addZip(lib, "forest-empty.zip", {});
+    await writeFile(await lib.inDownloads("forest-broken.zip"), "no zip");
+    await writeFile(await lib.inDownloads("forest-tool.7z"), "no 7z");
+    await scanAndImport(lib);
+    assert.deepEqual(await outcomes(lib.ctx), {
+      "forest-broken.zip": "failed: The archive could not be read as a zip.",
+      "forest-empty.zip": "failed: The archive holds no files.",
+      "forest-tool.7z":
+        "failed: The archive needs the 7-Zip binary. Set SEVENZIP_PATH to its location.",
+    });
+  }));
+
 test("AC-I9 AC-I21 bad archives fail with their reason and do not block others", () =>
   withImportLibrary(async (lib) => {
     await addZip(lib, "empty.zip", {});

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
-import { basename, join, relative } from "node:path";
+import { join, relative } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
@@ -139,7 +139,7 @@ describe("the process never outlives the work", () => {
     test(`AC-I3 it is killed when the ${stallOn} command goes silent`, async () => {
       const { tool, archive } = await fakeCase({ listing: LISTING, output: "hello", stallOn });
       const budget = new Budget(LIMITS);
-      const request = { tool: tool.path, path: archive, label: "pack.7z", budget, idleMs: 1000 };
+      const request = { tool: tool.path, path: archive, budget, idleMs: 1000 };
       const work = async () => {
         const opened = await openSevenZip(request, () => {});
         try {
@@ -197,7 +197,7 @@ async function readAs(
   budget = new Budget(LIMITS),
 ): Promise<string[]> {
   const listed: string[] = [];
-  const request = { tool, path, label: basename(path), budget, platform };
+  const request = { tool, path, budget, platform };
   const opened = await openSevenZip(request, (entry) => listed.push(entry.path));
   try {
     await opened.finish();
@@ -232,12 +232,12 @@ describe("on Windows the archive is passed by its path, without a link", () => {
 
     const locked = join(folder, "locked one.7z");
     await writeSevenZip(locked, { "a.txt": "A" }, { tool: sevenZip, password: "secret" });
-    await assertFails(readAs("win32", sevenZip.path, locked), "encrypted", /^"locked one\.7z" is/);
+    await assertFails(readAs("win32", sevenZip.path, locked), "encrypted", /^The archive is/);
 
     for (const name of ["password-pack.7z", "Can not open encrypted archive. Wrong password.7z"]) {
       const garbage = join(folder, name);
       await writeFile(garbage, Buffer.concat([SIGNATURES.sevenZip, Buffer.from("garbage")]));
-      const start = `7-Zip could not read "${name}": Open ERROR: `;
+      const start = "7-Zip could not read the archive: Open ERROR: ";
       await assert.rejects(readAs("win32", sevenZip.path, garbage), (error: ArchiveError) => {
         assert.equal(error.reason, "corrupt");
         assert.ok(error.message.startsWith(start), error.message);
@@ -260,7 +260,7 @@ describe("leftovers are counted and skipped without being remembered", () => {
     const budget = new Budget({ maxBytes: 1000, maxFiles: 10 });
     const seen: string[] = [];
     const opening = openSevenZip(
-      { tool: tool.path, path: archive, label: "pack.7z", budget, idleMs: 2000 },
+      { tool: tool.path, path: archive, budget, idleMs: 2000 },
       ({ path }) => void seen.push(path),
     );
     await assertFails(opening, "too_many_files", /EXTRACT_MAX_FILES/);
@@ -281,7 +281,7 @@ describe("leftovers are counted and skipped without being remembered", () => {
     listing.length = 0;
     const kept: SourceEntry[] = [];
     const budget = new Budget({ maxBytes: 1, maxFiles: count });
-    const request = { tool: tool.path, path: archive, label: "pack.7z", budget };
+    const request = { tool: tool.path, path: archive, budget };
     const before = usedMemory();
     const opened = await openSevenZip(request, (listed) => {
       if (!listed.path.startsWith("__MACOSX")) kept.push(listed);
@@ -339,7 +339,7 @@ describe("with the real tool", () => {
     const archive = join(dir, "password-pack.7z");
     await writeFile(archive, Buffer.concat([SIGNATURES.sevenZip, Buffer.from("garbage")]));
     const extract = extractArchive(archive, out, { limits: LIMITS, sevenZipPath: sevenZip.path });
-    await assertFails(extract, "corrupt", /password-pack\.7z/);
+    await assertFails(extract, "corrupt", /^7-Zip could not read the archive: /);
   });
 
   for (const name of [
@@ -367,7 +367,6 @@ describe("with the real tool", () => {
         input: "input.7z",
         folder: dir,
         idleMs: 10_000,
-        label: "pack.7z",
       });
       await assertFails(drain(run), "corrupt");
     });

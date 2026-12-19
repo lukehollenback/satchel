@@ -25,7 +25,7 @@ test("AC-I29 the folder that an import left when it was killed is removed", asyn
   await writeFile(path, Buffer.from("377abcaf271c0004", "hex"));
   const budget = new Budget({ maxBytes: 1000, maxFiles: 10 });
   // A killed import never closes the archive.
-  const killed = await openSevenZip({ tool: tool.path, path, label: "pack.7z", budget }, () => {});
+  const killed = await openSevenZip({ tool: tool.path, path, budget }, () => {});
   const [name, ...others] = await readdir(workspace.temp);
   assert.ok(name && others.length === 0);
   // Without a link, as on Windows, only its age shows that nobody uses it.

@@ -18,8 +18,6 @@ export interface SevenZipRun {
   readonly folder: string;
   /** How long 7-Zip may stay silent while its output is awaited. */
   readonly idleMs: number;
-  /** The archive's name for error messages. */
-  readonly label: string;
 }
 
 /**
@@ -154,7 +152,7 @@ async function withinIdleLimit<T>(waiting: Promise<T>, run: SevenZipRun): Promis
   let timer: NodeJS.Timeout | undefined;
   const silence = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      const message = `7-Zip stopped responding while reading "${shorten(run.label)}".`;
+      const message = "7-Zip stopped responding while reading the archive.";
       reject(new ArchiveError("corrupt", message));
     }, run.idleMs);
   });
@@ -181,19 +179,18 @@ function describeFailure(
   exitCode: number | null,
   run: SevenZipRun,
 ): ArchiveError {
-  const name = shorten(run.label);
   const lines = messages
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line !== "");
   if (isWrongPassword(lines, run.input)) {
-    return new ArchiveError("encrypted", `"${name}" is password protected.`);
+    return new ArchiveError("encrypted", "The archive is password protected.");
   }
   // A line can name the input, which is a link or a path that should not be shown.
   const inputName = basename(run.input);
   const detail = lines.find((line) => !/^ERRORS?:$/.test(line) && !line.includes(inputName));
   return new ArchiveError(
     "corrupt",
-    asSentence(`7-Zip could not read "${name}": ${shorten(detail ?? `exit code ${exitCode}`)}`),
+    asSentence(`7-Zip could not read the archive: ${shorten(detail ?? `exit code ${exitCode}`)}`),
   );
 }
