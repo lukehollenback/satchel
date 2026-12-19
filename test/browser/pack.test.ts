@@ -70,6 +70,22 @@ async function openPack(site: Site, packId: string) {
   return { page, untilRead, countAsked: () => asked };
 }
 
+/**
+ * Answers every read of a list before the page can draw that it reads, as a fast server does when
+ * the browser is busy.
+ */
+const ANSWER_AT_ONCE = `{
+  const { fetch } = window;
+  window.fetch = async (address, options) => {
+    if (!/\\/(assets|shelves)\\?/.test(address)) return fetch(address, options);
+    const request = new XMLHttpRequest();
+    request.open("GET", address, false);
+    request.send();
+    const body = new TextEncoder().encode(request.responseText);
+    return { status: request.status, arrayBuffer: async () => body.buffer };
+  };
+}`;
+
 /** Waits until a scroll has shown other cells than this one. Before they are drawn, there is none. */
 const untilGoneFrom = (page: Page, id: string) =>
   until(async () => {
@@ -646,3 +662,23 @@ test("a pack that is gone says so", TEST_TIMEOUT, async (t) => {
   await page.getByRole("main").getByRole("alert").waitFor();
   await page.getByRole("link", { name: "Back to Library" }).waitFor();
 });
+
+for (const list of ["pack", "library"] as const) {
+  const title = `AC-U131 the list of a ${list} is read on also when each part is there at once`;
+  test(title, TEST_TIMEOUT, async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Quarry", plainAssets(2000));
+    for (let n = 0; n < 130; n += 1) await addPack(site.ctx, `Pack ${n}`, plainAssets(1));
+    // So high that the end is still near when the second part is there.
+    const page = await site.open("about:blank", { viewport: { width: 1400, height: 9000 } });
+    await page.addInitScript(ANSWER_AT_ONCE);
+    await page.goto(list === "pack" ? `/packs/${packId}` : "/");
+    await until(
+      () =>
+        page.evaluate<boolean>(`(({ scrollHeight, clientHeight }) =>
+          scrollHeight >= clientHeight + 2000
+        )(document.querySelector("main"))`),
+      "enough below the view",
+    );
+  });
+}

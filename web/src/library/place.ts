@@ -123,10 +123,13 @@ export function useKeptPlace<A>(options: KeptPlaceOptions<A>): () => void {
     anchor.current = placing.anchorAt(scrolledInto(list.current));
   }, [list, placing, preferred]);
 
+  // A part can arrive before the page was drawn while it was read. Then only `placing` is new, also
+  // when the end is still near (AC-U131).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new placing has to ask again.
   useEffect(() => {
     if (readMore === null || width === 0) return;
     if (isNearEnd || isSeeking.current) readMore();
-  }, [readMore, isNearEnd, width]);
+  }, [readMore, isNearEnd, width, placing]);
 
   return useCallback(() => note.current(), []);
 }
