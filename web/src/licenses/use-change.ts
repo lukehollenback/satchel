@@ -14,7 +14,7 @@ export interface ChangeSteps<TInput, TResult> {
    * Comes at once when it failed. `isRefused` says that the server answered, so nothing was done.
    * Without an answer, nobody knows.
    */
-  readonly onFailed?: (isRefused: boolean) => void;
+  readonly onFailed?: (isRefused: boolean, error: Error, input: TInput) => void;
   /** The page was out of date, and shows the new state by now. The message is the server's. */
   readonly onConflict?: (message: string) => void;
 }
@@ -59,10 +59,9 @@ export function useChange<TInput, TResult>({
       const isRead = await refresh();
       onRead?.(result, input, isRead);
     },
-    onError: async (error) => {
-      onFailed?.(isRefusal(error));
-      // That a name is taken says nothing about the state that the page shows.
-      if (!isConflict(error) || error.taken !== undefined) return;
+    onError: async (error, input) => {
+      onFailed?.(isRefusal(error), error, input);
+      if (!isOutOfDate(error)) return;
       await refresh();
       onConflict?.(error.message);
     },
@@ -89,6 +88,11 @@ function isRefusal(error: Error): boolean {
 
 function isConflict(error: Error): error is ApiError {
   return error instanceof ApiError && error.code === "conflict";
+}
+
+/** That a name is taken is a conflict too, but says nothing about the state that the page shows. */
+export function isOutOfDate(error: Error): boolean {
+  return isConflict(error) && error.taken === undefined;
 }
 
 /** Why a change was not made, or null. A conflict is told by the page that shows the new state. */

@@ -35,6 +35,11 @@ export function fieldsOf(license: LicenseDetailsView): LicenseFields {
   return Object.fromEntries(values) as LicenseFields;
 }
 
+/** Only white space around it is different, which is never saved (AC-U73). */
+export function isSameText(typed: string | undefined, saved: string): boolean {
+  return typed !== undefined && cleanNote(typed) === saved;
+}
+
 /** As the server keeps them, so that white space around one is no news later. */
 export function cleanFields(fields: Partial<LicenseFields>): Partial<LicenseFields> {
   return Object.fromEntries(Object.entries(fields).map(([key, text]) => [key, cleanNote(text)]));

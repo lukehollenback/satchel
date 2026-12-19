@@ -335,6 +335,71 @@ test("AC-D17 AC-U177 a refusal of the server is told at its term", TEST_TIMEOUT,
   assert.deepEqual([version, saved?.value, saved?.note], ["2.0", "no", "Section 3."]);
 });
 
+test("AC-D17 AC-U177 a late refusal is about what was sent", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addLicensed(site, "Castle", { "LICENSE.txt": TERMS });
+  const id = await licenseIdOf(site.ctx, "example-license");
+  const page = await site.open(`/licenses/${id}`, { expected: [CONFLICT] });
+  const changes = noteChanges(page);
+  const name = page.getByLabel("Name", { exact: true });
+  const gate = deferred();
+  t.after(gate.resolve);
+  await page.route(`**/api/v1/licenses/${id}`, async (route) => {
+    if (route.request().method() === "PATCH") await gate.promise;
+    await route.continue();
+  });
+  await startEditing(page);
+  await name.fill("MIT License");
+  await button(page, "Save").click();
+  await name.fill("Harbor License");
+
+  // The save has no answer yet, whatever page was shown in the meantime.
+  await goToList(page);
+  await page.goBack();
+  await name.waitFor();
+  assert.ok(await button(page, "Save").isDisabled(), "While the save is under way");
+  assert.ok(await button(page, "Cancel").isDisabled(), "While the save is under way");
+  gate.resolve();
+  await page.getByText("Nothing was saved.", { exact: true }).waitFor();
+  assert.equal(await name.getAttribute("aria-invalid"), "false", "This name was not refused.");
+  assert.equal(await news(page).count(), 0);
+  await waitUntilActive(button(page, "Save"));
+  // A click so soon in the place of the button before would be the second one of a double-click.
+  await button(page, "Save").press("Enter");
+  await heading(page, "Harbor License").waitFor();
+  assert.deepEqual(changes, [`PATCH /licenses/${id}`, `PATCH /licenses/${id}`]);
+});
+
+test("AC-U32 AC-U70 a refused save waits for the new state", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addLicensed(site, "Castle", { "LICENSE.txt": TERMS });
+  const id = await licenseIdOf(ctx, "example-license");
+  const page = await site.open(`/licenses/${id}`, { expected: [CONFLICT] });
+  const changes = noteChanges(page);
+  const gate = deferred();
+  t.after(gate.resolve);
+  await startEditing(page);
+  await page.getByLabel("Version").fill("2.0");
+  await editShown(ctx, id, { modification: { value: "no" } });
+  await page.route(`**/api/v1/licenses/${id}`, async (route) => {
+    if (route.request().method() === "GET") await gate.promise;
+    await route.continue();
+  });
+  const refused = page.waitForResponse((response) => response.status() === 409);
+  await button(page, "Save").click();
+  await refused;
+  await settle(page);
+  assert.ok(await button(page, "Save").isDisabled(), "Before the new state is read");
+  gate.resolve();
+  await newsOf(page, "Changes").getByText("→ No").waitFor();
+  assert.ok(await button(page, "Save").isDisabled(), "Before the news is dismissed");
+  await dismissNews(page).click();
+  await button(page, "Save").click();
+  await said(page, "Saved").waitFor();
+  assert.deepEqual(changes, [`PATCH /licenses/${id}`, `PATCH /licenses/${id}`]);
+});
+
 test("AC-U177 typed details are still there after a login", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t, { env: { UI_PASSWORD: PASSWORD } });
   await addLicensed(site, "Castle", { "LICENSE.txt": TERMS });

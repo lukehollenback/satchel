@@ -10,13 +10,16 @@ import { firstDraft, type LicenseDraft, leaveCurated, settleDraft } from "./lice
  */
 const drafts = createDrafts<LicenseDraft>();
 
-/** What the person knows, typed and chose, beside the state of the license that is shown now. */
-export function useLicenseDraft(license: LicenseDetailsView): LicenseDraft {
+/**
+ * What the person knows, typed and chose, beside the state of the license that is shown now.
+ * `readAt` is when that was read.
+ */
+export function useLicenseDraft(license: LicenseDetailsView, readAt: number): LicenseDraft {
   const { id } = license;
   const stored = useSyncExternalStore(drafts.subscribe, () => drafts.get(id));
   const draft = useMemo(
-    () => (stored === undefined ? firstDraft(license) : settleDraft(stored, license)),
-    [stored, license],
+    () => (stored === undefined ? firstDraft(license) : settleDraft(stored, license, readAt)),
+    [stored, license, readAt],
   );
   // Before the person can do anything on the page.
   useLayoutEffect(() => drafts.put(id, draft), [id, draft]);

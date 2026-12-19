@@ -13,6 +13,8 @@ export interface LicenseBarProps {
   readonly isBusy: boolean;
   /** Whether a confirmation from an earlier look at the page still has no answer. */
   readonly isUnanswered: boolean;
+  /** The same for a save. */
+  readonly isSaveUnanswered: boolean;
   /** Whether a save could go over something that the person did not read yet (AC-U70). */
   readonly isSaveHeld: boolean;
   readonly hasNews: boolean;
@@ -34,6 +36,7 @@ export interface LicenseBarProps {
  */
 export function LicenseBar(props: LicenseBarProps) {
   const { license, isEditing, chosenCount, isBusy, isSaveHeld, isUndecided, hasNews } = props;
+  const { isSaveUnanswered } = props;
   const { result, problem, onShowNews, onSave, onCancel, onConfirm } = props;
   const id = useId();
   const canConfirm = license.packs.proposed > 0;
@@ -61,7 +64,8 @@ export function LicenseBar(props: LicenseBarProps) {
         {canConfirm && (
           <ConfirmButton
             isActive={!(isBusy || isEditing || isUndecided || chosenCount === 0)}
-            reasonId={`${id}packs`}
+            // Without an answer to a save all three wait for the same.
+            reasonId={isEditing && isSaveUnanswered ? `${id}edit` : `${id}packs`}
             onClick={onConfirm}
           >
             Confirm for {formatCount(chosenCount, "Pack")}
@@ -79,10 +83,10 @@ export function LicenseBar(props: LicenseBarProps) {
         )}
         {/* One of the two is enough to see, and each button has its own reason. */}
         <p id={`${id}packs`} className={isEditing && isSaveHeld ? "unseen" : "quiet"}>
-          {canConfirm && describeConfirmation(props)}
+          {canConfirm && !(isEditing && isSaveUnanswered) && describeConfirmation(props)}
         </p>
         <p id={`${id}edit`} className="quiet">
-          {isEditing && describeSave(license, isSaveHeld)}
+          {isEditing && describeSave(props)}
         </p>
         <p role="status" className="ok">
           {result}
@@ -117,8 +121,12 @@ function ConfirmButton(props: Omit<BarButtonProps, "className">) {
   );
 }
 
-function describeSave({ isCurated, uses }: LicenseDetailsView, isHeld: boolean): string | null {
-  if (isHeld) return "Dismiss the news before you save.";
+const SAVE_UNANSWERED = "The last save is not answered yet.";
+
+function describeSave({ license, isSaveHeld, isSaveUnanswered }: LicenseBarProps): string | null {
+  const { isCurated, uses } = license;
+  if (isSaveUnanswered) return SAVE_UNANSWERED;
+  if (isSaveHeld) return "Dismiss the news before you save.";
   if (!isCurated) return null;
   return uses.length > 0
     ? "Saving makes a local copy, and the packs move to it."
@@ -126,8 +134,9 @@ function describeSave({ isCurated, uses }: LicenseDetailsView, isHeld: boolean):
 }
 
 function describeConfirmation(props: LicenseBarProps): string | null {
-  const { isEditing, chosenCount, isUndecided, isUnanswered } = props;
+  const { isEditing, chosenCount, isUndecided, isUnanswered, isSaveUnanswered } = props;
   if (isUnanswered) return "The last confirmation is not answered yet.";
+  if (isSaveUnanswered) return SAVE_UNANSWERED;
   if (isEditing) return "Save or cancel your changes before you confirm.";
   if (isUndecided) return "Dismiss the news or select a pack before you confirm.";
   return chosenCount === 0 ? "Select the packs to confirm." : null;
