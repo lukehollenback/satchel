@@ -6,17 +6,16 @@
 //
 // The program needs the built pages, so run `npm run build` once before.
 
-import { type ChildProcess, spawn } from "node:child_process";
-import { once } from "node:events";
 import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { pipeline } from "node:stream/promises";
 
 import sharp from "sharp";
 import yazl from "yazl";
+
+import { startServeProgram } from "./serve-program.ts";
 
 const LIMIT_MS = 250;
 const PAUSE_MS = 10;
@@ -48,18 +47,6 @@ async function writePack(name: string, count: number): Promise<void> {
   await rename(join(root, name), join(downloads, name));
 }
 
-/** Resolves with the line that matches, and fails when the program ends before. */
-function waitForLine(program: ChildProcess, pattern: RegExp): Promise<string> {
-  if (!program.stdout) throw new Error("The program has no output.");
-  const lines = createInterface({ input: program.stdout });
-  return new Promise((resolve, reject) => {
-    lines.on("line", (line) => {
-      if (pattern.test(line)) resolve(line);
-    });
-    program.once("exit", () => reject(new Error("The program ended.")));
-  });
-}
-
 async function ask(url: string): Promise<{ readonly ms: number; readonly body: unknown }> {
   const began = performance.now();
   const response = await fetch(url);
@@ -71,23 +58,14 @@ async function ask(url: string): Promise<{ readonly ms: number; readonly body: u
 const pause = () => new Promise((done) => setTimeout(done, PAUSE_MS));
 
 for (let n = 0; n < BASE_PACKS; n += 1) await writePack(`base-${n}.zip`, 100);
-const program = spawn(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), "serve"], {
-  env: {
-    ...process.env,
-    LIBRARY_ROOT: join(root, "library"),
-    DATA_DIR: join(root, "data"),
-    BIND: "127.0.0.1:0",
-  },
-  stdio: ["ignore", "pipe", "inherit"],
-});
+const program = await startServeProgram(root);
 try {
-  const base = (await waitForLine(program, /^Satchel is at /)).replace("Satchel is at ", "");
-  const api = `${base}/api/v1`;
+  const api = `${program.address}/api/v1`;
   const activity = async () =>
     (await ask(`${api}/activity`)).body as { running: unknown[]; imports: unknown[] };
   while ((await activity()).imports.length < BASE_PACKS) await pause();
 
-  const imported = waitForLine(program, /^(Imported|Failed) → big\.zip/);
+  const imported = program.waitForLine(/^(Imported|Failed) → big\.zip/);
   await writePack("big.zip", files);
   while ((await activity()).running.length === 0) await pause();
   let result = "";
@@ -115,9 +93,6 @@ try {
   console.log(`Over ${LIMIT_MS} ms → ${slow} requests.`);
   if (Number(percentile(0.95)) > LIMIT_MS) process.exitCode = 1;
 } finally {
-  if (program.exitCode === null) {
-    program.kill();
-    await once(program, "exit");
-  }
+  await program.stop();
   await rm(root, { recursive: true, force: true });
 }
