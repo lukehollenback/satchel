@@ -9,7 +9,9 @@ import { go, readCurrentAddress } from "../navigation.tsx";
 import { Loaded } from "../page.tsx";
 import { useRead } from "../queries.ts";
 import { Sheet } from "../sheet.tsx";
+import { useEditState } from "../use-edit.ts";
 import { LicenseCard } from "./applied-license.tsx";
+import { AssetEdit, Unsaved, type UnsavedProps } from "./asset-edit.tsx";
 import { AssetFacts } from "./asset-facts.tsx";
 import { AssetFiles } from "./asset-files.tsx";
 import { AssetNotices } from "./asset-notices.tsx";
@@ -32,7 +34,7 @@ interface Note {
 
 /** The open asset, beside the library or a pack, or over it in a small window (spec §11, AC-U91). */
 export function AssetPanel({ address }: AssetPanelProps) {
-  const id = address.asset;
+  const { id, unsaved } = useHeld(address.asset);
   const top = useRef<HTMLDivElement>(null);
   const [note, setNote] = useState<Note | null>(null);
   const isHere = note !== null && note.done.asset.id === id;
@@ -55,9 +57,25 @@ export function AssetPanel({ address }: AssetPanelProps) {
       address={address}
       top={top}
       done={isHere ? note.done : null}
+      unsaved={unsaved}
       onRegrouped={tell}
     />
   );
+}
+
+/**
+ * The asset to show. One in which something was typed stays until the person has said what becomes
+ * of that, also when the address has another one already.
+ */
+function useHeld(asked: string | undefined) {
+  const [id, setId] = useState(asked);
+  const { hasTyped, discard } = useEditState(id ?? "");
+  const isHeld = asked !== undefined && asked !== id && hasTyped;
+  if (asked !== id && !isHeld) setId(asked);
+  const keep = (): void => {
+    if (id !== undefined) go({ ...readCurrentAddress(), asset: id }, { isReplacing: true });
+  };
+  return { id, unsaved: isHeld ? { onKeep: keep, onDiscard: discard } : null };
 }
 
 /** A reload opens the same asset and leaves the focus alone. Only a person moves it. */
@@ -83,13 +101,17 @@ interface OpenAssetProps {
   readonly address: Address;
   readonly top: RefObject<HTMLDivElement | null>;
   readonly done: Regrouped | null;
+  /** When another asset waits for what becomes of the changes to this one. */
+  readonly unsaved: UnsavedProps | null;
   readonly onRegrouped: (done: Regrouped) => void;
 }
 
-function OpenAsset({ id, address, top, done, onRegrouped }: OpenAssetProps) {
+function OpenAsset({ id, address, top, done, unsaved, onRegrouped }: OpenAssetProps) {
   const asset = useRead<AssetDetailsView>(`/assets/${id}`);
   const [regrouping, setRegrouping] = useState<{ id: string; form: RegroupForm } | null>(null);
   const form = regrouping?.id === id ? regrouping.form : null;
+  const { isOpen: isEditing, open: startEditing } = useEditState(id);
+  useFocusOfEdit(top, id, isEditing);
   const close = (): void => {
     const { asset: _, ...closed } = address;
     go(closed);
@@ -100,46 +122,82 @@ function OpenAsset({ id, address, top, done, onRegrouped }: OpenAssetProps) {
       className="asset"
       // What was chosen and typed would be lost with it (AC-U145).
       onClose={() => {
-        if (form === null) close();
+        if (form === null && !isEditing) close();
       }}
     >
       <div ref={top} className="asset-top">
         <div className="asset-title">
-          {asset.data !== undefined && <AssetTitle asset={asset.data} address={address} />}
+          {asset.data !== undefined && (
+            <AssetTitle asset={asset.data} address={address} isEditing={isEditing} />
+          )}
         </div>
+        {asset.data !== undefined && !isEditing && form === null && (
+          <button
+            type="button"
+            className="round edit-asset"
+            aria-label="Edit"
+            title="Edit"
+            onClick={startEditing}
+          >
+            <Glyph name="edit" />
+          </button>
+        )}
         <button type="button" className="round" aria-label="Close" title="Close" onClick={close}>
           <Glyph name="close" />
         </button>
       </div>
       {/* Always there, so that a screen reader says what comes into it. */}
       <div role="status">{done !== null && <RegroupedNote done={done} address={address} />}</div>
+      {unsaved !== null && <Unsaved {...unsaved} />}
       <Loaded query={asset}>
-        {(details) => (
-          <AssetDetails
-            key={id}
-            asset={details}
-            form={form}
-            onForm={(opened) => setRegrouping(opened && { id, form: opened })}
-            onRegrouped={onRegrouped}
-          />
-        )}
+        {(details) =>
+          isEditing ? (
+            <AssetEdit key={id} asset={details} />
+          ) : (
+            <AssetDetails
+              key={id}
+              asset={details}
+              form={form}
+              onForm={(opened) => setRegrouping(opened && { id, form: opened })}
+              onEdit={startEditing}
+              onRegrouped={onRegrouped}
+            />
+          )
+        }
       </Loaded>
     </Sheet>
   );
+}
+
+/** The first field when a person begins to edit, and "Edit" again when they are done. */
+function useFocusOfEdit(top: RefObject<HTMLElement | null>, id: string, isEditing: boolean): void {
+  const before = useRef({ id, isEditing });
+  useEffect(() => {
+    const last = before.current;
+    before.current = { id, isEditing };
+    if (last.id !== id || last.isEditing === isEditing) return;
+    const panel = top.current?.closest(".asset");
+    const focused = document.activeElement;
+    // Who went on elsewhere while it was saved stays there.
+    if (focused !== document.body && !panel?.contains(focused)) return;
+    const next = isEditing ? "form input" : ".edit-asset";
+    panel?.querySelector<HTMLElement>(next)?.focus();
+  }, [top, id, isEditing]);
 }
 
 interface AssetDetailsProps {
   readonly asset: AssetDetailsView;
   readonly form: RegroupForm | null;
   readonly onForm: (form: RegroupForm | null) => void;
+  readonly onEdit: () => void;
   readonly onRegrouped: (done: Regrouped) => void;
 }
 
-function AssetDetails({ asset, form, onForm, onRegrouped }: AssetDetailsProps) {
+function AssetDetails({ asset, form, onForm, onEdit, onRegrouped }: AssetDetailsProps) {
   const { description, tags, license, hasOwnLicense } = asset;
   return (
     <>
-      <AssetNotices asset={asset} />
+      <AssetNotices asset={asset} onRename={onEdit} />
       <Stage asset={asset} />
       {description !== null && (
         <p className="prose" dir="auto">
