@@ -132,9 +132,9 @@ test(
       );
     }
     assert.deepEqual(reached, [
-      "PackShapes",
       "Edit",
       "Close",
+      "PackShapes",
       // The notice about the missing license of the pack.
       "Shapes",
       "Choose License",

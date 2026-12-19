@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import type { AssetDetailsView, Created, Licenses } from "../../../src/api/contract.ts";
 import { MAX_LABEL, MAX_PROSE } from "../../../src/rules/value-fields.ts";
@@ -25,6 +25,11 @@ export function AssetEdit({ asset }: { readonly asset: AssetDetailsView }) {
     revision: asset.editRevision,
     send: (changed, revision) =>
       sendJson<Created>("PATCH", `/assets/${id}`, { revision, fields: fieldsToSend(changed) }),
+    // It can go to another asset while the form is open, and then nothing here could change it.
+    goneFrom: ({ primaryFileId }) =>
+      primaryFileId === undefined || files.some((file) => file.id === primaryFileId)
+        ? []
+        : ["primaryFileId"],
   });
   const { field } = edit;
   const style = field("style");
@@ -74,19 +79,10 @@ export function AssetEdit({ asset }: { readonly asset: AssetDetailsView }) {
 }
 
 function TagsRow({ edit }: { readonly edit: Edit<AssetForm> }) {
-  const { value, ...tags } = edit.field("tags", (names) => names.join(", "));
-  const [typed, setTyped] = useState("");
-  const offers = useOffers("tag", typed);
+  const tags = edit.names("tags");
+  const offers = useOffers("tag", tags.text);
   return (
-    <ChipsRow
-      label="Tags"
-      addLabel="Add Tag"
-      maxLength={MAX_LABEL}
-      values={value}
-      offers={offers}
-      onType={setTyped}
-      {...tags}
-    />
+    <ChipsRow label="Tags" addLabel="Add Tag" maxLength={MAX_LABEL} offers={offers} {...tags} />
   );
 }
 

@@ -44,9 +44,21 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  width: fit-content;
+  max-width: 100%;
   min-height: 24px;
+  /* It belongs to the lines above it. */
+  margin-top: -6px;
   font-weight: 600;
   text-decoration: none;
+}
+
+.asset-pack > bdi {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .asset-pack:hover {

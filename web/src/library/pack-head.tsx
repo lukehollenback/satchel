@@ -82,7 +82,7 @@ function About({ pack }: { readonly pack: PackDetailsView }) {
       {license !== null && (
         <section>
           <h2>License Terms</h2>
-          <LicenseTerms terms={license.terms} />
+          <LicenseTerms terms={license.terms} hasNotes />
         </section>
       )}
       {documents.length > 0 && (

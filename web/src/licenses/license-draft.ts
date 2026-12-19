@@ -1,5 +1,5 @@
 import type { LicenseDetailsView } from "../../../src/api/contract.ts";
-import { changedFields, type EditDraft, emptyDraft, endSending } from "../edit-draft.ts";
+import { type EditDraft, emptyDraft, endSending, settle } from "../edit-draft.ts";
 import {
   inLocalCopy,
   type KnownLicense,
@@ -78,20 +78,11 @@ export function settleDraft(draft: LicenseDraft, license: LicenseDetailsView): L
   const current = isOld ? loseConfirmation(learned) : learned;
   const terms = dropSaved(current.terms, license.terms);
   const choices = dropOutdated(current.choices, license.uses);
-  const details = current.details && dropSavedFields(current.details, fieldsOf(license));
+  // Without those that say what is saved already, because they would undo a later edit (AC-U73).
+  const details = current.details && settle(current.details, fieldsOf(license));
   const isSame =
     terms === current.terms && choices === current.choices && details === current.details;
   return isSame ? current : { ...current, terms, choices, details };
-}
-
-/** Without those that say what is saved already, because they would undo a later edit (AC-U73). */
-function dropSavedFields(
-  details: EditDraft<LicenseFields>,
-  saved: LicenseFields,
-): EditDraft<LicenseFields> {
-  const typed = changedFields(details, saved);
-  const isSame = Object.keys(typed).length === Object.keys(details.typed).length;
-  return isSame ? details : { ...details, typed };
 }
 
 /** To be called when the page has read the license again after a change of the person's own. */
