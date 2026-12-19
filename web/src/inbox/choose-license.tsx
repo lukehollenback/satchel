@@ -9,6 +9,7 @@ import type {
   Licenses,
 } from "../../../src/api/contract.ts";
 import { sendJson } from "../api.ts";
+import { keepEnterFromChoices } from "../keep-enter.ts";
 import { useRead } from "../queries.ts";
 import { formatCount } from "../words.ts";
 import { describeProblem, isConflict, readItem, refreshInbox, type Tell } from "./item-actions.tsx";
@@ -235,7 +236,7 @@ function ChoiceForm({ item: { key, packs }, tell, tryIt, onDone }: ChoiceFormPro
   const isAllSelected = chosen.length === packs.length;
 
   return (
-    <form className="choose-license" onSubmit={submit}>
+    <form className="choose-license" onKeyDown={keepEnterFromChoices} onSubmit={submit}>
       <fieldset>
         <legend>Packs</legend>
         {packs.length > 1 && (

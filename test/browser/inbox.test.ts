@@ -694,6 +694,21 @@ test("AC-U64 two clicks at once are one", TEST_TIMEOUT, async (t) => {
   assert.deepEqual(changes, ["/api/v1/inbox/dismissals", "/api/v1/packs/license"]);
 });
 
+test("AC-U150 Enter on a pack does not choose a license", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  for (const name of ["Castle", "Cave"]) await addFrom(site, name, "Example Vendor");
+  const page = await site.open("/inbox");
+  const changes = countChanges(page);
+  const item = await openChoice(page, /^Choose a license for/, "MIT License");
+  await item.getByLabel("Cave").press("Enter");
+  await item.getByLabel("Cave").uncheck();
+  await item.getByLabel("License", { exact: true }).selectOption({ label: "New License" });
+  await item.getByLabel("Name").fill("Example License");
+  await item.getByLabel("Name").press("Enter");
+  await told(page, "Example License was chosen for 1 pack.").waitFor();
+  assert.deepEqual(changes, ["/api/v1/licenses", "/api/v1/packs/license"]);
+});
+
 test("AC-U41 the focus goes on in the next group", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const { ctx } = site;

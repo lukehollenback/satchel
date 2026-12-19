@@ -349,6 +349,51 @@ test("AC-U143 a merge whose answer is lost can be asked again", TEST_TIMEOUT, as
   }
 });
 
+test("AC-U150 Enter on a choice sends no split and no merge", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Castle", [
+    stone("Gate", "gate", "gate-open", "gate-broken"),
+    stone("Tower", "tower"),
+    stone("Wall", "wall"),
+  ]);
+  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const changes = watchChanges(page);
+  const panel = await open(page, "Gate");
+  const ready = (form: Locator) =>
+    form.locator('[type="submit"][aria-disabled="false"]:enabled').waitFor();
+
+  // Each time the form could be sent, and something is chosen after it that has to be in it.
+  await button(panel, "Merge").click();
+  const merge = panel.getByRole("form", { name: "Merge" });
+  await merge.getByRole("checkbox", { name: /^Wall\b/ }).check();
+  await merge.getByText("All 4 files go into Gate").waitFor();
+  await ready(merge);
+  await merge.getByRole("checkbox", { name: /^Tower\b/ }).press("Enter");
+  await merge.getByRole("radio", { name: "Gate" }).press("Enter");
+  await merge.getByRole("checkbox", { name: /^Tower\b/ }).check();
+  await merge.getByText("All 5 files go into Gate").waitFor();
+  await ready(merge);
+  await button(merge, "Merge 3 Assets").press("Enter");
+  await panel.getByRole("status").getByText("3 assets were merged into Gate.").waitFor();
+  await panel.getByRole("heading", { name: "5 Files" }).waitFor();
+
+  await button(panel, "Split Asset").click();
+  const split = panel.getByRole("form", { name: "Split Asset" });
+  const name = split.getByLabel("Name of the new asset");
+  await name.fill("Gate Parts");
+  await split.getByRole("checkbox", { name: "gate-open.dat" }).check();
+  await split.getByText("1 file goes into the new asset").waitFor();
+  await ready(split);
+  await split.getByRole("checkbox", { name: "gate-broken.dat" }).press("Enter");
+  await split.getByRole("checkbox", { name: "gate-broken.dat" }).check();
+  await split.getByText("2 files go into the new asset").waitFor();
+  await ready(split);
+  // In a text field it does what it does everywhere.
+  await name.press("Enter");
+  await panel.getByRole("status").getByText("2 files were split off into Gate Parts.").waitFor();
+  assert.equal(changes.length, 2);
+});
+
 test("AC-U145 Escape closes no form that a person fills in", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const packId = await addPack(site.ctx, "Castle", [stone("Gate", "gate", "gate-open")]);

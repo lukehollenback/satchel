@@ -977,6 +977,7 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U144** A sound whose file could not be read says why, and not that the browser cannot play it. After a login it can be played without a reload.
 - **AC-U145** Escape does not close the open asset while a split or a merge is filled in, wherever the focus is.
 - **AC-U146** A picture that arrives does not make the page look through everything that it keeps, so a pack of 50,000 assets stays quick when all of it was scrolled through.
+- **AC-U150** Enter on a checkbox or a radio button in the forms for a split, a merge and "Choose License" does nothing. In a text field and on the button it sends the form, apart from the search for an asset.
 
 ### 11.3 Uploads
 
