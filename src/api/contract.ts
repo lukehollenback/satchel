@@ -246,6 +246,10 @@ export const errorSchema = z.strictObject({
     ]),
     /** A sentence for a person. */
     message: text.min(1),
+    /** What is wrong with each field of an edit that is not valid, by its name (spec §3.1). */
+    fields: z.record(text, text.min(1)).optional(),
+    /** What already has the name that was asked for. */
+    taken: z.strictObject({ id: idSchema, name: text }).optional(),
     /** Only with `names_refused`, when an upload is opened or committed (spec §11.3). */
     names: z
       .strictObject({

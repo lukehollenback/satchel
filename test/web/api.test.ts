@@ -195,3 +195,15 @@ test("AC-U46 an answer from before the session ended does not close the login", 
   await sendJson("POST", "/login", { password: "b" });
   assert.equal(connection.get().login, "none");
 });
+
+test("AC-U177 a refused edit says which fields, and who has the name", async (t) => {
+  const fields = { name: "Cannot be empty." };
+  const taken = { id: "01JZ0000000000000000000000", name: "Stone" };
+  answerWith(
+    t,
+    Response.json({ error: { code: "bad_request", message: "No.", fields } }, { status: 400 }),
+    Response.json({ error: { code: "conflict", message: "No.", taken } }, { status: 409 }),
+  );
+  assert.deepEqual((await failureOf(sendJson("PATCH", "/assets/1", {}))).fields, fields);
+  assert.deepEqual((await failureOf(sendJson("PATCH", "/tags/1", {}))).taken, taken);
+});
