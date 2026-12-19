@@ -15,6 +15,8 @@ import { useEditState } from "../use-edit.ts";
 import { useEditFocus } from "../use-edit-focus.ts";
 import { formatSize, STATUS_LABELS } from "../words.ts";
 import { PackEdit } from "./pack-edit.tsx";
+import { PackRestore } from "./pack-restore.tsx";
+import { PackReview } from "./pack-review.tsx";
 import { Purchase, purchaseIdOf } from "./purchase.tsx";
 
 type Archive = PackDetailsView["archives"][number];
@@ -44,7 +46,11 @@ export function PackHead({ pack, back }: PackHeadProps) {
       {back}
       <div className="pack-title">
         <h1 dir="auto">{name}</h1>
-        {!isEditing && <EditButton onClick={open} />}
+        {!isEditing && (
+          <PackReview pack={pack}>
+            <EditButton onClick={open} />
+          </PackReview>
+        )}
       </div>
       {isEditing ? <PackEdit key={id} pack={pack} /> : <Facts pack={pack} />}
       <ItemNotices items={pack.notices} on={{ type: "pack", id }} />
@@ -156,6 +162,7 @@ function Details({ pack }: { readonly pack: PackDetailsView }) {
               </li>
             ))}
           </ul>
+          <PackRestore pack={pack} />
         </section>
       )}
       {license !== null && <Purchase pack={pack} license={license} />}

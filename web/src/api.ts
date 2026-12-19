@@ -88,7 +88,10 @@ function isOfEarlierSession(error: unknown): boolean {
   return isRefused && connection.get().login === "none";
 }
 
-/** Changes something. It is sent once and never again by itself, which only uploads do (spec §11). */
+/**
+ * Changes something. It is sent once and never again by itself, which only uploads and the review of
+ * many packs do (spec §11).
+ */
 export function sendJson<T = void>(
   method: "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,

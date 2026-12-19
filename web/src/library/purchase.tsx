@@ -10,26 +10,17 @@ import { Link } from "../navigation.tsx";
 import { type Question, TwoPresses } from "../two-presses.tsx";
 import { dropEdit, useEdit, useEditState } from "../use-edit.ts";
 import { useEditFocus } from "../use-edit-focus.ts";
+import { ENTITLEMENT_LABELS, type EntitlementField } from "../words.ts";
 
 type Entitlement = NonNullable<PackDetailsView["entitlement"]>;
 type License = NonNullable<PackDetailsView["license"]>;
-type PurchaseField = Exclude<keyof Entitlement, "revision" | "licenseId" | "licenseName">;
 
 const MAX_RECEIPT = 2048;
 
-const LABELS: Readonly<Record<PurchaseField, string>> = {
-  store: "Seller",
-  account: "Account",
-  orderRef: "Order",
-  purchasedAt: "Bought",
-  seats: "Seats",
-  receipt: "Receipt",
-  notes: "Notes",
-};
-const FIELDS = Object.keys(LABELS) as readonly PurchaseField[];
+const FIELDS = Object.keys(ENTITLEMENT_LABELS) as readonly EntitlementField[];
 
 /** As the form has it, with an empty text for none. */
-type PurchaseForm = Readonly<Record<PurchaseField | "licenseId", string>>;
+type PurchaseForm = Readonly<Record<EntitlementField | "licenseId", string>>;
 
 /** What is typed about a purchase is kept under this, beside what is typed about the pack. */
 export const purchaseIdOf = (packId: string): string => `purchase ${packId}`;
@@ -82,7 +73,7 @@ function PurchaseView({ entitlement, license }: PurchaseViewProps) {
       )}
       {FIELDS.filter((field) => entitlement[field] !== null).map((field) => (
         <div key={field}>
-          <dt>{LABELS[field]}</dt>
+          <dt>{ENTITLEMENT_LABELS[field]}</dt>
           <dd dir="auto">{entitlement[field]}</dd>
         </div>
       ))}
@@ -93,7 +84,7 @@ function PurchaseView({ entitlement, license }: PurchaseViewProps) {
 function formOf(entitlement: Entitlement | null, license: License): PurchaseForm {
   const texts = FIELDS.map((field) => [field, String(entitlement?.[field] ?? "")]);
   return {
-    ...(Object.fromEntries(texts) as Record<PurchaseField, string>),
+    ...(Object.fromEntries(texts) as Record<EntitlementField, string>),
     licenseId: entitlement?.licenseId ?? license.id,
   };
 }
@@ -150,13 +141,17 @@ function PurchaseEdit({ pack, license }: PurchaseProps) {
       onSave={edit.save}
       onCancel={edit.cancel}
     >
-      <TextRow label={LABELS.store} maxLength={MAX_LABEL} {...field("store")} />
-      <TextRow label={LABELS.account} maxLength={MAX_LABEL} {...field("account")} />
-      <TextRow label={LABELS.orderRef} maxLength={MAX_LABEL} {...field("orderRef")} />
-      <TextRow label={LABELS.purchasedAt} maxLength={MAX_LABEL} {...field("purchasedAt")} />
-      <TextRow label={LABELS.seats} type="number" {...field("seats")} />
-      <TextRow label={LABELS.receipt} maxLength={MAX_RECEIPT} {...field("receipt")} />
-      <TextRow label={LABELS.notes} maxLength={MAX_PROSE} isLong {...field("notes")} />
+      <TextRow label={ENTITLEMENT_LABELS.store} maxLength={MAX_LABEL} {...field("store")} />
+      <TextRow label={ENTITLEMENT_LABELS.account} maxLength={MAX_LABEL} {...field("account")} />
+      <TextRow label={ENTITLEMENT_LABELS.orderRef} maxLength={MAX_LABEL} {...field("orderRef")} />
+      <TextRow
+        label={ENTITLEMENT_LABELS.purchasedAt}
+        maxLength={MAX_LABEL}
+        {...field("purchasedAt")}
+      />
+      <TextRow label={ENTITLEMENT_LABELS.seats} type="number" {...field("seats")} />
+      <TextRow label={ENTITLEMENT_LABELS.receipt} maxLength={MAX_RECEIPT} {...field("receipt")} />
+      <TextRow label={ENTITLEMENT_LABELS.notes} maxLength={MAX_PROSE} isLong {...field("notes")} />
       {entitlement !== null && entitlement.licenseId !== license.id && (
         <ChoiceRow label="License" choices={licenses} {...field("licenseId", nameOf)} />
       )}

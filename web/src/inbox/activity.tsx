@@ -9,6 +9,7 @@ import { Name } from "./item-frame.tsx";
 
 type RunningJob = Activity["running"][number];
 type RecentImport = Activity["imports"][number];
+type FailedRestore = Activity["failedRestores"][number];
 
 const MINUTE_MS = 60_000;
 
@@ -25,9 +26,10 @@ export function RecentActivity() {
 }
 
 function ActivityLists({ activity }: { readonly activity: Activity }) {
-  const { running, waiting, imports } = activity;
+  const { running, waiting } = activity;
+  const ended = listEnded(activity);
   useMinutes(running.length > 0);
-  const isQuiet = running.length === 0 && waiting === 0 && imports.length === 0;
+  const isQuiet = running.length === 0 && waiting === 0 && ended.length === 0;
   if (isQuiet) return <p className="quiet nothing-to-do">No Imports Yet</p>;
   return (
     <ul className="log">
@@ -39,10 +41,26 @@ function ActivityLists({ activity }: { readonly activity: Activity }) {
         </li>
       ))}
       {waiting > 0 && <li>{formatNumber(waiting)} Waiting</li>}
-      {imports.map((entry) => (
-        <ImportLine key={entry.archiveId} entry={entry} />
-      ))}
+      {ended.map((entry) =>
+        "archiveId" in entry ? (
+          <ImportLine key={entry.archiveId} entry={entry} />
+        ) : (
+          <FailedRestoreLine key={`restore ${entry.packId}`} entry={entry} />
+        ),
+      )}
     </ul>
+  );
+}
+
+/** Imports and failed restores in one list, the newest first. */
+function listEnded({
+  imports,
+  failedRestores,
+}: Activity): readonly (RecentImport | FailedRestore)[] {
+  const endOf = (entry: RecentImport | FailedRestore): string =>
+    "archiveId" in entry ? entry.finishedAt : entry.failedAt;
+  return [...imports, ...failedRestores].sort(
+    (a, b) => Date.parse(endOf(b)) - Date.parse(endOf(a)),
   );
 }
 
@@ -60,6 +78,8 @@ function useMinutes(isNeeded: boolean): void {
 const JOB_LABELS: ReadonlyMap<RunningJob["type"], string> = new Map([
   ["import-archive", "Importing"],
   ["apply-sidecar", "Applying the Sidecar"],
+  ["restore-sidecar", "Restoring"],
+  ["export-sidecars", "Exporting Sidecars"],
   ["save-license-copy", "Reading a License Page"],
 ]);
 
@@ -77,6 +97,20 @@ const STATE_LABELS: Readonly<Record<RecentImport["state"], string>> = {
   ignored: "Ignored",
   queued: "Waiting",
 };
+
+function FailedRestoreLine({ entry }: { readonly entry: FailedRestore }) {
+  const { packId, packName, failedAt, error } = entry;
+  return (
+    <li>
+      <Subject glyph="pack" name={packName} to={{ page: "pack", id: packId, filter: {} }} />
+      <span className="no">Restore Failed</span>
+      <span className="numbers">
+        <time dateTime={failedAt}>{formatTime(failedAt)}</time>
+      </span>
+      <p>{error}</p>
+    </li>
+  );
+}
 
 function ImportLine({ entry }: { readonly entry: RecentImport }) {
   const id = useId();

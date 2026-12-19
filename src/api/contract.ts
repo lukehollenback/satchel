@@ -5,6 +5,7 @@ import { ASSET_KINDS } from "../rules/kinds.ts";
 import { LICENSE_TERMS } from "../rules/license-terms.ts";
 import { isBlank } from "../rules/plain-text.ts";
 import { BLOCK_REASONS, POLICY_VALUES } from "../rules/policy.ts";
+import { MAX_RESTORED_PACKS } from "../rules/restores.ts";
 import { label, MAX_LABEL, optionalLine, prose } from "../rules/value-fields.ts";
 import { webAddressSchema } from "../rules/web-address.ts";
 
@@ -709,7 +710,10 @@ const inboxItemSchema = z.discriminatedUnion("type", [
     ...inboxItemFields,
     /** Their sidecars claim what only a person can say. A restore can keep that (spec §6.4). */
     type: z.literal("sidecar-claims"),
+    /** Only the one of the page in the details of a pack and of an asset. */
     packs: z.array(z.strictObject({ id: idSchema, name: text })).readonly(),
+    /** How many packs it is about, also where `packs` has one of them. */
+    packCount: count,
   }),
   z.strictObject({
     ...inboxItemFields,
@@ -1069,9 +1073,6 @@ export type Settings = z.infer<typeof settingsSchema>;
 
 /** It names each license of the pack, of which there can be a hundred. */
 const MAX_RESTORE_REVISION = 50_000;
-
-/** How many packs one request can restore, so that a person can look at what would change. */
-export const MAX_RESTORED_PACKS = 20;
 
 const differentPacks = <T>(idOf: (pack: T) => string) =>
   [

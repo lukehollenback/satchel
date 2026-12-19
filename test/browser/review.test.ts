@@ -1,0 +1,246 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { setPackStatus } from "../../src/query/packs.ts";
+import { openSite, type Site } from "../support/browser.ts";
+import { deferred } from "../support/deferred.ts";
+import { editPackShown } from "../support/edits.ts";
+import {
+  button,
+  clickTwice,
+  countChanges,
+  hold,
+  itemOf,
+  POLL_MS,
+  poll,
+  told,
+} from "../support/inbox-page.ts";
+import { endSessionAt, NO_PREVIEW, panelOf } from "../support/library-page.ts";
+import { addPack } from "../support/licenses.ts";
+
+const TEST_TIMEOUT = { timeout: 60_000 };
+const REVIEWED = "**/api/v1/packs/reviewed";
+const LOST = [/ERR_FAILED/];
+const TITLE = "Not Reviewed";
+
+async function addReady(site: Site, name: string): Promise<string> {
+  const id = await addPack(site.ctx, name);
+  await setPackStatus(site.ctx, id, "analyzed");
+  return id;
+}
+
+/** Changes something that a review would accept. */
+const rename = ({ ctx }: Site, id: string, name: string) => editPackShown(ctx, id, { name });
+
+async function statuses({ ctx }: Site): Promise<Record<string, string>> {
+  const rows = await ctx.db.selectFrom("packs").select(["name", "status"]).execute();
+  return Object.fromEntries(rows.map((row) => [row.name, row.status]));
+}
+
+test(
+  "AC-U183 only the packs that were left selected are marked as reviewed",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    for (const name of ["Castle", "Cave", "Desert"]) await addReady(site, name);
+    const page = await site.open("/inbox", { expected: [NO_PREVIEW] });
+    const item = itemOf(page, TITLE);
+    await button(item, "Review").click();
+    await button(item, "Mark 3 Packs as Reviewed").waitFor();
+    await item.getByLabel("Cave").uncheck();
+    // One that becomes ready now was not seen when the packs were selected.
+    await addReady(site, "Dungeon");
+    await poll(page);
+    await item.getByText("4 Packs", { exact: true }).waitFor();
+    assert.equal(await item.getByLabel("Dungeon").isChecked(), false);
+    await button(item, "Mark 2 Packs as Reviewed").click();
+    await told(page, "2 packs were marked as reviewed.").waitFor();
+    assert.deepEqual(await statuses(site), {
+      Castle: "reviewed",
+      Cave: "analyzed",
+      Desert: "reviewed",
+      Dungeon: "analyzed",
+    });
+
+    await button(item, "Review").click();
+    await button(item, "Select None").click();
+    assert.equal(await button(item, "Mark 0 Packs as Reviewed").isDisabled(), true);
+    await button(item, "Select All").click();
+    await item.getByRole("link", { name: "Cave" }).click();
+    await page.waitForURL("**/packs/*");
+    await page.goBack();
+    await button(item, "Mark 2 Packs as Reviewed").click();
+    await told(page, "2 packs were marked as reviewed.").waitFor();
+    await item.waitFor({ state: "detached" });
+  },
+);
+
+test("AC-U202 a pack that changed is marked and left out", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const castle = await addReady(site, "Castle");
+  const cave = await addReady(site, "Cave");
+  await addReady(site, "Desert");
+  const page = await site.open("/inbox");
+  const item = itemOf(page, TITLE);
+  await button(item, "Review").click();
+  await rename(site, castle, "Old Castle");
+  await poll(page);
+  const changed = item.getByRole("listitem").filter({ hasText: "Changed" });
+  await changed.filter({ hasText: "Old Castle" }).waitFor();
+  await button(item, "Mark 2 Packs as Reviewed").waitFor();
+  await item.getByLabel("Old Castle").check();
+  assert.equal(await changed.count(), 0);
+
+  // The page does not know of this one when it asks.
+  const asked = await hold(page, REVIEWED);
+  await button(item, "Mark 3 Packs as Reviewed").click();
+  await asked.arrived;
+  await rename(site, cave, "Old Cave");
+  asked.release();
+  await item.getByRole("alert").getByText("1 pack changed meanwhile and was left out.").waitFor();
+  await told(page, "2 packs were marked as reviewed.").waitFor();
+  assert.deepEqual(await statuses(site), {
+    "Old Castle": "reviewed",
+    "Old Cave": "analyzed",
+    Desert: "reviewed",
+  });
+  await changed.filter({ hasText: "Old Cave" }).waitFor();
+  await item.getByLabel("Old Cave").check();
+  await button(item, "Mark 1 Pack as Reviewed").click();
+  await item.waitFor({ state: "detached" });
+});
+
+test(
+  "AC-U201 a review whose answer is lost is asked for again and told once",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    for (const name of ["Castle", "Cave"]) await addReady(site, name);
+    const page = await site.open("/inbox", { expected: LOST });
+    const changes = countChanges(page);
+    const item = itemOf(page, TITLE);
+    await button(item, "Review").click();
+    const bodies: (string | null)[] = [];
+    const answered = deferred();
+    await page.route(REVIEWED, async (route) => {
+      bodies.push(route.request().postData());
+      if (bodies.length > 1) return route.fallback();
+      // The server does it, and nobody learns of it.
+      await route.fetch();
+      await answered.promise;
+      await route.abort();
+    });
+    const mark = button(item, "Mark 2 Packs as Reviewed");
+    await clickTwice(mark);
+    const running = button(item, "Marking 2 Packs…");
+    await running.waitFor();
+    assert.equal(await running.getAttribute("aria-disabled"), "true");
+    await running.click({ force: true });
+    answered.resolve();
+    // It waits until something is answered, which the look for news is.
+    const again = page.waitForResponse(REVIEWED);
+    await poll(page);
+    await again;
+    await told(page, "2 packs were marked as reviewed.").waitFor();
+    assert.deepEqual(changes, ["/api/v1/packs/reviewed", "/api/v1/packs/reviewed"]);
+    assert.equal(bodies[0], bodies[1]);
+  },
+);
+
+test("AC-U201 a review is not repeated after a login", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t, { env: { UI_PASSWORD: "correct horse" } });
+  for (const name of ["Castle", "Cave"]) await addReady(site, name);
+  const page = await site.open("/inbox", { expected: [/401 \(Unauthorized\)/] });
+  const logIn = async () => {
+    await page.getByLabel("Password").fill("correct horse");
+    await button(page, "Log In").click();
+  };
+  await logIn();
+  const changes = countChanges(page);
+  const item = itemOf(page, TITLE);
+  await button(item, "Review").click();
+  await item.getByLabel("Cave").uncheck();
+  await endSessionAt(page, REVIEWED);
+  await button(item, "Mark 1 Pack as Reviewed").click();
+  await logIn();
+  await item
+    .getByRole("alert")
+    .getByText(/^Your session had ended/)
+    .waitFor();
+  await page.clock.fastForward(4 * POLL_MS);
+  assert.deepEqual(changes.filter((path) => path.endsWith("/reviewed")).length, 1);
+  await button(item, "Mark 1 Pack as Reviewed").click();
+  await told(page, "1 pack was marked as reviewed.").waitFor();
+  assert.deepEqual(await statuses(site), { Castle: "reviewed", Cave: "analyzed" });
+});
+
+test("AC-U203 on its page only that pack is marked as reviewed", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  const castle = await addReady(site, "Castle");
+  const cave = await addPack(ctx, "Cave", ["Elm"]);
+  await setPackStatus(ctx, cave, "analyzed");
+  const page = await site.open(`/packs/${castle}`, { expected: [NO_PREVIEW] });
+  const notice = itemOf(page, TITLE);
+  assert.equal(await notice.locator(".fact").count(), 0);
+  await button(notice, "Mark as Reviewed").click();
+  await told(page, "Castle was marked as reviewed.").waitFor();
+  await notice.waitFor({ state: "detached" });
+  assert.deepEqual(await statuses(site), { Castle: "reviewed", Cave: "analyzed" });
+
+  const { id: elm } = await ctx.db
+    .selectFrom("assets")
+    .select("id")
+    .where("pack_id", "=", cave)
+    .executeTakeFirstOrThrow();
+  await page.goto(`/?asset=${elm}`);
+  const inPanel = panelOf(page).locator(".notice").filter({ hasText: TITLE });
+  await inPanel.getByRole("link", { name: "Cave" }).waitFor();
+  await button(inPanel, "Mark as Reviewed").click();
+  await inPanel.waitFor({ state: "detached" });
+  assert.equal((await statuses(site)).Cave, "reviewed");
+});
+
+test("AC-U203 the head of a pack marks it and sends it back", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const castle = await addPack(site.ctx, "Castle");
+  const page = await site.open(`/packs/${castle}`, { expected: [/409 \(Conflict\)/, NO_PREVIEW] });
+  const head = page.locator(".pack-title");
+  const names = () => head.getByRole("button").allTextContents();
+  const mark = button(head, "Mark as Reviewed");
+  const sendBack = button(head, "Send Back to Agents");
+  await mark.waitFor();
+  assert.deepEqual(await names(), ["Edit", "Mark as Reviewed"]);
+
+  // It is another pack by now than the one that the page shows.
+  const asked = await hold(page, REVIEWED);
+  await mark.click();
+  await asked.arrived;
+  await rename(site, castle, "Old Castle");
+  asked.release();
+  const alert = page.locator(".pack-head").getByRole("alert");
+  await alert.getByText("The pack changed meanwhile, so nothing was done.").waitFor();
+  await page.getByRole("heading", { level: 1, name: "Old Castle" }).waitFor();
+  assert.deepEqual(await statuses(site), { "Old Castle": "imported" });
+
+  await mark.focus();
+  await page.keyboard.press("Enter");
+  await sendBack.waitFor();
+  assert.deepEqual(await names(), ["Edit", "Send Back to Agents"]);
+  assert.equal(await page.locator("body:focus").count(), 0);
+  assert.deepEqual(await statuses(site), { "Old Castle": "reviewed" });
+  await sendBack.click();
+  await mark.waitFor();
+  assert.deepEqual(await statuses(site), { "Old Castle": "imported" });
+
+  // The notice has the one, so the head has only the other.
+  await setPackStatus(site.ctx, castle, "analyzed");
+  await page.reload();
+  await button(itemOf(page, TITLE), "Mark as Reviewed").waitFor();
+  assert.deepEqual(await names(), ["Edit", "Send Back to Agents"]);
+  await button(itemOf(page, TITLE), "Dismiss").click();
+  await mark.waitFor();
+  assert.deepEqual(await names(), ["Edit", "Mark as Reviewed", "Send Back to Agents"]);
+  await button(head, "Edit").click();
+  assert.equal(await mark.count(), 0);
+});

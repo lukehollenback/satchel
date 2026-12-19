@@ -631,6 +631,29 @@ button:is(:disabled, [aria-disabled="true"]) {
   color: var(--tile-warn-ink);
 }
 
+progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  appearance: none;
+  border: 0;
+  border-radius: var(--pill);
+  overflow: hidden;
+  background: var(--slot);
+}
+
+progress::-webkit-progress-bar {
+  background: var(--slot);
+}
+
+progress::-webkit-progress-value {
+  background: var(--act);
+}
+
+progress::-moz-progress-bar {
+  background: var(--act);
+}
+
 /* An answer that comes at once shows no word about waiting. */
 .loading {
   animation: appear 0s 400ms backwards;

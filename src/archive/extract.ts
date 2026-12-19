@@ -81,7 +81,7 @@ export async function listArchive(
   const budget = new Budget(options.limits);
   const archive = await openArchive(file, options, budget, createEntryCheck(budget, entries));
   await archive.close();
-  return listEntries(entries, file.label, budget);
+  return listEntries(planFiles(entries), budget);
 }
 
 /** The same for a folder pack. */
@@ -92,12 +92,11 @@ export async function listFolderPack(
   const entries: SourceEntry[] = [];
   const budget = new Budget(options.limits);
   await walkFolder(source, createEntryCheck(budget, entries));
-  return listEntries(entries, basename(source), budget);
+  return listEntries(planFiles(entries, "folder"), budget);
 }
 
 async function listEntries(
-  entries: readonly SourceEntry[],
-  label: string,
+  files: readonly PlannedFile[],
   budget: Budget,
 ): Promise<readonly ArchiveEntry[]> {
   // Counted as extracting them would be, because the names of deep folders fill the memory too.
@@ -107,7 +106,7 @@ async function listEntries(
   };
   const names = new PackNames(claim);
   const listed: ArchiveEntry[] = [];
-  for (const { entry, path } of planFiles(entries, label)) {
+  for (const { entry, path } of files) {
     const name = await names.claimFile(path, claim);
     listed.push({ path: name.path, size: entry.size });
   }
@@ -138,12 +137,7 @@ export function copyFolderPack(
   return withDestination(destination, options, async (run, root) => {
     const entries: SourceEntry[] = [];
     await walkFolder(source, createEntryCheck(run.budget, entries));
-    await writeFiles(
-      planFiles(entries, basename(source)),
-      new PackFolder(root, "", run.budget),
-      0,
-      run,
-    );
+    await writeFiles(planFiles(entries, "folder"), new PackFolder(root, "", run.budget), 0, run);
   });
 }
 
@@ -189,25 +183,28 @@ async function openArchive(
 ): Promise<OpenArchive> {
   const { path, label } = file;
   if (!isArchiveName(label)) {
-    throw new ArchiveError("corrupt", `"${shorten(label)}" is not a supported archive type.`);
+    throw new ArchiveError("corrupt", "The archive is of a type that is not supported.");
   }
-  if (extname(label).toLowerCase() === ".zip") return openZip(path, label, visit);
+  if (extname(label).toLowerCase() === ".zip") return openZip(path, visit);
   if (options.sevenZipPath === null) {
     throw new ArchiveError(
       "tool_missing",
-      `"${shorten(label)}" needs the 7-Zip binary. Set SEVENZIP_PATH to its location.`,
+      "The archive needs the 7-Zip binary. Set SEVENZIP_PATH to its location.",
     );
   }
-  return openSevenZip({ tool: options.sevenZipPath, path, label, budget }, visit);
+  return openSevenZip({ tool: options.sevenZipPath, path, budget }, visit);
 }
 
 /** Files only, leftovers dropped, a single wrapper folder removed, names made safe. */
-function planFiles(entries: readonly SourceEntry[], label: string): PlannedFile[] {
+function planFiles(
+  entries: readonly SourceEntry[],
+  source: "archive" | "folder" = "archive",
+): PlannedFile[] {
   const files = entries
     .map((entry) => ({ entry, segments: pathSegments(entry.path) }))
     .filter((file) => file.segments.length > 0);
   if (files.length === 0) {
-    throw new ArchiveError("empty", `"${shorten(label)}" holds no files.`);
+    throw new ArchiveError("empty", `The ${source} holds no files.`);
   }
   const wrapper = files[0]?.segments[0];
   const hasWrapper = files.every(
@@ -229,7 +226,7 @@ async function extractInto(
   const check = createEntryCheck(run.budget, entries);
   const archive = await openArchive(file, run.options, run.budget, check);
   try {
-    await writeFiles(planFiles(entries, file.label), folder, depth, run);
+    await writeFiles(planFiles(entries), folder, depth, run);
     await archive.finish();
   } finally {
     await archive.close();

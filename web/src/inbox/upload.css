@@ -141,28 +141,8 @@
 }
 
 .upload progress {
-  display: block;
   flex: 0 0 100%;
-  width: 100%;
-  height: 6px;
   margin-top: 4px;
-  appearance: none;
-  border: 0;
-  border-radius: var(--pill);
-  overflow: hidden;
-  background: var(--slot);
-}
-
-.upload progress::-webkit-progress-bar {
-  background: var(--slot);
-}
-
-.upload progress::-webkit-progress-value {
-  background: var(--act);
-}
-
-.upload progress::-moz-progress-bar {
-  background: var(--act);
 }
 
 @media (max-width: 520px) {

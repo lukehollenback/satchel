@@ -59,15 +59,22 @@ export function LicenseCard({ license, isOwn, policy }: LicenseCardProps) {
 export interface LicenseTermsProps {
   readonly terms: readonly Term[];
   readonly hasNotes: boolean;
+  /** Whether the words of the license are shown that an answer goes back to. */
+  readonly hasQuotes?: boolean;
   /** What the policy objects to. Those that are terms are marked (AC-U180). */
   readonly blockedBy?: PolicyVerdict["blockedBy"] | undefined;
 }
 
 /** Every term, also those that the license does not state (AC-L16). */
-export function LicenseTerms({ terms, hasNotes, blockedBy = [] }: LicenseTermsProps) {
+export function LicenseTerms({
+  terms,
+  hasNotes,
+  hasQuotes = false,
+  blockedBy = [],
+}: LicenseTermsProps) {
   return (
     <dl className="all-terms">
-      {terms.map(({ key, label, value, note }) => (
+      {terms.map(({ key, label, value, note, sourceText }) => (
         <div key={key}>
           <dt>
             <Glyph name={key} />
@@ -85,6 +92,11 @@ export function LicenseTerms({ terms, hasNotes, blockedBy = [] }: LicenseTermsPr
           {hasNotes && note !== null && (
             <dd className="term-note quiet" dir="auto">
               {note}
+            </dd>
+          )}
+          {hasQuotes && sourceText !== null && (
+            <dd className="term-note quiet" dir="auto">
+              <q>{sourceText}</q>
             </dd>
           )}
         </div>

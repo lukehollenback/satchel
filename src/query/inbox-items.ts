@@ -96,7 +96,10 @@ export type InboxItem = InboxItemBase &
       }
     | {
         readonly type: "sidecar-claims";
+        /** Only the one of the page in the details of a pack and of an asset. */
         readonly packs: readonly { readonly id: string; readonly name: string }[];
+        /** How many packs it is about, also where `packs` has one of them. */
+        readonly packCount: number;
       }
     | {
         readonly type: "file-missing";
@@ -501,6 +504,7 @@ async function findLostClaims({ db }: Context): Promise<readonly Notice[]> {
         ...aboutPacks(packs),
         canDismiss: true,
         packs,
+        packCount: packs.length,
       },
       packIds: packs.map((pack) => pack.id),
       licenseId: null,

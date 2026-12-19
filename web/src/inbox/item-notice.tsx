@@ -1,20 +1,29 @@
 import { type ReactNode, useState } from "react";
 
-import type { DecideRequest, DismissRequest, InboxItemView } from "../../../src/api/contract.ts";
+import type { DecideRequest, InboxItemView } from "../../../src/api/contract.ts";
 import type { Address } from "../address.ts";
 import { sendJson } from "../api.ts";
 import { FileName } from "../file-name.tsx";
 import { Link } from "../navigation.tsx";
 import { Notice, NoticeList, type NoticeSubject } from "../notice.tsx";
 import type { NoticeType } from "../notice-words.ts";
+import { reviewPack } from "../review.ts";
 import { formatCount, formatNumber, nameOfFile, type SubjectKind } from "../words.ts";
 import { ChooseLicense } from "./choose-license.tsx";
 import { type ItemAction, type Tell, useItemActions } from "./item-actions.tsx";
 import { ActionButton, Name } from "./item-frame.tsx";
-import { type LicenseChoice, useLicenseChoices } from "./license-choices.ts";
+import { dismissal } from "./item-requests.ts";
+import { licenseChoices } from "./license-choices.ts";
+import type { NoticeForm } from "./notice-forms.ts";
+import { RestoreNotice } from "./restore-notice.tsx";
+import { type OwnSidecar, packRestores } from "./restore-packs.ts";
+import { packReviews, ReviewPacks } from "./review-packs.tsx";
 import "./item-notice.css";
 
 type ItemOf<T extends InboxItemView["type"]> = Extract<InboxItemView, { readonly type: T }>;
+
+/** Those that open in place to decide about several packs. */
+type ItemWithPacks = ItemOf<"choose-license" | "ready-for-review" | "sidecar-claims">;
 
 /** The page that shows the notices. Null is the Inbox. */
 export type NoticePage =
@@ -45,11 +54,15 @@ export interface ItemNoticesProps {
 export function ItemNotices({ items, on, about, children }: ItemNoticesProps) {
   const [told, setTold] = useState<ReactNode>(null);
   const place = on === null ? "inbox" : `${on.type} ${on.id}`;
-  const choices = useLicenseChoices(place);
+  const forms = [
+    licenseChoices.useOpen(place),
+    packReviews.useOpen(place),
+    packRestores.useOpen(place),
+  ];
   const held = new Set(
     items.flatMap((item) => (item.type === "possible-update" ? [item.archiveId] : [])),
   );
-  const shown = withOpenChoices(items, choices).filter(
+  const shown = withOpenForms(items, forms).filter(
     (item) => about === undefined || item.about === about,
   );
   return (
@@ -68,7 +81,6 @@ export function ItemNotices({ items, on, about, children }: ItemNoticesProps) {
             place={place}
             tell={setTold}
             isHeld={item.type === "sidecar" && held.has(item.archiveId)}
-            choice={choices.get(item.key)}
           />
         ))}
       </NoticeList>
@@ -77,13 +89,16 @@ export function ItemNotices({ items, on, about, children }: ItemNoticesProps) {
 }
 
 /** What a person chooses in stays until they close it, also when it was settled elsewhere. */
-function withOpenChoices(
+function withOpenForms(
   items: readonly InboxItemView[],
-  choices: ReadonlyMap<string, LicenseChoice>,
+  forms: readonly ReadonlyMap<string, NoticeForm<ItemWithPacks | OwnSidecar>>[],
 ): readonly InboxItemView[] {
   const keys = new Set(items.map((item) => item.key));
-  const settled = [...choices.values()].filter(({ item }) => !keys.has(item.key));
-  return [...items, ...settled.map(({ item }) => ({ ...item, packs: [] }))];
+  const open = forms.flatMap((ofKind) => [...ofKind.values()]);
+  const settled = open.flatMap(({ item }) =>
+    "type" in item && !keys.has(item.key) ? [{ ...item, packs: [], packCount: 0 }] : [],
+  );
+  return [...items, ...settled];
 }
 
 interface NoticeOf<T extends InboxItemView["type"]> {
@@ -97,11 +112,9 @@ interface ItemNoticeProps extends Omit<NoticeOf<never>, "item"> {
   readonly place: string;
   /** Whether the archive of a sidecar still waits for a decision of its own. */
   readonly isHeld: boolean;
-  /** What the person chose in it so far, when it asks for a license and is open. */
-  readonly choice: LicenseChoice | undefined;
 }
 
-function ItemNotice({ item, on, place, tell, isHeld, choice }: ItemNoticeProps) {
+function ItemNotice({ item, on, place, tell, isHeld }: ItemNoticeProps) {
   const props = { on, tell };
   switch (item.type) {
     case "confirm-license":
@@ -114,7 +127,6 @@ function ItemNotice({ item, on, place, tell, isHeld, choice }: ItemNoticeProps) 
           onlyPackId={packOf(on)}
           subject={subjectOf(item, on)}
           tell={tell}
-          choice={choice}
         />
       );
     case "license-copy":
@@ -126,11 +138,23 @@ function ItemNotice({ item, on, place, tell, isHeld, choice }: ItemNoticeProps) 
     case "sidecar":
       return <SidecarProblem {...props} item={item} isHeld={isHeld} />;
     case "sidecar-claims":
-      return <SidecarClaims {...props} item={item} />;
+      return (
+        <RestoreNotice
+          item={item}
+          place={place}
+          subject={on === null ? subjectOf(item, on) : ownPack(item.packs[0], on)}
+          isHere={on !== null}
+          tell={tell}
+        />
+      );
     case "file-missing":
       return <FileMissing {...props} item={item} />;
     case "ready-for-review":
-      return <ReadyForReview {...props} item={item} />;
+      return on === null ? (
+        <ReviewPacks item={item} place={place} subject={subjectOf(item, on)} tell={tell} />
+      ) : (
+        <ReviewPack {...props} item={item} />
+      );
   }
 }
 
@@ -351,19 +375,6 @@ function SidecarProblem({ item, on, tell, isHeld }: SidecarProblemProps) {
   );
 }
 
-function SidecarClaims({ item, on, tell }: NoticeOf<"sidecar-claims">) {
-  const actions = useItemActions(item, "The notice", tell);
-  return (
-    <Notice
-      type={item.type}
-      subject={subjectOf(item, on)}
-      fact={formatCount(item.packs.length, "Pack")}
-      problem={actions.problem}
-      actions={<ActionButton label="Dismiss" actions={actions} action={dismissal(item)} />}
-    />
-  );
-}
-
 /** The asset when only one has lost files, and otherwise the pack. */
 function addressOfMissing({ about, subject, packId }: ItemOf<"file-missing">): Address {
   const pack = { page: "pack", id: packId, filter: {} } as const;
@@ -395,28 +406,41 @@ function FileMissing({ item, on, tell }: NoticeOf<"file-missing">) {
   );
 }
 
-function ReadyForReview({ item, on, tell }: NoticeOf<"ready-for-review">) {
-  const actions = useItemActions(item, "The review", tell);
-  // On the page of one pack, nobody expects to dismiss it for the others too.
-  const isForOthers = packOf(on) !== null && item.packCount > 1;
+/** On the page of a pack and of an asset, it is about that pack alone (AC-U203). */
+function ReviewPack({ item, on, tell }: NoticeOf<"ready-for-review">) {
+  const [pack] = item.packs;
+  const actions = useItemActions(item, <Name>{pack?.name ?? ""}</Name>, tell);
+  if (pack === undefined) return null;
   return (
     <Notice
       type={item.type}
-      subject={subjectOf(item, on)}
-      fact={formatCount(item.packCount, "Pack")}
+      subject={ownPack(pack, on)}
       problem={actions.problem}
       actions={
         <>
-          <Link to={{ page: "library", filter: { status: ["analyzed"] } }} className="act">
-            Review
-          </Link>
-          {!isForOthers && (
+          <ActionButton
+            isMain
+            label="Mark as Reviewed"
+            actions={actions}
+            action={{ send: () => reviewPack(pack), done: "was marked as reviewed." }}
+          />
+          {/* Nobody expects to dismiss it for the others too. */}
+          {item.packCount === 1 && (
             <ActionButton label="Dismiss" actions={actions} action={dismissal(item)} />
           )}
         </>
       }
     />
   );
+}
+
+/** The one pack of a notice about several, for which the page decides. Left out on its own page. */
+function ownPack(
+  pack: ItemWithPacks["packs"][number] | undefined,
+  on: NoticePage | null,
+): NoticeSubject | undefined {
+  if (pack === undefined || on?.type === "pack") return undefined;
+  return { glyph: "pack", name: pack.name, to: { page: "pack", id: pack.id, filter: {} } };
 }
 
 /** The beginning of a sentence about something with a name. */
@@ -438,13 +462,4 @@ function decision(
 ): ItemAction {
   const request: DecideRequest = { item: { key, fingerprint } };
   return { send: () => sendJson("POST", `/archives/${archiveId}/${name}`, request), done };
-}
-
-/** Names what the person saw, so that nothing else is dismissed (AC-U9). */
-function dismissal({ key, fingerprint }: InboxItemView): ItemAction {
-  const request: DismissRequest = { key, fingerprint };
-  return {
-    send: () => sendJson("POST", "/inbox/dismissals", request),
-    done: "was dismissed.",
-  };
 }

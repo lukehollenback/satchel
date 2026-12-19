@@ -9,16 +9,24 @@
 
 .pack-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: start;
-  gap: 10px;
+  gap: 4px 10px;
 }
 
 .pack-title > h1 {
   min-width: 0;
 }
 
-.pack-title > button {
-  flex: none;
+.pack-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pack-title > p {
+  flex: 0 0 100%;
+  margin: 0;
 }
 
 .pack-head > .facts {

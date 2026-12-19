@@ -10,7 +10,6 @@ import {
   type OpenArchive,
   readChecked,
   type SourceEntry,
-  shorten,
   type VisitEntry,
 } from "./source.ts";
 
@@ -30,8 +29,6 @@ const LONGEST_SIGNATURE = 8;
 export interface SevenZipRequest {
   readonly tool: string;
   readonly path: string;
-  /** The archive's name for error messages. */
-  readonly label: string;
   readonly budget: Budget;
   readonly idleMs?: number;
   readonly platform?: NodeJS.Platform;
@@ -46,8 +43,8 @@ export async function openSevenZip(
   request: SevenZipRequest,
   visit: VisitEntry,
 ): Promise<OpenArchive> {
-  const { budget, label } = request;
-  const type = await detectType(request.path, label);
+  const { budget } = request;
+  const type = await detectType(request.path);
   const folder = await createSevenZipFolder();
   try {
     const platform = request.platform ?? process.platform;
@@ -60,9 +57,8 @@ export async function openSevenZip(
         input,
         folder,
         idleMs: request.idleMs ?? IDLE_LIMIT_MS,
-        label,
       });
-    const contents = new ContentStream(run(["x", "-so"]), label, budget);
+    const contents = new ContentStream(run(["x", "-so"]), budget);
     const listing = decodeText(run(["l", "-slt", "-ba", "-sccUTF-8"]));
     for await (const listed of parseListing(listing)) visit(contents.add(listed));
     const close = async () => {
@@ -93,7 +89,7 @@ async function prepareInput(
   return basename(linkPath);
 }
 
-async function detectType(path: string, label: string): Promise<(typeof ARCHIVE_TYPES)[number]> {
+async function detectType(path: string): Promise<(typeof ARCHIVE_TYPES)[number]> {
   const file = await open(path, "r");
   try {
     const { buffer, bytesRead } = await file.read(Buffer.alloc(LONGEST_SIGNATURE), 0);
@@ -103,7 +99,7 @@ async function detectType(path: string, label: string): Promise<(typeof ARCHIVE_
   } finally {
     await file.close();
   }
-  throw new ArchiveError("corrupt", `"${shorten(label)}" is not a 7z or rar archive.`);
+  throw new ArchiveError("corrupt", "The archive is no 7z or rar file.");
 }
 
 async function* decodeText(chunks: AsyncIterable<Buffer>): AsyncGenerator<string> {
@@ -120,16 +116,14 @@ interface ListedContent {
 /** Cuts the output of `7z x -so`, which is the contents of all files in a row, back into files. */
 class ContentStream {
   readonly #output: AsyncGenerator<Buffer>;
-  readonly #label: string;
   readonly #budget: Budget;
   /** Only what it takes to read or skip a file, as there can be many that are not kept. */
   readonly #files: ListedContent[] = [];
   #nextFile = 0;
   #unread: Buffer = Buffer.alloc(0);
 
-  constructor(output: AsyncGenerator<Buffer>, label: string, budget: Budget) {
+  constructor(output: AsyncGenerator<Buffer>, budget: Budget) {
     this.#output = output;
-    this.#label = label;
     this.#budget = budget;
   }
 
@@ -148,7 +142,7 @@ class ContentStream {
   async finish(): Promise<void> {
     await this.#discardUntil(this.#files.length);
     if ((await this.#nextChunk()) !== null) {
-      throw new ArchiveError("corrupt", `"${shorten(this.#label)}" holds more than it lists.`);
+      throw new ArchiveError("corrupt", "The archive holds more than it lists.");
     }
   }
 
@@ -163,7 +157,7 @@ class ContentStream {
     for (let missing = this.#files[index]?.size ?? 0; missing > 0; ) {
       const chunk = await this.#nextChunk();
       if (chunk === null) {
-        throw new ArchiveError("corrupt", `"${shorten(this.#label)}" holds less than it lists.`);
+        throw new ArchiveError("corrupt", "The archive holds less than it lists.");
       }
       const part = chunk.subarray(0, missing);
       this.#unread = chunk.subarray(part.length);
@@ -176,7 +170,8 @@ class ContentStream {
     while (this.#nextFile < index) {
       const skipped = this.#nextFile;
       const entry = {
-        path: this.#label,
+        // Nobody kept its name.
+        path: `#${skipped + 1}`,
         crc32: this.#files[skipped]?.crc32 ?? null,
         open: async () => this.#readFile(skipped),
       };

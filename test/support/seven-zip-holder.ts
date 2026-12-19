@@ -23,7 +23,6 @@ const output = runSevenZip({
   input: "x",
   folder: process.cwd(),
   idleMs: 60_000,
-  label: "x",
 });
 const first = await output.next();
 // The pid is printed after the first output, so it is the process that is stalling.

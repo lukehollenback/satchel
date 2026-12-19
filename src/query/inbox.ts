@@ -104,6 +104,10 @@ function itemForPacks(item: InboxItem): (packId: string) => InboxItem {
     const packs = Map.groupBy(item.packs, (pack) => pack.id);
     return (packId) => ({ ...item, packs: packs.get(packId) ?? [] });
   }
+  if (item.type === "sidecar-claims") {
+    const packs = Map.groupBy(item.packs, (pack) => pack.id);
+    return (packId) => ({ ...item, packs: packs.get(packId) ?? [] });
+  }
   return () => item;
 }
 

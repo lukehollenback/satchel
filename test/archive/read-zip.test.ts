@@ -23,14 +23,14 @@ test("AC-I3 listing stops at the entry that is refused and reads no further", as
   await writeFile(archive, bytes);
   const refusal = new ArchiveError("too_many_files", "Too many.");
   const seen: string[] = [];
-  const listing = openZip(archive, "in.zip", (entry) => {
+  const listing = openZip(archive, (entry) => {
     seen.push(entry.path);
     if (seen.length === 3) throw refusal;
   });
   await assert.rejects(listing, (error) => error === refusal);
   assert.deepEqual(seen, ["0", "1", "2"]);
   await assert.rejects(
-    openZip(archive, "in.zip", () => {}),
+    openZip(archive, () => {}),
     { reason: "corrupt" },
   );
 });

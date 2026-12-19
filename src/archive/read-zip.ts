@@ -1,34 +1,24 @@
 import { type Entry, getFileNameLowLevel, openPromise, type ZipFile } from "yauzl";
 
-import {
-  asArchiveError,
-  type OpenArchive,
-  type SourceEntry,
-  shorten,
-  type VisitEntry,
-} from "./source.ts";
+import { asArchiveError, type OpenArchive, type SourceEntry, type VisitEntry } from "./source.ts";
 
 const UNIX_FILE_TYPE_MASK = 0o170000;
 const UNIX_SYMLINK = 0o120000;
 const UNICODE_PATH_FIELD = 0x7075;
 const UTF8_FLAG = 0x0800;
+const UNREADABLE = "The archive could not be read as a zip.";
 
 /**
  * Lists a zip's central directory. Contents are only read when an entry is opened, which can be
- * done in any order. `label` is the archive's name for error messages.
+ * done in any order.
  */
-export async function openZip(
-  path: string,
-  label: string,
-  visit: VisitEntry,
-): Promise<OpenArchive> {
-  const unreadable = `The zip archive "${shorten(label)}" could not be read.`;
+export async function openZip(path: string, visit: VisitEntry): Promise<OpenArchive> {
   let zip: ZipFile;
   try {
     // Names stay raw bytes so the decoding rules below apply, not the library's strict check.
     zip = await openPromise(path, { decodeStrings: false, autoClose: false });
   } catch (cause) {
-    throw asArchiveError(cause, unreadable);
+    throw asArchiveError(cause, UNREADABLE);
   }
   // Closing the file can fail after everything was read, when no one is listening any more.
   zip.on("error", () => {});
@@ -36,7 +26,7 @@ export async function openZip(
     for await (const entry of zip.eachEntry()) visit(toSourceEntry(zip, entry));
   } catch (cause) {
     zip.close();
-    throw asArchiveError(cause, unreadable);
+    throw asArchiveError(cause, UNREADABLE);
   }
   return { finish: async () => {}, close: async () => zip.close() };
 }

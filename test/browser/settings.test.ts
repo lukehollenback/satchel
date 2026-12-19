@@ -76,9 +76,14 @@ test("AC-U121 Settings says what is set", TEST_TIMEOUT, async (t) => {
   await password.getByText("Off", { exact: true }).waitFor();
   await noPassword(page).getByText("Anyone on the network can change the library.").waitFor();
   await password.getByText("UI_PASSWORD", { exact: true }).waitFor();
-  // Nothing but the theme can be changed here.
+  // Nothing of it can be changed here. The export only writes a backup.
   const controls = page.getByRole("main").locator("button, input, select, textarea");
-  assert.deepEqual(await controls.allTextContents(), ["System", "Light", "Dark"]);
+  assert.deepEqual(await controls.allTextContents(), [
+    "System",
+    "Light",
+    "Dark",
+    "Export Sidecars",
+  ]);
 });
 
 test("AC-U121 Settings says that a password is set", TEST_TIMEOUT, async (t) => {
