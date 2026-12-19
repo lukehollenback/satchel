@@ -8,16 +8,6 @@ import { TERM_VALUE_LABELS } from "../words.ts";
 type License = AssetDetailsView["license"];
 type Term = NonNullable<License>["terms"][number];
 
-/** The license that applies, with its state. It is confirmed on its own page and never here. */
-export function AppliedLicense({ license }: { readonly license: License }) {
-  return (
-    <p className="applied-license">
-      {license !== null && <LicenseLink license={license} />}
-      <LicenseStateLabel state={license?.state ?? "unknown"} hasCopy={license?.hasCopy ?? null} />
-    </p>
-  );
-}
-
 function LicenseLink({ license: { id, name } }: { readonly license: NonNullable<License> }) {
   return (
     <Link to={{ page: "license", id, filter: {} }} dir="auto">
@@ -50,7 +40,7 @@ export function LicenseCard({ license, isOwn }: LicenseCardProps) {
 }
 
 /** Every term, also those that the license does not state (AC-L16). */
-export function LicenseTerms({ terms }: { readonly terms: readonly Term[] }) {
+function LicenseTerms({ terms }: { readonly terms: readonly Term[] }) {
   return (
     <dl className="all-terms">
       {terms.map(({ key, label, value, note }) => (

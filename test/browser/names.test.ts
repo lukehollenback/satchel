@@ -182,7 +182,7 @@ test("AC-U2 what opens on the page of a pack has names", MODEL_TIMEOUT, async (t
     ["Square", ".stage model-viewer"],
     ["Castle Walk", ".stage img"],
   ] as const) {
-    await page.locator(`[data-asset][aria-label^="${name},"]`).click();
+    await page.locator(`[data-asset][aria-label="${name}"]`).click();
     await panelOf(page).getByRole("heading", { level: 1, name }).waitFor();
     await panelOf(page).locator(shown).first().waitFor();
     await assertNamed(page, `The asset "${name}"`);

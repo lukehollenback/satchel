@@ -3,6 +3,7 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import type { TagsView } from "../../../src/api/contract.ts";
 import { foldName } from "../../../src/rules/words.ts";
 import { MAX_TAG } from "../address.ts";
+import { Glyph } from "../glyph.tsx";
 import { useFocusHandedOn } from "../hand-on-focus.ts";
 import { useRead } from "../queries.ts";
 import { formatCount, formatNumber } from "../words.ts";
@@ -64,18 +65,21 @@ export function TagField({ given, onAdd }: TagFieldProps) {
       ref={form}
       onSubmit={(event) => {
         event.preventDefault();
+        // The button goes away with the text.
+        form.current?.querySelector("input")?.focus();
         add(offered[at]?.name ?? text.trim());
       }}
     >
       <div className="add-tag">
+        <Glyph name="tag" />
         <input
-          name="tag"
           role="combobox"
           aria-label="Tag"
           aria-autocomplete="list"
           aria-expanded={isShown}
           aria-controls={listId}
           aria-activedescendant={at === -1 ? undefined : `${listId}-${at}`}
+          placeholder="Add Tag"
           autoComplete="off"
           maxLength={MAX_TAG}
           value={text}
@@ -83,9 +87,11 @@ export function TagField({ given, onAdd }: TagFieldProps) {
           onKeyDown={press}
           onBlur={() => setIsOpen(false)}
         />
-        <button type="submit" className="plain">
-          Add Tag
-        </button>
+        {text.trim() !== "" && (
+          <button type="submit" className="plain" aria-label="Add Tag">
+            Add
+          </button>
+        )}
       </div>
       <div id={listId} role="listbox" aria-label="Tags" className="offered" hidden={!isShown}>
         {offered.map(({ name, count }, index) => (
@@ -97,7 +103,7 @@ export function TagField({ given, onAdd }: TagFieldProps) {
             role="option"
             tabIndex={-1}
             aria-selected={index === at}
-            aria-label={`${name}, ${formatCount(count, "asset")}`}
+            aria-label={`${name}, ${formatCount(count, "Asset")}`}
             className="choice"
             ref={(option) => {
               if (index === at) option?.scrollIntoView({ block: "nearest" });

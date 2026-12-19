@@ -131,7 +131,7 @@ test("AC-U95 the page of a pack shows what is known about it", TEST_TIMEOUT, asy
   await main.getByText("Walls for a castle.").waitFor();
   await main.getByText("castle.zip").waitFor();
   await main.getByText("License.txt").waitFor();
-  await page.getByRole("link", { name: "Back to Library" }).click();
+  await page.getByRole("link", { name: "← Library" }).click();
   await page.waitForURL((url) => url.pathname === "/");
 });
 
@@ -278,23 +278,23 @@ test(
     const packId = await addPack(site.ctx, "Castle", [...plainAssets(6), ...gems]);
     await addPack(site.ctx, "Other", [{ name: "Horn", paths: ["horn.dat"], kind: "audio_sfx" }]);
     const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
-    await status(page, "10 assets").waitFor();
+    await status(page, "10 Assets").waitFor();
     const choice = (name: string) =>
       page.getByRole("complementary", { name: "Filters" }).getByRole("button", { name });
     await choice("Icons 4").click();
-    await status(page, "4 assets").waitFor();
+    await status(page, "4 Assets").waitFor();
     // What no asset of the pack is cannot be chosen.
     assert.equal(await choice("Sounds").count(), 0);
     await until(async () => (await assets(page).count()) === 4, "the icons");
     await page.getByRole("searchbox", { name: "Search Pack" }).fill("gem 2");
-    await status(page, "1 asset").waitFor();
+    await status(page, "1 Asset").waitFor();
     await page.waitForURL(new RegExp(`/packs/${packId}\\?query=gem\\+2&kind=icon$`));
     await page.reload();
-    await status(page, "1 asset").waitFor();
+    await status(page, "1 Asset").waitFor();
     await page.getByRole("searchbox").fill("nothing at all");
     await page.getByRole("heading", { name: "Nothing Matches" }).waitFor();
     await page.getByRole("button", { name: "Clear Search and Filters" }).click();
-    await status(page, "10 assets").waitFor();
+    await status(page, "10 Assets").waitFor();
     assert.equal(new URL(page.url()).search, "");
   },
 );
@@ -442,7 +442,7 @@ test("AC-U26 back leads to the place in a pack that a person left", TEST_TIMEOUT
   await until(async () => (await seen(page)).includes(first), "the start of the search");
   await scrollTo(page, 2500);
   await untilGoneFrom(page, first);
-  await page.getByRole("link", { name: "Back to Library" }).click();
+  await page.getByRole("link", { name: "← Library" }).click();
   await page.getByRole("link", { name: "Castle", exact: true }).click();
   await until(async () => (await seen(page)).includes(first), "the start of the pack");
 });
@@ -652,7 +652,7 @@ test(
     assert.equal(await assets(page).count(), 7);
     await page.unrouteAll();
     await page.getByRole("button", { name: "Count Again" }).click();
-    await status(page, "4 assets").waitFor();
+    await status(page, "4 Assets").waitFor();
     await page.getByRole("button", { name: "Try Again" }).click();
     await untilCells(4);
   },
@@ -664,7 +664,7 @@ test("a pack that is gone says so", TEST_TIMEOUT, async (t) => {
     expected: [/404 \(Not Found\)/, NO_PREVIEW],
   });
   await page.getByRole("main").getByRole("alert").waitFor();
-  await page.getByRole("link", { name: "Back to Library" }).waitFor();
+  await page.getByRole("link", { name: "← Library" }).waitFor();
 });
 
 for (const list of ["pack", "library"] as const) {

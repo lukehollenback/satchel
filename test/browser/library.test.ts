@@ -63,16 +63,16 @@ test("AC-U5 a search shows the packs with a match, the best first", TEST_TIMEOUT
   await addPack(site.ctx, "Zeta", [...plain(40, "Wall"), ...plain(5)]);
   const page = await site.open("/", { viewport: DESKTOP });
   await waitForPacks(page, ["Alpha", "Beta", "Zeta"]);
-  await status(page, "50 assets in 3 packs").waitFor();
+  await status(page, "50 Assets in 3 Packs").waitFor();
 
   await search(page).fill("wall");
   await waitForPacks(page, ["Zeta", "Alpha"]);
-  await status(page, "41 assets in 2 packs").waitFor();
+  await status(page, "41 Assets in 2 Packs").waitFor();
   const zeta = shelfOf(page, "Zeta");
-  await zeta.getByText("40 assets", { exact: true }).waitFor();
+  await zeta.getByTitle("40 Assets", { exact: true }).waitFor();
   const names = await attributesOf(cellsIn(zeta), "aria-label");
   assert.ok(names.length > 20 && names.every((name) => name?.startsWith("Wall ")));
-  await shelfOf(page, "Alpha").getByText("1 asset", { exact: true }).waitFor();
+  await shelfOf(page, "Alpha").getByTitle("1 Asset", { exact: true }).waitFor();
   assert.equal(await cellsIn(shelfOf(page, "Alpha")).count(), 1);
 
   await zeta.getByRole("link", { name: "Show All 40" }).click();
@@ -219,45 +219,47 @@ test("AC-U25 / goes to the search and Escape closes the open asset", TEST_TIMEOU
   assert.equal(await search(page).inputValue(), "a/b");
 });
 
-test("an unconfirmed license is marked on the shelf and on each cell", TEST_TIMEOUT, async (t) => {
+test("a shelf has the facts of its pack and nothing of its license", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
-  const [one = assert.fail(), two = assert.fail()] = plain(2);
-  await addPack(site.ctx, "Asked", [one, two], { license: "proposed" });
-  await addPack(site.ctx, "Bare", [one]);
-  await addPack(site.ctx, "Clear", [one, { ...two, license: "proposed" }], {
-    license: "confirmed",
+  const license = "proposed";
+  await addPack(site.ctx, "Castle", plain(2), { collection: "Buildings", license });
+  await site.ctx.db.updateTable("packs").set({ vendor: "Stone Works" }).execute();
+  for (const viewport of [DESKTOP, PHONE]) {
+    const page = await site.open("/", { viewport });
+    const head = shelfOf(page, "Castle").locator(".head");
+    const notices = head.getByTitle(/^\d+ Notices?$/);
+    for (const fact of [
+      head.getByRole("heading", { name: "Castle" }),
+      head.getByText("Stone Works", { exact: true }),
+      head.getByText("Buildings", { exact: true }),
+      head.getByTitle("2 Assets", { exact: true }),
+      notices,
+    ]) {
+      await fact.waitFor();
+    }
+    assert.doesNotMatch(await head.innerText(), /license|confirmed/i);
+    assert.equal(await head.locator(".mark").count(), 0);
+    // Of a finger, on a phone.
+    await head.click({ position: { x: 40, y: (await boxOf(head)).height - 4 }, trial: true });
+    await page.close();
+  }
+});
+
+test("AC-U166 a cell has a corner only when its asset has a notice", TEST_TIMEOUT, async (t) => {
+  const picture = await makePng(16, 16);
+  const site = await openSite(t, {
+    archives: { "castle.zip": { "Arch.png": picture, "Gate.png": picture, "Wall.png": picture } },
   });
+  // Nobody confirmed a license of this pack, which marks none of them.
+  const gate = site.ctx.db.updateTable("files").where("rel_path", "like", "%Gate.png");
+  await gate.set({ missing: 1 }).execute();
   const page = await site.open("/");
-  const look = async (name: string) => {
-    const shelf = shelfOf(page, name);
-    await shelf.waitFor();
-    const cells = await cellsIn(shelf).all();
-    return {
-      line: await shelf.locator(".license-state").innerText(),
-      cells: await Promise.all(cells.map((cell) => cell.getAttribute("aria-label"))),
-      corners: await page.evaluate<boolean[]>(
-        `[...document.querySelectorAll('[aria-label="Assets of ${name}"] a')].map(
-          (cell) => getComputedStyle(cell, "::after").content !== "none")`,
-      ),
-    };
-  };
-  const asked = await look("Asked");
-  assert.equal(asked.line, "Not Confirmed");
-  assert.deepEqual(asked.cells, [
-    "Stone 0, license not confirmed, license copy missing",
-    "Stone 1, license not confirmed, license copy missing",
-  ]);
-  assert.deepEqual(asked.corners, [true, true]);
-  const bare = await look("Bare");
-  assert.equal(bare.line, "No License");
-  assert.deepEqual([bare.cells, bare.corners], [["Stone 0, no license"], [true]]);
-  const clear = await look("Clear");
-  assert.equal(clear.line, "Confirmed");
-  assert.deepEqual(clear.cells, [
-    "Stone 0, license copy missing",
-    "Stone 1, license not confirmed, license copy missing",
-  ]);
-  assert.deepEqual(clear.corners, [false, true]);
+  const castle = page.locator("[data-shelf]");
+  await castle.getByTitle(/Notices?$/).waitFor();
+  const names = (await attributesOf(cellsIn(castle), "aria-label")).toSorted();
+  assert.deepEqual(names, ["Arch", "Gate, Notice", "Wall"]);
+  const corners = page.locator("[data-asset]").filter({ has: page.locator(".corner") });
+  assert.deepEqual(await attributesOf(corners, "aria-label"), ["Gate, Notice"]);
 });
 
 test("AC-U27 clearing search and filters shows all again", TEST_TIMEOUT, async (t) => {
@@ -291,7 +293,7 @@ test("AC-U27 clearing search and filters shows all again", TEST_TIMEOUT, async (
   await page.getByRole("button", { name: "Clear Search and Filters" }).click();
   await waitForPacks(page, ["Castle", "Jewels"]);
   assert.equal(new URL(page.url()).search, "");
-  await status(page, "7 assets in 2 packs").waitFor();
+  await status(page, "7 Assets in 2 Packs").waitFor();
 
   await page.getByRole("combobox", { name: "Tag" }).fill("Old");
   await page.keyboard.press("Enter");
@@ -307,16 +309,80 @@ test("AC-U27 clearing search and filters shows all again", TEST_TIMEOUT, async (
   assert.equal(await search(page).inputValue(), "");
 });
 
-test("AC-U153 the filters say how many assets they show", TEST_TIMEOUT, async (t) => {
+test("AC-U153 AC-U170 AC-U171 the filters are a sheet on a phone", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const gems = plain(4, "Gem").map((asset) => ({ ...asset, kind: "icon" as const }));
   await addPack(site.ctx, "Castle", [...plain(1), ...gems]);
-  const page = await site.open("/", { viewport: PHONE });
-  await page.getByRole("button", { name: "Filters", exact: true }).click();
-  const filters = page.getByRole("complementary", { name: "Filters" });
-  await filters.getByRole("button", { name: "Show 5 Assets", exact: true }).waitFor();
-  await filters.getByRole("button", { name: "Sprites 1" }).click();
-  await filters.getByRole("button", { name: "Show 1 Asset", exact: true }).waitFor();
+  const page = await site.open("/?query=castle", { viewport: PHONE });
+  const opener = page.getByRole("banner").getByRole("button", { name: /^Filters/ });
+  const sheet = page.getByRole("dialog", { name: "Filters" });
+  const inSheet = (name: string | RegExp) => sheet.getByRole("button", { name, exact: true });
+  const isClosed = async (): Promise<void> => {
+    await sheet.waitFor({ state: "detached" });
+    assert.match((await page.evaluate<string>("document.activeElement.ariaLabel")) ?? "", /^Filt/);
+  };
+  assert.equal(await sheet.count(), 0);
+
+  await opener.click();
+  await inSheet("Show 5 Assets").waitFor();
+  const { x, y, width, height } = await boxOf(sheet);
+  assert.deepEqual([x, width, Math.round(y + height)], [0, PHONE.width, PHONE.height]);
+  assert.equal(await inSheet("Clear").count(), 0, "Nothing is set.");
+  await inSheet(/^Sprites 1/).click();
+  await inSheet("Show 1 Asset").click();
+  await isClosed();
+  // The button says how many are set, for the eye and for the ear.
+  assert.equal(await opener.getAttribute("aria-label"), "Filters, 1 Set");
+  assert.equal(await opener.innerText(), "1");
+
+  await opener.click();
+  await inSheet(/^Icons 4/).click();
+  await page.waitForURL(/kind=sprite&kind=icon$/);
+  // It clears what is set here, and not what was typed into the search.
+  await inSheet("Clear").click();
+  await page.waitForURL(/\/\?query=castle$/);
+  await inSheet("Show 5 Assets").waitFor();
+  await inSheet("Close").click();
+  await isClosed();
+  await opener.click();
+  await sheet.waitFor();
+  await page.keyboard.press("Escape");
+  await isClosed();
+  await opener.click();
+  await sheet.waitFor();
+  await page.mouse.click(PHONE.width / 2, 5);
+  await isClosed();
+});
+
+test("AC-U169 all that is pressed in the library fits a finger", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const collection = "A Collection With a Name That Takes More Than One Line of a Sheet";
+  const packId = await addPack(site.ctx, "Castle", plain(90), { collection, tags: ["old"] });
+  const source = { source_url: "https://store.example/castle", vendor: "Stone Works" };
+  await site.ctx.db.updateTable("packs").set(source).execute();
+  for (const width of [320, 390, 900]) {
+    const page = await site.open("about:blank", { viewport: { width, height: 800 } });
+    for (const path of ["/?tag=old", `/packs/${packId}?tag=old`]) {
+      await page.goto(path);
+      await cellsIn(page.getByRole("main")).first().waitFor();
+      const low = () =>
+        page.evaluate<readonly string[]>(`[
+          ...document.querySelectorAll("main, .filters"),
+        ].flatMap((part) => [...part.querySelectorAll("a, button, summary, input, label")])
+          .filter((one) => one.checkVisibility({ visibilityProperty: true }))
+          .filter((one) => !one.matches(".shelf .name, label input, [type=range]"))
+          .filter((one) => one.getBoundingClientRect().height < 40)
+          .map((one) => one.outerHTML.slice(0, 120))`);
+      assert.deepEqual(await low(), [], `${path} at ${width} px`);
+      await page.getByRole("button", { name: "Filters, 1 Set" }).click();
+      await page.getByRole("button", { name: "Close", exact: true }).waitFor();
+      assert.deepEqual(await low(), [], `the filters of ${path} at ${width} px`);
+      const fits = `[...document.querySelectorAll("main, .filters")].every(
+        (one) => one.scrollWidth <= one.clientWidth)`;
+      assert.ok(await page.evaluate(fits), `Nothing is cut off in ${path} at ${width} px.`);
+    }
+    await page.close();
+  }
 });
 
 test("AC-U27 an old answer never replaces a newer one", TEST_TIMEOUT, async (t) => {
@@ -349,7 +415,7 @@ test("AC-U27 an old answer never replaces a newer one", TEST_TIMEOUT, async (t) 
   // A request that is sent and answered after the old ones.
   await page.evaluate('fetch("/api/v1/session").then((response) => response.text())');
   await waitForPacks(page, ["Forest"]);
-  await status(page, "3 assets in 1 pack").waitFor();
+  await status(page, "3 Assets in 1 Pack").waitFor();
 });
 
 test("AC-U28 an empty library says how to add the first pack", TEST_TIMEOUT, async (t) => {
@@ -357,16 +423,15 @@ test("AC-U28 an empty library says how to add the first pack", TEST_TIMEOUT, asy
   const page = await site.open("/?query=wall");
   await page.getByRole("heading", { name: "Add Your First Pack" }).waitFor();
   await page.getByText(site.root, { exact: false }).waitFor();
-  assert.match(await page.locator("main").innerText(), /downloads folder is .*downloads/);
+  assert.match(await page.locator("main").innerText(), /Downloads Folder .*downloads/);
   assert.equal(await page.getByText("Nothing Matches").count(), 0);
   // Who uses Satchel from another computer cannot reach that folder.
-  await page.getByRole("main").getByRole("link", { name: "Inbox" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Upload" }).click();
   await page.getByRole("button", { name: "Choose Files" }).waitFor();
 
   await addPack(site.ctx, "Castle", plain(3));
   await page.goto("/?query=wall");
   await page.getByRole("heading", { name: "Nothing Matches" }).waitFor();
-  await page.getByText("to see all 3 assets").waitFor();
   assert.equal(await page.getByText("Add Your First Pack").count(), 0);
 });
 
@@ -387,18 +452,19 @@ test("AC-U29 a hostile name is text and stays inside its box", TEST_TIMEOUT, asy
     for (const name of names) {
       const shelf = page.locator("[data-shelf]").filter({ hasText: name });
       const outer = await boxOf(shelf);
-      const state = shelf.getByText("No License", { exact: true });
       for (const inner of [
         shelf.getByRole("heading"),
         shelf.locator(".total"),
-        state,
+        // A scan finds sooner or later that the files of this test are not there.
+        ...(await shelf.locator(".open-notices").all()),
         cellsIn(shelf),
       ]) {
         const box = await boxOf(inner);
         assert.ok(box.x >= outer.x - 1 && box.x + box.width <= outer.x + outer.width + 1);
         assert.ok(box.y >= outer.y - 1 && box.y + box.height <= outer.y + outer.height + 1);
       }
-      assert.equal(await cellsIn(shelf).getAttribute("aria-label"), `${name}, no license`);
+      const label = (await cellsIn(shelf).getAttribute("aria-label")) ?? "";
+      assert.equal(label.replace(/, Notice$/, ""), name);
     }
     const main = 'document.querySelector("main")';
     assert.ok(await page.evaluate(`${main}.scrollWidth <= ${main}.clientWidth`));
@@ -428,9 +494,9 @@ test("AC-U1 only shelves near the view are in the page", TEST_TIMEOUT, async (t)
       const known = await page.evaluate<readonly { y: number; height: number }[]>(
         `[...document.querySelectorAll("[data-shelf]")].map((shelf) => shelf.getBoundingClientRect().toJSON())`,
       );
-      const isFull = known.some(({ y, height }) => y + height >= view.bottom) || top > 69 * 150;
+      const isFull = known.some(({ y, height }) => y + height >= view.bottom);
       return (
-        isFull &&
+        (isFull || (await packNames(page).allTextContents()).includes("Pack 70")) &&
         known.every(({ y, height }) => y < view.bottom + MARGIN && y + height > view.top - MARGIN)
       );
     }, `the shelves at ${top}`);
@@ -460,7 +526,7 @@ test("AC-U26 back from a pack, the library is at the same place", TEST_TIMEOUT, 
 
   for (const goBack of [
     () => page.goBack(),
-    () => page.getByRole("link", { name: "Back to Library" }).click(),
+    () => page.getByRole("link", { name: "← Library" }).click(),
   ]) {
     await page.getByRole("link", { name, exact: true }).click();
     await page.getByRole("heading", { level: 1, name }).waitFor();
@@ -479,7 +545,7 @@ test("AC-U26 back from a pack, the library is at the same place", TEST_TIMEOUT, 
   assert.ok((await boxOf(cellsIn(page.locator("main")).first())).height > 120);
 
   await search(page).fill("stone");
-  await status(page, "210 assets in 70 packs").waitFor();
+  await status(page, "210 Assets in 70 Packs").waitFor();
   await until(async () => (await firstInView()) === "0", "the start of the new list");
   await page.reload();
   assert.equal(await page.getByRole("slider", { name: "Size" }).inputValue(), "132");
@@ -618,14 +684,14 @@ test(
     const site = await openSite(t);
     await addPacks(site, 59);
     const page = await site.open("/?query=stone", { viewport: DESKTOP });
-    await status(page, "177 assets in 59 packs").waitFor();
+    await status(page, "177 Assets in 59 Packs").waitFor();
     await addPack(site.ctx, "Quarry", plain(30));
     const found = await readShelves(page);
     assert.equal(new Set(found).size, found.length, "Each pack is there once.");
     for (let n = 1; n <= 59; n += 1) assert.ok(found.includes(`Pack ${n}`), `Pack ${n}`);
 
     await page.goto("/");
-    await status(page, "207 assets in 60 packs").waitFor();
+    await status(page, "207 Assets in 60 Packs").waitFor();
     // One that was shown moves behind what is read, and one that was not read moves before it.
     await rename(site, "Pack 1", "Zebra");
     await rename(site, "Pack 59", "Amber");
@@ -768,8 +834,8 @@ test("AC-U105 a cleared search starts at the top", TEST_TIMEOUT, async (t) => {
     await until(async () => /^Pack (?!1$)/.test(await firstInView(page)), "the scroll");
   };
   for (const [query, found] of [
-    ["stone", "75 assets in 25 packs"],
-    ["zzz", "0 assets in 0 packs"],
+    ["stone", "75 Assets in 25 Packs"],
+    ["zzz", "0 Assets in 0 Packs"],
   ] as const) {
     await scrollAway();
     await search(page).fill(query);
@@ -814,7 +880,7 @@ test(
     await waitForPacks(page, ["Castle"]);
     await page.unrouteAll();
     await page.getByRole("button", { name: "Count Again" }).click();
-    await status(page, "4 assets in 1 pack").waitFor();
+    await status(page, "4 Assets in 1 Pack").waitFor();
     await page.getByRole("button", { name: "Try Again" }).click();
     await waitForPacks(page, ["Forest"]);
   },
@@ -830,7 +896,7 @@ test(
       { name: "Notes", paths: ["notes.dat"], status: "ignored" },
     ]);
     const page = await site.open("/?status=ignored");
-    await status(page, "1 asset in 1 pack").waitFor();
+    await status(page, "1 Asset in 1 Pack").waitFor();
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     const field = page.getByRole("combobox", { name: "Tag" });
     await button("Ignored Remove").click();
@@ -914,11 +980,11 @@ test(
     await field.pressSequentially("st");
     await options.nth(2).waitFor();
     const offered = () => attributesOf(options, "aria-label");
-    assert.deepEqual(await offered(), ["stone, 2 assets", "Stone Age, 1 asset", "steel, 1 asset"]);
+    assert.deepEqual(await offered(), ["stone, 2 Assets", "Stone Age, 1 Asset", "steel, 1 Asset"]);
     assert.equal(await marked.count(), 0);
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowDown");
-    assert.equal(await marked.getAttribute("aria-label"), "Stone Age, 1 asset");
+    assert.equal(await marked.getAttribute("aria-label"), "Stone Age, 1 Asset");
     assert.equal(
       await field.getAttribute("aria-activedescendant"),
       await marked.getAttribute("id"),
@@ -926,13 +992,13 @@ test(
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("Enter");
     await page.waitForURL(/\?tag=stone$/);
-    await status(page, "2 assets in 1 pack").waitFor();
+    await status(page, "2 Assets in 1 Pack").waitFor();
     assert.equal(await field.inputValue(), "");
 
     // What is chosen is not offered again, and Escape closes only the list.
     await field.pressSequentially("stone");
     await options.first().waitFor();
-    assert.deepEqual(await offered(), ["Stone Age, 1 asset"]);
+    assert.deepEqual(await offered(), ["Stone Age, 1 Asset"]);
     await page.keyboard.press("Escape");
     await options.first().waitFor({ state: "hidden" });
     assert.equal(await field.inputValue(), "stone");
@@ -1042,8 +1108,9 @@ test("AC-U165 an asset opens and closes without a change of any cell", {
           }
           const side = await boxOf(panel);
           assert.ok(side.width >= 300, `The panel has ${side.width} px, ${what}`);
-          const edge = Math.max(...(await cellsInView(page)).map((one) => one.x + one.width));
-          assert.ok(edge <= side.x && side.x - edge < 40, `${edge} beside ${side.x}, ${what}`);
+          const list = await boxOf(page.locator(path === "/" ? ".shelves" : ".found .cells"));
+          const edge = list.x + list.width;
+          assert.ok(edge <= side.x && side.x - edge < 20, `${edge} beside ${side.x}, ${what}`);
 
           await page.keyboard.press("Escape");
           await panel.waitFor({ state: "detached" });

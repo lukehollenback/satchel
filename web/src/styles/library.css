@@ -1,12 +1,16 @@
-/* The library scrolls as a whole. The filters and the line above the shelves stay in view. */
+/* The library scrolls as a whole, below the bars. The filters and the line above the shelves stay in
+   view. */
 .library {
+  /* The line above the cells, with the gap below it. */
+  --line-height: 32px;
+  --line-gap: 6px;
   container-type: size;
   /* Also below the panel of an asset. What makes room for that is `.beside`, and not the window. */
   grid-area: 1 / 1 / auto / -1;
   display: grid;
-  grid-template: auto minmax(0, 1fr) / 232px minmax(0, 1fr);
-  /* What is longer than the window goes over its lower padding, so `.found` keeps the room there. */
-  padding: var(--above) 8px 0;
+  grid-template: auto 1fr / 204px minmax(0, 1fr);
+  column-gap: 14px;
+  padding: var(--above) 8px var(--below);
   overflow: hidden auto;
   overflow-anchor: none;
   /* Or the cells would change their size when a list gets long enough to scroll (AC-U165). */
@@ -19,174 +23,214 @@
 }
 
 /*
- * What is scrolled to is not below the bar, and has the name of its shelf above it. This is no
- * padding of the page, or the browser would scroll to reach the bar itself (AC-U25).
+ * What is scrolled to is not below the line, and has the name of its shelf above it. This is no
+ * padding of the page, or the browser would scroll to reach the line itself (AC-U25).
  */
-.library > :not(.bar, .filters) :is(a, button, summary, [tabindex]) {
-  scroll-margin-block: 92px 12px;
+.found :is(a, button, summary, [tabindex]) {
+  scroll-margin-block: calc(var(--line-height) + var(--line-gap) + 30px) 12px;
 }
 
-.nothing {
-  max-width: 64ch;
-}
-
-.library > .loading,
-.library > .nothing,
-.library > [role="alert"] {
-  grid-column: 1 / -1;
-  padding: 26px 24px 60px;
-}
+/* ---- Filters ---- */
 
 .filters {
   grid-row: 1 / 3;
-  display: block;
+  align-self: start;
   position: sticky;
-  inset: 0 auto auto;
-  width: auto;
-  height: calc(100cqh - var(--below));
-  margin: 0;
-  padding: 12px;
-  overflow: hidden auto;
-  background: var(--glass);
-  color: inherit;
-  border: 1px solid var(--edge);
-  border-radius: var(--panel);
+  /* From the inside of the padding of the page. */
+  top: 0;
+  height: calc(100cqh - var(--above) - var(--below));
+  padding: 10px 6px;
 }
 
 .filters fieldset {
   min-width: 0;
-  margin: 0 0 16px;
+  margin: 0;
   padding: 0;
   border: 0;
 }
 
-.filters legend {
-  padding: 0 0 5px;
-  font-weight: 600;
+.filters fieldset + fieldset {
+  margin-top: 12px;
 }
 
-.filters .done {
-  display: none;
+.filters fieldset:focus {
+  outline: none;
+}
+
+.filters legend {
+  padding: 0 8px 3px;
+  color: var(--quiet);
+  font: 700 11.5px / 1.4 var(--display);
 }
 
 .choice {
   display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  width: calc(100% + 8px);
-  margin-left: -8px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
   padding: 4px 8px;
-  border-radius: var(--pill);
-  color: var(--quiet);
+  border-radius: var(--inner);
+  line-height: 1.3;
   text-align: left;
   cursor: pointer;
 }
 
-.choice > :first-child {
+.choice > span:first-of-type {
+  flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
 .choice .number {
-  font-variant-numeric: tabular-nums;
+  color: var(--quiet);
+  font: 500 11.5px / 1.3 var(--display);
+}
+
+.choice > .glyph {
+  color: var(--quiet);
 }
 
 .choice:disabled {
   opacity: 0.45;
 }
 
-.choice:hover:not(:disabled) {
-  background: var(--raised);
-}
-
-.choice[aria-pressed="true"],
-.choice[aria-selected="true"] {
+.choice:is([aria-pressed="true"], [aria-selected="true"]) {
   background: var(--act);
   color: var(--act-ink);
+}
+
+.choice:is([aria-pressed="true"], [aria-selected="true"]) > * {
+  color: inherit;
+}
+
+.choice:hover:not(:disabled, [aria-pressed="true"], [aria-selected="true"]) {
+  background: var(--raised);
 }
 
 .filters .any {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 0;
+  padding: 4px 8px;
 }
 
+.filters .any input {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+}
+
+/* The glyph lies in the field. */
 .add-tag {
   display: flex;
-  gap: 10px;
-  /* Ends where the numbers above it end. */
-  margin: 4px 8px 0 0;
+  align-items: center;
+  gap: 2px;
+  margin: 2px 6px 0;
+}
+
+.add-tag > .glyph {
+  position: absolute;
+  margin-left: 10px;
+  color: var(--quiet);
+}
+
+.add-tag > input:not([type="checkbox"]) {
+  flex: 1;
+  min-width: 0;
+  padding-left: 30px;
+  border-radius: var(--pill);
 }
 
 .offered {
   margin-top: 4px;
 }
 
-.add-tag input {
-  flex: 1;
-  min-width: 0;
-  padding: 5px 9px;
+.filter-button {
+  position: relative;
+  color: var(--ink);
 }
 
-.add-tag button {
-  white-space: nowrap;
+.filter-button > .count {
+  position: absolute;
+  top: 3px;
+  right: 1px;
+  line-height: 15px;
 }
+
+/* ---- The line above the cells ---- */
 
 .bar {
   position: sticky;
   top: 0;
   z-index: 3;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px 18px;
-  margin-left: 8px;
-  padding: 5px 14px;
+  gap: 4px 12px;
+  min-width: 0;
+  min-height: var(--line-height);
+  margin: 0 0 var(--line-gap) -10px;
+  padding: 2px 10px;
   background: var(--bar);
   background-attachment: fixed;
   border: 1px solid var(--edge);
-  border-radius: var(--panel);
+  border-radius: var(--pill);
   color: var(--quiet);
+  font-family: var(--display);
 }
 
-.bar p {
+.bar > p {
+  min-width: 0;
   margin: 0;
 }
 
 .bar strong {
   color: var(--ink);
-  font-weight: 600;
-}
-
-.bar .size {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
+  font-weight: 700;
 }
 
 .bar input[type="range"] {
-  width: 110px;
+  width: 84px;
+  margin-left: auto;
 }
+
+/* ---- What is in the list ---- */
 
 .found {
   container-type: inline-size;
   min-width: 0;
-  padding: 0 8px calc(12px + var(--below)) 16px;
+  padding-bottom: 12px;
 }
 
-.found .nothing {
-  padding: 40px 0;
+.library > .loading,
+.library > [role="alert"] {
+  grid-column: 1 / -1;
+  padding: 26px 24px 60px;
+}
+
+.nothing {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 10px;
+  padding: 64px 16px;
+  text-align: center;
+}
+
+.library > .nothing {
+  grid-area: 1 / 1 / -1 / -1;
+}
+
+.nothing > .glyph {
+  color: var(--quiet);
 }
 
 .nothing h2 {
-  margin-top: 14px;
   font-size: 18px;
 }
 
-.nothing .act {
-  margin-top: 12px;
+.nothing p {
+  max-width: 48ch;
+  margin: 0;
 }
 
 .nothing code {
@@ -201,86 +245,33 @@
   list-style: none;
 }
 
+/* ---- Cells ---- */
+
 .cell {
   position: absolute;
 }
 
+/* Between light and dark, so that art of any color can be seen (AC-U189). */
 .cell > a {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
   overflow: hidden;
-  background: var(--slot);
+  background: var(--art);
+  border-radius: var(--cell);
   color: var(--ink);
   text-decoration: none;
-}
-
-.shelf {
-  position: absolute;
-  inset-inline: 0;
-}
-
-.shelf .head {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  color: var(--quiet);
-  white-space: nowrap;
-}
-
-/* A name of any length or direction ends where its place ends (AC-U29). */
-.shelf h2,
-.shelf .vendor,
-.shelf .license-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.shelf h2 {
-  flex: 0 1 auto;
-  margin: 0;
-  font-size: 14px;
-  letter-spacing: -0.01em;
-  overflow-wrap: normal;
-}
-
-.shelf h2 a {
-  color: var(--ink);
-  text-decoration: none;
-}
-
-.shelf .vendor {
-  flex: 0 2 auto;
-}
-
-/* The state of a license is never cut off. Names make room for it. */
-.shelf .license {
-  display: contents;
-}
-
-.shelf .license-name {
-  flex: 0 3 auto;
-}
-
-.shelf .total {
-  flex: none;
-}
-
-.shelf .license-state {
-  flex: none;
-  flex-wrap: nowrap;
 }
 
 .cell > a:hover {
-  background: var(--raised);
+  outline: 2px solid var(--quiet);
+  outline-offset: -2px;
 }
 
-.cell > a:focus-visible,
-.cell > a[aria-current="true"] {
+.cell > a:is(:focus-visible, [aria-current="true"]) {
   outline: 3px solid var(--act);
-  outline-offset: -3px;
+  outline-offset: -1px;
 }
 
 .cell img,
@@ -304,16 +295,15 @@
   image-rendering: pixelated;
 }
 
-/* The corner of a license that is not confirmed. The words are in the name of the link. */
-.cell > .not-confirmed::after {
-  content: "";
+/* The asset itself has a notice (AC-U166). The word is in the name of the link. */
+.cell .corner {
   position: absolute;
-  top: 0;
-  right: 0;
-  width: 11px;
-  height: 11px;
+  top: 4px;
+  right: 4px;
+  padding: 3px;
   background: var(--amber);
-  clip-path: polygon(0 0, 100% 0, 100% 100%);
+  border-radius: var(--cell);
+  color: var(--amber-ink);
 }
 
 .no-preview {
@@ -323,13 +313,16 @@
   max-height: 100%;
   padding: 4px;
   overflow: hidden;
-  font-size: 11px;
+  font-size: 10.5px;
   line-height: 1.2;
   text-align: center;
   overflow-wrap: anywhere;
 }
 
 .no-preview b {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
   font-weight: 600;
 }
 
@@ -340,104 +333,187 @@
   -webkit-line-clamp: 3;
 }
 
+/* ---- Shelves ---- */
+
+.shelf {
+  position: absolute;
+  inset-inline: 0;
+}
+
+.shelf .head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+}
+
+/* Names of any length or direction end where their place ends (AC-U29). The numbers stay whole. */
+.shelf h2 {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 13.5px;
+}
+
+/* It leaves room for who the pack is from. */
+.shelf h2:not(:has(+ .from:empty)) {
+  max-width: 60%;
+}
+
+.shelf .name {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.shelf .name:hover {
+  text-decoration: underline;
+}
+
+/* The outline of a link in a box that cuts off has to be inside of it. */
+.shelf .name:focus-visible {
+  outline-offset: -2px;
+}
+
+.shelf .from {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 12px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* A collection often has a longer name, and the more of it can go. */
+.shelf .from > .chip:first-child:not(:only-child) {
+  flex: none;
+  max-width: 60%;
+}
+
+.shelf .total {
+  flex: none;
+}
+
+.shelf .open-notices {
+  flex: none;
+  margin-left: auto;
+  font: 700 11.5px / 1.4 var(--display);
+}
+
 .show-all {
   position: absolute;
   display: grid;
   place-items: center;
   padding: 4px;
   background: var(--glass);
-  color: var(--act);
-  font-weight: 600;
+  border: 1px solid var(--edge);
+  border-radius: var(--cell);
+  color: var(--ink);
+  font: 700 12.5px / 1.4 var(--display);
   text-align: center;
   text-decoration: none;
 }
 
 .show-all:hover {
-  text-decoration: underline;
+  background: var(--act);
+  color: var(--act-ink);
 }
 
-/* The outline of a link in a box that cuts off has to be inside of it. */
-.shelf h2 a:focus-visible {
-  outline-offset: -3px;
-}
+/* As in `shelf-places.ts`, which leaves room for a second line at this width. */
+@container (width < 640px) {
+  .shelf h2:not(:has(+ .from:empty)) {
+    max-width: none;
+  }
 
-.shelf h2 a:hover {
-  text-decoration: underline;
+  .shelf .head {
+    display: grid;
+    grid-template: 22px 18px / minmax(0, 1fr) auto auto;
+    align-content: center;
+    gap: 0 12px;
+    position: relative;
+  }
+
+  .shelf .from {
+    grid-area: 2 / 1 / auto / -1;
+  }
+
+  /* The whole head opens the pack, so that a finger hits it (AC-U169). */
+  .shelf .name::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
 }
 
 @media (max-width: 900px) {
   .library {
     grid-template-columns: minmax(0, 1fr);
+    padding-inline: var(--start) var(--end);
+    /* Here a bar lies over the page and takes no room. */
+    scrollbar-gutter: auto;
+  }
+
+  .library > .loading,
+  .library > [role="alert"] {
+    padding-inline: 0;
+  }
+
+  .filter-button {
+    width: 44px;
+    height: 44px;
   }
 
   .filters {
-    display: none;
+    padding: 0 8px;
   }
 
-  .filters:popover-open {
-    display: block;
-    position: fixed;
-    inset: 0 auto 0 0;
-    width: min(340px, 88vw);
-    height: 100dvh;
-    padding: calc(var(--high) + 8px) 14px 0;
-    background: var(--sheet);
-    border-radius: 0 var(--panel) var(--panel) 0;
+  .filters-head {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 10px 0 2px 10px;
   }
 
-  .filters::backdrop {
-    background: var(--shade);
+  .filters-head > h2 {
+    flex: 1;
+    font-size: 18px;
   }
 
-  .filters .done {
+  .filters-head > .round {
+    width: 44px;
+    height: 44px;
+  }
+
+  .filters legend {
+    padding-inline: 10px;
+    font-size: 12.5px;
+  }
+
+  .choice {
+    min-height: 40px;
+    padding: 9px 10px;
+    font-size: 14px;
+  }
+
+  .filters .any {
+    min-height: 40px;
+    padding-inline: 10px;
+  }
+
+  /* Over the end of the sheet, where a thumb is. */
+  .filters > .done {
+    --end-room: calc(var(--low) + 6px);
     position: sticky;
-    bottom: calc(var(--low) + 4px);
-    display: block;
+    bottom: calc(-1 * var(--end-room));
+    margin: 0 -8px calc(-1 * var(--end-room));
+    padding: 8px 10px var(--end-room);
+    background: var(--sheet);
+  }
+
+  .filters > .done > .act {
     width: 100%;
-    margin-block: 0;
+    height: 44px;
+    font-size: 14px;
   }
 
   .bar {
-    margin-left: 0;
-  }
-
-  .found {
-    padding-left: 8px;
-  }
-}
-
-/* As in `shelf-places.ts`, which leaves more room for the name at this width. */
-@media (max-width: 520px) {
-  .bar .size > span {
-    display: none;
-  }
-
-  .bar input[type="range"] {
-    width: 84px;
-  }
-}
-
-@container (width < 640px) {
-  .shelf .head {
-    display: grid;
-    grid-template: repeat(3, auto) / minmax(0, 1fr) auto;
-    align-content: center;
-    gap: 0 14px;
-    line-height: 1.4;
-  }
-
-  .shelf h2,
-  .shelf .license {
-    grid-column: 1 / -1;
-  }
-
-  .shelf .license {
-    display: flex;
-    gap: 14px;
-    min-width: 0;
-  }
-
-  .shelf .total {
-    grid-column: 2;
+    margin-inline: 0;
   }
 }

@@ -6,6 +6,7 @@ import { type ReactNode, useCallback, useState } from "react";
 import type { FacetsView, PackAssets, PackDetailsView } from "../../../src/api/contract.ts";
 import { type Address, filterParams, type LibraryFilter } from "../address.ts";
 import { AssetPanel } from "../asset/asset-panel.tsx";
+import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
 import { cameFromHistory, go, Link } from "../navigation.tsx";
 import { Failed, Loaded, Page } from "../page.tsx";
@@ -51,7 +52,7 @@ export function PackPage({ id, address }: PackPageProps) {
   const beside = useBeside(address.asset);
   const back = (
     <Link to={{ page: "library", filter: address.filter }} className="back">
-      Back to Library
+      ← Library
     </Link>
   );
   return (
@@ -123,16 +124,16 @@ function OpenPack({ pack, back, address, all, assets, beside }: OpenPackProps) {
         size={size}
         onSize={setSize}
       >
-        {({ total }) => <strong>{formatCount(total, "asset")}</strong>}
+        {({ total }) => <strong>{formatCount(total, "Asset")}</strong>}
       </ListBar>
       <div className="found">
         {all.total === 0 ? (
           <div className="nothing">
+            <Glyph name="asset" size={48} />
             <h2>No Assets</h2>
-            <p>This pack has no assets that can be shown.</p>
           </div>
         ) : isNothing ? (
-          <NothingMatches total={all.total} onClear={clear} />
+          <NothingMatches onClear={clear} />
         ) : (
           <FoundAssets pack={pack} address={address} assets={assets} beside={beside} size={size} />
         )}

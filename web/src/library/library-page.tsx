@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { FacetsView, Settings, Shelves as ShelvesPart } from "../../../src/api/contract.ts";
 import { type Address, filterParams, type LibraryFilter } from "../address.ts";
 import { AssetPanel } from "../asset/asset-panel.tsx";
+import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
 import { cameFromHistory, go, Link } from "../navigation.tsx";
 import { Failed, Loaded, Page } from "../page.tsx";
@@ -90,21 +91,23 @@ function EmptyLibrary() {
   const settings = useRead<Settings>("/settings");
   return (
     <div className="nothing">
-      <h1>Library</h1>
+      <h1 className="unseen">Library</h1>
+      <Glyph name="pack" size={48} />
       <h2>Add Your First Pack</h2>
-      <p>
-        Put a <code>.zip</code> file or a folder with assets into the downloads folder. Satchel
-        imports it by itself, and then offers to show it here.
-      </p>
+      <p>Put an archive or a folder into the downloads folder, or upload it.</p>
       {settings.data !== undefined && (
         <p>
-          The downloads folder is <code>{settings.data.downloadsDir}</code>
+          <span className="chip">
+            <Glyph name="archive" />
+            Downloads Folder
+          </span>{" "}
+          <code>{settings.data.downloadsDir}</code>
         </p>
       )}
-      <p>
-        You can also upload files and folders in the{" "}
-        <Link to={{ page: "inbox", filter: {} }}>Inbox</Link>, from any computer.
-      </p>
+      <Link to={{ page: "inbox", filter: {} }} className="act">
+        <Glyph name="upload" />
+        Upload
+      </Link>
     </div>
   );
 }
@@ -143,13 +146,13 @@ function FullLibrary({ address, all, shelves, beside }: FullLibraryProps) {
       >
         {({ total, packs }) => (
           <>
-            <strong>{formatCount(total, "asset")}</strong> in {formatCount(packs, "pack")}
+            <strong>{formatCount(total, "Asset")}</strong> in {formatCount(packs, "Pack")}
           </>
         )}
       </ListBar>
       <div className="found">
         {isNothing ? (
-          <NothingMatches total={all.total} onClear={clear} />
+          <NothingMatches onClear={clear} />
         ) : (
           <FoundShelves
             address={address}

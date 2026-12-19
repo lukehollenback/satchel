@@ -2,7 +2,7 @@ import { type KeyboardEvent, memo, useLayoutEffect, useMemo, useRef, useState } 
 import { flushSync } from "react-dom";
 
 import type { Address } from "../address.ts";
-import { LicenseStateLabel } from "../license-state.tsx";
+import { Glyph } from "../glyph.tsx";
 import { Link } from "../navigation.tsx";
 import { formatCount, formatNumber } from "../words.ts";
 import { type Beside, useSide } from "./beside.ts";
@@ -206,7 +206,7 @@ const Shelf = memo(function Shelf(props: ShelfProps) {
   const { place, index, packs, unit, columns, head, from, to, address } = props;
   const { hasFocus, active, keptId } = props;
   const { shelf, rows, hasMore, top, height } = place;
-  const { packId, name, vendor, total, licenseName, licenseState } = shelf;
+  const { packId, name, vendor, collection, total, notices } = shelf;
   const pack: Address = { page: "pack", id: packId, filter: address.filter };
   // Tab has to lead to a cell of a shelf that has the focus, however far it is scrolled away.
   const focused = hasFocus ? (active ?? place.cells[0]?.card.id) : null;
@@ -227,25 +227,27 @@ const Shelf = memo(function Shelf(props: ShelfProps) {
       aria-posinset={index + 1}
     >
       <div className="head" style={{ height: head }}>
-        <h2>
-          <Link to={pack} dir="auto" title={name}>
+        <h2 className="cut">
+          <Link to={pack} className="name" dir="auto" title={name}>
             {name}
           </Link>
         </h2>
-        {vendor !== null && (
-          <span className="vendor" dir="auto" title={vendor}>
-            {vendor}
+        <span className="from">
+          {vendor !== null && <Subject glyph="vendor" name={vendor} />}
+          {collection !== null && <Subject glyph="collection" name={collection.name} />}
+        </span>
+        <span className="chip total" title={formatCount(total, "Asset")}>
+          <Glyph name="asset" />
+          {formatNumber(total)}
+          <span className="unseen"> {total === 1 ? "Asset" : "Assets"}</span>
+        </span>
+        {notices > 0 && (
+          <span className="state warn open-notices" title={formatCount(notices, "Notice")}>
+            <Glyph name="action" />
+            {formatNumber(notices)}
+            <span className="unseen"> {notices === 1 ? "Notice" : "Notices"}</span>
           </span>
         )}
-        <span className="total">{formatCount(total, "asset")}</span>
-        <span className="license">
-          {licenseName !== null && (
-            <span className="license-name" dir="auto" title={licenseName}>
-              {licenseName}
-            </span>
-          )}
-          <LicenseStateLabel state={licenseState} hasCopy={null} />
-        </span>
       </div>
       <ul className="cells" aria-label={`Assets of ${name}`}>
         {cells.map((cell) => (
@@ -276,3 +278,18 @@ const Shelf = memo(function Shelf(props: ShelfProps) {
     </li>
   );
 });
+
+interface SubjectProps {
+  readonly glyph: "vendor" | "collection";
+  readonly name: string;
+}
+
+/** Who a pack is from, or what it belongs to. */
+function Subject({ glyph, name }: SubjectProps) {
+  return (
+    <span className="chip" title={name}>
+      <Glyph name={glyph} />
+      <bdi className="cut">{name}</bdi>
+    </span>
+  );
+}

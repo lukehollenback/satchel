@@ -6,7 +6,7 @@ import type { Locator, Page } from "playwright-core";
 import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
 import { GLYPHS } from "../../web/src/glyphs.ts";
 import { openSite } from "../support/browser.ts";
-import { boxOf, NO_PREVIEW, untilFocused, waitForPacks } from "../support/library-page.ts";
+import { boxOf, NO_PREVIEW, until, untilFocused, waitForPacks } from "../support/library-page.ts";
 import { addEvidence } from "../support/license-page.ts";
 import { addPack } from "../support/searchable-packs.ts";
 
@@ -95,7 +95,9 @@ test("AC-U169 AC-U174 the search opens in place of the pages", TEST_TIMEOUT, asy
   await closeSearch(page).waitFor();
   await tabs(page).waitFor({ state: "hidden" });
   await page.getByPlaceholder("Search").fill("wall");
-  assert.ok((await boxOf(search(page))).width > small.width * 2, "There is room for the words.");
+  // It grows over a moment.
+  const isWide = async () => (await boxOf(search(page))).width > small.width * 2;
+  await until(isWide, "room for the words");
   await waitForPacks(page, ["Castle"]);
   await page.waitForURL("**/?query=wall");
 

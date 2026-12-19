@@ -1182,7 +1182,7 @@ When something fails before step 4, nothing was visible. When it fails in step 4
 
 **Logo.** A pixel backpack, in the header, at the login and as the icon of the page.
 
-**Surfaces.** Panels are tinted glass over a ground with soft fields of color, and what lies below them shines through. Text on them has the contrast of AC-U120 whatever is below. A system that asks for less transparency gets solid surfaces, and one that asks for less motion gets no movement. A picture stands on a ground on which light and dark art can be told from it in both themes.
+**Surfaces.** Panels are tinted glass over a ground with soft fields of color, and what lies below them shines through. Text on them has the contrast of AC-U120 whatever is below. A system that asks for less transparency gets solid surfaces, and one that asks for less motion gets no movement. A picture stands on a ground of its own, between light and dark in each theme, so that light and dark art can be told from it in both.
 
 **Shapes.** A bar and everything that is pressed in it, such as tabs, search fields, buttons, marks and numbers, has round ends. Panels, cards and sheets are rectangles with the corners of a window of macOS, 20 px, and what lies in them follows those corners.
 
@@ -1214,6 +1214,7 @@ When something fails before step 4, nothing was visible. When it fails in step 4
 - **AC-U186** Files that are gone are one notice for each pack, about the asset when all of them are of one, without those of ignored assets. A dismissal holds when one of them comes back, and ends when another one is gone.
 - **AC-U187** A dismissal of "Not Reviewed" holds when some of its packs are reviewed, and ends when another pack is ready.
 - **AC-U188** The number of notices on a shelf and in the list of licenses is the number of those that the page of the pack and of the license shows. No notice reads every asset or every file of the library.
+- **AC-U189** The ground of the pictures in the library has a contrast of at least 2 to 1 with white and with black, in both themes.
 - **AC-U172** With less transparency asked for, no surface lets anything shine through. With less motion asked for, nothing moves by itself.
 - **AC-U173** The page "Icon Key" has every glyph once with its meaning, and the question of each term.
 - **AC-U174** Everything in the header and the bars can be reached by keyboard, also with the search open on a small window.

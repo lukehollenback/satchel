@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
 
 import type { PackDetailsView } from "../../../src/api/contract.ts";
-import { AppliedLicense, LicenseTerms } from "../asset/applied-license.tsx";
+import { LicenseCard } from "../asset/applied-license.tsx";
 import { TagList } from "../asset/tag-list.tsx";
 import { Glyph } from "../glyph.tsx";
+import { ItemNotices } from "../inbox/item-notice.tsx";
+import { LicenseStateLabel } from "../license-state.tsx";
 import { DocumentLinks } from "../licenses/document-links.tsx";
+import { Link } from "../navigation.tsx";
 import { TermMarks } from "../term-marks.tsx";
 import { formatSize } from "../words.ts";
 
@@ -23,7 +26,7 @@ const ENTITLEMENT_LABELS: Readonly<Record<keyof Entitlement, string>> = {
 
 const ARCHIVE_STATE_LABELS: Readonly<Record<Archive["state"], string>> = {
   queued: "Waiting",
-  held: "Waiting for a decision",
+  held: "Waiting for a Decision",
   imported: "Imported",
   ignored: "Ignored",
   failed: "Failed",
@@ -37,28 +40,52 @@ export interface PackHeadProps {
 
 /** What is known about a pack. What is needed less often opens (AC-U95). */
 export function PackHead({ pack, back }: PackHeadProps) {
-  const { name, vendor, version, collection, sourceUrl, license } = pack;
+  const { id, name, vendor, version, collection, sourceUrl, license } = pack;
   return (
     <div className="pack-head">
       {back}
       <h1 dir="auto">{name}</h1>
-      <p className="quiet facts">
-        {vendor !== null && <bdi>{vendor}</bdi>}
-        {collection !== null && <bdi>{collection.name}</bdi>}
-        {version !== null && (
-          <span>
-            Version <bdi>{version}</bdi>
+      <div className="facts">
+        {vendor !== null && (
+          <span className="chip">
+            <Glyph name="vendor" />
+            <bdi>{vendor}</bdi>
           </span>
         )}
+        {collection !== null && (
+          <Link
+            to={{ page: "library", filter: { collectionId: collection.id } }}
+            className="chip"
+            title="Show This Collection"
+          >
+            <Glyph name="collection" />
+            <bdi>{collection.name}</bdi>
+          </Link>
+        )}
+        {version !== null && (
+          <span className="chip">
+            <span>
+              Version <bdi>{version}</bdi>
+            </span>
+          </span>
+        )}
+        {license !== null && (
+          <Link to={{ page: "license", id: license.id, filter: {} }} className="chip">
+            <Glyph name="license" />
+            <bdi>{license.name}</bdi>
+          </Link>
+        )}
+        {/* The notice about a missing copy is right below. */}
+        <LicenseStateLabel state={license?.state ?? "unknown"} hasCopy={null} />
+        {license !== null && <TermMarks terms={license.terms} />}
         {sourceUrl !== null && (
           <a className="chip" href={sourceUrl} target="_blank" rel="noreferrer">
             <Glyph name="external" />
             Source
           </a>
         )}
-      </p>
-      <AppliedLicense license={license} />
-      {license !== null && <TermMarks terms={license.terms} />}
+      </div>
+      <ItemNotices items={pack.notices} on={{ type: "pack", id }} />
       <details>
         <summary>About This Pack</summary>
         <About pack={pack} />
@@ -70,7 +97,7 @@ export function PackHead({ pack, back }: PackHeadProps) {
 function About({ pack }: { readonly pack: PackDetailsView }) {
   const { description, license, documents, moreDocuments, archives, entitlement, tags } = pack;
   return (
-    <div className="about-pack">
+    <div className="glass about-pack">
       {description !== null && (
         <section>
           <h2>Description</h2>
@@ -79,16 +106,11 @@ function About({ pack }: { readonly pack: PackDetailsView }) {
           </p>
         </section>
       )}
-      {license !== null && (
-        <section>
-          <h2>License Terms</h2>
-          <LicenseTerms terms={license.terms} />
-        </section>
-      )}
+      <LicenseCard license={license} isOwn={false} />
       {documents.length > 0 && (
         <section>
           <h2>License Files and Readmes</h2>
-          <div className="lines">
+          <div className="facts">
             <DocumentLinks documents={documents} moreDocuments={moreDocuments} />
           </div>
         </section>
