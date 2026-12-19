@@ -472,20 +472,20 @@ A license is a reusable record with structured terms. An entitlement is a person
 
 | Term key | Label in the UI | Question it answers |
 | --- | --- | --- |
-| `commercial_use` | Allows Commercial Use | Can it ship in a commercial product? |
-| `modification` | Allows Changes | Can it be modified? |
-| `attribution_required` | Requires Attribution | Must the creator be credited? (`yes` is an obligation) |
-| `redistribute_source` | Allows Sharing Raw Files | Can the raw files be redistributed, for example in a public repo? |
-| `resale_as_asset` | Allows Resale as Assets | Can it be resold inside another asset pack or template? |
-| `ai_training` | Allows AI Training | Can it be used to train AI models? |
-| `ai_generation_input` | Allows Use as AI Input | Can it be used as input or reference for AI generation? |
-| `engine_restricted` | Limited to Some Engines | Is use limited to particular engines? (the note names them) |
-| `seat_limited` | Limited per Person | Is the license per seat? |
-| `project_limited` | Limited Number of Projects | Is it limited to a number of projects? |
+| `commercial_use` | Commercial Use | Can it ship in a commercial product? |
+| `modification` | Changes | Can it be modified? |
+| `attribution_required` | Attribution Required | Must the creator be credited? (`yes` is an obligation) |
+| `redistribute_source` | Sharing Raw Files | Can the raw files be redistributed, for example in a public repo? |
+| `resale_as_asset` | Resale as Assets | Can it be resold inside another asset pack or template? |
+| `ai_training` | AI Training | Can it be used to train AI models? |
+| `ai_generation_input` | AI Input | Can it be used as input or reference for AI generation? |
+| `engine_restricted` | Engine Lock | Is use limited to particular engines? (the note names them) |
+| `seat_limited` | Seat Limit | Is the license per seat? |
+| `project_limited` | Project Limit | Is it limited to a number of projects? |
 
 **Records.** `licenses` hold slug, name, version, publisher, SPDX id, URL, full text, credit text, `is_curated` and `catalog_version`. Editing a curated license creates a local copy. `entitlements` hold license, store, account, order reference, purchase date, seats, receipt and notes. `license_evidence` holds files or URLs supporting an assignment, who added each, and for a license file whether it holds only an address (`is_address_only`).
 
-The UI shows the values as Yes, No and Not stated, never as a blank, each with its note and source. The same terms appear on the license, the pack and the asset.
+The UI shows the values as Yes, No and Not Stated, never as a blank, each with its note and source. The same terms appear on the license, the pack and the asset.
 
 **Effective terms.** An asset uses its own license when set, otherwise its pack's. License state is `unknown`, `proposed` or `confirmed`, and travels with whichever license applies. Editing the terms of a license keeps existing confirmations, because only a person can edit them.
 
@@ -525,7 +525,7 @@ An address belongs to the license that has it. A license file belongs to the lic
 - Licenses → CC0 1.0, CC BY 4.0, CC BY-SA 4.0, OFL 1.1 and MIT. AI terms are `unknown` except for CC0.
 - Policies → Commercial game (the default: `commercial_use` and `modification` are `yes`); Commercial, no attribution (adds `attribution_required` is `no`); Open-source repo (`commercial_use`, `modification` and `redistribute_source` are `yes`); AI training (`ai_training` is `yes`).
 
-The UI states that term values are a convenience, not legal advice.
+Settings says "Terms are notes, not legal advice.", and no other page repeats it.
 
 ### 7.1 Saved copies
 
@@ -576,8 +576,8 @@ A web page can change or vanish, and an archive often holds only a link to its l
 - **AC-L13** A text becomes a new copy when it differs from the newest one. A later copy leaves the earlier ones, the terms and the confirmations as they are.
 - **AC-L14** A license file that holds only an address is not stored as a copy.
 - **AC-L15** Markup and scripts in a copy are shown as text.
-- **AC-L16** Every term of a license is shown as Yes, No or Not stated, with its note.
-- **AC-L17** The license page shows the whole text of the newest copy and its source. Without a copy it shows "Copy missing" and takes the text in the same place.
+- **AC-L16** Every term of a license is shown as Yes, No or Not Stated, with its note.
+- **AC-L17** The license page shows the whole text of the newest copy and its source. Without a copy it has the notice "License Copy Missing" (§11.1) and takes the text in the same place.
 - **AC-L18** A person confirms only what the page showed. When the license changed since, nothing is confirmed. The same holds when one of the chosen packs no longer has the license in the way that was shown, on the same assets and with the same evidence, and the error names the pack.
 - **AC-L19** Giving packs another license makes it `proposed` and leaves the overrides of their assets as they are. A sidecar does not replace it.
 - **AC-L20** A pack whose license file has another text than the copies of its license is told apart from packs with the same text, and its file is not added to the copies.
@@ -727,7 +727,7 @@ Starter styles → pixel art, low poly, hand-painted, stylized PBR, realistic PB
 
 ## 11. Web UI & HTTP API
 
-Navigation, buttons and headings use Title Case. Body text uses sentence case.
+How the pages look and speak is in §11.4.
 
 | Page | What it does |
 | --- | --- |
@@ -746,24 +746,27 @@ Navigation, buttons and headings use Title Case. Body text uses sentence case.
 | `/inbox` | Inbox |
 | `/licenses`, `/licenses/:id` | Licenses, and one of them |
 | `/settings` | Settings |
+| `/icons` | Icon Key |
 
 - **Addresses** → the search, the filters and the open asset are in the query of the address, under the names that the API has for them. So back, a reload and a shared link open the same view. What an address holds that Satchel does not know is left out. Typing in the search does not fill the history of the browser with every letter. The search starts a moment after the last letter. A filter that is chosen in that moment stays, and a person who opens another page in it stays there.
-- **Header** → the name, the pages with the number of the Inbox (§11.1), the search and the theme. "Log Out" is there when a password is set. It ends the session of this browser and opens Satchel anew, in every tab of this browser, so nothing of the library stays on a screen. A session that was over already is no reason to keep the page. A session that only ended by itself clears nothing (AC-U18). The first visit follows the theme of the system. The button changes it, and the browser remembers that. A browser that keeps no data for Satchel follows the system again at the next load.
+- **Header** → the logo, the pages with the number of the Inbox (§11.1) and the search. "Log Out" is in Settings, and only there when a password is set. It ends the session of this browser and opens Satchel anew, in every tab of this browser, so nothing of the library stays on a screen. A session that was over already is no reason to keep the page. A session that only ended by itself clears nothing (AC-U18).
+- **Theme** → System, Light or Dark, chosen in Settings. The browser remembers it. System is the first choice, and it follows the system at once when that changes. A browser that keeps no data for Satchel is on System again at the next load.
 - **Fresh data** → an open page asks for the activity every 5 seconds while it can be seen, at once when it can be seen again, and not at all while it is hidden. When the library changed, the number of the Inbox follows at once. A list that a person is reading does not move. The page offers "Show Changes" instead, when something that it shows is older than the change. The Inbox page is the exception. It follows at once, because what it lists is work, and an item that is settled must not wait there to be done again. What counts is the version of the library that the page knew when it asked for the list, and not when the answer came. A change that a person made on the page is shown and not offered. Other pages that were read before are then forgotten, so that none shows for a moment what is no longer true.
 - **Login** → when the server asks for a password, the login opens over the page, which stays as it is below. After it the page reads again what it could not read. It never repeats by itself a request that changes something. Uploads do that when an answer is missing, and not after a login. That is safe only there: a file that is sent again replaces itself, and a commit counts once, however often it is asked for (§11.3). An answer to a question from before the login says nothing about the new session.
 - **Times** → are written in the language of the browser, in the same way on every page.
 - **Colors** → are the same names in both themes, and text in any of them has a contrast of at least 4.5 to 1 on what it stands on. Nothing is said by color alone.
 - **Connection** → while Satchel cannot be reached, one line below the header says so, and the page keeps what it shows. A server that takes a request and does not answer it counts as one that cannot be reached, after 10 seconds for the activity and after a minute for everything else that is read. A request that changes something has no limit, because nobody could tell whether it was done. Uploads are the exception (§11.3). The next answer removes the line, and what could not be read is read again.
-- **List of licenses** → each license with its packs, its state, "Copy missing" and its answers on commercial use, attribution and AI training. "Add License" takes a name, and an address if there is one, and opens the page of the new license.
-- **Page of a license** → its name, its state and a link to the original, then "What It Allows", "Copy" (§7.1), "Packs", and the confirmation, which stays in view at the bottom.
-  - **Terms** → each is one group of Yes, No and Not stated, with its note and its quoted source. Changes are collected, and "Save Terms" sends all of them. An answer or a note that is put back to what is saved is no change any more. For a curated license the page first says that this makes a local copy. It shows that copy afterwards, with what else the person chose or typed. The question that each term answers is written beside it.
+- **List of licenses** → one row for each license: its name, the number of its packs, the marks of three terms (§11.4) and the number of its notices. "Add License" takes a name, and an address if there is one, and opens the page of the new license.
+- **Page of a license** → its name, its state and a link to the original, its notices (§11.1), then "Terms", "Copy" (§7.1), "Packs", and the confirmation, which stays in view at the bottom.
+  - **Terms** → each is one group of Yes, No and Not Stated, with its note and its quoted source. Changes are collected, and "Save Terms" sends all of them. An answer or a note that is put back to what is saved is no change any more. For a curated license the page first says that this makes a local copy. It shows that copy afterwards, with what else the person chose or typed. The question that each term answers is its text alternative and its tooltip, and is on the page "Icon Key".
   - **Confirmation** → the button stays in view and has a place of its own, where no other button of the page ever is, so a second click on something else cannot confirm. The second click of a double-click is none either, because the first one may have opened the page. It is inactive, and says why, while answers are not saved, because a confirmation is for the saved ones, and while there is unread news.
   - **Packs** → in four groups by evidence (§7), each pack with links to its license files and readmes. Only `same` is selected, and only when the page shows the license for the first time. After that only the person selects. A choice is about the evidence that the page showed, so it is gone once that is another one or the pack is confirmed. It is also gone once the person sent a confirmation for it that was done or got no answer, whatever the state of the pack is when the page reads it. While a confirmation has no answer, no other one can be sent. A pack that is confirmed is listed as such and cannot be selected. A license file or readme of text, Markdown or HTML opens below the pack as plain text, when it is at most 1 MiB. Every other one is a download.
   - **A page that is out of date** → after a refusal the page loads the new state and says what changed, by name. What the person typed or chose stays, as long as it applies. A pack whose evidence or assets are no longer what the page showed is not selected any more. Nothing is sent again by itself.
   - **What the person knows** → the page keeps the state of each license that the person knows, together with what they typed and chose, until a logout or a reload. So it is the same after a look at another page. What differs from it is news and stays at the top until "Dismiss", whatever made the page read the license again. What the person saved or confirmed themself becomes part of the state at once and is no news, and what came with it from someone else is. The bar with the confirmation says that there is unread news and leads to it. The confirmation waits until the person dismissed it or selected a pack. "Save Terms" waits for "Dismiss" after a refusal and while there is unread news about a term, because it could go over an answer that the person never saw. News about packs or copies alone does not hold it up. When a curated license gets a local copy, what the person knows about the curated one stays, without packs and with nothing typed or selected.
   - **A visit to the original** → while one waits or runs, the page follows the library by itself, because the person waits for the result.
 
-- **Page of settings** → shows the folders, each optional tool as found or missing with what it is for, and whether a password is set, each with its variable (§2.2). A tool that this version does not use yet is shown as such. Without a password the page says that anyone who can reach the port can act as the person. Nothing can be changed there so far, because Satchel reads these settings when it starts. They do not follow the library, so the page asks for them each time it is opened or can be seen again, and when Satchel answers again after it was gone.
+- **Page of settings** → in groups: "Appearance" with the theme, "Folders", "Tools" with each optional tool as found or missing, "Access" with whether a password is set and "Log Out", and "About" with the link to "Icon Key". Each setting is one row with its name, its value and its variable (§2.2), and has no description. Without a password "Access" has the notice "No Password Set" with the fact "Anyone on the network can change the library." Apart from the theme nothing can be changed there, because Satchel reads these settings when it starts. They do not follow the library, so the page asks for them each time it is opened or can be seen again, and when Satchel answers again after it was gone.
+- **Page "Icon Key"** → every glyph with its one meaning, in groups, and the question that each term answers.
 
 The API is JSON under `/api/v1`, uses the query layer and zod schemas that MCP uses, and adds the human-only actions: accept and reject proposals, confirm licenses, edit policies, trusted restore. `POST /export/sidecars` writes a sidecar beside each pack's archive in `downloads/`, replacing any sidecar already there.
 
@@ -781,12 +784,12 @@ Without `UI_PASSWORD`, anyone who can reach the port can take human-only actions
 
 A shelf exists so that a pack with thousands of icons cannot bury a pack with ten. The shelves are the only overview, and there is no view that mixes the assets of all packs.
 
-- **Shelf** → a line with the name, vendor, number of matching assets and license of the pack, and below it at most 3 rows of cells. When not all assets fit, "Show All" with their number takes the last two cells and opens the pack with the same search and filters. An asset that does not fit into the place that is left is skipped, and smaller ones after it fill it. What is still free then is filled with the skipped ones, made smaller, so a shelf has no hole while its pack has more assets.
-- **Cells** → squares of one size. An icon, and an asset without a picture, takes one. Another image takes 1 to 4 along its longer side, for up to 64, 192 and 512 px and above, and a background always 4, each in its own proportions. Each asset takes the first free place in the order of the list, so small ones fill the gaps that large ones leave. More assets never move those that are there. A slider sets the size of a cell from 52 to 132 px, and the browser remembers it. The page asks for enough assets for the screen or the window, whichever is wider, and asks again when the window gets wider than that. The API gives at most 200 for a shelf. When those do not fill 3 rows, the shelf has fewer.
+- **Shelf** → a line with the name, vendor and number of matching assets of the pack, the marks of three terms of its license (§11.4) and the number of its notices (§11.1), and below it at most 3 rows of cells. When not all assets fit, "Show All" with their number takes the last two cells and opens the pack with the same search and filters. An asset that does not fit into the place that is left is skipped, and smaller ones after it fill it. What is still free then is filled with the skipped ones, made smaller, so a shelf has no hole while its pack has more assets.
+- **Cells** → squares of one size. An icon, and an asset without a picture, takes one. Another image takes 1 to 4 along its longer side, for up to 64, 192 and 512 px and above, and a background always 4, each in its own proportions. Each asset takes the first free place in the order of the list, so small ones fill the gaps that large ones leave. More assets never move those that are there. A slider sets the size of a cell from 52 to 132 px, and the browser remembers it. As many columns as fit at that size share the whole width of the window, so a cell is a little larger than chosen. An open asset takes whole columns away and changes the size of no cell, so what a person clicked stays where it is and as large as it was. What is left beside the columns is the width of its panel, which is at least 300 px. The page asks for enough assets for the screen or the window, whichever is wider, and asks again when the window gets wider than that. The API gives at most 200 for a shelf. When those do not fill 3 rows, the shelf has fewer.
 - **Pictures** → a cell shows the preview (§8). It shows the kind and the file name when there is none, and while one takes longer than a second. At most 4 are asked for at once, and one without an answer after 45 seconds gives its place to the next, because a drawing may take 30 (§8). It is asked for again when the cell comes back into the page. After an outage only those in the page are asked for again. Names, vendors and paths are shown as text, in the direction of their writing, and are cut off where their place ends. The whole name is in the text alternative.
 - **Loading** → shelves are read 30 at a time, the next ones before a person reaches the end. Only shelves and cells within 400 px of the view are in the page, and the shelf that has the focus on a cell, on its name or on "Show All" or whose asset is open. The order can change between two parts, for example when a pack gets another name. A pack that the page has already is then not shown again. One that moved before what was read is missing until "Show Changes", which is offered then.
 - **Place** → back from a pack, the library shows the same shelves at the same place. A change of the window or of the cell size, and "Show Changes", keep the shelf that is at the top of the view. When "Show Changes" finds that shelf gone, the next one takes its place, and no more is read for that. Only for a person who comes back are shelves read again, as far as they were then. A new search or filter starts at the top, and so does a cleared one. A search that gets no answer keeps the shelves that are shown, and the page says so.
-- **Filters** → kind, license state and collection, each with its counts, and tags. Several kinds or states are either of them. Several tags are all of them, unless a person chooses any. The choices are those that the library has, so one without a match under the present search is dimmed and not removed. The line above the shelves says how many assets in how many packs match. A count that could not be read is told there, with a button to count again. The field for a tag offers the tags that begin with the typed text, with their number of assets, and takes any other text too. The status has no choices of its own, but one that a link set, as that of the Inbox does, is shown and can be removed. When a tag or a status is removed, the focus goes to the next one or to the field for a tag. "Clear Search and Filters" shows all again. Below 900 px the filters open with a button.
+- **Filters** → kind, license state and collection, each with its counts, and tags. Several kinds or states are either of them. Several tags are all of them, unless a person chooses any. The choices are those that the library has, so one without a match under the present search is dimmed and not removed. The line above the shelves says how many assets in how many packs match. A count that could not be read is told there, with a button to count again. The field for a tag offers the tags that begin with the typed text, with their number of assets, and takes any other text too. The status has no choices of its own, but one that a link set, as that of the Inbox does, is shown and can be removed. When a tag or a status is removed, the focus goes to the next one or to the field for a tag. "Clear Search and Filters" shows all again. At 900 px and below the filters open as a sheet (§11.4).
 - **Nothing to show** → a library without assets says how to add the first pack, with the downloads folder and with an upload in the Inbox. A search without a match says that nothing matches.
 - **Keyboard** → each shelf is one stop for Tab, and the arrow keys go from cell to cell and on to the next shelf. `/` goes to the search. Escape closes the open asset, but not from a form that a person fills in.
 - **Double-clicks** → what a click opens can move other things under the pointer. So the second click of a double-click counts only on what the first one was on, and nothing that opens or changes something answers to it. A request that changes something is sent once, however often its button is pressed.
@@ -796,51 +799,58 @@ A shelf exists so that a pack with thousands of icons cannot bury a pack with te
 - **Assets** → all of them in the cells of the shelves, with the same filters, search and keys, read 200 at a time before a person reaches the end. The choices of the filters are those that the pack has. When the window or the cells change their size, the open asset stays where it is in the view, and without one the first asset that can be seen whole, however often that happens. After "Show Changes" it stays too, and when it is gone the next one takes its place. Back and forward lead to the place that a person left. A link, a new search and a new filter start at the top.
 - **Files** → a license file or a readme of text opens in place as plain text, every other one is a download, and none is ever a page (AC-U74). The license is confirmed on its own page and never here.
 
-**The panel of an asset.** It opens at the right of the library or of a pack, and below 900 px over the lower part of the page. It gets the focus when a person opens it, and gives it back to the cell when it closes. A reload opens it again and leaves the focus alone.
+**The panel of an asset.** It opens at the right of the library or of a pack, and at 900 px and below as a sheet from the bottom (§11.4). Its notices come first (§11.1). It gets the focus when a person opens it, and gives it back to the cell when it closes. A reload opens it again and leaves the focus alone.
 
 - **Picture** → on a ground that can be grey, light, dark or checks, which stays for the next asset. Pixel art is enlarged by the largest whole number that fits, also on a screen with several pixels for one of the page, and so each of its pixels is as large as the others. An animation plays and can be paused. When the system asks for less motion it waits for "Play". Without a picture the panel shows the kind and says why there is none.
 - **Audio** → plays with the controls of the browser, and its length is shown. When the browser cannot play it, the panel says so. When the file could not be read, it says why, and the sound is there again once that has passed, for example after a login (AC-U144).
 - **Models** → a GLB or glTF file opens in a viewer that is loaded only then. It asks for textures and buffers by their paths in the pack, and loads what unpacks Draco, KTX2 and Meshopt from Satchel. When nobody has sent a picture of these files yet, the browser takes one and sends it (§8). The panel says when a model cannot be drawn, for example without WebGL or with a file that is gone, and shows its kind. Then no picture is sent. It is told each time that the model is opened, and what a later try can settle is tried again then. When the browser takes the graphics away while a model is shown, the panel says to open it again. While they are still gone then, it says to reload the page (AC-U140).
 - **Limits of a model** → a small file can claim so many points that the page would stand still, so it is checked before the viewer gets it. A model is not opened when one of its accessors claims more than its buffer holds, when it draws more than 10 million points, each repetition counted, or when it unpacks to more than 256 MiB that are not in the file. An accessor without any bytes counts as unpacked. The panel says which of these it is, and the download stays (AC-U141).
-- **Facts** → name, kind, size, description, tags, and the path in the pack with "Copy Path". That works without `https` too, because most people open Satchel by an address at home. A name that an agent chose and nobody accepted says so. Then the license that applies with its state and terms and a link to its page, the pack, and each file with its size and a download. A file that is gone from the disk says so and has none.
+- **Facts** → name, kind, size, description, tags, and the path in the pack with "Copy Path". That works without `https` too, because most people open Satchel by an address at home. A name that an agent chose and nobody accepted has the notice "Name Not Checked". Then the license that applies with its state and terms and a link to its page, the pack, and each file with its size and a download. A file that is gone from the disk says so and has none, and the asset has the notice "File Missing".
 - **Split Asset** → a person chooses files and types the name of the new asset. The page says how many files go and how many stay, and that both keep the description, tags, status and license. When the asset that stays gets another name or kind (§5.4), it says that too. Only the server has the rules for it, so the page asks (AC-U142).
 - **Merge** → a person finds assets of the same pack by name and chooses them. All chosen ones are listed with their files, and one of them, at first the open one, keeps its name. The page says which are gone afterwards. A merge names the revision of each asset as the list showed it.
 - **Afterwards** → the panel says what was done. After a merge it names the values of a person that were not kept, and says when the asset has to be reviewed or its license confirmed again, with a link to the license. The asset that stays is open then, and the address of one that is gone is not left behind. A refusal is told at the form. What was chosen and typed stays after it, after a login and after "Show Changes", and Escape closes the asset only when no form is open in it. When an answer is lost, the form says that it may have been done and can be tried again (AC-U143). What was done is told until another asset is opened.
 
-Every asset whose license is not confirmed is marked wherever it is shown, in the shelf too.
+A cell has an amber corner only when the asset itself has a notice (§11.1), such as a missing file. What its pack or its license needs is told once, at the shelf and on the page of the pack, and not on each cell.
 
 ### 11.1 Inbox
 
-The Inbox is the one place for work that only a person can do. There is no other queue and no separate notification list. The navigation shows how many items need a person.
+The Inbox is the one place for work that a person has to do. There is no other queue and no separate notification list. What it lists are notices, and the same notice is shown at the top of the page of what it is about. The navigation shows how many there are.
 
-| Item | One item for each | Leaves when |
-| --- | --- | --- |
-| Confirm a license | License, whatever the number of packs | It is confirmed for all its packs, or they get another one |
-| Choose a license | Vendor with packs that have none | Each pack has one |
-| Save a license copy | License with an address and without a copy | A copy exists, or the person dismisses it |
-| Possible update | Held archive | It is imported or ignored |
-| Failed import | Archive | A retry succeeds, or the person dismisses it |
-| Changed or invalid sidecar, unmatched entries | Archive | It is applied, or the person dismisses it |
-| Proposals from agents | Pack | Each is accepted or rejected |
-| Packs ready for review | All of them together | They are reviewed |
+| Notice | Subject | One for each | Fact | Actions | Leaves when |
+| --- | --- | --- | --- | --- | --- |
+| License Not Confirmed | License | License, whatever the number of packs | Number of packs | Review | It is confirmed for all its packs, or they get another one |
+| No License | Pack, or vendor when there are several | Vendor with packs that have none | Number of packs | Choose License | Each pack has one |
+| License Copy Missing | License | License with an address and without a copy | Why the page was not saved | Add Copy, Dismiss | A copy exists, or the person dismisses it |
+| Possible Update | Pack | Held archive | "21 of 23 Files Match" | Import, Ignore | It is imported or ignored |
+| Import Failed | Archive | Archive | The reason | Retry, Dismiss | A retry succeeds, or the person dismisses it |
+| Sidecar Changed, Sidecar Not Valid, Sidecar Mismatch | Archive | Archive | What is wrong, or "3 Paths" | Apply or Retry, Dismiss | It is applied, or the person dismisses it |
+| Sidecar Not Trusted | Pack, or none when there are several | All of them together | Number of packs | Restore, Dismiss | They are restored (§6.4), or the person dismisses it |
+| File Missing | Asset, or pack when there are several assets | Pack with files that are gone | Number of files | Open, Dismiss | The files are back, or the person dismisses it |
+| Not Reviewed | Pack, or none when there are several | All packs that are ready for review | Number of packs | Review, Dismiss | They are reviewed, or the person dismisses it |
+
+Proposals from agents come with milestone 5.
+
+**A notice** has one form wherever it is shown → the glyph of its type, its title out of the table, its subject as a link, one fact, and at most two actions, the main one first for a reader. The title of a type is always the same words. A fact is a count, a short value, or one sentence, never more. What a person needs to know beyond that is on the page that the main action opens, or opens in place.
+
+**On the page of its subject** the same notices are in one list below the heading, without the subject when that is the page itself. A pack also shows those of its license, and an asset those of its pack and of the license that applies to it. A notice that is about many packs is shown on each of them. There its main action is for that pack, for example "Mark as Reviewed". Only the page of a license has "Confirm" (§7). There the notice "License Not Confirmed" has no action, because the confirmation is at the bottom of that page. "Name Not Checked" is shown only on the page of the asset, and is not in the Inbox, because a library that an agent described has one for each asset. A dismissed notice is gone from every page.
 
 - Items come from the state of the library and are not stored, so one can never be out of date. All of them are read from one moment of the library. Only a dismissal is stored, and it is for one occurrence. A failed import that fails again is a new one, also with the same content and reason, because it failed only after a person, a scan or another file asked for it. So is a sidecar that is listed, refused or applied again, also when its content was dismissed before. A scan that finds nothing new ends no dismissal. That of a license copy lasts until the address changes, or until the page is refused instead of failing or the reverse, because Satchel may try a page again by itself. When new terms give a curated license a local copy (§7), the dismissal holds for that one too, because its address and its last visit are the same.
-- The items are in the order of the table. Packs ready for review are optional work (§10). They are the packs with the status `analyzed`, listed last, and they do not count. Proposals from agents come with milestone 5.
+- The items are in the order of the table, and each counts. Packs ready for review are optional work (§10). They are the packs with the status `analyzed`. A dismissal of them holds until another pack is ready.
+- **File Missing** → an ignored asset has none. A dismissal holds until another file is gone.
 - A pack in which everything is ignored asks for nothing about its license. None is to be confirmed, chosen or saved for it, and it is not in the number of packs. A problem with its sidecar stays in the Inbox.
-- **Confirm a license** → counts the packs in which the license is not confirmed everywhere (§7), and names the pack when there is only one. This is the number to show. The license in the item has numbers of its own, for the catalog, and they include ignored packs.
-- **Choose a license** → a pack is listed when it has no license of its own and at least one of its assets, apart from ignored ones, has none either. Packs that are not imported yet are left out. Packs without a vendor are one item together.
-- **Save a license copy** → only for a license that a pack has. While Satchel still waits to read the page, or is reading it, there is nothing for a person to do, so the item appears after that, with the reason that was stored. With `LICENSE_FETCH=false` nothing waits, so it appears at once and without a reason.
-- **Possible update** → names the pack, and says how many files of the archive are the same in it. Without the numbers (§5.1) the page leaves that sentence out.
-- **Failed import** → shows the reason, and names the folders that its imports left alone because a person may have used them (§5.3).
+- **License Not Confirmed** → counts the packs in which the license is not confirmed everywhere (§7). This is the number to show. The license in the item has numbers of its own, for the catalog, and they include ignored packs.
+- **No License** → a pack is listed when it has no license of its own and at least one of its assets, apart from ignored ones, has none either. Packs that are not imported yet are left out. Packs without a vendor are one item together.
+- **License Copy Missing** → only for a license that a pack has. While Satchel still waits to read the page, or is reading it, there is nothing for a person to do, so the item appears after that, with the reason that was stored. With `LICENSE_FETCH=false` nothing waits, so it appears at once and without a reason.
+- **Possible Update** → names the pack, and says how many files of the archive are the same in it. When none are, the fact is "Same Name". Without the numbers (§5.1) there is no fact.
+- **Import Failed** → shows the reason, and names the folders that its imports left alone because a person may have used them (§5.3).
 - **Sidecar** → one item for each archive, for the first of these that holds: the sidecar changed after it was applied, it cannot be used, or paths in it match no file or could mean several. Only archives that are imported or held have one. An import that is still to come or is tried again reads the sidecar itself, and nothing reads that of an ignored archive.
-- Only a license copy, a failed import and a sidecar can be dismissed, and only by a person. The others stay until they are settled. A dismissal names what the person saw. When that is something else by now, or is settled, the dismissal is refused and nothing is stored. Dismissing the same item twice changes nothing.
+- Only those that have "Dismiss" in the table can be dismissed, and only by a person. The others stay until they are settled. A dismissal names what the person saw. When that is something else by now, or is settled, the dismissal is refused and nothing is stored. Dismissing the same item twice changes nothing.
 - Reasons and paths can come from an untrusted archive or sidecar. They are passed on as plain text and never as markup.
 
-**The page.** It says how many things need the person, or that nothing does. Below that are the groups "Licenses", "Imports" and "When You Have Time", the last one for what does not count, and then "Recent Activity". A group without items is left out.
+**The page.** One list of all notices, the uploads, and "Recent Activity". Buttons above the list show only the notices about one kind of subject: All, License, Pack, Asset and Archive, each with its number. A kind without any is left out, and the choice is in the address. The number at All is the one in the navigation. Without any notice the page says "Nothing to Do".
 
-- Each item has one main action, and at most one other. "Review License" and "Add Copy" open the page of the license (§7), and nothing of that page is repeated here. "Browse Packs" opens the library with the packs that are ready for review.
+- "Review" of a license and "Add Copy" open the page of the license (§7), and nothing of that page is repeated here. "Open" opens the asset or the pack.
 - **Choose License** → opens in the item. It lists the packs, all selected, and takes a license from the catalog or a new one with a name and maybe an address. Only packs that the person saw and left selected get it, so a pack that arrives meanwhile is listed and not selected. A new license is added first. Then the page asks whether the packs still wait for a license, and the request says that they had none. When one no longer waits, nothing is chosen and the page says so. "Cancel" stops it as long as nothing is being changed. While a change is on its way it cannot be taken back, so "Cancel" does nothing until the answer is there. A new license that was added stays in the catalog, and the page says so. What a person typed or selected stays until they close it, log out or reload, also when the item is settled elsewhere and after a look at another page (AC-U152). What is being sent goes on meanwhile. A new license that was created stays chosen when giving it to the packs fails, so trying again does not create it twice.
-- **Possible update** → when none of the files are the same, the page says that the archive waits because of its name.
 - **Sidecar** → one that changed can be applied, and one that cannot be used can be tried again. While the archive is held, its sidecar cannot be applied, so only the dismissal is offered. So it is for paths that match no file, because applying the same sidecar again changes nothing.
 - **After an action** → the page says in one line what was done, or what will be done when it waits for its turn, with the word of the button. When the item was settled or is something else by now, it says that nothing was done and shows the new state. Any other refusal is told at the item, which stays.
 - **Recent Activity** → what is running and since when, how many jobs wait, and how the last imports ended, with their assets and warnings. The warnings open in place. When there are more than the answer holds, the page says how many and names the command that shows all of them.
@@ -852,8 +862,8 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U3** Upload shows progress per file, and an interrupted upload leaves nothing in `downloads/`.
 - **AC-U4** Changing the policy switcher updates pass and fail markers and counts without a page reload.
 - **AC-U5** A search shows only the packs with a match, each with its matching assets and their true number, the best match first.
-- **AC-U6** Packs that share an unconfirmed license make one Inbox item, and confirming it there removes the item and the markers of all its packs.
-- **AC-U7** The number in the navigation equals the items in the Inbox that need a person, and is absent when there are none.
+- **AC-U6** Packs that share an unconfirmed license make one Inbox item, and confirming it removes the item and the notice from the pages of all its packs.
+- **AC-U7** The number in the navigation equals the notices in the Inbox, and is absent when there are none.
 - **AC-U8** A dismissed failure comes back when the same archive fails again, whether it changed, changed back or stayed the same. A scan that finds nothing new leaves it dismissed.
 - **AC-U9** Only a person can dismiss an item. A dismissal of something that changed or was settled since the page was opened is refused, and so is one of an item that has to be settled.
 - **AC-U10** A license whose page is still to be read is not in the Inbox. Once the page could not be saved, or when nothing will read it, the Inbox asks for the text.
@@ -866,7 +876,7 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U17** No page asks any server but Satchel for anything, and the policy that it is sent with forbids it.
 - **AC-U18** A session that ends while a person types opens the login over the page. After it, what was typed is still there, and nothing was sent by itself.
 - **AC-U19** A change of the library is offered with "Show Changes" and not forced. The list on the page stays as it is until then, and shows the change afterwards.
-- **AC-U20** The first visit follows the theme of the system, and a theme that was chosen with the button is still there after a reload.
+- **AC-U20** The first visit follows the theme of the system. Light, Dark or System can be chosen in Settings, and the choice is still there after a reload.
 - **AC-U21** A server that cannot be reached is told in one line, once, while the page keeps what it shows. The line goes away by itself when the server answers again.
 - **AC-U22** A hidden page asks the server for nothing, and asks again as soon as it can be seen.
 - **AC-U23** "Log Out" is shown only when a password is set. After it the login is open, the page holds nothing of the library, and the session of this browser is gone.
@@ -876,15 +886,15 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U27** A choice without a match is dimmed and stays. Clearing the search and the filters shows all again. An answer to an older search never replaces that of a newer one.
 - **AC-U28** A library without any asset says how to add the first pack, and leads to the upload in the Inbox. A search without a match says that nothing matches, and clears with one button.
 - **AC-U29** A name that is 300 characters long, looks like HTML or is written from right to left is shown as text and stays inside its box.
-- **AC-U30** The list of licenses shows for each one its packs, its state, "Copy missing" when it has no copy, and its answers on commercial use, attribution and AI training. "Add License" opens the page of the new license. When the name is taken it says so and keeps what was typed.
+- **AC-U30** The list of licenses shows for each one its packs, the marks of its answers on commercial use, attribution and AI training, and the number of its notices. "Add License" opens the page of the new license. When the name is taken it says so and keeps what was typed.
 - **AC-U31** Changed terms are sent only with "Save Terms", all together, each with its note. While some are not saved, nothing can be confirmed. Saving a curated license is announced as a local copy before, and the page of that copy has the packs that were chosen and the text that was typed. It speaks of packs that moved only when some did.
 - **AC-U32** When a change is refused because the page is out of date, the page shows the new state, names what changed, and keeps typed terms, typed text and the choice of packs. A pack that changed is no longer selected. Nothing is sent again until the person asks for it.
 - **AC-U33** A license text can be pasted or read from a file, also when there is a copy. A file without plain text or over 1 MiB is refused with the reason before anything is sent. A text that the newest copy has already is answered with that, and adds nothing.
 - **AC-U34** The page of a license says when the original was last checked and what came of it, and "Checking…" while a visit waits or runs, all without a reload. When a check brings another text, the page shows the lines that went and came, also when it had no copy at first, and no longer says what was saved before. Every older copy can be chosen and read.
 - **AC-U35** The packs of a license are in four groups by evidence, each pack with links to its license files and readmes. The button names the number of packs that it confirms. Confirmed packs cannot be chosen, and without a chosen pack nothing can be confirmed.
-- **AC-U36** The Inbox groups its items as "Licenses", "Imports" and "When You Have Time" in the order of §11.1, and each has one main action and at most one other. An item that appears or is settled while the page is open is shown or leaves without a reload. Without any the page says that nothing needs the person.
+- **AC-U36** The Inbox lists its notices in the order of §11.1, each with one main action and at most one other, and shows those about one kind of subject when a person chooses it. A notice that appears or is settled while the page is open is shown or leaves without a reload. Without any the page says "Nothing to Do".
 - **AC-U37** "Choose License" gives a license from the catalog or a new one to the packs that were left selected, and to no others. A pack that arrives or gets a license meanwhile is not changed, and what was typed is still there after a refusal.
-- **AC-U38** A held archive names the pack that it may update. It shows how many files are the same, says that it waits because of its name when none are, and says nothing about files when the numbers are missing.
+- **AC-U38** A held archive names the pack that it may update. It shows how many files are the same, "Same Name" when none are, and no fact when the numbers are missing.
 - **AC-U39** An action on an item that was settled or changed elsewhere changes nothing, says so in plain words and shows the new state.
 - **AC-U40** "Recent Activity" shows what is running, how many jobs wait, and the last imports with their assets and warnings, which open in place.
 - **AC-U41** The Inbox can be used by keyboard alone. When an item leaves, the focus goes on at the next one on the page, also in another group, and what happened is announced.
@@ -897,7 +907,7 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U91** The open asset is still open after a reload. Opening one moves the focus into its panel, and closing it gives the focus back to its cell. The second click of a double-click does nothing to what came under the pointer with the first one. The words of a checkbox and the checkbox are the same there.
 - **AC-U92** A file of a pack opens no page, HTML and SVG neither. It is a download, and a license file or readme of text is also shown as plain text.
 - **AC-U93** In the panel, pixel art is enlarged by whole numbers of real pixels, and the ground can be grey, light, dark or checks.
-- **AC-U94** A name that an agent chose and nobody accepted is marked in the panel. "Copy Path" copies the path, also on a page without `https`, and says so.
+- **AC-U94** A name that an agent chose and nobody accepted has the notice "Name Not Checked" in the panel. "Copy Path" copies the path, also on a page without `https`, and says so.
 - **AC-U95** The page of a pack shows its name, vendor, collection, store link, license with state and terms, evidence files and archive, and all of its assets, which are read 200 at a time. The search and the filters narrow them, and only cells near the view are in the page. When the cells change their size or place, the open asset stays in view, and without one the first that can be seen whole does. The keyboard works as in AC-U25.
 - **AC-U96** A glTF model is shown with the textures that lie beside it. One that is packed with Draco, KTX2 or Meshopt gets what unpacks it from Satchel. The viewer is loaded only when a model is opened, and the keyboard reaches nothing in it that cannot be seen.
 - **AC-U97** The first view of a model sends a picture, which the cells show from then on. A model that cannot be drawn is told with its kind, and no picture of it is sent.
@@ -926,7 +936,7 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U75** Characters that turn the direction of text are visible in a copy, in a comparison, in a quoted source and in a file of a pack, and turn nothing.
 - **AC-U76** The source of a text that was added without an address is "Added by hand", and the address of the license is not shown as its source.
 - **AC-U77** A person who opened another page while a license is added or saved stays there.
-- **AC-U78** The question of each term is readable without a pointer, and belongs to its answers for a screen reader.
+- **AC-U78** The question of each term belongs to its answers for a screen reader, and is readable without a pointer on the page "Icon Key".
 - **AC-U79** Times are written in the language of the browser, in the same way in the Inbox and on the page of a license.
 - **AC-U80** Archives, sidecars and whole folders can be dropped anywhere on the Inbox or chosen with a button. A folder arrives with its structure and all of its files, however many there are, and a sidecar that comes with its archive is applied.
 - **AC-U81** Names that cannot be taken are told with the reason before a byte of that archive or folder is sent, and the others go on. The page says how many were there already and names them in the order of the drop, so dropping the same folder again sends only what is missing. It says that only the names were compared, and that what is new in a folder that is there was not added. It never claims that nothing was sent, because a name can be taken while a file is under way. A name that is changed is told with the new one.
@@ -960,7 +970,7 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U118** How an upload ended and which names were changed stays readable until the person closes it, also when another upload ends.
 - **AC-U119** A request that is refused before all of its body arrived gets its answer, and ends neither late nor with a lost connection. The rest is thrown away and never kept in memory.
 - **AC-U120** Text in each color of the pages has a contrast of at least 4.5 to 1 on each surface that it stands on, in both themes.
-- **AC-U121** Settings shows the folders and, for each optional tool, what it is for and the variable that names it. A path without a program is named. It says whether a password is set, and without one that anyone who can reach the port can act as the person.
+- **AC-U121** Settings shows the folders and, for each optional tool, the variable that names it and whether it was found. A path without a program is named. It says whether a password is set, and without one that anyone who can reach the port can change the library.
 - **AC-U122** Settings shows what Satchel was started with last, without a reload, when the page is opened again and after a restart that it noticed. A change of the library offers nothing there.
 - **AC-U123** When the answer about a file is lost, a file that arrived is not sent again, and a refusal is told with its reason. A file that breaks off 5 times while Satchel answers fails.
 - **AC-U124** A folder that only organizes is split as the import would, at any depth, also with "Choose Folder": each archive, each folder pack with a sidecar and each sidecar alone is added on its own at the top of `downloads/`, and the page says so once. Junk beside them is left out. A folder with a loose file or a sidecar of its own stays one. Dropping the same folder again sends only what is missing.
@@ -982,7 +992,6 @@ The Inbox is the one place for work that only a person can do. There is no other
 - **AC-U150** Enter on a checkbox or a radio button in the forms for a split, a merge and "Choose License" does nothing. In a text field and on the button it sends the form, apart from the search for an asset.
 - **AC-U151** What is typed while "Save Copy" is under way stays in the field, with its address. The fields are emptied only when they still hold what was sent.
 - **AC-U152** "Choose License" is still open after a look at another page, with what was typed and which packs were left out, until the person closes it, it is done, or a logout or reload. What is being sent meanwhile is neither sent twice nor cancelled by it, and a failure is told when the person comes back.
-- **AC-U153** The button that closes the filters on a small screen says "Show 1 Asset" for one asset.
 
 ### 11.3 Uploads
 
@@ -1030,6 +1039,47 @@ An upload is a list of files that arrive together: archives, folders and sidecar
 When something fails before step 4, nothing was visible. When it fails in step 4, the names that were given are taken back. The upload stays open in both cases and can be committed again or dropped. When a name cannot be taken back, the hidden folder stays for the next start.
 
 **After a kill.** Every command that changes the library looks for leftovers once it holds the lock and before it scans. `.satchel-tmp/uploads/` and `downloads/.satchel-copy-*` were never committed and are removed. The upload in `downloads/.satchel-upload-*` was committed, so step 4 goes on where it stopped, and the command prints that it did. If a name was taken meanwhile, that archive or folder and its sidecar are left out and named, and the others are added. One case cannot be told on a disk without hard links: when the kill came after a sidecar got its name and before its archive or folder did, and something else took that name since, the sidecar stays beside that and is used for it. It was renamed away from the upload, so nothing says any more that it came from there, and Satchel removes no file that may be a person's. So a person finds all of a committed upload, or is told what is missing. The page that waited for the answer gets none, and its upload is unknown after the start.
+
+### 11.4 Look and Words
+
+**Words.** Every text on a page is one of two things: Title Case, for names of things, such as headings, labels, buttons, values, notices and counts ("4 Packs", "Not Stated"), or a full sentence with a capital letter and a period. A label has no explanation beside it. A sentence is there only when a person would otherwise do the wrong thing, and then it is one. Names and texts from archives, sidecars and licenses are shown as they are. The same thing has the same words everywhere, so the words are in one list in the code. Errors and reasons of the server follow the same rule. Each is one sentence about what happened, and at most one more about what to do.
+
+**Glyphs.** Kinds, subjects, filters, terms, answers, notices and actions have glyphs, and each glyph has one meaning everywhere. They are drawn on a grid of 12 × 12 and shown at 12, 24 or 48 CSS pixels, so that each of their pixels is a whole number of the screen's and has sharp edges. They take the color of the text. A glyph without a text beside it has its meaning as text alternative and as tooltip. "Icon Key" lists all of them.
+
+**Marks of terms.** Where a license is named in a list, three marks stand for its answers on commercial use, attribution and AI training, each the glyph of the term and the glyph of the answer. The color says whether the answer is in favor of the person, and the glyph says it without color.
+
+**Logo.** A pixel backpack, in the header, at the login and as the icon of the page.
+
+**Surfaces.** Panels are tinted glass over a ground with soft fields of color, and what lies below them shines through. Text on them has the contrast of AC-U120 whatever is below. A system that asks for less transparency gets solid surfaces, and one that asks for less motion gets no movement. A picture stands on a ground on which light and dark art can be told from it in both themes.
+
+**Shapes.** A bar and everything that is pressed in it, such as tabs, search fields, buttons, marks and numbers, has round ends. Panels, cards and sheets are rectangles with round corners, and what lies in them follows those corners.
+
+**Type.** Headings, numbers, buttons and labels are in Recursive, which comes with Satchel, and everything else is in the font of the system. A scroll bar is thin, and can be seen while the pointer is over what it scrolls.
+
+**Small windows.** At 900 px and below, the pages are laid out for a hand.
+
+- A floating bar at the bottom has the four pages, each with its glyph and name, and a round button for the search. The search opens in place of the bar, over the keyboard of the device, and closing it clears it and brings the bar back.
+- A floating bar at the top has the logo, and in the library the button for the filters with the number of those that are set.
+- The filters and an open asset are sheets from the bottom. A tap beside a sheet closes it. The sheet of the filters has "Clear", "Close" and "Show 24 Assets".
+- What is pressed is at least 40 px high. Nothing needs a pointer that hovers. The bars keep clear of the edges that the device reserves.
+
+#### Acceptance criteria
+
+- **AC-U160** Each label, button, heading and value of Satchel is in Title Case, and every other text of it is a sentence with a capital letter and a period.
+- **AC-U161** A notice has the same glyph, title, fact and form in the Inbox and on the page of what it is about. Its subject is a link there, and is left out on its own page.
+- **AC-U162** The page of a pack shows its notices and those of its license, and the panel of an asset also its own. Each leaves all pages when it is settled or dismissed.
+- **AC-U163** Each type of notice has its own title and glyph, and no glyph stands for two things.
+- **AC-U164** Glyphs are shown only at whole multiples of their grid, and each one that stands alone has a text alternative.
+- **AC-U165** Opening and closing an asset changes the size of no cell, and the one that was clicked stays at its place, at any width of the window and any size of the cells.
+- **AC-U166** A cell has a corner only when the asset itself has a notice. An unconfirmed license marks no cell.
+- **AC-U167** The font of the pages comes from Satchel, with its license.
+- **AC-U168** The choice of a kind of subject in the Inbox stays after a reload, and its number at All equals the one in the navigation.
+- **AC-U169** At 900 px and below, the pages, the search and the filters are reached in the bars at the bottom and the top, no page is wider than a window of 320 px, and everything that is pressed is at least 40 px high.
+- **AC-U170** On a small window the filters and an open asset are sheets that close with a tap beside them, with Escape and with a button, and the focus goes back to what opened them.
+- **AC-U171** "Show 1 Asset" closes the sheet of the filters and has the number of assets that match.
+- **AC-U172** With less transparency asked for, no surface lets anything shine through. With less motion asked for, nothing moves by itself.
+- **AC-U173** The page "Icon Key" has every glyph once with its meaning, and the question of each term.
+- **AC-U174** Everything in the header and the bars can be reached by keyboard, also with the search open on a small window.
 
 ## 12. Free Core & Team Tier
 
@@ -1090,6 +1140,9 @@ How an existing library, with metadata from another tool, gets into Satchel.
 | Downloads bypass the auth proxy | The proxy requires OAuth on every path, and the link already carries a short-lived token |
 | Shelves by pack are the only library view | A library has many packs, and one grid lets the largest pack bury the others |
 | One Inbox instead of a Review Queue and notifications | A person looks in one place, and nothing is missed or listed twice |
+| A notice is shown in the Inbox and at its subject, in one form | A person meets the same thing in the same words, wherever they are |
+| Only what an asset itself needs marks its cell | With a mark for each unconfirmed license, most of a new library is marked, and the mark says nothing |
+| Title Case or a full sentence, nothing between | One rule for people and agents who write texts, and no explanations that pile up beside labels |
 | Satchel keeps license texts and never refreshes them by itself | The text at the time of import is what a person confirmed, and pages change or vanish |
 | No way around sites that refuse automatic reading | It would be dishonest toward the site. Pasting the text takes a minute, once per license |
 | rar only through `7zz` | No maintained built-in extractor; zip always works |
