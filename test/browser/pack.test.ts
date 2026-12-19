@@ -285,6 +285,28 @@ test(
 );
 
 test(
+  "AC-U95 many small changes of the size do not add up to another place",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
+    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    await assets(page).first().waitFor();
+    await scrollTo(page, 2500);
+    await until(async () => (await seen(page)).length > 20, "the cells there");
+    const [top = assert.fail()] = await seen(page);
+    const cell = page.locator(`[data-asset="${top}"]`);
+    const before = await boxOf(cell);
+    const size = page.getByRole("slider", { name: "Size" });
+    for (const key of ["ArrowRight", "ArrowLeft"]) {
+      for (let step = 0; step < 20; step += 1) await size.press(key);
+      await until(async () => (await seen(page)).includes(top), `the asset after ${key}`);
+    }
+    await until(async () => Math.abs((await boxOf(cell)).y - before.y) < 3, "the same height");
+  },
+);
+
+test(
   "AC-U95 an asset that is opened stays in view while the list makes room",
   TEST_TIMEOUT,
   async (t) => {

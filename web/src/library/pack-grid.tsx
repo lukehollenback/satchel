@@ -125,6 +125,8 @@ interface SteadyViewOptions {
 function useSteadyView({ list, placed, width, look, preferred }: SteadyViewOptions): void {
   /** What a person saw last, and with which cells. */
   const seen = useRef<{ readonly placed: PlacedCells; readonly top: number } | null>(null);
+  /** What stayed at the last change, and where the view was put for it. */
+  const held = useRef<{ readonly assetId: string; readonly top: number } | null>(null);
   const latest = useRef(preferred);
   useLayoutEffect(() => {
     latest.current = preferred;
@@ -138,9 +140,12 @@ function useSteadyView({ list, placed, width, look, preferred }: SteadyViewOptio
     // More cells below the others move nothing.
     if (before !== null && before.placed.unit !== placed.unit) {
       const view = { top: before.top, bottom: before.top + main.clientHeight };
-      const anchor = anchorIn(before.placed, view, latest.current);
+      // Until a person scrolls it is the same one, or many small changes would add up to a large one.
+      const last = held.current?.top === before.top ? held.current.assetId : null;
+      const anchor = anchorIn(before.placed, view, [...latest.current, last]);
       const top = anchor && topOfAnchor(placed, anchor);
       if (top !== null) main.scrollTop += top - scrolledInto(element);
+      held.current = anchor && { assetId: anchor.assetId, top: scrolledInto(element) };
       look();
     }
     const follow = (): void => {
