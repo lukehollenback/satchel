@@ -1,0 +1,260 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { type Context, IMPORTER, withActor } from "../../src/context.ts";
+import {
+  assignCollection,
+  getCollection,
+  type NamedGroup,
+  renameCollection,
+} from "../../src/query/collections.ts";
+import { EditConflictError, NameTakenError, NotFoundError } from "../../src/query/errors.ts";
+import { getPack } from "../../src/query/pack-details.ts";
+import { suggestValues } from "../../src/query/suggestions.ts";
+import { getTagNamed, removeTag, renameTag } from "../../src/query/tag-edits.ts";
+import { replaceTags } from "../../src/query/tags.ts";
+import {
+  assetNamed,
+  contentOf,
+  editAssetShown,
+  editPackShown,
+  namesFound,
+  payloadsOf,
+} from "../support/edits.ts";
+import { openTestLibrary } from "../support/library.ts";
+import { addPack } from "../support/searchable-packs.ts";
+
+async function withContext(run: (ctx: Context) => Promise<void>): Promise<void> {
+  const lib = await openTestLibrary();
+  try {
+    await run(lib.ctx);
+  } finally {
+    await lib.close();
+  }
+}
+
+async function collectionOf(ctx: Context, packId: string): Promise<NamedGroup> {
+  return getCollection(ctx, (await getPack(ctx, packId)).collection?.id ?? "");
+}
+
+/** The tags of each asset itself, with who gave them. */
+async function ownTags(ctx: Context): Promise<Readonly<Record<string, string>>> {
+  const rows = await ctx.db
+    .selectFrom("asset_tags")
+    .innerJoin("assets", "assets.id", "asset_tags.asset_id")
+    .innerJoin("tags", "tags.id", "asset_tags.tag_id")
+    .select(["assets.name as asset", "tags.name", "asset_tags.source"])
+    .orderBy("assets.name")
+    .orderBy("tags.name")
+    .execute();
+  return Object.fromEntries(
+    [...Map.groupBy(rows, (row) => row.asset)].map(([asset, tags]) => [
+      asset,
+      tags.map((tag) => `${tag.name}:${tag.source}`).join(" "),
+    ]),
+  );
+}
+
+test("AC-D8 AC-D13 a renamed collection is found by its new name, and its folders stay", () =>
+  withContext(async (ctx) => {
+    const one = await addPack(ctx, "Forest", [{ name: "Oak" }], { collection: "Nature" });
+    await addPack(ctx, "Desert", [{ name: "Cactus" }], { collection: "Nature" });
+    await addPack(ctx, "City", [{ name: "House" }]);
+    const shown = await collectionOf(ctx, one);
+    assert.deepEqual([shown.name, shown.packs, shown.assets], ["Nature", 2, 2]);
+    const folders = () => ctx.db.selectFrom("packs").select("root_path").orderBy("id").execute();
+    const before = await folders();
+    const renaming = { id: shown.id, revision: shown.revision, name: "Outdoors" };
+    assert.equal(await renameCollection(ctx, renaming), shown.id);
+    assert.deepEqual(await namesFound(ctx, "outdoors"), ["Cactus", "Oak"]);
+    assert.deepEqual(await namesFound(ctx, "nature"), []);
+    assert.deepEqual(await folders(), before);
+    await assert.rejects(renameCollection(ctx, { ...renaming, name: "Lost" }), EditConflictError);
+    const [event] = await payloadsOf(ctx, "collection.renamed");
+    assert.deepEqual(
+      [event?.fields, event?.from.name, event?.to],
+      [["name"], "Nature", "Outdoors"],
+    );
+    // Only the way of writing changes.
+    const now = await collectionOf(ctx, one);
+    await renameCollection(ctx, { id: now.id, revision: now.revision, name: "OutDoors" });
+    assert.equal((await collectionOf(ctx, one)).name, "OutDoors");
+    assert.deepEqual(await ctx.db.selectFrom("former_names").select("name_key").execute(), [
+      { name_key: "nature" },
+    ]);
+  }));
+
+test("AC-D10 a collection takes a name that is taken only by a merge", () =>
+  withContext(async (ctx) => {
+    const one = await addPack(ctx, "Forest", [{ name: "Oak" }], { collection: "Nature" });
+    const two = await addPack(ctx, "City", [{ name: "House" }], { collection: "Dry Lands" });
+    const from = await collectionOf(ctx, one);
+    const target = await collectionOf(ctx, two);
+    const before = await contentOf(ctx);
+    const renaming = { id: from.id, revision: from.revision, name: "dry  lands" };
+    await assert.rejects(renameCollection(ctx, renaming), (error) => {
+      assert.ok(error instanceof NameTakenError);
+      assert.deepEqual(error.taken, { id: target.id, name: "Dry Lands" });
+      return true;
+    });
+    assert.deepEqual(await contentOf(ctx), before);
+    assert.equal(await renameCollection(ctx, { ...renaming, merge: true }), target.id);
+    assert.deepEqual(
+      [(await collectionOf(ctx, one)).name, (await collectionOf(ctx, one)).packs],
+      ["Dry Lands", 2],
+    );
+    await assert.rejects(getCollection(ctx, from.id), NotFoundError);
+    assert.deepEqual(await namesFound(ctx, "lands"), ["House", "Oak"]);
+  }));
+
+test("AC-D8 AC-D10 a tag is renamed and merged on packs and assets, each has it once", () =>
+  withContext(async (ctx) => {
+    const tree = (name: string, ...tags: string[]) => ({ name, tags });
+    await addPack(ctx, "Forest", [tree("Oak", "tree", "plant"), tree("Pine", "tree")]);
+    await addPack(ctx, "City", [tree("House"), tree("Ivy", "plant")], { tags: ["tree"] });
+    await addPack(ctx, "Sea", [tree("Boat", "wood")]);
+    await editAssetShown(ctx, await assetNamed(ctx, "Ivy"), { tags: ["plant", "climber"] });
+    const shown = await getTagNamed(ctx, "TREE");
+    assert.deepEqual([shown.name, shown.packs, shown.assets], ["tree", 2, 4]);
+
+    const renamed = { id: shown.id, revision: shown.revision, name: "timber" };
+    assert.equal(await renameTag(ctx, renamed), shown.id);
+    assert.deepEqual(await namesFound(ctx, "timber"), ["House", "Ivy", "Oak", "Pine"]);
+    assert.deepEqual(await namesFound(ctx, "tree"), []);
+    assert.deepEqual(await namesFound(ctx, "wood"), ["Boat"]);
+    await assert.rejects(getTagNamed(ctx, "tree"), NotFoundError);
+
+    const timber = await getTagNamed(ctx, "timber");
+    const plant = await getTagNamed(ctx, "plant");
+    const merging = { id: timber.id, revision: timber.revision, name: "Plant" };
+    const before = await contentOf(ctx);
+    await assert.rejects(renameTag(ctx, merging), NameTakenError);
+    assert.deepEqual(await contentOf(ctx), before);
+    assert.equal(await renameTag(ctx, { ...merging, merge: true }), plant.id);
+    assert.deepEqual(await ownTags(ctx), {
+      Boat: "wood:importer",
+      Ivy: "climber:human plant:importer",
+      Oak: "plant:importer",
+      Pine: "plant:importer",
+    });
+    assert.deepEqual(await namesFound(ctx, "plant"), ["House", "Ivy", "Oak", "Pine"]);
+    assert.deepEqual(await namesFound(ctx, "timber"), []);
+  }));
+
+test("AC-D10 a tag that a person gave stays theirs after a merge", () =>
+  withContext(async (ctx) => {
+    await addPack(ctx, "Forest", [{ name: "Oak", tags: ["tree"] }]);
+    await editAssetShown(ctx, await assetNamed(ctx, "Oak"), { tags: ["tree", "plant"] });
+    const { id, revision } = await getTagNamed(ctx, "plant");
+    await renameTag(ctx, { id, revision, name: "tree", merge: true });
+    assert.deepEqual(await ownTags(ctx), { Oak: "tree:human" });
+  }));
+
+test("AC-D8 AC-D14 a removed tag is gone from everything until a person types it again", () =>
+  withContext(async (ctx) => {
+    const packId = await addPack(ctx, "Forest", [{ name: "Oak", tags: ["tree", "old"] }], {
+      tags: ["tree"],
+    });
+    const { id, revision } = await getTagNamed(ctx, "tree");
+    await removeTag(ctx, { id, revision });
+    assert.deepEqual(await namesFound(ctx, "tree"), []);
+    assert.deepEqual(await ownTags(ctx), { Oak: "old:importer" });
+    assert.deepEqual(
+      (await payloadsOf(ctx, "tag.removed")).map((event) => event.name),
+      ["tree"],
+    );
+
+    // A pack that is imported later does not bring it back either.
+    await addPack(ctx, "Grove", [{ name: "Elm", tags: ["Tree", "new"] }], { tags: ["tree"] });
+    assert.deepEqual(await ownTags(ctx), { Elm: "new:importer", Oak: "old:importer" });
+    await editPackShown(ctx, packId, { tags: ["tree"] });
+    await addPack(ctx, "Park", [{ name: "Ash", tags: ["tree"] }]);
+    assert.deepEqual(await namesFound(ctx, "tree"), ["Ash", "Oak"]);
+  }));
+
+test("AC-D14 former names lead to the present one, however often it changed", () =>
+  withContext(async (ctx) => {
+    const importer = withActor(ctx, IMPORTER);
+    const packId = await addPack(ctx, "Forest", [{ name: "Oak", tags: ["a"] }], {
+      collection: "A",
+    });
+    const assetId = await assetNamed(ctx, "Oak");
+    const give = async (name: string): Promise<readonly (string | undefined)[]> => {
+      await assignCollection(importer, packId, name);
+      const origin = { source: "importer", confidence: null } as const;
+      await replaceTags(importer, "asset", [{ id: assetId, tags: [name], ...origin }]);
+      return [(await getPack(ctx, packId)).collection?.name, (await ownTags(ctx)).Oak];
+    };
+    const rename = async (name: string): Promise<void> => {
+      const { id, revision } = await collectionOf(ctx, packId);
+      await renameCollection(ctx, { id, revision, name });
+      const tagName = (await ownTags(ctx)).Oak?.split(":")[0] ?? "";
+      const tag = await getTagNamed(ctx, tagName);
+      await renameTag(ctx, { id: tag.id, revision: tag.revision, name });
+    };
+    await rename("B");
+    await rename("C");
+    for (const name of ["A", "b", "C"]) assert.deepEqual(await give(name), ["C", "C:importer"]);
+    await rename("A");
+    for (const name of ["A", "B", "c"]) assert.deepEqual(await give(name), ["A", "A:importer"]);
+
+    // For a person, the old name is that of a new one, and sidecars mean that from then on.
+    const other = await addPack(ctx, "City", [{ name: "House" }]);
+    await editPackShown(ctx, other, { collection: "B", tags: ["B"] });
+    assert.notEqual((await collectionOf(ctx, other)).id, (await collectionOf(ctx, packId)).id);
+    assert.deepEqual(await give("B"), ["B", "B:importer"]);
+  }));
+
+test("a name that only an unused tag has is free", () =>
+  withContext(async (ctx) => {
+    await addPack(ctx, "Forest", [{ name: "Oak", tags: ["tree", "plant"] }]);
+    await editAssetShown(ctx, await assetNamed(ctx, "Oak"), { tags: ["tree"] });
+    const { id, revision } = await getTagNamed(ctx, "tree");
+    assert.equal(await renameTag(ctx, { id, revision, name: "plant" }), id);
+    assert.deepEqual(await ownTags(ctx), { Oak: "plant:importer" });
+  }));
+
+test("tags that differ only in case are renamed and removed as one", () =>
+  withContext(async (ctx) => {
+    await addPack(ctx, "Forest", [{ name: "Oak", tags: ["tree"] }, { name: "Pine" }]);
+    // An earlier version could store both.
+    const [row] = await ctx.db.selectFrom("tags").selectAll().execute();
+    assert.ok(row);
+    const twin = { ...row, id: ctx.newId(), name: "Tree" };
+    await ctx.db.insertInto("tags").values(twin).execute();
+    const uses = await ctx.db.selectFrom("asset_tags").selectAll().execute();
+    const pine = await assetNamed(ctx, "Pine");
+    const copies = uses.flatMap((use) =>
+      [use.asset_id, pine].map((asset_id) => ({
+        ...use,
+        id: ctx.newId(),
+        asset_id,
+        tag_id: twin.id,
+      })),
+    );
+    await ctx.db.insertInto("asset_tags").values(copies).execute();
+    const { id, revision, assets } = await getTagNamed(ctx, "tree");
+    assert.deepEqual([id, assets], [row.id, 2]);
+    await renameTag(ctx, { id, revision, name: "Wood" });
+    assert.deepEqual(await ownTags(ctx), { Oak: "Wood:importer", Pine: "Wood:importer" });
+    assert.equal((await ctx.db.selectFrom("tags").select("id").execute()).length, 1);
+  }));
+
+test("AC-D18 suggestions begin with the text, the most used first", () =>
+  withContext(async (ctx) => {
+    const vendors = ["Blue Sky", "blue sky", "Bluebird", "Red", ...Array(25).fill("Z")];
+    for (const [index, vendor] of vendors.entries()) {
+      const packId = await addPack(ctx, `Pack ${index}`, [{ name: `Asset ${index}` }]);
+      const name = vendor === "Z" ? `Z${index}` : vendor;
+      await editPackShown(ctx, packId, { vendor: name, collection: index < 3 ? "Sky" : null });
+    }
+    assert.deepEqual(await suggestValues(ctx, "vendor", "BLUE"), [
+      { name: "Blue Sky", count: 2 },
+      { name: "Bluebird", count: 1 },
+    ]);
+    assert.deepEqual(await suggestValues(ctx, "vendor", "sky"), []);
+    assert.equal((await suggestValues(ctx, "vendor")).length, 20);
+    assert.deepEqual(await suggestValues(ctx, "collection"), [{ name: "Sky", count: 3 }]);
+    await editAssetShown(ctx, await assetNamed(ctx, "Asset 1"), { style: "Low Poly" });
+    assert.deepEqual(await suggestValues(ctx, "style", "low p"), [{ name: "Low Poly", count: 1 }]);
+  }));
