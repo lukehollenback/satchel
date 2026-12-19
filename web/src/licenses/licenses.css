@@ -58,14 +58,8 @@
   width: 100%;
 }
 
-/* The list of notices has no margin of its own. */
-.license-page > .notice-list,
 .license-page form > .card + .card {
-  margin: 12px auto 0;
-}
-
-.license-page > .notice-list:empty {
-  display: none;
+  margin-top: 12px;
 }
 
 .what-changed {
@@ -437,6 +431,11 @@
     display: none;
   }
 
+  .reasons > textarea {
+    min-height: 40px;
+    padding-block: 8px;
+  }
+
   .answer {
     width: 42px;
     height: 40px;
@@ -451,7 +450,7 @@
     min-height: 40px;
   }
 
-  .pack-facts > a {
+  :is(.pack-facts, .copy-section dd, .copy-section .facts) > a {
     display: flex;
     align-items: center;
     min-height: 40px;
