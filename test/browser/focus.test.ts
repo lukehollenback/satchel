@@ -97,6 +97,8 @@ test("AC-U130 after Confirm the keyboard goes on at the bar", TEST_TIMEOUT, asyn
   assert.ok(await hasFocus(button(page, /^Confirm for /)), "It can be needed again.");
 
   await page.unroute(url);
+  // So the page is drawn with the new state of the packs before it says what came of it.
+  await answerLate(page, "**/api/v1/session");
   await button(page, "Select All: No Evidence").press("Enter");
   await confirm.press("Enter");
   await page.keyboard.press("Enter");

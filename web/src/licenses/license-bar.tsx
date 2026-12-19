@@ -46,7 +46,9 @@ export function LicenseBar(props: LicenseBarProps) {
     if (!hasEdits && termButtons.current?.contains(document.activeElement)) bar.current?.focus();
   }, [hasEdits]);
 
-  const isEmpty = !(hasEdits || canConfirm || hasNews || result !== null || problem !== null);
+  const isNeeded = hasEdits || canConfirm || hasNews;
+  // While it waits for the result there can be nothing in it, but hidden it would lose the focus.
+  const isEmpty = !(isNeeded || isBusy || result !== null || problem !== null);
   return (
     <section
       ref={bar}
