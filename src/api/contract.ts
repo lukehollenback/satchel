@@ -194,6 +194,10 @@ export const saveEntitlementRequestSchema = z.strictObject({
     })
     .nullable(),
 });
+export const packsRequestSchema = z.strictObject({
+  packIds: z.array(idSchema).min(1).max(MAX_PACKS),
+});
+
 const shownAssetSchema = z.strictObject({ assetId: idSchema, revision: revisionSchema });
 
 export const splitAssetRequestSchema = z.strictObject({
@@ -246,6 +250,7 @@ export type ForetellPolicyRequest = z.input<typeof foretellPolicyRequestSchema>;
 export type CreatePolicyRequest = z.input<typeof createPolicyRequestSchema>;
 export type EditPolicyRequest = z.input<typeof editPolicyRequestSchema>;
 export type SaveEntitlementRequest = z.input<typeof saveEntitlementRequestSchema>;
+export type PacksRequest = z.input<typeof packsRequestSchema>;
 export type OpenUploadRequest = z.input<typeof openUploadRequestSchema>;
 export type SaveCopyRequest = z.input<typeof saveCopyRequestSchema>;
 export type DismissRequest = z.input<typeof dismissRequestSchema>;
@@ -670,6 +675,12 @@ export const policyEffectSchema = z.strictObject({
   blockedBy: blockedAssetsSchema,
 });
 export type PolicyEffectView = z.infer<typeof policyEffectSchema>;
+
+export const changedPacksSchema = z.strictObject({
+  /** In how many of the packs something changed. */
+  changed: count,
+});
+export type ChangedPacksView = z.infer<typeof changedPacksSchema>;
 
 export const savedCopySchema = z.strictObject({
   id: idSchema,

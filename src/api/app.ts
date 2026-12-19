@@ -100,6 +100,7 @@ export function createApp(options: ApiOptions): Hono {
   app.onError((error, c) => {
     const failure = toFailure(error);
     if (failure) {
+      if (failure.status === 500) reportError(`${c.req.method} ${c.req.path}`, error);
       const { status, code, message, names, headers } = failure;
       const answer = { code, message, ...(names ? { names } : {}) };
       return c.json({ error: answer } satisfies ApiError, status, headers);

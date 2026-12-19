@@ -91,6 +91,33 @@ export async function acceptFields(ctx: Context, entity: FieldEntity, id: string
 }
 
 /**
+ * Accepts what agents and the importer said about many packs or assets at once, and says how many
+ * values that were. A license is left out, because only a confirmation stands for it (AC-R7). It is
+ * one part of a review, which records its own event.
+ */
+export async function acceptValues(
+  ctx: Context,
+  entity: FieldEntity,
+  ids: readonly string[],
+): Promise<number> {
+  assertHuman(ctx, "accept metadata");
+  let accepted = 0;
+  for (const chunk of inChunks(ids)) {
+    const { numUpdatedRows } = await ctx.db
+      .updateTable("provenance")
+      .set({ accepted_at: ctx.now().toISOString(), ...touchStamp(ctx) })
+      .where("entity", "=", entity)
+      .where("entity_id", "in", chunk)
+      .where("accepted_at", "is", null)
+      .where("source", "!=", "human")
+      .where("field", "!=", "license")
+      .executeTakeFirstOrThrow();
+    accepted += Number(numUpdatedRows);
+  }
+  return accepted;
+}
+
+/**
  * The fields of an entity that the acting party may not change, because a person wrote or accepted
  * their value (spec §3). Nothing is protected from a person.
  */

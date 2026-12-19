@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { packDetailsSchema } from "../../src/api/contract.ts";
+import { sql } from "kysely";
+
+import { changedPacksSchema, packDetailsSchema } from "../../src/api/contract.ts";
 import { assertRefused, openTestApi } from "../support/api.ts";
 import { addPack, licenseIdOf, propose } from "../support/licenses.ts";
+
+const GONE = "01JAAAAAAAAAAAAAAAAAAAAAAA";
 
 test("AC-L37 a purchase is saved, refused when it changed, and removed", async (t) => {
   const api = await openTestApi(t);
@@ -23,4 +27,40 @@ test("AC-L37 a purchase is saved, refused when it changed, and removed", async (
   }
   assert.equal((await save(first.revision, null)).status, 204);
   assert.equal(await shown(), null);
+});
+
+test("AC-R4 AC-R8 packs are reviewed and sent back through the API", async (t) => {
+  const api = await openTestApi(t);
+  const packIds = [await addPack(api.ctx, "Trees"), await addPack(api.ctx, "Doors")];
+  const ask = async (path: string) =>
+    changedPacksSchema.parse(await (await api.post(path, { packIds })).json());
+  const statuses = async () =>
+    (await api.ctx.db.selectFrom("packs").select("status").execute()).map((row) => row.status);
+  assert.deepEqual(await ask("/packs/reviewed"), { changed: 2 });
+  assert.deepEqual(await statuses(), ["reviewed", "reviewed"]);
+  assert.deepEqual(await ask("/packs/reviewed"), { changed: 0 });
+  assert.deepEqual(await ask("/packs/imported"), { changed: 2 });
+  assert.deepEqual(await statuses(), ["imported", "imported"]);
+  for (const path of ["/packs/reviewed", "/packs/imported"]) {
+    await assertRefused(await api.post(path, { packIds: [] }), 400, "bad_request");
+    const unknown = { packIds: [...packIds, GONE] };
+    await assertRefused(await api.post(path, unknown), 404, "not_found");
+  }
+});
+
+test("AC-R9 a review that stops halfway says how far it came, and is reported", async (t) => {
+  const api = await openTestApi(t);
+  const packIds = [await addPack(api.ctx, "Trees"), await addPack(api.ctx, "Doors")];
+  await sql`CREATE TRIGGER broken BEFORE INSERT ON events
+    WHEN EXISTS (SELECT 1 FROM events WHERE type = 'pack.reviewed')
+    BEGIN SELECT RAISE(ABORT, 'secret detail'); END`.execute(api.ctx.db);
+  const stopped = await api.post("/packs/reviewed", { packIds });
+  const message = await assertRefused(stopped, 500, "internal", /^Only 1 of 2 packs were done/);
+  assert.doesNotMatch(message, /secret/);
+  assert.equal(api.errors.length, 1);
+  const [error] = api.errors.splice(0);
+  assert.match(String((error as Error).cause), /secret detail/, "The log says why.");
+  await sql`DROP TRIGGER broken`.execute(api.ctx.db);
+  const rest = await api.post("/packs/reviewed", { packIds });
+  assert.deepEqual(await rest.json(), { changed: 1 });
 });

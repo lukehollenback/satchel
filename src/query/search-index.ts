@@ -5,6 +5,7 @@ import { inTransaction } from "../db/database.ts";
 import { choosePreviewFile } from "../rules/previews.ts";
 import { naturalSortKey, searchWords, searchWordsOfPaths } from "../rules/search-words.ts";
 import { inChunks } from "./chunks.ts";
+import type { PackStatus } from "./packs.ts";
 
 /**
  * Raise this when the rules change that decide what is in the index. The next start then builds it
@@ -58,6 +59,24 @@ export async function refreshLicenses(ctx: Context, packIds: readonly string[]):
         OR asset_search.license_state <> applied.state
       )
     `.execute(ctx.db);
+  }
+}
+
+/**
+ * Writes the status of these assets to the index. A review changes nothing else, and can be about
+ * every asset of the library.
+ */
+export async function refreshStatus(
+  ctx: Context,
+  assetIds: readonly string[],
+  status: PackStatus,
+): Promise<void> {
+  for (const chunk of inChunks(assetIds)) {
+    await ctx.db
+      .updateTable("asset_search")
+      .set({ status, ...touchStamp(ctx) })
+      .where("asset_id", "in", chunk)
+      .execute();
   }
 }
 
