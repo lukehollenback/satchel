@@ -368,8 +368,17 @@ test("AC-U144 a sound that cannot be read says why and comes back", TEST_TIMEOUT
     .waitFor();
   assert.equal(await page.getByText("This browser cannot play the file.").count(), 0);
 
-  await page.context().clearCookies();
-  await page.locator('[data-asset][aria-label^="Door,"]').click();
+  // The session ends after the asset was read, so it is the sound that is refused.
+  const ended = { error: { code: "login_required", message: "Log in first." } };
+  await page.route(
+    "**/content",
+    async (route) => {
+      await page.context().clearCookies();
+      await route.fulfill({ status: 401, json: ended });
+    },
+    { times: 1 },
+  );
+  await openAsset(page, "Door");
   await logIn();
   await until(
     () => page.evaluate<boolean>('document.querySelector("audio")?.duration > 2.9'),
