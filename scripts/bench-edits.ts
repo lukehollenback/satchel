@@ -4,10 +4,12 @@
 // node scripts/make-synthetic-library.ts <new folder>
 // node scripts/bench-edits.ts <that folder>
 //
-// It changes the library, so make a new one for each run.
+// It changes the library, so never give it a real one.
 import { join, resolve } from "node:path";
 
-import { type Context, IMPORTER, withActor } from "../src/context.ts";
+import { sql } from "kysely";
+
+import type { Context } from "../src/context.ts";
 import {
   createContext,
   inTransaction,
@@ -53,8 +55,11 @@ async function measure(
   const total = performance.now() - began;
   isRunning = false;
   await asking;
+  const parts = await sql<{ count: number }>`
+    SELECT count(DISTINCT segid) AS count FROM assets_fts_idx
+  `.execute(reading.db);
   console.log(
-    `${name}: ${(total / 1000).toFixed(1)} s, ${requests} requests, the longest took ${longestRequest.toFixed(0)} ms, the longest block ${longestBlock.toFixed(0)} ms.`,
+    `${name}: ${(total / 1000).toFixed(1)} s, ${requests} requests, the longest took ${longestRequest.toFixed(0)} ms, the longest block ${longestBlock.toFixed(0)} ms. The index of words has ${parts.rows[0]?.count} parts.`,
   );
 }
 
@@ -67,7 +72,8 @@ if (!readingDb) throw new Error("The library cannot be read.");
 const ctx = createContext(db, { source: "human", name: "bench" });
 const reading = createContext(readingDb, ctx.actor);
 
-await inTransaction(withActor(ctx, IMPORTER), async (tx) => {
+// As a person, because the names of an earlier run would lead anybody else to what has them now.
+await inTransaction(ctx, async (tx) => {
   const packs = await tx.db.selectFrom("packs").select("id").orderBy("id").execute();
   for (const [index, { id }] of packs.entries()) {
     await assignCollection(tx, id, index === 0 ? "Other" : "Everything");
