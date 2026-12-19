@@ -4,6 +4,18 @@ A self-hosted game asset library. People browse it in a web UI, agents use it ov
 
 > **Status** → early development. Milestone 2 (browse) is in progress. The web UI shows the library and settles licenses, and there is no MCP endpoint yet.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/library-dark.webp">
+  <img src="docs/pictures/library-light.webp" width="1280" alt="The library: a shelf of previews for each pack with its vendor and license, and filters at the left.">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/pack-dark.webp">
+  <img src="docs/pictures/pack-light.webp" width="1280" alt="One pack with all of its assets, and an open animation beside them with its license and what that allows.">
+</picture>
+
+The packs in these pictures are made up. [`scripts/make-readme-pictures.ts`](scripts/make-readme-pictures.ts) draws them and takes the pictures.
+
 ## What works today
 
 Satchel imports game asset archives from a folder and keeps a catalog of them in SQLite.

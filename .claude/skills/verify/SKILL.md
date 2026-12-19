@@ -104,6 +104,8 @@ A request that changes something needs `Sec-Fetch-Site: same-origin` or the righ
 
 `node scripts/bench-pages.ts <folder>` measures AC-U1 with the real program and the browser of the tests, on a library that `node scripts/make-synthetic-library.ts <folder>` made. It scrolls the library and the largest pack to the end, moves the slider for the size, and prints how long the frames took and how many cells were in the page. Run nothing else meanwhile. The files of that library do not exist, so generated pictures stand for the previews.
 
+`node scripts/make-readme-pictures.ts` makes the pictures of the README anew, after `npm run build`. Run it when the library, a pack or the asset panel looks different, and look at the pictures before the commit. It also imports, confirms and browses with the real program, so it fails when one of these is broken.
+
 ## What this machine cannot check
 
 - **Docker** → `Dockerfile`, `compose.example.yaml` and the `image` job in `.github/workflows/check.yml` need a Docker engine. With one, `docker build -t satchel:local .` and then the same `docker run` options as the job, with a user id such as 12345, a read-only root file system and a `tmpfs` on `/tmp`. Every pin in the `Dockerfile` and the workflow has a comment naming its source. When one is upgraded, check the base image's digest on the registry and each 7-Zip asset's `digest` on its release page.

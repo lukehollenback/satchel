@@ -101,7 +101,7 @@ While an archive is imported, Satchel works in the hidden folder `.satchel-tmp` 
 
 Once `serve` runs, with Node or with Docker, open `http://localhost:8480` in a browser on the same computer.
 
-- **Library** → a shelf for each pack, with search and filters.
+- **Library** → a shelf for each pack, with search and filters. The name of a pack opens all of its assets, and an asset opens beside the list. The arrow keys, Enter and Escape work there too.
 - **Inbox** → everything that needs you, such as a license to confirm or an archive that may be an update, and what was imported lately. You can decide there while Satchel runs, without the commands below.
 - **Licenses** → what each license allows, the saved copies of its text, and the packs that have it.
 - **Settings** → the folders, the optional tools, and whether a password is set. It only shows them. To change one, see [Settings](#settings).
@@ -169,6 +169,7 @@ docker compose run --rm satchel status
 
 If another tool has described your packs, it can write a sidecar for each one. A sidecar is a small JSON file with a pack's name, tags, license and the groups of its files. Copy each sidecar into `downloads/` beside its archive, named like the archive with `.satchel.json` added: `forest-tiles.zip` has `forest-tiles.zip.satchel.json`. A folder pack has its sidecar beside the folder.
 
+- While `serve` runs, you can drop the folder that holds the archives and their sidecars on the Inbox, see [From the browser](#from-the-browser). Each license is then one thing to do in the Inbox. "Review License" shows its packs, and one confirmation covers all that you select. Those with its license file in them are selected already.
 - Copy the sidecars in before the archives, or together with them, and the packs are imported with their data already in place. A pack with a collection in its sidecar is unpacked into that collection's folder.
 - A sidecar that arrives later is applied to the pack the first time. After that, if the sidecar changes, Satchel lists it, and you apply the change with `apply-sidecar`.
 - A sidecar that cannot be used is listed with the reason, and is tried again after you change it.
