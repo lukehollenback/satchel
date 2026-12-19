@@ -14,6 +14,7 @@ import { makeFont } from "../support/fonts.ts";
 import {
   boxOf,
   cellsIn,
+  endSessionAt,
   focusedCell,
   NO_PREVIEW,
   panelOf,
@@ -369,15 +370,7 @@ test("AC-U144 a sound that cannot be read says why and comes back", TEST_TIMEOUT
   assert.equal(await page.getByText("This browser cannot play the file.").count(), 0);
 
   // The session ends after the asset was read, so it is the sound that is refused.
-  const ended = { error: { code: "login_required", message: "Log in first." } };
-  await page.route(
-    "**/content",
-    async (route) => {
-      await page.context().clearCookies();
-      await route.fulfill({ status: 401, json: ended });
-    },
-    { times: 1 },
-  );
+  await endSessionAt(page, "**/content");
   await openAsset(page, "Door");
   await logIn();
   await until(

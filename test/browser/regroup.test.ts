@@ -9,7 +9,7 @@ import { setAssetStatus } from "../../src/query/regroup.ts";
 import { openSite } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { mergeShown, splitShown } from "../support/grouping.ts";
-import { panelOf, until } from "../support/library-page.ts";
+import { endSessionAt, panelOf, until } from "../support/library-page.ts";
 import { type AssetSpec, addPack } from "../support/searchable-packs.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -251,7 +251,7 @@ test("AC-U99 what was typed stays after a login", TEST_TIMEOUT, async (t) => {
   const form = panel.getByRole("form", { name: "Split Asset" });
   await form.getByRole("checkbox", { name: "gate-open.dat" }).check();
   await form.getByLabel("Name of the new asset").fill("Open Gate");
-  await page.context().clearCookies();
+  await endSessionAt(page, "**/api/v1/assets/*/split");
   await button(form, "Split Asset").click();
   await logIn();
   await form

@@ -6,7 +6,7 @@ import type { Page } from "playwright-core";
 import { openSite, type Site, type SiteOptions } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { launchBrowser } from "../support/launch-browser.ts";
-import { waitForPacks } from "../support/library-page.ts";
+import { endSessionAt, waitForPacks } from "../support/library-page.ts";
 import { makePng } from "../support/media.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -146,7 +146,7 @@ test("AC-U18 an expired session keeps what was typed", TEST_TIMEOUT, async (t) =
   await logIn(page, PASSWORD);
   await waitForPacks(page, ["Castle", "Forest"]);
 
-  await page.context().clearCookies();
+  await endSessionAt(page, /\/shelves\?.*query=/);
   await search(page).pressSequentially("wall");
   const login = page.getByRole("dialog", { name: "Log In" });
   await login.getByText("Your session has ended.").waitFor();

@@ -8,7 +8,7 @@ import sharp from "sharp";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { mergeShown, splitShown } from "../support/grouping.ts";
-import { NO_PREVIEW, panelOf, until } from "../support/library-page.ts";
+import { endSessionAt, NO_PREVIEW, panelOf, until } from "../support/library-page.ts";
 import { makeGlb, makePng } from "../support/media.ts";
 import {
   basisModel,
@@ -317,7 +317,7 @@ test("AC-U140 a failure that has passed is gone with the next try", TEST_TIMEOUT
 
   // A session that ended is no fault of the model, which comes by itself after the login.
   await openModel(page, "Other");
-  await page.context().clearCookies();
+  await endSessionAt(page, "**/Good.glb");
   await page.locator('[data-asset][aria-label^="Good,"]').click();
   await logIn();
   await waitForColor(panelOf(page).locator("model-viewer"), [255, 0, 0]);

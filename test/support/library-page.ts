@@ -30,6 +30,23 @@ export function shelfOf(page: Page, name: string): Locator {
 
 export const cellsIn = (place: Locator): Locator => place.locator("[data-asset]");
 
+/**
+ * Ends the session when the page next asks for `url`, so that this request is what finds out. After
+ * a session that just ends, the look for news every 5 seconds can be first, and the login is then
+ * over what the test wants to click.
+ */
+export async function endSessionAt(page: Page, url: string | RegExp): Promise<void> {
+  const ended = { error: { code: "login_required", message: "Log in to use Satchel." } };
+  await page.route(
+    url,
+    async (route) => {
+      await page.context().clearCookies();
+      await route.fulfill({ status: 401, json: ended });
+    },
+    { times: 1 },
+  );
+}
+
 /** The panel of the open asset. */
 export const panelOf = (page: Page): Locator => page.getByRole("complementary", { name: "Asset" });
 
