@@ -146,7 +146,8 @@
   /* The names are short enough to stay beside their labels, and "Info" is at the edge. */
   .known-facts > .kv {
     grid-template-columns: var(--label) minmax(0, 1fr) auto;
-    margin-right: -14px;
+    /* As far as the panel reaches. */
+    margin-right: -12px;
   }
 
   .known-facts > .kv > dt,
