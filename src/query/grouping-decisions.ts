@@ -106,14 +106,10 @@ export async function splitAsset(
       ...listMoves(files, left.files, asset.id),
     ]);
     await writeDerived(withActor(tx, IMPORTER), asset, { mainId: left.mainId, ...changes });
-    if (isDecided(asset, "primary_file")) {
-      // The file that a person chose goes with its part, and the rules chose for the other one.
-      const part = { entity: "asset", id: asset.id } as const;
-      if (taken.mainId === before.mainId) await copyProvenance(tx, part, newId, "primary_file");
-      if (left.mainId !== before.mainId) {
-        await dropProvenance(tx, "asset", asset.id, "primary_file");
-      }
-    }
+    // The file that somebody chose goes with its part, and the rules chose for the other one.
+    const part = { entity: "asset", id: asset.id } as const;
+    if (taken.mainId === before.mainId) await copyProvenance(tx, part, newId, "primary_file");
+    if (left.mainId !== before.mainId) await dropProvenance(tx, "asset", asset.id, "primary_file");
     await finish(tx, asset.packId, [asset.id, newId]);
     await tx.events.record(tx, {
       type: "asset.split",

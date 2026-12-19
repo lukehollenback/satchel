@@ -92,11 +92,14 @@ export async function renameTag(
     );
     const target = holder && (await isUsed(tx, holder)) ? holder : null;
     if (target && !merge) throw new NameTakenError("tag", name, target);
-    // A name that nothing has any more is free.
-    if (holder && !target) await removeTagRows(tx, holder.ids);
+    const keptId = target?.id ?? tag.id;
+    if (holder && !target) {
+      // A name that nothing has any more is free, and what led to it leads to this tag now.
+      await removeTagRows(tx, holder.ids);
+      await passFormerNames(tx, "tag", holder.ids, keptId);
+    }
 
     const reached = await listReached(tx, tag.ids);
-    const keptId = target?.id ?? tag.id;
     const goneIds = tag.ids.filter((id) => id !== keptId);
     if (goneIds.length > 0) {
       await moveUses(tx, "pack", goneIds, keptId);

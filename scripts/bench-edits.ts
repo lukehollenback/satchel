@@ -1,5 +1,5 @@
-// Measures AC-D12: how long a change of a collection or tag that every asset has takes, and how
-// long anybody else waits meanwhile. Run nothing else at the same time.
+// Measures AC-D12: how long a change of a collection or tag that every asset has takes, how long
+// anybody who reads waits meanwhile, and how long an edit does. Run nothing else at the same time.
 //
 // node scripts/make-synthetic-library.ts <new folder>
 // node scripts/bench-edits.ts <that folder>
@@ -17,6 +17,7 @@ import {
   openDatabaseForReading,
 } from "../src/db/database.ts";
 import { assignCollection, getCollection, renameCollection } from "../src/query/collections.ts";
+import { writeFields } from "../src/query/fields.ts";
 import { rebuildSearch } from "../src/query/search-index.ts";
 import { getTagNamed, removeTag, renameTag } from "../src/query/tag-edits.ts";
 import { replaceTags } from "../src/query/tags.ts";
@@ -28,6 +29,7 @@ async function measure(
   name: string,
   reading: Context,
   change: () => Promise<unknown>,
+  write: () => Promise<unknown>,
 ): Promise<void> {
   let isRunning = true;
   let longestRequest = 0;
@@ -51,7 +53,11 @@ async function measure(
   watch();
   const asking = ask();
   const began = performance.now();
-  await change();
+  // Asked for right after the change, so it waits for nearly all of it.
+  const changing = change();
+  await write();
+  const waited = performance.now() - began;
+  await changing;
   const total = performance.now() - began;
   isRunning = false;
   await asking;
@@ -59,7 +65,7 @@ async function measure(
     SELECT count(DISTINCT segid) AS count FROM assets_fts_idx
   `.execute(reading.db);
   console.log(
-    `${name}: ${(total / 1000).toFixed(1)} s, ${requests} requests, the longest took ${longestRequest.toFixed(0)} ms, the longest block ${longestBlock.toFixed(0)} ms. The index of words has ${parts.rows[0]?.count} parts.`,
+    `${name}: ${(total / 1000).toFixed(2)} s. An edit waited ${(waited / 1000).toFixed(2)} s. Of ${requests} reads the longest took ${longestRequest.toFixed(0)} ms, the longest block ${longestBlock.toFixed(0)} ms. The index of words has ${parts.rows[0]?.count} parts.`,
   );
 }
 
@@ -98,21 +104,33 @@ const collectionNamed = async (name: string) => {
     .executeTakeFirstOrThrow();
   return getCollection(ctx, row.id);
 };
+const { id: anyPack } = await db.selectFrom("packs").select("id").executeTakeFirstOrThrow();
+let edits = 0;
+const write = () => writeFields(ctx, "pack", anyPack, { version: `${++edits}` });
 const everything = await collectionNamed("Everything");
-await measure("Rename a collection", reading, () =>
-  renameCollection(ctx, { ...everything, name: "All of It" }),
+await measure(
+  "Rename a collection",
+  reading,
+  () => renameCollection(ctx, { ...everything, name: "All of It" }),
+  write,
 );
 const all = await collectionNamed("All of It");
-await measure("Merge a collection", reading, () =>
-  renameCollection(ctx, { ...all, name: "Other", merge: true }),
+await measure(
+  "Merge a collection",
+  reading,
+  () => renameCollection(ctx, { ...all, name: "Other", merge: true }),
+  write,
 );
 const tag = await getTagNamed(ctx, "everywhere");
-await measure("Rename a tag", reading, () => renameTag(ctx, { ...tag, name: "anywhere" }));
+await measure("Rename a tag", reading, () => renameTag(ctx, { ...tag, name: "anywhere" }), write);
 const renamed = await getTagNamed(ctx, "anywhere");
-await measure("Merge a tag", reading, () =>
-  renameTag(ctx, { ...renamed, name: "elsewhere", merge: true }),
+await measure(
+  "Merge a tag",
+  reading,
+  () => renameTag(ctx, { ...renamed, name: "elsewhere", merge: true }),
+  write,
 );
 const merged = await getTagNamed(ctx, "elsewhere");
-await measure("Remove a tag", reading, () => removeTag(ctx, merged));
+await measure("Remove a tag", reading, () => removeTag(ctx, merged), write);
 await readingDb.destroy();
 await db.destroy();

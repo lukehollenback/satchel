@@ -106,6 +106,18 @@ test("AC-D17 every field that is not valid is named, and a wrong request is not"
     ["modification", "url"],
   );
   await refuse(`/tags/${assetId}`, { revision, name: "" }, ["name"]);
+  // Nobody could see or click such a name.
+  const invisible = "\u200b\u2800\u3164";
+  await refuse(`/assets/${assetId}`, { revision, fields: { name: invisible, tags: [invisible] } }, [
+    "name",
+    "tags",
+  ]);
+  await refuse(`/packs/${packId}`, { revision, fields: { name: invisible } }, ["name"]);
+  await refuse(`/licenses/${licenseId}`, { revision, details: { name: invisible } }, ["name"]);
+  for (const path of ["collections", "tags"]) {
+    await refuse(`/${path}/${assetId}`, { revision, name: invisible }, ["name"]);
+  }
+  await assertRefused(await api.post("/licenses", { name: invisible }), 400, "bad_request");
   for (const body of [
     { fields: { name: "Elm" } },
     { revision, fields: { name: "", size: 3 } },
