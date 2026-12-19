@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { constants } from "node:os";
 import { basename, resolve, sep } from "node:path";
 
+import { asSentence } from "../printable.ts";
 import { ArchiveError, shorten } from "./source.ts";
 
 const MAX_MESSAGE_CHARACTERS = 65_536;
@@ -193,6 +194,6 @@ function describeFailure(
   const detail = lines.find((line) => !/^ERRORS?:$/.test(line) && !line.includes(inputName));
   return new ArchiveError(
     "corrupt",
-    `7-Zip could not read "${name}": ${shorten(detail ?? `exit code ${exitCode}`)}`,
+    asSentence(`7-Zip could not read "${name}": ${shorten(detail ?? `exit code ${exitCode}`)}`),
   );
 }

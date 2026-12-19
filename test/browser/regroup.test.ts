@@ -197,7 +197,7 @@ test("AC-U99 what was chosen stays after a refusal and Show Changes", TEST_TIMEO
   await button(merge, "Merge 3 Assets").click();
   await merge
     .getByRole("alert")
-    .getByText(/under different licenses/)
+    .getByText(/Assets with different licenses cannot be merged/)
     .waitFor();
   await button(merge, "Leave Out Moat").click();
   await merge.getByRole("radio", { name: "Wall", exact: true }).check();

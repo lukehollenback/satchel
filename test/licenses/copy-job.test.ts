@@ -84,10 +84,7 @@ test("AC-L10 200 packs under one license ask for its page once and make one copy
 test("AC-L12 when a page refuses or fails, the import succeeds and a person is asked", () =>
   withImportLibrary(async (lib) => {
     const reasons = new Map<string, string | Error>([
-      [
-        "https://example.com/a",
-        new PageRefusedError("The site does not let Satchel read it (403)."),
-      ],
+      ["https://example.com/a", new PageRefusedError("The page refused with 403.")],
       ["https://example.com/b", new PageFailedError("There is no site with this name.")],
       ["https://example.com/c", new TypeError("A fault inside a parser")],
     ]);
@@ -120,7 +117,7 @@ test("AC-L12 when a page refuses or fails, the import succeeds and a person is a
     assert.deepEqual(
       (await listMissingCopies(lib.ctx)).map(({ licenseId: _, ...missing }) => missing),
       [
-        ["a", "The site does not let Satchel read it (403)."],
+        ["a", "The page refused with 403."],
         ["b", "There is no site with this name."],
         ["c", "The page could not be read."],
         ["d", "The page holds almost no text."],

@@ -78,7 +78,7 @@ test("a slug wins over the name, and a name that says another license is reporte
     const { licenseId, warnings } = await ensureLicense(ctx, { name: "CC0 1.0", slug: "mit" });
     assert.equal((await licenseRow(ctx, licenseId)).slug, "mit");
     assert.equal(warnings.length, 1);
-    assert.match(warnings[0] ?? "", /"MIT License".*"CC0 1\.0"/);
+    assert.match(warnings[0] ?? "", /"CC0 1\.0".*"MIT License"/);
     for (const name of ["MIT License", "mit license", "MIT"]) {
       assert.deepEqual((await ensureLicense(ctx, { name, slug: "mit" })).warnings, []);
     }
