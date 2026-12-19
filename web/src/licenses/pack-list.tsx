@@ -122,7 +122,7 @@ const PackRow = memo(function PackRow({ use, isChosen, onChoose }: PackRowProps)
         </span>
       )}
       <div className="pack-facts">
-        <Link to={{ page: "pack", id: packId, filter: {} }} dir="auto">
+        <Link to={{ page: "library", filter: { packId: [packId] } }} dir="auto">
           {name}
         </Link>
         {part !== null && <span className="quiet">{part}</span>}

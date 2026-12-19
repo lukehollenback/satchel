@@ -19,11 +19,18 @@ const MAX_PER_SHELF = 200;
 const MIN_COLUMNS = 3;
 /** With more, not even one row could be filled. Cells are then larger than chosen. */
 const MAX_COLUMNS = MAX_PER_SHELF + SHOW_ALL_CELLS;
-const SHELF_GAP = 20;
 const NARROW = 640;
-const HEAD = 30;
-/** On a phone the vendor and the collection are below the name. */
-const NARROW_HEAD = 50;
+interface Spacing {
+  /** The height of the line with the name. `library.css` has the same numbers. */
+  readonly head: number;
+  /** Between two shelves. */
+  readonly gap: number;
+}
+
+/** Where the list is narrow, the vendor and the collection are below the name. */
+const SPACING = { wide: { head: 30, gap: 20 }, narrow: { head: 50, gap: 20 } };
+/** In a small window all of the line fits a finger (AC-U169). What it has around it is a gap too. */
+const SPACING_FOR_HAND = { wide: { head: 40, gap: 16 }, narrow: { head: 80, gap: 6 } };
 
 /** The panel of an open asset is at least as wide, and this far from the edge of the window. */
 const MIN_SIDE = 300;
@@ -35,7 +42,7 @@ const SIDE_GAP = 8;
  */
 export type PanelPlace = "over" | "closed" | "beside";
 
-export interface Grid {
+export interface Grid extends Spacing {
   readonly columns: number;
   /** How many there are without the panel. */
   readonly allColumns: number;
@@ -43,8 +50,6 @@ export interface Grid {
   readonly widest: number;
   /** The side of one cell with its gap, in pixels. */
   readonly unit: number;
-  /** The height of the line with the name. */
-  readonly head: number;
   /** The width that the panel gets when it is beside the list, in whole pixels. */
   readonly side: number;
 }
@@ -60,12 +65,13 @@ export function gridFor(width: number, size: number, panel: PanelPlace): Grid {
   const left = Math.max(SHOW_ALL_CELLS, allColumns - Math.ceil((MIN_SIDE + SIDE_GAP) / unit));
   const taken = Math.floor((allColumns - left) * unit);
   const isBeside = panel === "beside";
+  const spacing = panel === "over" ? SPACING_FOR_HAND : SPACING;
   return {
     columns: isBeside ? left : allColumns,
     allColumns,
     widest: panel === "over" ? allColumns : left,
     unit,
-    head: (isBeside ? width - taken : width) < NARROW ? NARROW_HEAD : HEAD,
+    ...((isBeside ? width - taken : width) < NARROW ? spacing.narrow : spacing.wide),
     side: taken - SIDE_GAP,
   };
 }
@@ -157,12 +163,12 @@ export function placeShelves(
   grid: Grid,
   openedId: string | null = null,
 ): ShelfPlaces {
-  const { unit, head } = grid;
+  const { unit, head, gap } = grid;
   let top = 0;
   const places = shelves.map((shelf): ShelfPlace => {
     const cells = cellsInGrid(shelf, grid, openedId);
     const place = { shelf, ...cells, top, height: head + cells.rows * unit };
-    top += place.height + SHELF_GAP;
+    top += place.height + gap;
     return place;
   });
   return { places, packIds: shelves.map(({ packId }) => packId), height: top, unit, head };

@@ -8,12 +8,14 @@ import {
   clearFilter,
   filterParams,
   type Info,
-  inPanel,
   isNarrowed,
   keyOfPanel,
   type LibraryFilter,
   narrowTo,
+  onlyPackOf,
+  packWithInfo,
   readAddress,
+  toggle,
   withPanel,
   writeAddress,
 } from "../../web/src/address.ts";
@@ -80,9 +82,7 @@ test("AC-U16 AC-U215 every address is read back as it was written", () => {
       { page: "library", ...asset, filter },
       { page: "library", filter: { ...filter, packId: [ID, OTHER_ID] } },
       { page: "library", info: pick(random, INFOS), filter },
-      { page: "library", info: { kind: "tag", value: "a:b" }, edit: true, filter },
-      { page: "pack", id: ID, ...asset, filter },
-      { page: "pack", id: ID, info: { kind: "pack", value: ID }, filter },
+      { page: "library", info: { kind: "tag", value: "a:b" }, filter },
       { page: pick(random, ["inbox", "licenses", "new-policy", "settings"] as const), filter: {} },
       { page: pick(random, ["license", "policy"] as const), id: ID, filter: {} },
       { page: "inbox", about: pick(random, SUBJECTS), filter: {} },
@@ -104,8 +104,8 @@ test("AC-U16 an address is as short as it can be", () => {
   assert.equal(writeAddress({ page: "library", filter: { query: "", kind: [], tag: [] } }), "/");
   const filter: LibraryFilter = { query: "stone wall", kind: ["icon", "ui"] };
   assert.equal(
-    writeAddress({ page: "pack", id: ID, asset: OTHER_ID, filter }),
-    `/packs/${ID}?query=stone+wall&kind=icon&kind=ui&asset=${OTHER_ID}`,
+    writeAddress({ page: "library", asset: OTHER_ID, filter }),
+    `/?query=stone+wall&kind=icon&kind=ui&asset=${OTHER_ID}`,
   );
 });
 
@@ -119,15 +119,11 @@ test("AC-U212 AC-U215 an address has one panel, and an asset comes before an inf
     assert.equal(keyOfPanel(open), `${kind}:${value}`);
     assert.deepEqual(withPanel(asset, info), open);
     assert.deepEqual(withPanel(open, { kind: "asset", value: OTHER_ID }), asset);
-    assert.deepEqual(withPanel({ ...open, edit: true }, undefined), {
-      page: "library",
-      filter: {},
-    });
+    assert.deepEqual(withPanel(open, undefined), { page: "library", filter: {} });
     assert.deepEqual(read(`${path}&asset=${OTHER_ID}`), asset);
     assert.equal(writeAddress({ ...asset, info }), `/?asset=${OTHER_ID}`);
-    // A license is edited on its own page.
-    const form = kind === "license" ? open : { ...open, edit: true };
-    assert.deepEqual(read(`${path}&edit=true`), form);
+    // A form is never in an address, and an old one leads to the info (AC-U213).
+    assert.deepEqual(read(`${path}&edit=true`), open);
   }
   for (const unknown of ["true", "pack", "pack:", "pack:1", "asset:1", `asset:${ID}`, "tag:"]) {
     const path = `/?${new URLSearchParams({ info: unknown, edit: "true" })}`;
@@ -136,18 +132,38 @@ test("AC-U212 AC-U215 an address has one panel, and an asset comes before an inf
   assert.deepEqual(read(`/?info=tag:${"b".repeat(301)}`), { page: "library", filter: {} });
 });
 
-test("AC-U212 the address of a pack names its own panel and form", () => {
-  const pack: Address = { page: "pack", id: ID, filter: {} };
+test("AC-U219 an old link to a pack leads to the library with it alone", () => {
+  const pack: Address = { page: "library", filter: { packId: [ID] } };
   const info: Info = { kind: "pack", value: ID };
+  assert.deepEqual(read(`/packs/${ID}`), pack);
   assert.deepEqual(read(`/packs/${ID}?info=true`), { ...pack, info });
-  assert.deepEqual(read(`/packs/${ID}?info=yes`), pack);
-  assert.deepEqual(read(`/packs/${ID}?edit=true`), { ...pack, edit: true });
-  assert.deepEqual(read(`/packs/${ID}?info=true&edit=true`), { ...pack, info, edit: true });
-  assert.deepEqual(inPanel(read(`/packs/${ID}?edit=true`)), info);
-  assert.deepEqual(read(`/packs/${ID}?info=true&edit=true&asset=${OTHER_ID}`), {
-    ...pack,
-    asset: OTHER_ID,
+  assert.deepEqual(read(`/packs/${ID}?info=yes&edit=true`), pack);
+  assert.deepEqual(read(`/packs/${ID}?info=true&asset=${OTHER_ID}`).asset, OTHER_ID);
+  // Its own pack is meant, whatever else it names.
+  assert.deepEqual(read(`/packs/${ID}?packId=${OTHER_ID}&query=wall&kind=ui`), {
+    page: "library",
+    filter: { query: "wall", kind: ["ui"], packId: [ID] },
   });
+  assert.equal(writeAddress(read(`/packs/${ID}?query=wall`)), `/?query=wall&packId=${ID}`);
+});
+
+test("AC-U220 a link to a pack shows it alone with its info", () => {
+  const address = packWithInfo(ID);
+  assert.equal(writeAddress(address), `/?packId=${ID}&info=pack%3A${ID}`);
+  assert.equal(onlyPackOf(address.filter), ID);
+  assert.equal(onlyPackOf({ packId: [ID, OTHER_ID] }), null);
+  assert.equal(onlyPackOf({}), null);
+});
+
+test("AC-U217 a choice is added to its group, and taken away again", () => {
+  const filter: LibraryFilter = { query: "wall", vendorId: [ID] };
+  const both = toggle(filter, "vendorId", OTHER_ID);
+  assert.deepEqual(both, { query: "wall", vendorId: [ID, OTHER_ID] });
+  assert.deepEqual(toggle(both, "vendorId", OTHER_ID), filter);
+  assert.equal(
+    writeAddress({ page: "library", filter: toggle(filter, "vendorId", ID) }),
+    "/?query=wall",
+  );
 });
 
 test("AC-U216 narrowing to a value takes the place of its group and keeps all else", () => {

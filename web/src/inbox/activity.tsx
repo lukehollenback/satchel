@@ -1,6 +1,6 @@
 import { useEffect, useId, useReducer, useState } from "react";
-
 import type { Activity } from "../../../src/api/contract.ts";
+import { packWithInfo } from "../address.ts";
 import { useActivity } from "../live.ts";
 import { Subject } from "../notice.tsx";
 import { NOTICES } from "../notice-words.ts";
@@ -102,7 +102,7 @@ function FailedRestoreLine({ entry }: { readonly entry: FailedRestore }) {
   const { packId, packName, failedAt, error } = entry;
   return (
     <li>
-      <Subject glyph="pack" name={packName} to={{ page: "pack", id: packId, filter: {} }} />
+      <Subject glyph="pack" name={packName} to={packWithInfo(packId)} />
       <span className="no">Restore Failed</span>
       <span className="numbers">
         <time dateTime={failedAt}>{formatTime(failedAt)}</time>
@@ -122,7 +122,7 @@ function ImportLine({ entry }: { readonly entry: RecentImport }) {
   return (
     <li>
       {isPack ? (
-        <Subject glyph="pack" name={packName} to={{ page: "pack", id: packId, filter: {} }} />
+        <Subject glyph="pack" name={packName} to={packWithInfo(packId)} />
       ) : (
         <Subject glyph="archive" name={path} />
       )}

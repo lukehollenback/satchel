@@ -6,7 +6,14 @@ import type { Page } from "playwright-core";
 import { openSite, type Site, type SiteOptions } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { launchBrowser } from "../support/launch-browser.ts";
-import { boxOf, endSessionAt, logOut, until, waitForPacks } from "../support/library-page.ts";
+import {
+  boxOf,
+  endSessionAt,
+  logOut,
+  until,
+  untilAlone,
+  waitForPacks,
+} from "../support/library-page.ts";
 import { makePng } from "../support/media.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -70,12 +77,12 @@ test("AC-U16 an address opens the same view again", TEST_TIMEOUT, async (t) => {
   assert.equal(await search(page).inputValue(), "wall");
 
   await page.getByRole("link", { name: "Castle" }).click();
-  await heading(page, "Castle").waitFor();
+  await untilAlone(page, "Castle");
   const pack = pathOf(page);
-  assert.match(pack, /^\/packs\/\w{26}\?query=wall$/);
+  assert.match(pack, /^\/\?query=wall&packId=\w{26}$/);
   assert.equal(await page.title(), "Castle – Satchel");
   await page.reload();
-  await heading(page, "Castle").waitFor();
+  await untilAlone(page, "Castle");
   assert.equal(pathOf(page), pack);
 
   const { id } = await site.ctx.db.selectFrom("assets").select("id").executeTakeFirstOrThrow();
@@ -111,7 +118,7 @@ test("AC-U17 no page asks another server for anything", TEST_TIMEOUT, async (t) 
   const site = await openLibrary(t);
   const pack = await site.ctx.db.selectFrom("packs").select("id").executeTakeFirstOrThrow();
   const license = await site.ctx.db.selectFrom("licenses").select("id").executeTakeFirstOrThrow();
-  const paths = ["/", `/packs/${pack.id}`, "/inbox", "/licenses", `/licenses/${license.id}`];
+  const paths = ["/", `/?packId=${pack.id}`, "/inbox", "/licenses", `/licenses/${license.id}`];
   // `openSite` notes each request to another host, and fails the test for it.
   const page = await site.open("/settings", { expected: [/blocked\.example\.test/] });
   for (const path of paths) {

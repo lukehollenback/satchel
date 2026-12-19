@@ -5,7 +5,6 @@ import { Header } from "./header.tsx";
 import { IconsPage } from "./icons-page.tsx";
 import { InboxPage } from "./inbox/inbox-page.tsx";
 import { LibraryPage } from "./library/library-page.tsx";
-import { PackPage } from "./library/pack-page.tsx";
 import { LicensePage } from "./licenses/license-page.tsx";
 import { LicensesPage } from "./licenses/licenses-page.tsx";
 import { useRecovery } from "./live.ts";
@@ -34,8 +33,6 @@ function PageAt({ address }: { readonly address: Address }) {
   switch (page) {
     case "library":
       return <LibraryPage address={address} />;
-    case "pack":
-      return <PackPage key={id} id={id} address={address} />;
     case "inbox":
       return <InboxPage address={address} />;
     case "licenses":

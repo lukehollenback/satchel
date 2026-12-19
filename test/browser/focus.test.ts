@@ -8,13 +8,11 @@ import { getLicense } from "../../src/query/license-admin.ts";
 import { ensureLicense } from "../../src/query/licenses.ts";
 import { getPack } from "../../src/query/pack-details.ts";
 import { openSite } from "../support/browser.ts";
-import { deferred } from "../support/deferred.ts";
 import {
   boxOf,
   cellOf,
   drawn,
   hasFocus,
-  packPanelOf,
   panelOf,
   plainAssets,
   shelfOf,
@@ -99,43 +97,29 @@ test("AC-U194 Edit shows its first field wherever the list is", TEST_TIMEOUT, as
     await addPack(site.ctx, `Pack ${n}`, plainAssets(60), { collection: "Rocks" });
   }
   const { collection } = await getPack(site.ctx, packId);
-  for (const [path, around] of [
-    [`/packs/${packId}`, ".pack-head"],
-    [`/?collectionId=${collection?.id}`, ".group-head"],
-  ] as const) {
+  for (const info of [`pack:${packId}`, `collection:${collection?.id}`]) {
     for (const viewport of [DESKTOP, PHONE]) {
-      const page = await site.open(path, { viewport });
-      const head = page.locator(around);
-      const isPack = around === ".pack-head";
-      const form = isPack ? packPanelOf(page).getByRole("form") : head.getByRole("form");
-      const name = form.getByLabel("Name", { exact: true });
-      const edit = head.getByRole("button", { name: "Edit", exact: true });
-      await edit.click();
-      await name.fill(`${viewport.width} ${around}`);
-      const held = deferred();
-      await page.route(/\/api\/v1\/(packs|collections)\/[^/]+$/, async (route) => {
-        if (route.request().method() === "PATCH") await held.promise;
-        await route.continue();
-      });
-      await page.keyboard.press("Enter");
+      const page = await site.open(`/?info=${info}`, { viewport });
+      const what = `${info} at ${viewport.width} px`;
+      const panel = page.locator(".side-panel");
+      const name = panel.getByRole("form").getByLabel("Name", { exact: true });
+      const edit = panel.getByRole("button", { name: "Edit", exact: true });
+      await edit.waitFor();
       await until(async () => {
         await page.evaluate('document.querySelector("main").scrollTop = 1500');
         await drawn(page);
         return (await topOf(page)) === 1500;
       }, "the scroll");
-      held.resolve();
-      await form.waitFor({ state: "detached" });
-      // The form of a pack was beside the list, and its "Edit" cannot be seen here.
-      await untilFocused(isPack ? main(page) : edit, "Edit, or the page");
-      await drawn(page);
-      assert.ok((await boxOf(edit)).y < 0, "The list stays where it is.");
-      // Nobody would see why the list moved to the button here, so nothing but the key moves it.
-      const button = `document.querySelector("${around} [data-edit]")`;
-      await page.evaluate(`${button}.focus({ preventScroll: true })`);
-      await page.keyboard.press("Enter");
-      await untilFocused(name, "the name");
+      await edit.press("Enter");
+      await untilFocused(name, `the name of ${what}`);
       for (let frames = 0; frames < 3; frames += 1) await drawn(page);
-      await assertInView(page, name, `The name on ${path} at ${viewport.width} px`);
+      await assertInView(page, name, `The name of ${what}`);
+      // The same place in the order of the names.
+      await name.fill(`${info.startsWith("pack") ? "Castle" : "Rocks"} ${viewport.width}`);
+      await name.press("Enter");
+      await name.waitFor({ state: "detached" });
+      await untilFocused(edit, `Edit of ${what}`);
+      assert.equal(await topOf(page), 1500, "The list stays where it is.");
       await page.close();
     }
   }
@@ -359,7 +343,7 @@ test(
     const site = await openSite(t);
     const paths = Array.from({ length: 60 }, (_, n) => `gate-${n}.dat`);
     const packId = await addPack(site.ctx, "Castle", [{ name: "Gate", paths }, ...plainAssets(60)]);
-    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
     await cellOf(page, "Gate").click();
     const panel = panelOf(page);
     const all = button(page, "Show All 60 Files");
@@ -392,7 +376,7 @@ test("AC-U130 the keyboard goes on after a count and more of a list", TEST_TIMEO
   const site = await openSite(t);
   const packId = await addPack(site.ctx, "Pack 10", plainAssets(450));
   for (let n = 11; n < 60; n += 1) await addPack(site.ctx, `Pack ${n}`, plainAssets(1));
-  for (const path of ["/", `/packs/${packId}`]) {
+  for (const path of ["/", `/?packId=${packId}`]) {
     const page = await site.open("about:blank", { viewport: DESKTOP, expected: [FAILED] });
     const answers = /\/(facets\?.*query=stone|(shelves|assets)\?.*cursor=)/;
     await page.route(answers, (route) => route.fulfill(BROKEN));
@@ -434,7 +418,7 @@ test("AC-U130 the last tag that can be added keeps the keyboard there", TEST_TIM
   const field = page.getByRole("combobox", { name: "Tag" });
   await field.fill("last");
   await field.press("Enter");
-  await button(page, /^last/).waitFor();
+  await button(page, "last Remove").waitFor();
   assert.equal(await field.count(), 0);
   await untilFocused(page.getByRole("group", { name: "Tags" }), "the tags");
 });

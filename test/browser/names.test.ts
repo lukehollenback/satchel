@@ -34,7 +34,6 @@ interface View {
 /** Every page. The types do not check while one is missing, and a new one is one more line. */
 const VIEWS: Readonly<Record<Page, View>> = {
   library: { path: () => "/", ready: "Show All" },
-  pack: { path: ({ pack }) => `/packs/${pack}`, ready: /^Info$/ },
   inbox: { path: () => "/inbox", ready: "Example License" },
   licenses: { path: () => "/licenses", ready: "Example License" },
   license: { path: ({ license }) => `/licenses/${license}`, ready: "Same License File" },
@@ -174,11 +173,11 @@ test("AC-U2 what opens on the page of a pack has names", MODEL_TIMEOUT, async (t
     },
   });
   const { id } = await site.ctx.db.selectFrom("packs").select("id").executeTakeFirstOrThrow();
-  const page = await site.open(`/packs/${id}`, { expected: [NO_PREVIEW] });
+  const page = await site.open(`/?packId=${id}`, { expected: [NO_PREVIEW] });
   const info = await openInfo(page);
   await info.getByRole("button", { name: "readme.txt" }).click();
   await page.getByRole("document", { name: "readme.txt" }).waitFor();
-  await assertNamed(page, "The page of a pack with a readme");
+  await assertNamed(page, "The info of a pack with a readme");
   // What each of them is shown with, once it is there.
   for (const [name, shown] of [
     ["Wall", ".stage img"],
@@ -204,7 +203,7 @@ test("AC-U2 splitting and merging have names", TEST_TIMEOUT, async (t) => {
     { name: "Gate", paths: ["gate.dat", "gate-open.dat"] },
     { name: "Wall", paths: ["wall.dat"] },
   ]);
-  const page = await site.open(`/packs/${packId}`);
+  const page = await site.open(`/?packId=${packId}`);
   await cellOf(page, "Gate").click();
   const panel = panelOf(page);
   await panel.getByRole("button", { name: "Split Asset" }).click();

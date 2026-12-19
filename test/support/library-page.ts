@@ -63,14 +63,36 @@ const panelNamed = (page: Page, name: string): Locator =>
 /** The panel of the open asset. */
 export const panelOf = (page: Page): Locator => panelNamed(page, "Asset");
 
-/** The panel of the pack whose page is shown. */
+/** The info of a pack. */
 export const packPanelOf = (page: Page): Locator => panelNamed(page, "Pack");
 
-/** The button in the head of a pack that opens and closes its panel. */
+/** The button on the line of the first pack that opens and closes its info. */
 export const infoOf = (page: Page): Locator =>
-  page.locator(".pack-head").getByRole("button", { name: "Info", exact: true });
+  page
+    .locator(".shelf-line")
+    .getByRole("button", { name: /^Info About / })
+    .first();
 
-/** Opens the panel of the pack whose page is shown, with what is known about it. */
+/** Waits until the library shows one pack alone, and gives the line of it. */
+export async function untilAlone(page: Page, name: string): Promise<Locator> {
+  await page.getByRole("list", { name: "Packs" }).waitFor({ state: "detached" });
+  const line = page.locator(".shelf-line");
+  await line.getByRole("heading", { level: 2, name, exact: true }).waitFor();
+  return line;
+}
+
+/** Whether an address is that of the library with one pack alone, and with this in its panel. */
+export const isAlone =
+  (packId?: string, panel?: string) =>
+  ({ pathname, searchParams: params }: URL): boolean => {
+    const packs = params.getAll("packId");
+    const isPack = packs.length === 1 && (packId === undefined || packs[0] === packId);
+    const asked = params.has("asset") ? `asset:${params.get("asset")}` : params.get("info");
+    const info = panel ?? (asked === null ? null : `pack:${packs[0]}`);
+    return pathname === "/" && isPack && asked === info;
+  };
+
+/** Opens the info of the first pack, with what is known about it. */
 export async function openInfo(page: Page): Promise<Locator> {
   await infoOf(page).click();
   const panel = packPanelOf(page);

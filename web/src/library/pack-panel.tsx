@@ -1,3 +1,5 @@
+import "../styles/pack.css";
+
 import { useLayoutEffect, useState } from "react";
 
 import type { PackDetailsView } from "../../../src/api/contract.ts";

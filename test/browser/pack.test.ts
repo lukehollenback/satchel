@@ -17,6 +17,7 @@ import {
   focusedCell,
   NO_PREVIEW,
   openInfo,
+  packPanelOf,
   panelOf,
   plainAssets,
   seen,
@@ -49,7 +50,7 @@ async function scrollTo(page: Page, top: number): Promise<void> {
 }
 const assets = (page: Page) => cellsIn(page.getByRole("list", { name: /^Assets of / }));
 
-/** Opens the page of a pack, with what waits until every part that the page asks for is there. */
+/** Opens the library with one pack alone, with what waits until every part that the page asks for is there. */
 async function openPack(site: Site, packId: string) {
   const page = await site.open("about:blank", { viewport: DESKTOP });
   let asked = 0;
@@ -69,7 +70,7 @@ async function openPack(site: Site, packId: string) {
       await drawn(page);
       return running.size === 0 && asked === before && (await assets(page).count()) > 0;
     }, "all parts that are asked for");
-  await page.goto(`/packs/${packId}`);
+  await page.goto(`/?packId=${packId}`);
   return { page, untilRead, countAsked: () => asked };
 }
 
@@ -102,46 +103,49 @@ async function describePack(site: Site, packId: string, about: Record<string, st
   await assignPackGroup(site.ctx, "vendor", packId, vendor);
 }
 
-test("AC-U95 the page of a pack shows what is known about it", TEST_TIMEOUT, async (t) => {
-  const site = await openSite(t, {
-    archives: {
-      "castle.zip": {
-        "Walls/Wall.png": await makePng(16, 16),
-        "License.txt": "Use it as you like.",
-        "readme.html": "<h1>Read me</h1><script>document.title = 'opened'</script>",
+test(
+  "AC-U95 a pack alone has its line, its info and all of its assets",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t, {
+      archives: {
+        "castle.zip": {
+          "Walls/Wall.png": await makePng(16, 16),
+          "License.txt": "Use it as you like.",
+          "readme.html": "<h1>Read me</h1><script>document.title = 'opened'</script>",
+        },
       },
-    },
-  });
-  const { id } = await site.ctx.db.selectFrom("packs").select("id").executeTakeFirstOrThrow();
-  await describePack(site, id, {
-    name: "Castle Walls",
-    vendor: "Stone Works",
-    version: "2.1",
-    source_url: "https://store.example/castle",
-    description: "Walls for a castle.",
-  });
-  const page = await site.open(`/packs/${id}`, { viewport: DESKTOP });
-  const main = page.getByRole("main");
-  await page.getByRole("heading", { level: 1, name: "Castle Walls" }).waitFor();
-  for (const text of ["Stone Works", "Version 2.1", "No License"]) {
-    await main.getByText(text, { exact: true }).first().waitFor();
-  }
-  const source = main.getByRole("link", { name: "Source", exact: true });
-  assert.equal(await source.getAttribute("href"), "https://store.example/castle");
-  assert.equal(await source.getAttribute("rel"), "noreferrer");
-  await assets(page).first().waitFor();
-  assert.equal(await assets(page).count(), 1);
+    });
+    const { id } = await site.ctx.db.selectFrom("packs").select("id").executeTakeFirstOrThrow();
+    await describePack(site, id, {
+      name: "Castle Walls",
+      vendor: "Stone Works",
+      version: "2.1",
+      source_url: "https://store.example/castle",
+      description: "Walls for a castle.",
+    });
+    const page = await site.open(`/?packId=${id}`, { viewport: DESKTOP });
+    const line = page.locator(".shelf-line");
+    await line.getByRole("heading", { level: 2, name: "Castle Walls" }).waitFor();
+    assert.equal(await page.locator(".shelf-line").count(), 1);
+    assert.match(await page.title(), /^Castle Walls/);
+    await assets(page).first().waitFor();
+    assert.equal(await assets(page).count(), 1);
 
-  const info = await openInfo(page);
-  await info.getByText("Walls for a castle.").waitFor();
-  await info.getByText("castle.zip").waitFor();
-  await info.getByText("License.txt").waitFor();
-  await page.getByRole("link", { name: "← Library" }).click();
-  await page.waitForURL((url) => url.pathname === "/");
-});
+    const info = await openInfo(page);
+    const source = info.getByRole("link", { name: "Source", exact: true });
+    assert.equal(await source.getAttribute("href"), "https://store.example/castle");
+    assert.equal(await source.getAttribute("rel"), "noreferrer");
+    await info.getByRole("definition").getByText("2.1", { exact: true }).waitFor();
+    await info.getByText("Walls for a castle.").waitFor();
+    await info.getByText("castle.zip").waitFor();
+    await info.getByText("License.txt").waitFor();
+    assert.equal(await page.getByRole("link", { name: "← Library" }).count(), 0);
+  },
+);
 
 test(
-  "AC-L16 every term is shown as Yes, No or Not Stated, with its note on the page of the pack",
+  "AC-L16 every term is shown as Yes, No or Not Stated, with its note in the info of the pack",
   TEST_TIMEOUT,
   async (t) => {
     const site = await openSite(t);
@@ -155,12 +159,8 @@ test(
     });
     await propose(site.ctx, packId, licenseId);
     await refreshPackStatus(site.ctx, packId);
-    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
-    const check = async (
-      place: ReturnType<typeof panelOf>,
-      hasNotes: boolean,
-      linked: ReturnType<typeof panelOf> = place,
-    ) => {
+    const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
+    const check = async (place: ReturnType<typeof panelOf>, hasNotes: boolean) => {
       const terms = place.locator(".all-terms > div");
       await terms.first().waitFor();
       const shown = new Map(
@@ -176,13 +176,14 @@ test(
       for (const value of shown.values()) assert.match(value, /^(Yes|No|Not Stated)/);
       // Never confirmed here, only on the page of the license.
       assert.equal(await place.getByRole("button", { name: /Confirm/ }).count(), 0);
-      const link = linked.getByRole("link", { name: /^MIT License/ }).first();
-      assert.equal(await link.getAttribute("href"), `/licenses/${licenseId}`);
+      // It narrows the library, and only a notice leads to the page of the license.
+      const link = place.locator(`a[href*="licenseId=${licenseId}"]`);
+      assert.match((await link.first().textContent()) ?? "", /^MIT License/);
     };
-    const head = page.locator(".pack-head");
-    await check(await openInfo(page), true, head);
-    await head.getByText("Not Confirmed", { exact: true }).waitFor();
-    await head.getByRole("heading", { name: "License Copy Missing" }).waitFor();
+    const info = await openInfo(page);
+    await check(info, true);
+    await info.getByText("Not Confirmed", { exact: true }).waitFor();
+    await info.getByRole("heading", { name: "License Copy Missing" }).waitFor();
     await assets(page).first().click();
     const panel = panelOf(page);
     await check(panel, false);
@@ -196,7 +197,6 @@ test(
     await insertCopy(site.ctx, licenseId, { text: "MIT", takenAt: "2026-12-18T00:00:00.000Z" });
     await confirmShown(site.ctx, licenseId, [packId]);
     await page.reload();
-    await head.getByText("Confirmed", { exact: true }).waitFor();
     await panel.getByRole("link", { name: "MIT License" }).waitFor();
     assert.equal(await panel.getByText("Confirmed", { exact: true }).count(), 0);
     assert.equal(await page.getByText("Copy Missing").count(), 0);
@@ -222,7 +222,7 @@ test(
     });
     const packs = await site.ctx.db.selectFrom("packs").select(["id", "name"]).execute();
     const idOf = (name: string) => packs.find((pack) => pack.name.toLowerCase() === name)?.id;
-    const page = await site.open(`/packs/${idOf("castle")}`);
+    const page = await site.open(`/?packId=${idOf("castle")}`);
     const tabs: string[] = [];
     page.context().on("page", (tab) => tabs.push(tab.url()));
     await openInfo(page);
@@ -235,13 +235,13 @@ test(
     await page.getByRole("link", { name: "Save File" }).click();
     assert.equal((await saved).suggestedFilename(), "License.html");
     assert.doesNotMatch(await page.title(), /opened/);
-    await page.goto(`/packs/${idOf("drawn")}`);
+    await page.goto(`/?packId=${idOf("drawn")}`);
     await assets(page).first().click();
     const coming = page.waitForEvent("download");
     await panelOf(page).getByRole("link", { name: "Download Gate.svg" }).click();
     assert.equal((await coming).suggestedFilename(), "Gate.svg");
     assert.deepEqual(tabs, []);
-    assert.match(page.url(), /\/packs\//);
+    assert.equal(new URL(page.url()).pathname, "/");
   },
 );
 
@@ -257,7 +257,7 @@ test(
       const url = new URL(request.url());
       if (url.pathname.endsWith("/assets")) asked.push(url);
     });
-    await page.goto(`/packs/${packId}`);
+    await page.goto(`/?packId=${packId}`);
     await assets(page).first().waitFor();
     assert.ok(asked.length < 5, "The rest is read when a person comes near the end.");
     assert.ok(asked.every((url) => url.searchParams.get("limit") === "200"));
@@ -297,24 +297,25 @@ test(
     const gems = plainAssets(4, "Gem").map((asset) => ({ ...asset, kind: "icon" as const }));
     const packId = await addPack(site.ctx, "Castle", [...plainAssets(6), ...gems]);
     await addPack(site.ctx, "Other", [{ name: "Horn", paths: ["horn.dat"], kind: "audio_sfx" }]);
-    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
     await status(page, "10 Assets").waitFor();
     const choice = (name: string) =>
       page.getByRole("complementary", { name: "Filters" }).getByRole("button", { name });
     await choice("Icons 4").click();
     await status(page, "4 Assets").waitFor();
-    // What no asset of the pack is cannot be chosen.
-    assert.equal(await choice("Sounds").count(), 0);
+    // What no asset of the pack is stays there, and cannot be chosen (AC-U217).
+    assert.equal(await choice("Sounds 0").getAttribute("aria-disabled"), "true");
     await until(async () => (await assets(page).count()) === 4, "the icons");
-    await page.getByRole("searchbox", { name: "Search Pack" }).fill("gem 2");
+    await page.getByRole("searchbox", { name: "Search Library" }).fill("gem 2");
     await status(page, "1 Asset").waitFor();
-    await page.waitForURL(new RegExp(`/packs/${packId}\\?query=gem\\+2&kind=icon$`));
+    await page.waitForURL(new RegExp(`/\\?query=gem\\+2&kind=icon&packId=${packId}$`));
     await page.reload();
     await status(page, "1 Asset").waitFor();
     await page.getByRole("searchbox").fill("nothing at all");
     await page.getByRole("heading", { name: "Nothing Matches" }).waitFor();
     await page.getByRole("button", { name: "Clear Search and Filters" }).click();
-    await status(page, "10 Assets").waitFor();
+    // The pack is one of the filters.
+    await status(page, "11 Assets in 2 Packs").waitFor();
     assert.equal(new URL(page.url()).search, "");
   },
 );
@@ -325,7 +326,7 @@ test(
   async (t) => {
     const site = await openSite(t);
     const packId = await addPack(site.ctx, "Castle", plainAssets(600));
-    const page = await site.open(`/packs/${packId}`, { viewport: PHONE });
+    const page = await site.open(`/?packId=${packId}`, { viewport: PHONE });
     await assets(page).first().focus();
     const first = await focusedCell(page);
     for (let n = 0; n < 40; n += 1) {
@@ -348,7 +349,7 @@ test(
   async (t) => {
     const site = await openSite(t);
     const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
-    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
     await assets(page).first().waitFor();
     await scrollTo(page, 2500);
     await until(async () => (await seen(page)).length > 20, "the cells there");
@@ -370,7 +371,7 @@ test(
   async (t) => {
     const site = await openSite(t);
     const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
-    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
     await assets(page).first().waitFor();
     await scrollTo(page, 2500);
     await until(async () => (await seen(page)).length > 20, "the cells there");
@@ -393,7 +394,7 @@ test(
     const site = await openSite(t);
     const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
     for (let n = 0; n < 12; n += 1) await addPack(site.ctx, `Pack ${n}`, plainAssets(60));
-    for (const path of ["/", `/packs/${packId}`]) {
+    for (const path of ["/", `/?packId=${packId}`]) {
       const page = await site.open(path, { viewport: DESKTOP });
       const place = () => page.evaluate<number>('document.querySelector("main").scrollTop');
       const slider = page.getByRole("slider", { name: "Size" });
@@ -406,9 +407,7 @@ test(
       await drawn(page);
       await slider.focus();
       assert.equal(await place(), 1200, `The slider on ${path} moves nothing.`);
-      // In a pack, what is known about it comes before the bar, and has to come into view.
-      const keys = path === "/" ? ["Shift+Tab", "Shift+Tab", "Shift+Tab", "Tab", "Tab", "Tab"] : [];
-      for (const key of keys) {
+      for (const key of ["Shift+Tab", "Shift+Tab", "Shift+Tab", "Tab", "Tab", "Tab"]) {
         await page.keyboard.press(key);
         await drawn(page);
         assert.equal(await place(), 1200, `${key} on ${path} moves nothing.`);
@@ -431,8 +430,14 @@ test(
         const before = await place();
         await page.keyboard.press("Shift+Tab");
         await drawn(page);
-        assert.equal(await page.evaluate("document.activeElement.type"), "range");
-        assert.equal(await place(), before, "The way back to the bar moves nothing.");
+        // The line of the pack is at the very top of its assets, and has to come into view.
+        assert.equal(
+          await page.evaluate('document.activeElement.closest(".shelf-line") !== null'),
+          true,
+        );
+        assert.ok((await place()) < before);
+        await page.keyboard.press("Tab");
+        await drawn(page);
       }
       await page.close();
     }
@@ -442,7 +447,7 @@ test(
 test("AC-U26 back leads to the place in a pack that a person left", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
-  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
   await until(async () => (await seen(page)).length > 20, "the cells");
   const [first = assert.fail()] = await seen(page);
   await scrollTo(page, 2500);
@@ -458,12 +463,12 @@ test("AC-U26 back leads to the place in a pack that a person left", TEST_TIMEOUT
 
   // A search and a link start at the top.
   await page.getByRole("searchbox").fill("stone");
-  await page.waitForURL("**/*query=stone");
+  await page.waitForURL("**/?query=stone&**");
   await until(async () => (await seen(page)).includes(first), "the start of the search");
   await scrollTo(page, 2500);
   await untilGoneFrom(page, first);
-  await page.getByRole("link", { name: "← Library" }).click();
-  await page.getByRole("link", { name: "Castle", exact: true }).click();
+  await page.getByRole("button", { name: "Clear Search and Filters" }).click();
+  await page.locator(".shelf").getByRole("link", { name: "Castle", exact: true }).click();
   await until(async () => (await seen(page)).includes(first), "the start of the pack");
 });
 
@@ -532,21 +537,13 @@ test(
 test("AC-U95 the cells fill the view when something above them closes", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const packId = await addPack(site.ctx, "Castle", plainAssets(600));
-  // Only an imported pack is asked for a license.
-  await refreshPackStatus(site.ctx, packId);
   for (const viewport of [PHONE, DESKTOP]) {
-    const page = await site.open(`/packs/${packId}`, { viewport });
-    const head = page.locator(".pack-head");
+    const page = await site.open(`/?packId=${packId}`, { viewport });
     await assets(page).first().waitFor();
-    await head.getByRole("button", { name: "Choose License" }).click();
-    const form = head.locator("form");
-    await form.waitFor();
-    // As high as one that lists many packs.
-    await page.evaluate('document.querySelector(".pack-head form").style.minHeight = "900px"');
+    // The line above the cells is higher while it has more to say.
+    await page.evaluate('document.querySelector(".bar").style.minHeight = "900px"');
     await scrollTo(page, 300);
-    // A press at the place of the button is not what is tested here.
-    await head.getByRole("button", { name: "Cancel" }).dispatchEvent("click");
-    await form.waitFor({ state: "detached" });
+    await page.evaluate('document.querySelector(".bar").style.minHeight = ""');
     const { y, height } = await boxOf(page.getByRole("main"));
     await until(
       () =>
@@ -566,7 +563,7 @@ test(
   async (t) => {
     const site = await openSite(t);
     const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
-    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
     await assets(page).first().waitFor();
     await scrollTo(page, 2500);
     await until(async () => (await seen(page)).length > 20, "the cells there");
@@ -585,7 +582,7 @@ test(
 );
 
 test(
-  "AC-U29 a hostile name is text and stays inside its box on the page of a pack",
+  "AC-U29 a hostile name is text and stays inside its box in a pack alone",
   TEST_TIMEOUT,
   async (t) => {
     const site = await openSite(t);
@@ -599,8 +596,7 @@ test(
       ]);
       await describePack(site, packId, { vendor: name, description: name, version: name });
       for (const viewport of [DESKTOP, PHONE]) {
-        const page = await site.open(`/packs/${packId}`, { viewport });
-        await page.getByRole("heading", { level: 1 }).first().waitFor();
+        const page = await site.open(`/?packId=${packId}`, { viewport });
         await assets(page).first().waitFor();
         const assertInside = async (place: string): Promise<void> => {
           const element = `document.querySelector("${place}")`;
@@ -695,7 +691,7 @@ test(
     const site = await openSite(t);
     const all = [...plainAssets(3, "Wall"), ...plainAssets(4, "Pine")];
     const packId = await addPack(site.ctx, "Castle", all);
-    const page = await site.open(`/packs/${packId}`, { expected: [/Failed to load resource/] });
+    const page = await site.open(`/?packId=${packId}`, { expected: [/Failed to load resource/] });
     const untilCells = (count: number) =>
       until(async () => (await assets(page).count()) === count, `${count} cells`);
     await untilCells(7);
@@ -716,7 +712,7 @@ test(
 );
 
 test(
-  "AC-U162 the page of a pack shows its notices until they are settled",
+  "AC-U162 the info of a pack shows its notices until they are settled",
   TEST_TIMEOUT,
   async (t) => {
     const site = await openSite(t, {
@@ -732,7 +728,7 @@ test(
       url: "https://example.com/license",
     });
     await propose(site.ctx, packId, licenseId);
-    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    const page = await site.open(`/?packId=${packId}&info=pack:${packId}`, { viewport: DESKTOP });
     const notices = page.getByRole("list", { name: "Notices" }).locator(".notice");
     await notices.first().waitFor();
     const titles = () => notices.getByRole("heading").allInnerTexts();
@@ -752,7 +748,7 @@ test(
     await page.goto("/inbox");
     await page.getByText("Nothing to Do").waitFor();
     await page.goBack();
-    await page.getByRole("heading", { level: 1 }).waitFor();
+    await packPanelOf(page).getByRole("heading", { level: 1, name: "Castle" }).waitFor();
     assert.equal(await notices.count(), 0);
   },
 );
@@ -764,7 +760,7 @@ test(
     const site = await openSite(t);
     const packId = await addPack(site.ctx, "Castle", plainAssets(150));
     for (const viewport of [PHONE, { width: 1440, height: 900 }]) {
-      const page = await site.open(`/packs/${packId}`, { viewport });
+      const page = await site.open(`/?packId=${packId}`, { viewport });
       await assets(page).first().waitFor();
       const line = page.locator(".bar");
       // Scrolled to by the keyboard, which does not know what lies over the page.
@@ -786,13 +782,18 @@ test(
   },
 );
 
-test("a pack that is gone says so", TEST_TIMEOUT, async (t) => {
+test("AC-U218 a pack that is gone has a chip without its name", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
-  const page = await site.open("/packs/01ARZ3NDEKTSV4RRFFQ69G5FAV", {
+  await addPack(site.ctx, "Castle", plainAssets(3));
+  const page = await site.open("/?packId=01ARZ3NDEKTSV4RRFFQ69G5FAV", {
     expected: [/404 \(Not Found\)/, NO_PREVIEW],
   });
-  await page.getByRole("main").getByRole("alert").waitFor();
-  await page.getByRole("link", { name: "← Library" }).waitFor();
+  await page.getByRole("heading", { name: "Nothing Matches" }).waitFor();
+  await page
+    .getByRole("list", { name: "Filters" })
+    .getByRole("button", { name: "Remove No Assets" })
+    .click();
+  await status(page, "3 Assets in 1 Pack").waitFor();
 });
 
 for (const list of ["pack", "library"] as const) {
@@ -804,7 +805,7 @@ for (const list of ["pack", "library"] as const) {
     // So high that the end is still near when the second part is there.
     const page = await site.open("about:blank", { viewport: { width: 1400, height: 9000 } });
     await page.addInitScript(ANSWER_AT_ONCE);
-    await page.goto(list === "pack" ? `/packs/${packId}` : "/");
+    await page.goto(list === "pack" ? `/?packId=${packId}` : "/");
     await until(
       () =>
         page.evaluate<boolean>(`(({ scrollHeight, clientHeight }) =>

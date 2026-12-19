@@ -15,6 +15,7 @@ import {
   NO_PREVIEW,
   packNames,
   shelfOf,
+  untilAlone,
   waitForPacks,
 } from "../support/library-page.ts";
 import { makePng, makeWav } from "../support/media.ts";
@@ -77,7 +78,7 @@ test("AC-U5 a search shows the packs with a match, the best first", TEST_TIMEOUT
   assert.equal(await cellsIn(shelfOf(page, "Alpha")).count(), 1);
 
   await zeta.getByRole("link", { name: "Show All 40" }).click();
-  await page.waitForURL(/\/packs\/\w{26}\?query=wall$/);
+  await page.waitForURL(/\/\?query=wall&packId=\w{26}$/);
 });
 
 test("AC-Q7 an animation plays on hover and on focus", TEST_TIMEOUT, async (t) => {
@@ -155,7 +156,7 @@ test(
     await packNames(page).nth(1).waitFor();
     const idsOf = (name: string) => attributesOf(cellsIn(shelfOf(page, name)), "data-asset");
     const first = await idsOf("First");
-    await shelfOf(page, "First").getByRole("link", { name: "First", exact: true }).focus();
+    await shelfOf(page, "First").getByRole("button", { name: "Info About First" }).focus();
     await page.keyboard.press("Tab");
     assert.equal(await focused(page), first[0]);
     // The whole shelf is one stop.
@@ -228,7 +229,7 @@ test("a shelf has the facts of its pack and nothing of its license", TEST_TIMEOU
   });
   for (const viewport of [DESKTOP, PHONE]) {
     const page = await site.open("/", { viewport });
-    const head = shelfOf(page, "Castle").locator(".head");
+    const head = shelfOf(page, "Castle").locator(".shelf-line");
     const notices = head.getByTitle(/^\d+ Notices?$/);
     for (const fact of [
       head.getByRole("heading", { name: "Castle" }),
@@ -241,8 +242,6 @@ test("a shelf has the facts of its pack and nothing of its license", TEST_TIMEOU
     }
     assert.doesNotMatch(await head.innerText(), /license|confirmed/i);
     assert.equal(await head.locator(".mark").count(), 0);
-    // Of a finger, on a phone.
-    await head.click({ position: { x: 40, y: (await boxOf(head)).height - 4 }, trial: true });
     await page.close();
   }
 });
@@ -472,7 +471,7 @@ test("AC-U169 all that is pressed in the library fits a finger", TEST_TIMEOUT, a
   await site.ctx.db.updateTable("packs").set(source).execute();
   for (const width of [320, 390, 900]) {
     const page = await site.open("about:blank", { viewport: { width, height: 800 } });
-    for (const path of ["/?tag=old", `/packs/${packId}?tag=old`]) {
+    for (const path of ["/?tag=old", `/?packId=${packId}&tag=old`]) {
       await page.goto(path);
       await cellsIn(page.getByRole("main")).first().waitFor();
       const low = () =>
@@ -480,11 +479,11 @@ test("AC-U169 all that is pressed in the library fits a finger", TEST_TIMEOUT, a
           ...document.querySelectorAll("main, .filters"),
         ].flatMap((part) => [...part.querySelectorAll("a, button, summary, input, label")])
           .filter((one) => one.checkVisibility({ visibilityProperty: true }))
-          .filter((one) => !one.matches(".shelf .name, label input, [type=range]"))
+          .filter((one) => !one.matches("label input, [type=range]"))
           .filter((one) => one.getBoundingClientRect().height < 40)
           .map((one) => one.outerHTML.slice(0, 120))`);
       assert.deepEqual(await low(), [], `${path} at ${width} px`);
-      await page.getByRole("button", { name: "Filters, 1 Set" }).click();
+      await page.getByRole("button", { name: /^Filters, \d Set$/ }).click();
       await page.getByRole("button", { name: "Close", exact: true }).waitFor();
       assert.deepEqual(await low(), [], `the filters of ${path} at ${width} px`);
       const fits = `[...document.querySelectorAll("main, .filters")].every(
@@ -634,15 +633,10 @@ test("AC-U26 back from a pack, the library is at the same place", TEST_TIMEOUT, 
   const before = await place();
   const name = (await page.locator("[data-shelf='50'] h2").textContent()) ?? "";
 
-  for (const goBack of [
-    () => page.goBack(),
-    () => page.getByRole("link", { name: "← Library" }).click(),
-  ]) {
-    await page.getByRole("link", { name, exact: true }).click();
-    await page.getByRole("heading", { level: 1, name }).waitFor();
-    await goBack();
-    await until(async () => Math.abs((await place()) - before) <= 1, "the same place");
-  }
+  await page.getByRole("link", { name, exact: true }).click();
+  await untilAlone(page, name);
+  await page.goBack();
+  await until(async () => Math.abs((await place()) - before) <= 1, "the same place");
 
   // Larger cells make the shelves above higher, and the one at the top stays at the top.
   const firstInView = () =>
@@ -1236,13 +1230,13 @@ test("AC-U165 an asset opens and closes without a change of any cell", {
     }
     await page.close();
   };
-  await Promise.all(["/", `/packs/${packId}`].map(check));
+  await Promise.all(["/", `/?packId=${packId}`].map(check));
 });
 
 test("AC-U165 the line above the cells begins and ends where they do", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const packId = await addPack(site.ctx, "Castle", plain(60));
-  for (const path of ["/", `/packs/${packId}`]) {
+  for (const path of ["/", `/?packId=${packId}`]) {
     const page = await site.open(path);
     await page.locator("[data-asset]").first().waitFor();
     for (const viewport of [PHONE, { width: 1024, height: 768 }, DESKTOP]) {

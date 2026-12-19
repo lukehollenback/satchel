@@ -66,7 +66,7 @@ test("AC-I10 AC-U99 a split and a merge show at once", TEST_TIMEOUT, async (t) =
     stone("Gate", "gate", "gate-open", "gate-broken"),
     stone("Wall", "wall"),
   ]);
-  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
   const changes = watchChanges(page);
   const panel = await open(page, "Gate");
   const gate = openAssetOf(page);
@@ -137,7 +137,7 @@ test("AC-U99 a merge tells what a person loses with it", TEST_TIMEOUT, async (t)
   await writeFields(ctx, "asset", wall, { name: "<b>My Wall</b>" });
   await setAssetStatus(ctx, [gate], "reviewed");
 
-  const page = await site.open(`/packs/${packId}?asset=${gate}`, { viewport: DESKTOP });
+  const page = await site.open(`/?packId=${packId}&asset=${gate}`, { viewport: DESKTOP });
   const panel = panelOf(page);
   await button(panel, "Merge").click();
   const form = panel.getByRole("form", { name: "Merge" });
@@ -164,7 +164,7 @@ test("AC-U99 what was chosen stays after a refusal and Show Changes", TEST_TIMEO
   ]);
   const ids = await idsIn(ctx, packId);
   const idOf = (name: string): string => ids.get(name) ?? assert.fail(name);
-  const page = await site.open(`/packs/${packId}?asset=${idOf("Gate")}`, {
+  const page = await site.open(`/?packId=${packId}&asset=${idOf("Gate")}`, {
     viewport: DESKTOP,
     expected: [CONFLICT, /400 \(Bad Request\)/, /422/, /404 \(Not Found\)/],
   });
@@ -235,7 +235,7 @@ test("AC-U99 what was chosen stays after a refusal and Show Changes", TEST_TIMEO
 test("AC-U99 what was typed stays after a login", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t, { env: { UI_PASSWORD: PASSWORD } });
   const packId = await addPack(site.ctx, "Castle", [stone("Gate", "gate", "gate-open")]);
-  const page = await site.open(`/packs/${packId}`, {
+  const page = await site.open(`/?packId=${packId}`, {
     viewport: DESKTOP,
     expected: [/401 \(Unauthorized\)/],
   });
@@ -267,7 +267,7 @@ test("AC-U142 a split says what the asset that stays is called", TEST_TIMEOUT, a
   const site = await openSite(t);
   // The import named it after its main file, which leaves now.
   const packId = await addPack(site.ctx, "Castle", [stone("gate", "gate", "wall", "wall-low")]);
-  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
   const panel = await open(page, "gate");
   await button(panel, "Split Asset").click();
   const form = panel.getByRole("form", { name: "Split Asset" });
@@ -317,7 +317,7 @@ test("AC-U143 a merge whose answer is lost can be asked again", TEST_TIMEOUT, as
     const ids = await idsIn(ctx, packId);
     const [gate = "", wall = ""] = [ids.get("Gate"), ids.get("Wall")];
     await writeFields(ctx, "asset", wall, { name: "My Wall" });
-    const page = await site.open(`/packs/${packId}?asset=${gate}`, {
+    const page = await site.open(`/?packId=${packId}&asset=${gate}`, {
       viewport: DESKTOP,
       expected: [/Failed to load resource/],
     });
@@ -359,7 +359,7 @@ test("AC-U150 Enter on a choice sends no split and no merge", TEST_TIMEOUT, asyn
     stone("Tower", "tower"),
     stone("Wall", "wall"),
   ]);
-  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
   const changes = watchChanges(page);
   const panel = await open(page, "Gate");
   const ready = (form: Locator) =>
@@ -400,7 +400,7 @@ test("AC-U150 Enter on a choice sends no split and no merge", TEST_TIMEOUT, asyn
 test("AC-U145 Escape closes no form that a person fills in", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const packId = await addPack(site.ctx, "Castle", [stone("Gate", "gate", "gate-open")]);
-  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
   const panel = await open(page, "Gate");
   await button(panel, "Split Asset").click();
   const form = panel.getByRole("form", { name: "Split Asset" });
@@ -423,7 +423,7 @@ test("AC-U145 Escape closes no form that a person fills in", TEST_TIMEOUT, async
 test("AC-U91 two quick clicks on the words of a checkbox both count", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const packId = await addPack(site.ctx, "Castle", [stone("Gate", "gate", "gate-open")]);
-  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
   const panel = await open(page, "Gate");
   await button(panel, "Split Asset").click();
   const form = panel.getByRole("form", { name: "Split Asset" });
@@ -440,7 +440,7 @@ test("AC-U99 what was done is told until another asset is opened", TEST_TIMEOUT,
     stone("Gate", "gate", "gate-open"),
     stone("Wall", "wall"),
   ]);
-  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
   const panel = await open(page, "Gate");
   await button(panel, "Split Asset").click();
   const form = panel.getByRole("form", { name: "Split Asset" });
@@ -463,7 +463,7 @@ const STONES = [
 test("AC-U99 a form keeps what was typed while another asset is open", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const packId = await addPack(site.ctx, "Castle", STONES);
-  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
   const panel = await open(page, "Gate");
   await button(panel, "Split Asset").click();
   const split = panel.getByRole("form", { name: "Split Asset" });
@@ -489,7 +489,7 @@ test("AC-U99 a form keeps what was typed while another asset is open", TEST_TIME
 test("AC-U99 a late answer closes only its own form", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const packId = await addPack(site.ctx, "Castle", STONES);
-  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
   const panel = await open(page, "Gate");
   const changes = watchChanges(page);
   await button(panel, "Merge").click();
@@ -528,7 +528,7 @@ test("AC-U99 a late answer closes only its own form", TEST_TIMEOUT, async (t) =>
 test("AC-U99 a merge says whose changes are not saved", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const packId = await addPack(site.ctx, "Castle", STONES);
-  const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+  const page = await site.open(`/?packId=${packId}`, { viewport: DESKTOP });
   const panel = await open(page, "Gate");
   await button(panel, "Edit").click();
   const edit = panel.getByRole("form", { name: "Edit Asset" });

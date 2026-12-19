@@ -64,14 +64,16 @@ export interface ReadOptions<T = unknown> {
   readonly everyMs?: (data: T | undefined) => number;
 }
 
-/** What was read last from the same address, while the next answer is under way. */
+/** What was read last from this address, or from any, while the next answer is under way. */
 const lastFrom =
-  (path: string, asked: string) =>
+  (path: string | null, asked: string) =>
   <T>(last: T | undefined, query?: Pick<Query, "queryKey" | "state">): T | undefined => {
     if (query === undefined || last === undefined) return undefined;
     const [from, lastAsked] = query.queryKey;
     const hasFailed = query.state.status === "error";
-    return from === path ? lastAnswerFor(asked, String(lastAsked), last, hasFailed) : undefined;
+    return path === null || from === path
+      ? lastAnswerFor(asked, String(lastAsked), last, hasFailed)
+      : undefined;
   };
 
 /**
@@ -152,6 +154,8 @@ export function useReadAll<T>(paths: readonly string[]): readonly UseQueryResult
 
 /** A part of a list, with what tells which list it belongs to. */
 export type PartOf<T> = T & {
+  /** The address that it was asked from. */
+  readonly path: string;
   /** The parameters that the list was asked for with. */
   readonly list: string;
 };
@@ -181,8 +185,8 @@ function withoutRepeats<P extends { readonly items: readonly Item[] }>(
 }
 
 /**
- * Reads a list part by part, with each item once. Until a new list is there, the last one stays, so
- * `list` says which of them is shown.
+ * Reads a list part by part, with each item once. Until a new list is there, the last one stays, also
+ * one of another address, so `path` and `list` say which of them is shown.
  */
 export function useReadParts<
   T extends { readonly nextCursor: string | null; readonly items: readonly Item[] },
@@ -194,11 +198,11 @@ export function useReadParts<
       const asked = new URLSearchParams(params);
       if (pageParam !== null) asked.set("cursor", pageParam);
       const part = await readJson<T>(path, asked, signal);
-      return { ...part, list };
+      return { ...part, path, list };
     },
     initialPageParam: null as string | null,
     getNextPageParam: ({ nextCursor }) => nextCursor,
-    placeholderData: lastFrom(path, list),
+    placeholderData: lastFrom(null, list),
     select: withoutRepeats<PartOf<T>>,
   });
   return useLast(path, list, query);

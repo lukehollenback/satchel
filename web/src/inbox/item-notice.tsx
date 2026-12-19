@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 
 import type { DecideRequest, InboxItemView } from "../../../src/api/contract.ts";
-import { type Address, withPanel } from "../address.ts";
+import { type Address, packWithInfo, withPanel } from "../address.ts";
 import { sendJson } from "../api.ts";
 import { FileName } from "../file-name.tsx";
 import { Link, useAddress } from "../navigation.tsx";
@@ -169,7 +169,7 @@ function packOf(on: NoticePage | null): string | null {
   return on?.type === "asset" ? on.packId : null;
 }
 
-/** Left out on its own page, and when it is about several that have no name in common. */
+/** Left out on its own page or panel, and when it is about several that have no name in common. */
 function subjectOf(item: InboxItemView, on: NoticePage | null): NoticeSubject | undefined {
   const { about, subject } = item;
   if (subject === null) {
@@ -180,8 +180,9 @@ function subjectOf(item: InboxItemView, on: NoticePage | null): NoticeSubject | 
   if (about === on?.type && id === on.id) return undefined;
   switch (about) {
     case "license":
-    case "pack":
       return { glyph: about, name, to: { page: about, id, filter: {} } };
+    case "pack":
+      return { glyph: about, name, to: packWithInfo(id) };
     case "asset": {
       const glyph = assetKind ?? "asset";
       return item.type === "file-missing"
@@ -382,8 +383,10 @@ function SidecarProblem({ item, on, tell, isHeld }: SidecarProblemProps) {
 
 /** The asset when only one has lost files, and otherwise the pack. */
 function addressOfMissing({ about, subject, packId }: ItemOf<"file-missing">): Address {
-  const pack = { page: "pack", id: packId, filter: {} } as const;
-  return about === "asset" && subject !== null ? { ...pack, asset: subject.id } : pack;
+  const pack = packWithInfo(packId);
+  return about === "asset" && subject !== null
+    ? withPanel(pack, { kind: "asset", value: subject.id })
+    : pack;
 }
 
 function FileMissing({ item, on, tell }: NoticeOf<"file-missing">) {
@@ -412,7 +415,7 @@ function FileMissing({ item, on, tell }: NoticeOf<"file-missing">) {
 }
 
 /**
- * On the page of a pack and of an asset, it is about that pack alone. The panel of an asset does not
+ * In the panel of a pack and of an asset, it is about that pack alone. The panel of an asset does not
  * show the pack, so it only leads to it (AC-U203).
  */
 function ReviewPack({ item, on, tell }: NoticeOf<"ready-for-review">) {
@@ -452,13 +455,13 @@ function ReviewPack({ item, on, tell }: NoticeOf<"ready-for-review">) {
   );
 }
 
-/** The one pack of a notice about several, for which the page decides. Left out on its own page. */
+/** The one pack of a notice about several, for which a panel decides. Left out in its own. */
 function ownPack(
   pack: ItemWithPacks["packs"][number] | undefined,
   on: NoticePage | null,
 ): NoticeSubject | undefined {
   if (pack === undefined || on?.type === "pack") return undefined;
-  return { glyph: "pack", name: pack.name, to: { page: "pack", id: pack.id, filter: {} } };
+  return { glyph: "pack", name: pack.name, to: packWithInfo(pack.id) };
 }
 
 /** The beginning of a sentence about something with a name. */
