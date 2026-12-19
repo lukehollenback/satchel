@@ -589,6 +589,7 @@ test(
       for (const viewport of [DESKTOP, PHONE]) {
         const page = await site.open(`/packs/${packId}`, { viewport });
         await page.getByRole("heading", { level: 1 }).first().waitFor();
+        await assets(page).first().waitFor();
         await page.getByText("About This Pack").click();
         // Away from the bars, which lie over both ends of the page (AC-U169).
         await page.evaluate(
