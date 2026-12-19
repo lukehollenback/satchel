@@ -500,7 +500,7 @@ test("AC-U123 the store says how a file ended", TEST_TIMEOUT, async (t) => {
   const broken = new ReadableStream<Uint8Array>({
     pull: (controller) => controller.error(new Error("reset")),
   });
-  await assert.rejects(lib.store.receive(id, "a.zip", broken), /broke off/);
+  await assert.rejects(lib.store.receive(id, "a.zip", broken), /did not arrive as a whole/);
   assert.equal(await check(), "missing");
   await assert.rejects(lib.store.check(id, "c.zip"), InvalidInputError);
   await lib.store.drop(id);

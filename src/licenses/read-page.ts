@@ -24,8 +24,8 @@ const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 /** What Node says about a certificate that is not valid for the name, or from nobody it knows. */
 const CERTIFICATE_PROBLEM =
   /^(CERT_|ERR_TLS_CERT_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_(GET|VERIFY|DECRYPT|DECODE)_)/;
-const NOT_FOUND = "The site was not found. Its name may be wrong, or the network is down.";
-const ONLY_HTTP = "The page seems to exist only over http, which Satchel does not read.";
+const NOT_FOUND = "The site was not found.";
+const ONLY_HTTP = "The page seems to exist only over http.";
 /** The answers of a site that wants no programs, or that wants a person to sign in. */
 const REFUSALS: ReadonlySet<number> = new Set([401, 402, 403, 407, 429, 451]);
 
@@ -123,7 +123,7 @@ export function createPageReader(options: PageReaderOptions = {}): PageReader {
       // What breaks when the time is up is only a consequence of that.
       if (deadline.signal.aborted) throw deadline.signal.reason;
       if (error instanceof PageFailedError) throw error;
-      throw new PageFailedError("The page could not be read, because the connection failed.", {
+      throw new PageFailedError("The connection to the site failed.", {
         cause: error,
       });
     } finally {
@@ -158,9 +158,7 @@ async function followRedirects(
     const answer = await visit(settings, step, signal);
     if (!(answer instanceof URL)) return answer;
     if (followed === settings.maxRedirects) {
-      throw new PageRefusedError(
-        `The address leads on to other addresses more than ${settings.maxRedirects} times.`,
-      );
+      throw new PageRefusedError(`The address leads on more than ${settings.maxRedirects} times.`);
     }
     const next = checkAddress(answer.href);
     // Such a site sends everyone back from https, and would do so each time.
@@ -183,7 +181,7 @@ function checkAddress(address: string): Step {
   // This also drops the port when it is the usual one of either.
   url.protocol = "https:";
   if (url.port !== "") {
-    throw new PageRefusedError(`The address has a port that web pages do not use (${url.port}).`);
+    throw new PageRefusedError(`The port ${url.port} is not one for web pages.`);
   }
   if (isIP(url.hostname.replace(/^\[(.*)\]$/, "$1")) !== 0) {
     throw new PageRefusedError("The address has an IP address in place of a name.");
@@ -217,13 +215,13 @@ async function visit(settings: Settings, step: Step, signal: AbortSignal): Promi
     const { statusCode: status = 0, headers } = response;
     if (REDIRECTS.has(status) && headers.location !== undefined) {
       const next = URL.parse(headers.location, url.href);
-      if (!next) throw new PageRefusedError("The address leads on to something that is none.");
+      if (!next) throw new PageRefusedError("The address leads on to one that is not valid.");
       return next;
     }
     if (status !== 200) throw new PageRefusedError(describeStatus(status));
     const mediaType = headers["content-type"] ?? "";
     if (!READABLE_TYPES.has(mediaTypeOf(mediaType))) {
-      throw new PageRefusedError("The address leads to a file that is not a page of text.");
+      throw new PageRefusedError("The address leads to a file that is no text.");
     }
     return { url: url.href, mediaType, body: await readBody(settings, response, signal) };
   } finally {
@@ -247,9 +245,9 @@ async function receive(request: ClientRequest, signal: AbortSignal): Promise<Inc
 }
 
 function describeStatus(status: number): string {
-  if (REFUSALS.has(status)) return `The site does not let Satchel read it (${status}).`;
+  if (REFUSALS.has(status)) return `The page refused with ${status}.`;
   if (status === 404 || status === 410) return `There is no page at this address (${status}).`;
-  if (status >= 500) return `The site answered with an error (${status}).`;
+  if (status >= 500) return `The site answered with the error ${status}.`;
   return `The site answered without the page (${status}).`;
 }
 
@@ -303,17 +301,14 @@ async function open(
     if (error instanceof PageRefusedError) throw error;
     if (CERTIFICATE_PROBLEM.test(String((error as NodeJS.ErrnoException).code))) {
       // Often this passes, for example with a wrong clock or the sign-in page of a hotel.
-      throw new PageFailedError(
-        "The site has no valid certificate for its name, so nobody knows who answers.",
-        { cause: error },
-      );
+      throw new PageFailedError("The site has no valid certificate.", { cause: error });
     }
     throw wasHttp ? new OnlyHttpError({ cause: error }) : error;
   }
 }
 
 function notPublic(): PageRefusedError {
-  return new PageRefusedError("The address leads to a device that is not on the public internet.");
+  return new PageRefusedError("The address is not on the public internet.");
 }
 
 async function lookUp(
@@ -415,6 +410,6 @@ function createUnpacker(encoding = "identity"): Transform | null {
     case "br":
       return createBrotliDecompress();
     default:
-      throw new PageRefusedError("The page is compressed in a way that Satchel cannot read.");
+      throw new PageRefusedError("The page has an unknown compression.");
   }
 }

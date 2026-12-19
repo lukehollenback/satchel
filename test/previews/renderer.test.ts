@@ -55,7 +55,7 @@ test("AC-Q11 a drawing that takes too long is ended and fails", async () => {
 test("AC-Q11 a file that crashes the drawing fails, and the next one is drawn", async () => {
   const renderer = createRenderer({ program: STUCK });
   assert.deepEqual(await renderer.render(request("crash"), never), {
-    failed: "Drawing it crashed the program that draws previews.",
+    failed: "Drawing it failed with a crash.",
   });
   webpOf(await renderer.render(request("draw"), never));
 });

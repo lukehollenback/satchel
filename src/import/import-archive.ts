@@ -91,7 +91,7 @@ export interface ImportReport extends AssetCounts, LimitedWarnings {
 }
 
 const PROBES_PER_JOB_SLOT = 8;
-const INTERRUPTED = `The import was interrupted ${MAX_JOB_STARTS} times and was not tried again. Use retry.`;
+const INTERRUPTED = `The import was interrupted ${MAX_JOB_STARTS} times.`;
 const NO_COLLECTION_FOLDER = "unsorted";
 const DOWNLOADS_FOLDER = "downloads";
 
@@ -220,7 +220,7 @@ async function finishImport(
     await addReportWarning(
       ctx,
       target.id,
-      `The file "${markerName(target.id)}" could not be removed from the pack's folder after the import. It does no harm, and later scans remove it.`,
+      `The file "${markerName(target.id)}" could not be removed from the pack's folder. Later scans remove it.`,
     );
   }
   try {
@@ -229,7 +229,7 @@ async function finishImport(
     await addReportWarning(
       ctx,
       target.id,
-      `The temporary folder "${TEMP_FOLDER}/${target.id}" could not be removed after the import. It does no harm, and you can delete it.`,
+      `The temporary folder "${TEMP_FOLDER}/${target.id}" could not be removed. You can delete it.`,
     );
   }
 }
@@ -245,7 +245,7 @@ async function endImport(run: ImportRun, error: unknown): Promise<void> {
   try {
     await discardFolders(run);
   } catch (problem) {
-    cleanupProblem = `Its unfinished files could not be removed. ${describeError(problem, config)}`;
+    cleanupProblem = `Its unfinished files could not be removed: ${describeError(problem, config)}`;
   }
   // A folder that could not be removed stays reserved, so the next run looks there again.
   const rootPath = (cleanupProblem && run.rootPath) ?? unreservedRootPath(target.id);
@@ -345,13 +345,10 @@ async function runImport(run: ImportRun): Promise<string> {
 async function locateSource({ config, target }: ImportRun): Promise<string> {
   const source = await findOnDisk(config.downloadsDir, target.path);
   if (source === null) {
-    throw new ImportError(
-      `"${target.path}" is no longer in the downloads folder. It is tried again when it returns.`,
-      "source_missing",
-    );
+    throw new ImportError("The archive is not in downloads any more.", "source_missing");
   }
   if (!(await isStillRecorded(config.downloadsDir, target))) {
-    throw sourceChanged(target);
+    throw sourceChanged();
   }
   return source;
 }
@@ -361,15 +358,12 @@ async function assertSourceUnchanged(run: ImportRun, source: string): Promise<vo
   // Renaming a file inside a folder changes neither sizes nor times, only the hash.
   const { kind, sha256 } = run.target;
   if (kind === "folder" && (await hashFolder(source)).sha256 !== sha256) {
-    throw sourceChanged(run.target);
+    throw sourceChanged();
   }
 }
 
-function sourceChanged(target: ImportTarget): ImportError {
-  return new ImportError(
-    `"${target.path}" changed after it was scanned. The next scan tries it again.`,
-    "source_changed",
-  );
+function sourceChanged(): ImportError {
+  return new ImportError("The archive changed after it was scanned.", "source_changed");
 }
 
 /**
@@ -433,7 +427,7 @@ async function findKeptFolders(
 }
 
 function keptFolderWarning(folder: string): string {
-  return `The folder "${folder}" was left alone, because Satchel cannot prove that an unfinished import made everything in it.`;
+  return `The folder "${folder}" was left alone, because somebody may have used it.`;
 }
 
 /** A pack's own file with the marker's name would be overwritten by the marker, and then lost. */
@@ -441,7 +435,7 @@ async function assertMarkerNameIsFree({ target, packFolder }: ImportRun): Promis
   const name = markerName(target.id);
   if (!(await pathExists(join(packFolder, name)))) return;
   throw new ImportError(
-    `The pack holds "${name}", a name that Satchel needs for a file of its own. Rename it in the original.`,
+    `The pack has a file "${name}", a name that Satchel needs itself. Rename it in the original.`,
   );
 }
 
@@ -476,7 +470,7 @@ function isArchivePath(path: string): boolean {
 }
 
 function filesChanged(): ImportError {
-  return new ImportError("The extracted files changed while they were being imported.");
+  return new ImportError("The extracted files changed during the import.");
 }
 
 async function probeFiles(
@@ -567,7 +561,7 @@ function describeError(error: unknown, config: Config): string {
   if (error instanceof ArchiveError || error instanceof ImportError) return error.message;
   const { code, message } = error as NodeJS.ErrnoException;
   if (typeof code === "string" && /^E[A-Z0-9]+$/.test(code)) {
-    return SYSTEM_ERRORS[code] ?? `The disk reported an error (${code}) during the import.`;
+    return SYSTEM_ERRORS[code] ?? `The disk reported the error ${code}.`;
   }
   // The program's own errors may quote a full path, and the rest of it is what helps.
   const text = [config.libraryRoot, config.dataDir, tmpdir()].reduce(
@@ -579,9 +573,9 @@ function describeError(error: unknown, config: Config): string {
 
 const SYSTEM_ERRORS: Readonly<Record<string, string>> = {
   ENOSPC: "The disk is full.",
-  EACCES: "A file or folder could not be opened, because access was denied.",
-  EPERM: "A file or folder could not be changed, because access was denied.",
-  EROFS: "The library cannot be written to, because its disk is read-only.",
+  EACCES: "Access to a file or folder was denied.",
+  EPERM: "Changing a file or folder was denied.",
+  EROFS: "The disk of the library is read-only.",
 };
 
 /** License files, and each distinct web address with the first file that names it. */
