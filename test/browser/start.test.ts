@@ -18,8 +18,8 @@ const ACTIVITY_LIMIT_MS = 10_000;
 const ACTIVITY = "**/api/v1/activity";
 /** Longer than the search waits for the next letter. */
 const SEARCH_MS = 200;
-const DARK_GROUND = "rgb(35, 41, 56)";
-const LIGHT_GROUND = "rgb(230, 233, 239)";
+const DARK_GROUND = "rgb(15, 34, 43)";
+const LIGHT_GROUND = "rgb(219, 231, 234)";
 const REFUSED = /401 \(Unauthorized\)/;
 
 async function openLibrary(t: TestContext, options: SiteOptions = {}): Promise<Site> {
@@ -39,6 +39,12 @@ const pathOf = (page: Page): string => page.url().replace(/^http:\/\/[^/]+/, "")
 async function logIn(page: Page, password: string): Promise<void> {
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Log In" }).click();
+}
+
+/** What belongs to this browser, and the way out, are on that page. */
+async function openSettings(page: Page): Promise<void> {
+  await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
+  await heading(page, "Settings").waitFor();
 }
 
 test("AC-U16 an address opens the same view again", TEST_TIMEOUT, async (t) => {
@@ -162,13 +168,13 @@ test("AC-U18 an expired session keeps what was typed", TEST_TIMEOUT, async (t) =
 test("AC-U23 logging out leaves nothing of the library on the page", TEST_TIMEOUT, async (t) => {
   const site = await openLibrary(t, { env: { UI_PASSWORD: PASSWORD } });
   const page = await site.open("/?query=wall", { expected: [REFUSED] });
-  const logOut = page.getByRole("button", { name: "Log Out" });
   const login = page.getByRole("dialog", { name: "Log In" });
   await login.waitFor();
   assert.equal(await page.getByText("Log Out").count(), 0, "Nobody is logged in.");
   await logIn(page, PASSWORD);
   await waitForPacks(page, ["Castle"]);
-  await logOut.click();
+  await openSettings(page);
+  await page.getByRole("button", { name: "Log Out" }).click();
   await login.waitFor();
   assert.equal(pathOf(page), "/");
   assert.doesNotMatch(await page.content(), /Castle|wall/);
@@ -176,8 +182,8 @@ test("AC-U23 logging out leaves nothing of the library on the page", TEST_TIMEOU
   await login.waitFor();
 
   const open = await openSite(t);
-  const free = await open.open("/");
-  await free.waitForResponse("**/api/v1/activity", { timeout: POLL_MS * 2 });
+  const free = await open.open("/settings");
+  await free.getByText("UI_PASSWORD").waitFor();
   assert.equal(await free.getByRole("button", { name: "Log Out" }).count(), 0);
 });
 
@@ -225,11 +231,18 @@ test("AC-U20 the theme is remembered", TEST_TIMEOUT, async (t) => {
 
   const page = await site.open("/inbox", { colorScheme: "dark" });
   assert.equal(await groundOf(page), DARK_GROUND);
-  await page.getByRole("button", { name: "Light Theme" }).click();
+  await openSettings(page);
+  const theme = (name: string) =>
+    page.getByRole("group", { name: "Theme" }).getByRole("button", { name, exact: true });
+  await theme("Light").click();
   assert.equal(await groundOf(page), LIGHT_GROUND);
   await page.reload();
-  await page.getByRole("button", { name: "Dark Theme" }).waitFor();
+  await theme("Light").waitFor();
+  assert.equal(await theme("Light").getAttribute("aria-pressed"), "true");
   assert.equal(await groundOf(page), LIGHT_GROUND);
+  // Back to what the system says.
+  await theme("System").click();
+  assert.equal(await groundOf(page), DARK_GROUND);
 });
 
 test("AC-U21 a server that is gone is told in one line", TEST_TIMEOUT, async (t) => {
@@ -301,7 +314,12 @@ test("AC-U43 logging out clears every tab of the browser", TEST_TIMEOUT, async (
   const logOut = (page: Page) => page.getByRole("button", { name: "Log Out" }).click();
   const assertCleared = async (page: Page): Promise<void> => {
     await page.waitForURL(`${site.address}/`);
-    await login(page).getByText("This library asks for a password.").waitFor();
+    await login(page).waitFor();
+    assert.equal(
+      await page.getByText("Your session has ended.").count(),
+      0,
+      "The page knows nothing.",
+    );
     assert.doesNotMatch(await page.content(), /Castle|wall/);
   };
   await logIn(first, PASSWORD);
@@ -311,6 +329,7 @@ test("AC-U43 logging out clears every tab of the browser", TEST_TIMEOUT, async (
   await waitForPacks(second, ["Castle"]);
   // Its own poll must not be what tells it.
   await second.route(ACTIVITY, () => {});
+  await openSettings(first);
   await logOut(first);
   await assertCleared(first);
   await assertCleared(second);
@@ -329,6 +348,8 @@ test("AC-U43 logging out clears every tab of the browser", TEST_TIMEOUT, async (
     await refusal.promise;
     await route.continue();
   });
+  await openSettings(second);
+  await second.getByRole("button", { name: "Log Out" }).waitFor();
   // The time of both goes on together.
   await second.route(ACTIVITY, () => {});
   await first.context().clearCookies();
@@ -336,7 +357,7 @@ test("AC-U43 logging out clears every tab of the browser", TEST_TIMEOUT, async (
   await login(first).getByText("Your session has ended.").waitFor();
   await logOut(second);
   assert.match(await first.content(), /Castle/);
-  assert.match(await second.content(), /Castle/);
+  assert.ok(await heading(second, "Settings").isVisible());
   refusal.resolve();
   await assertCleared(second);
   await assertCleared(first);
@@ -402,10 +423,14 @@ test("AC-U47 a browser that blocks the data of sites shows the page", TEST_TIMEO
   await page.addInitScript(`Object.defineProperty(window, "localStorage", {
     get() { throw new DOMException("Access is denied for this document.", "SecurityError"); },
   })`);
-  await page.goto("/");
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Light", exact: true }).click();
+  assert.equal(
+    await page.evaluate("getComputedStyle(document.body).backgroundColor"),
+    LIGHT_GROUND,
+  );
+  await page.getByRole("navigation").getByRole("link", { name: "Library" }).click();
   await waitForPacks(page, ["Castle", "Forest"]);
-  await page.getByRole("button", { name: "Light Theme" }).click();
-  await page.getByRole("button", { name: "Dark Theme" }).waitFor();
   const size = page.getByRole("slider", { name: "Size" });
   const before = await size.inputValue();
   await size.press("ArrowRight");

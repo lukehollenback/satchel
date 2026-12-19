@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 
 import type { Created, CreateLicenseRequest } from "../../../src/api/contract.ts";
 import { sendJson } from "../api.ts";
+import { TextRow } from "../edit-form.tsx";
 import { go } from "../navigation.tsx";
 import { Problem } from "./problem.tsx";
 import { problemOf, useChange } from "./use-change.ts";
@@ -10,7 +11,7 @@ import { problemOf, useChange } from "./use-change.ts";
 const MAX_NAME = 300;
 const MAX_ADDRESS = 2048;
 
-/** A button that opens the fields for a license that no sidecar brought. */
+/** The heading of the list, with a button that opens the fields for another license. */
 export function AddLicense() {
   const [isOpen, setIsOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -19,18 +20,23 @@ export function AddLicense() {
     flushSync(() => setIsOpen(false));
     button.current?.focus();
   };
-  if (isOpen) return <NewLicense onCancel={close} />;
   return (
-    <p>
-      <button ref={button} type="button" className="plain" onClick={() => setIsOpen(true)}>
-        Add License
-      </button>
-    </p>
+    <>
+      <div className="license-head">
+        <h1>Licenses</h1>
+        {!isOpen && (
+          <button ref={button} type="button" className="act" onClick={() => setIsOpen(true)}>
+            Add License
+          </button>
+        )}
+      </div>
+      {isOpen && <NewLicense onCancel={close} />}
+    </>
   );
 }
 
 function NewLicense({ onCancel }: { readonly onCancel: () => void }) {
-  const nameField = useRef<HTMLInputElement>(null);
+  const form = useRef<HTMLFormElement>(null);
   const isShown = useRef(true);
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
@@ -43,7 +49,7 @@ function NewLicense({ onCancel }: { readonly onCancel: () => void }) {
   });
   useEffect(() => {
     isShown.current = true;
-    nameField.current?.focus();
+    form.current?.querySelector("input")?.focus();
     return () => {
       isShown.current = false;
     };
@@ -57,38 +63,24 @@ function NewLicense({ onCancel }: { readonly onCancel: () => void }) {
   const problem = add.error === null ? null : (problemOf(add.error) ?? add.error.message);
 
   return (
-    <form className="new-license" onSubmit={submit}>
-      <label>
-        Name
-        <input
-          ref={nameField}
-          name="name"
-          required
-          maxLength={MAX_NAME}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
-      </label>
-      <label>
-        Address of its text, if there is one
-        <input
-          type="url"
-          name="address"
-          placeholder="https://"
-          maxLength={MAX_ADDRESS}
-          value={address}
-          onChange={(event) => setAddress(event.target.value)}
-        />
-      </label>
-      <div className="buttons">
-        <button type="submit" className="act" aria-disabled={add.isPending}>
-          Add License
-        </button>
+    <form ref={form} className="glass card" aria-label="New License" onSubmit={submit}>
+      <TextRow label="Name" isRequired maxLength={MAX_NAME} value={name} onChange={setName} />
+      <TextRow
+        label="Source"
+        type="url"
+        maxLength={MAX_ADDRESS}
+        value={address}
+        onChange={setAddress}
+      />
+      <div className="form-acts">
+        <Problem text={problem} />
         <button type="button" className="plain" onClick={onCancel}>
           Cancel
         </button>
+        <button type="submit" className="act" aria-disabled={add.isPending}>
+          Add License
+        </button>
       </div>
-      <Problem text={problem} />
     </form>
   );
 }

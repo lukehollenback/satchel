@@ -31,6 +31,6 @@ export function moveDraft(curated: LicenseDetailsView, toId: string): void {
   const draft = drafts.get(curated.id);
   if (draft === undefined) return;
   drafts.put(curated.id, leaveCurated(draft, curated));
-  const madeFrom = { name: draft.known.name, hadPacks: curated.uses.length > 0 };
+  const madeFrom = { name: draft.known.details.name, hadPacks: curated.uses.length > 0 };
   drafts.put(toId, { ...draft, madeFrom });
 }
