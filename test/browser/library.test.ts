@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Locator, Page } from "playwright-core";
+import type { Locator, Page, Request } from "playwright-core";
 
 import { writeFields } from "../../src/query/fields.ts";
 import { refreshPackSearch } from "../../src/query/search-index.ts";
@@ -471,27 +471,71 @@ test("AC-U26 back from a pack, the library is at the same place", TEST_TIMEOUT, 
   assert.equal(await page.getByRole("slider", { name: "Size" }).inputValue(), "132");
 });
 
+interface Look {
+  /** Whether the shelves at both ends of the view are in the page, which follows a scroll later. */
+  readonly isDrawn: boolean;
+  readonly isEnd: boolean;
+  readonly shelves: readonly (readonly [string, string])[];
+}
+
+/** More than there is between two shelves. */
+const BETWEEN_SHELVES = 40;
+
+const lookAtShelves = (page: Page) =>
+  page.evaluate<Look>(`{
+    const main = document.querySelector("main");
+    const shelves = [...document.querySelectorAll("[data-shelf]")];
+    const view = main.getBoundingClientRect();
+    const list = shelves[0]?.parentElement.getBoundingClientRect();
+    const from = Math.max(view.top, list?.top) + ${BETWEEN_SHELVES};
+    const to = Math.min(view.bottom, list?.bottom) - ${BETWEEN_SHELVES};
+    const boxes = shelves.map((shelf) => shelf.getBoundingClientRect());
+    ({
+      isDrawn: boxes.some((box) => box.top <= from && box.bottom + ${BETWEEN_SHELVES} >= from) &&
+        boxes.some((box) => box.top - ${BETWEEN_SHELVES} <= to && box.bottom >= to),
+      isEnd: main.scrollTop + main.clientHeight >= main.scrollHeight - 1,
+      shelves: shelves.map((shelf) => [
+        shelf.dataset.shelf, shelf.querySelector("h2").textContent,
+      ]),
+    })
+  }`);
+
 /** The names of all shelves by their place, read by scrolling to the end. */
 async function readShelves(page: Page): Promise<readonly string[]> {
   const names = new Map<number, string>();
+  const running = new Set<Request>();
+  const start = (request: Request): void => {
+    if (request.url().includes("/shelves?")) running.add(request);
+  };
+  const end = (request: Request): void => void running.delete(request);
+  page.on("request", start).on("requestfinished", end).on("requestfailed", end);
   let top = 0;
   for (let isEnd = false; !isEnd; top += 500) {
     await scrollTo(page, top);
-    await page.waitForLoadState("networkidle");
-    await page.evaluate("new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)))");
-    const look = await page.evaluate<{ isEnd: boolean; shelves: [string, string][] }>(`{
-      const main = document.querySelector("main");
-      ({
-        isEnd: main.scrollTop + main.clientHeight >= main.scrollHeight - 1,
-        shelves: [...document.querySelectorAll("[data-shelf]")].map((shelf) => [
-          shelf.dataset.shelf, shelf.querySelector("h2").textContent,
-        ]),
-      })
-    }`);
+    let look = await lookAtShelves(page);
+    await until(async () => {
+      look = await lookAtShelves(page);
+      return look.isDrawn && running.size === 0;
+    }, `the shelves at ${top}`);
     for (const [index, name] of look.shelves) names.set(Number(index), name);
     isEnd = look.isEnd;
   }
+  page.off("request", start).off("requestfinished", end).off("requestfailed", end);
   return [...names].sort(([a], [b]) => a - b).map(([, name]) => name);
+}
+
+/**
+ * Does something that scrolls, and waits for the end of it. A key that is pressed before the browser
+ * has ended the last scroll can be lost, also when nothing moves any more.
+ */
+async function scrollBy(page: Page, act: () => Promise<unknown>): Promise<void> {
+  await page.evaluate(`{
+    const main = document.querySelector("main");
+    window.scrolled = new Promise((done) => main.addEventListener("scrollend", done, { once: true }));
+    0
+  }`);
+  await act();
+  await page.evaluate("window.scrolled.then(() => 0)");
 }
 
 const firstInView = (page: Page) =>
@@ -553,21 +597,13 @@ test("AC-U101 the focus stays on a shelf that is scrolled away", TEST_TIMEOUT, a
   const scrolled = () => page.evaluate<number>('document.querySelector("main").scrollTop');
   const shelf = shelfOf(page, "Pack 1");
   for (const name of ["Pack 1", "Show All 40 of Pack 1"]) {
-    await scrollTo(page, 0);
+    if ((await scrolled()) > 0) await scrollBy(page, () => scrollTo(page, 0));
     const link = shelf.getByRole("link", { name, exact: true });
     await link.focus();
     for (let n = 1; n <= 6; n += 1) {
       const before = await scrolled();
-      await page.keyboard.press("PageDown");
-      await until(async () => (await scrolled()) > before + 200, `${name}, page ${n}`);
-      // The end of a smooth scroll, so that the next press is not a part of it.
-      await until(async () => {
-        const now = await scrolled();
-        await page.evaluate(
-          "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
-        );
-        return now === (await scrolled());
-      }, "the end of the scroll");
+      await scrollBy(page, () => page.keyboard.press("PageDown"));
+      assert.ok((await scrolled()) > before + 200, `${name}, page ${n}`);
     }
     assert.ok((await scrolled()) > 2000);
     assert.ok(await hasFocus(link), name);

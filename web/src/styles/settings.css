@@ -1,0 +1,35 @@
+.settings {
+  margin-block: 12px 0;
+}
+
+.settings > div {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr) auto;
+  gap: 2px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.settings dt {
+  font-weight: 600;
+}
+
+.settings dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings p {
+  margin: 0;
+}
+
+.settings .variable {
+  color: var(--quiet);
+  font-size: 13px;
+}
+
+@media (max-width: 520px) {
+  .settings > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

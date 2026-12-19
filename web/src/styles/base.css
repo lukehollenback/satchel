@@ -1,4 +1,5 @@
-/* Elements, and the few classes that every page shares. */
+/* Elements, and the few classes that every page shares. All pages are built into one style sheet, so
+   a class of a page belongs to that page alone, and one that two pages need belongs here. */
 *,
 *::before,
 *::after {
@@ -110,6 +111,12 @@ main:focus {
   margin-inline: auto;
 }
 
+/* They stay, so that a screen reader says what appears in them, and take no room. */
+.page [role="alert"]:empty,
+.page [role="status"]:empty {
+  margin: 0;
+}
+
 .back {
   display: block;
   margin-bottom: 8px;
@@ -166,6 +173,13 @@ main:focus {
 
 .license-state {
   display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+}
+
+/* What is known about a license or a pack, side by side. */
+.facts {
+  display: flex;
   flex-wrap: wrap;
   gap: 2px 16px;
 }
@@ -235,6 +249,11 @@ main:focus {
   gap: 0 14px;
   padding: 0 20px;
   background: var(--raised);
+}
+
+/* Beside an open asset, the page has a second column. */
+#root > :is(.header, .notices) {
+  grid-column: 1 / -1;
 }
 
 .notices:has(p:not(:empty)) {

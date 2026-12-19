@@ -28,7 +28,8 @@ const versions = new WeakMap<Query, ReadVersions>();
 
 const isActivity = ({ queryKey }: Query): boolean => queryKey[0] === ACTIVITY_KEY[0];
 /** Whether another library can make it old. */
-const canChange = (query: Query): boolean => !isActivity(query) && query.meta?.isFixed !== true;
+const canChange = (query: Query): boolean =>
+  !isActivity(query) && query.meta?.isFixed !== true && query.meta?.isOfServer !== true;
 
 /**
  * Notes for every read which library the page knew when it asked, because an answer can be older
@@ -141,6 +142,7 @@ export function useChanges(): { readonly hasChanges: boolean; readonly show: () 
 /**
  * Reads again what could not be read, once the server answers or a person logged in (AC-U21). What is
  * not on the page now is read when it comes back, or hundreds of previews would be asked for at once.
+ * What tells how Satchel was started is read again too, because it may have been started anew (AC-U122).
  */
 export function useRecovery(): void {
   const client = useQueryClient();
@@ -148,7 +150,8 @@ export function useRecovery(): void {
   const canRead = !isOffline && login === "none";
   useEffect(() => {
     if (!canRead) return;
-    const predicate = ({ state }: Query): boolean => state.status === "error";
+    const predicate = ({ state, meta }: Query): boolean =>
+      state.status === "error" || meta?.isOfServer === true;
     void client.refetchQueries({ type: "active", predicate });
   }, [canRead, client]);
 }

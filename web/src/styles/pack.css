@@ -13,12 +13,6 @@
   overflow-wrap: anywhere;
 }
 
-.pack-head .facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 18px;
-}
-
 .pack-head .facts > * {
   min-width: 0;
 }

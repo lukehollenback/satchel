@@ -131,6 +131,8 @@ test("AC-U93 pixel art is enlarged by whole numbers on every ground", TEST_TIMEO
       );
     }
     assert.equal(grounds.size, 4);
+    // Its contrast would be another one on each ground.
+    assert.equal(await panel.locator(".stage[data-ground]").innerText(), "", "No text is there.");
 
     // The next asset has the one that was chosen last.
     await panel.getByRole("button", { name: "Dark", exact: true }).click();

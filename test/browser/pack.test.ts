@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Page } from "playwright-core";
+import type { Page, Request } from "playwright-core";
 
 import { ensureLicense } from "../../src/query/licenses.ts";
 import { refreshPackStatus } from "../../src/query/packs.ts";
@@ -45,6 +45,30 @@ const seen = (page: Page, how: "part" | "whole" = "part") =>
       })
       .map((cell) => cell.dataset.asset);
   })()`);
+
+/** Opens the page of a pack, with what waits until every part that the page asks for is there. */
+async function openPack(site: Site, packId: string) {
+  const page = await site.open("about:blank", { viewport: DESKTOP });
+  let asked = 0;
+  const running = new Set<Request>();
+  const end = (request: Request): void => void running.delete(request);
+  page.on("requestfinished", end).on("requestfailed", end);
+  page.on("request", (request) => {
+    if (!new URL(request.url()).pathname.endsWith("/assets")) return;
+    asked += 1;
+    running.add(request);
+  });
+  const untilRead = () =>
+    until(async () => {
+      const before = asked;
+      // The page asks for the next part only when it has drawn this one.
+      await drawn(page);
+      await drawn(page);
+      return running.size === 0 && asked === before && (await assets(page).count()) > 0;
+    }, "all parts that are asked for");
+  await page.goto(`/packs/${packId}`);
+  return { page, untilRead, countAsked: () => asked };
+}
 
 /** Waits until a scroll has shown other cells than this one. Before they are drawn, there is none. */
 const untilGoneFrom = (page: Page, id: string) =>
@@ -347,7 +371,7 @@ test(
         await scrollTo(page, 1200);
         return (await place()) === 1200;
       }, "a list that is long enough");
-      await page.waitForLoadState("networkidle");
+      await drawn(page);
       await slider.focus();
       assert.equal(await place(), 1200, `The slider on ${path} moves nothing.`);
       // In a pack, what is known about it comes before the bar, and has to come into view.
@@ -417,14 +441,14 @@ test(
   async (t) => {
     const site = await openSite(t);
     const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
-    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    const { page, untilRead } = await openPack(site, packId);
     await until(async () => (await seen(page)).length > 20, "the cells");
     const [first = assert.fail()] = await seen(page);
     // Further than the first part, and than what is read ahead of its end.
     for (const top of [2000, 4000, 5500]) {
       await scrollTo(page, top);
       await untilGoneFrom(page, first);
-      await page.waitForLoadState("networkidle");
+      await untilRead();
     }
     const [top = assert.fail()] = await seen(page, "whole");
     const cell = page.locator(`[data-asset="${top}"]`);
@@ -448,20 +472,17 @@ test(
   async (t) => {
     const site = await openSite(t);
     const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
-    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    const { page, untilRead, countAsked } = await openPack(site, packId);
     await assets(page).first().waitFor();
     await scrollTo(page, 1500);
     await until(async () => (await seen(page)).length > 20, "the cells there");
     // More may be read ahead, and then the number of parts is known.
-    await page.waitForLoadState("networkidle");
+    await untilRead();
     const shown = await seen(page);
     const [stays = assert.fail(), last = assert.fail()] = [shown.at(40), shown.at(-1)];
     const cell = page.locator(`[data-asset="${stays}"]`);
     const before = await boxOf(cell);
-    let parts = 0;
-    page.on("request", (request) => {
-      if (/\/packs\/[^/]+\/assets/.test(request.url())) parts += 1;
-    });
+    const asked = countAsked();
     // Everything from the first rows that are in view, whichever of them held the place.
     await mergeShown(site.ctx, last, shown.slice(0, 30));
     await page.clock.fastForward(5000);
@@ -470,7 +491,8 @@ test(
     await until(async () => (await seen(page)).includes(stays), "those after it");
     const after = await boxOf(cell);
     assert.ok(after.y <= before.y && before.y - after.y < 400, "The next one took its place.");
-    await page.waitForLoadState("networkidle");
+    await untilRead();
+    const parts = countAsked() - asked;
     assert.ok(parts <= 5, `No more is read for that than was there, and not ${parts} parts.`);
   },
 );
@@ -536,13 +558,13 @@ test(
   async (t) => {
     const site = await openSite(t);
     const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
-    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    const { page, untilRead } = await openPack(site, packId);
     await until(async () => (await seen(page)).length > 20, "the cells");
-    await page.waitForLoadState("networkidle");
+    await untilRead();
     // At the very top there is no place to go back to.
     await scrollTo(page, 600);
     await drawn(page);
-    await page.waitForLoadState("networkidle");
+    await untilRead();
     const last = (await seen(page, "whole")).at(-1) ?? assert.fail();
     // All in one task, so the browser has not told the scroll yet when the cells change their size.
     await page.evaluate(`{
@@ -571,7 +593,7 @@ test(
   async (t) => {
     const site = await openSite(t);
     const packId = await addPack(site.ctx, "Castle", plainAssets(1000));
-    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    const { page, untilRead } = await openPack(site, packId);
     await until(async () => (await seen(page)).length > 20, "the cells");
     const [first = assert.fail(), second = assert.fail(), third = assert.fail()] = await seen(page);
     await page.evaluate(`{
@@ -579,11 +601,11 @@ test(
     (cell.matches("a") ? cell : cell.querySelector("a")).focus();
   }`);
     // A part that arrives in the moment of a scroll by a script would put the last place back.
-    await page.waitForLoadState("networkidle");
+    await untilRead();
     for (const top of [1500, 3000]) {
       await scrollTo(page, top);
       await untilGoneFrom(page, first);
-      await page.waitForLoadState("networkidle");
+      await untilRead();
       assert.equal(await focusedCell(page), first);
     }
     assert.equal(await page.locator(`[data-asset="${third}"]`).count(), 0, "Others are not kept.");

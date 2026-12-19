@@ -75,7 +75,14 @@ export function withoutCodeAsText(transcoder: string): string {
   return replaceOnce(withInvoker, callerAsText, CALLER);
 }
 
-/** The viewer has its style in its template, where the policy blocks it. As a sheet it may be. */
+const ADOPT = `const { elementStyles } = shadowRoot.host.constructor;
+    if (!elementStyles.includes(sheet)) elementStyles.push(sheet);`;
+
+/**
+ * The viewer has its style in its template, where the policy blocks it. As a sheet it may be, among
+ * those of its class. A sheet that is given to one viewer alone is lost, because Lit puts those of
+ * the class in its place when the viewer comes into the page.
+ */
 function withStyleSheet(template: string): string {
   const style = /<style>([^`$\\]*)<\/style>/.exec(template);
   if (style === null) throw new Error("The template of the viewer has no plain style any more.");
@@ -84,7 +91,7 @@ function withStyleSheet(template: string): string {
   const withoutElement = replaceOnce(template, element, "");
   return `const sheet = new CSSStyleSheet();
 sheet.replaceSync(${JSON.stringify(rules)});
-${replaceOnce(withoutElement, render, `${render}\n    shadowRoot.adoptedStyleSheets = [sheet];`)}`;
+${replaceOnce(withoutElement, render, `${render}\n    ${ADOPT}`)}`;
 }
 
 async function readDecoder(path: (typeof DECODERS)[number]): Promise<Buffer> {

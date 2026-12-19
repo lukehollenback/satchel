@@ -109,6 +109,29 @@ test(
   },
 );
 
+test(
+  "AC-U96 the keyboard reaches nothing in the viewer that cannot be seen",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t, { archives: { "shapes.zip": { "Square.glb": plainModel() } } });
+    const page = await site.open("/", { viewport: DESKTOP, expected: [NO_PREVIEW] });
+    const panel = await openModel(page, "Square");
+    await waitForColor(panel.locator("model-viewer"), [255, 0, 0]);
+    const reached: unknown[] = [];
+    for (let n = 0; n < 3; n += 1) {
+      await page.keyboard.press("Tab");
+      reached.push(
+        await page.evaluate(`(() => {
+          let element = document.activeElement;
+          while (element.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+          return element.ariaLabel ?? element.textContent;
+        })()`),
+      );
+    }
+    assert.deepEqual(reached, ["Close", "Square. Use mouse, touch or arrow keys to move.", "Grey"]);
+  },
+);
+
 test("AC-U96 a model that needs a decoder loads it from Satchel", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t, {
     archives: {
