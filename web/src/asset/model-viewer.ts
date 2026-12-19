@@ -99,6 +99,11 @@ export function createViewer(source: ModelSource, events: ModelEvents): ModelVie
   viewer.touchAction = "pan-y";
   viewer.loading = "eager";
   viewer.addEventListener("load", () => {
+    // It comes all the same, and the model would be an empty box (AC-U140).
+    if (hasLostGraphics()) {
+      fail("The browser has stopped drawing models. Reload the page to see it.");
+      return;
+    }
     const { x, y, z } = viewer.getDimensions();
     if (Math.max(x, y, z) > 0) {
       if (!hasFailed) events.onShown(viewer);
@@ -116,6 +121,12 @@ export function createViewer(source: ModelSource, events: ModelEvents): ModelVie
   });
   viewer.src = address;
   return viewer;
+}
+
+/** All viewers draw with one graphics context, which the browser can take away and give back. */
+function hasLostGraphics(): boolean {
+  const { canRender, threeRenderer } = Renderer.singleton;
+  return !canRender || threeRenderer.getContext().isContextLost();
 }
 
 /** Takes a viewer out of the page, and frees what it holds. */

@@ -2,8 +2,11 @@ import { lstat, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import type { Context } from "../context.ts";
+import { inSnapshot } from "../db/database.ts";
 import { isNotFound } from "../library-files.ts";
+import { loadWholeAssets } from "../query/asset-revision.ts";
 import { NotFoundError } from "../query/errors.ts";
+import type { ShownAsset } from "../query/grouping-decisions.ts";
 import {
   findPreviewFailure,
   loadPreviewAsset,
@@ -46,8 +49,11 @@ export interface PreviewStore {
    * none from a browser yet. Until then it is shown by its texture, or not at all.
    */
   wantsCapture(assetId: string): Promise<boolean>;
-  /** Keeps the picture that a browser took of a model. Rejects with `CaptureRefusedError`. */
-  putCaptured(assetId: string, png: Buffer): Promise<void>;
+  /**
+   * Keeps the picture that a browser took of a model as it was shown. Rejects with
+   * `CaptureOutdatedError` or `CaptureRefusedError`.
+   */
+  putCaptured(shown: ShownAsset, png: Buffer): Promise<void>;
 }
 
 export interface PreviewStoreOptions {
@@ -66,6 +72,14 @@ export class CaptureRefusedError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "CaptureRefusedError";
+  }
+}
+
+/** The model changed since the browser showed it, so the picture may be one of other files. */
+export class CaptureOutdatedError extends Error {
+  constructor() {
+    super("The model changed since it was shown, so its picture was not kept.");
+    this.name = "CaptureOutdatedError";
   }
 }
 
@@ -99,6 +113,17 @@ export function createPreviewStore(ctx: Context, options: PreviewStoreOptions): 
   async function loadAsset(assetId: string): Promise<PreviewAsset> {
     const asset = await loadPreviewAsset(reading, assetId);
     if (!asset) throw new NotFoundError("asset", assetId);
+    return asset;
+  }
+
+  /** Both are from one moment, or the picture could be kept for files that it does not show. */
+  async function loadShownAsset({ assetId, revision }: ShownAsset): Promise<PreviewAsset> {
+    const { asset, whole } = await inSnapshot(reading, async (tx) => ({
+      asset: await loadPreviewAsset(tx, assetId),
+      whole: (await loadWholeAssets(tx, [assetId])).get(assetId),
+    }));
+    if (!asset || !whole) throw new NotFoundError("asset", assetId);
+    if (whole.revision !== revision) throw new CaptureOutdatedError();
     return asset;
   }
 
@@ -232,8 +257,8 @@ export function createPreviewStore(ctx: Context, options: PreviewStoreOptions): 
       return found.includes(null);
     },
 
-    async putCaptured(assetId, png) {
-      const asset = await loadAsset(assetId);
+    async putCaptured(shown, png) {
+      const asset = await loadShownAsset(shown);
       if (asset.kind !== "model") {
         throw new CaptureRefusedError("Only a model can get a preview from the browser.");
       }

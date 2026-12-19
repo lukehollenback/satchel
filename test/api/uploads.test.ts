@@ -314,7 +314,7 @@ test("AC-U55 only a file of an upload may have more than 2 MiB", async (t) => {
     ["DELETE", `/uploads/${id}`],
     ["POST", `/uploads/${id}/files`],
     ["PUT", `/uploads/${id}/files/x`],
-    ["PUT", `/assets/${id}/preview`],
+    ["PUT", `/assets/${id}/preview?revision=any`],
   ] as const) {
     const response = await api.send(path, { method, headers: json, body });
     await assertRefused(response, 413, "too_large", /2 MiB/);

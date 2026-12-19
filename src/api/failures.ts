@@ -1,4 +1,4 @@
-import { CaptureRefusedError } from "../previews/preview-store.ts";
+import { CaptureOutdatedError, CaptureRefusedError } from "../previews/preview-store.ts";
 import { FileChangedError } from "../previews/read-file.ts";
 import { ArchiveStateError } from "../query/archives.ts";
 import { InvalidCursorError } from "../query/cursors.ts";
@@ -54,6 +54,7 @@ const KNOWN: readonly (readonly [ErrorClass, FailureStatus, ErrorCode])[] = [
   [GroupingConflictError, 409, "conflict"],
   [ArchiveStateError, 409, "conflict"],
   [FileChangedError, 410, "file_gone"],
+  [CaptureOutdatedError, 409, "conflict"],
   [CaptureRefusedError, 422, "capture_refused"],
   [UploadNotFoundError, 404, "not_found"],
   [UploadConflictError, 409, "conflict"],

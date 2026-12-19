@@ -107,6 +107,8 @@ export const previewQuerySchema = z.strictObject({
     z.enum(["256", "1024"]).transform((size): 256 | 1024 => (size === "256" ? 256 : 1024)),
   ).default(256),
 });
+/** The asset as the browser showed it when it took the picture (AC-U147). */
+export const capturedPreviewQuerySchema = z.strictObject({ revision: once(revisionSchema) });
 /** For routes that take nothing, so that a mistyped name is told and not ignored. */
 export const noQuerySchema = z.strictObject({});
 export const noBodySchema = z.strictObject({});

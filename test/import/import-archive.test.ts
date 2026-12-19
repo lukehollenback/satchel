@@ -1599,3 +1599,70 @@ test("a pack of 8,500 files imports with one asset each", () =>
     await scanAndImport(lib);
     assert.equal((await archiveAt(lib.ctx, "enormous.zip")).state, "held");
   }));
+
+test("AC-I40 a folder pack says which sidecars in it were not applied, and how to use them", () =>
+  withImportLibrary(async (lib) => {
+    const add = async (folder: string, name: string) => {
+      await addZip(lib, `${folder}/${name}.zip`, { [`${name}.dat`]: name });
+      await writeSidecar(lib, `${folder}/${name}.zip`, sidecarJson({ name: `The ${name}` }));
+    };
+    await add("Assets", "barn");
+    await add("Assets/more", "hill");
+    await writeTree(await lib.inDownloads("Assets"), {
+      "art/castle/wall.dat": "wall",
+      "art/castle.satchel.json": JSON.stringify(sidecarJson({ name: "The castle" })),
+      "list.txt": "What is in here.",
+      // These belong to nothing that could be a pack.
+      "list.txt.satchel.json": "{}",
+      "gone.zip.satchel.json": "{}",
+    });
+    await scanAndImport(lib);
+    assert.deepEqual(await warningsOf(lib.ctx, "Assets"), [
+      'This folder is one pack, so 3 sidecars in it were not applied: "art/castle.satchel.json", "barn.zip.satchel.json", and "more/hill.zip.satchel.json". To use them, put the archives and folders that they belong to into downloads on their own, each with its sidecar. Or take the loose files out of the folder and rename it.',
+    ]);
+    const names = async () => (await packRows(lib.ctx)).map((pack) => pack.name);
+    assert.deepEqual(await names(), ["Assets"]);
+
+    // Both of what it says helps.
+    const { downloadsDir } = lib.config;
+    for (const end of ["", ".satchel.json"]) {
+      await rename(
+        join(downloadsDir, `Assets/barn.zip${end}`),
+        join(downloadsDir, `barn.zip${end}`),
+      );
+    }
+    await scanAndImport(lib);
+    assert.ok((await names()).includes("The barn"));
+    for (const path of ["list.txt", "list.txt.satchel.json"]) {
+      await rm(join(downloadsDir, "Assets", path));
+    }
+    await rename(join(downloadsDir, "Assets"), join(downloadsDir, "Collection"));
+    await scanAndImport(lib);
+    for (const name of ["The castle", "The hill"]) {
+      assert.ok((await names()).includes(name), name);
+    }
+  }));
+
+test("AC-I40 many sidecars that were not applied give one warning with a few names", () =>
+  withImportLibrary(async (lib) => {
+    for (let n = 1; n <= 5; n += 1) {
+      await addZip(lib, `Many/${n}.zip`, { "a.dat": `${n}` });
+      await writeSidecar(lib, `Many/${n}.zip`, sidecarJson());
+    }
+    await writeTree(await lib.inDownloads("Many"), { "list.txt": "Five." });
+    // A folder with a sidecar of its own is one pack too, also without a loose file.
+    await addZip(lib, "Own/a.zip", { "b.dat": "b" });
+    await writeSidecar(lib, "Own/a.zip", sidecarJson());
+    await writeSidecar(lib, "Own", sidecarJson({ name: "Own" }));
+    await writeTree(await lib.inDownloads("Plain"), { "a.dat": "a", "a.satchel.json": "{}" });
+    await scanAndImport(lib);
+    const [many, ...others] = await warningsOf(lib.ctx, "Many");
+    assert.deepEqual(others, []);
+    assert.match(
+      many ?? "",
+      /so 5 sidecars in it were not applied: "1\.zip\.satchel\.json", "2\.zip\.satchel\.json", "3\.zip\.satchel\.json", and 2 more\. /,
+    );
+    const [own] = await warningsOf(lib.ctx, "Own");
+    assert.match(own ?? "", /so 1 sidecar in it was not applied: "a\.zip\.satchel\.json"\. /);
+    assert.deepEqual(await warningsOf(lib.ctx, "Plain"), []);
+  }));
