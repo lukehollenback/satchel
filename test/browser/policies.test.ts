@@ -13,6 +13,7 @@ import {
   cellsIn,
   drawn,
   focusedCell,
+  openInfo,
   panelOf,
   plainAssets,
   scrollTo,
@@ -159,10 +160,10 @@ test("AC-U180 the terms that block are marked in the list of terms", TEST_TIMEOU
   const page = await site.open(`/packs/${castle}?policy=${policy}`, { viewport: DESKTOP });
   const head = page.locator(".pack-head");
   await resultIn(head, "Blocked").waitFor();
-  await head.getByText("About This Pack").click();
+  const info = await openInfo(page);
   const marked = (place: Locator): Locator =>
     place.locator("dl > div").filter({ has: page.getByRole("img", { name: "Blocked" }) });
-  assert.match((await marked(head).textContent()) ?? "", /^Attribution Required/);
+  assert.match((await marked(info).textContent()) ?? "", /^Attribution Required/);
   const assets = page.getByRole("list", { name: "Assets of Castle" });
   // The tooltip says why, also where the license is not shown.
   assert.match(
@@ -175,8 +176,15 @@ test("AC-U180 the terms that block are marked in the list of terms", TEST_TIMEOU
   // Without one, nobody judges.
   await switcherOf(page).selectOption("No Policy");
   await resultIn(head, "Blocked").waitFor({ state: "detached" });
-  await marked(head).waitFor({ state: "detached" });
   await marked(panelOf(page)).waitFor({ state: "detached" });
+  await openInfo(page);
+  await info.locator("dl > div").first().waitFor();
+  assert.equal(await marked(info).count(), 0);
+  // It follows the switcher while it is open too.
+  await switcherOf(page).selectOption({ value: policy });
+  await marked(info).waitFor();
+  await switcherOf(page).selectOption("No Policy");
+  await marked(info).waitFor({ state: "detached" });
 });
 
 test("AC-U192 a policy that was deleted is left out of the address", TEST_TIMEOUT, async (t) => {

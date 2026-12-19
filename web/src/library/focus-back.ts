@@ -1,15 +1,17 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { type Address, idInPanel } from "../address.ts";
 import { isSeen, mainOf } from "./view.ts";
 
 /** Whether the keyboard would begin anew, because what had the focus is gone. */
-function isFocusLost(): boolean {
+export function isFocusLost(): boolean {
   return document.activeElement === null || document.activeElement.matches("body, main");
 }
 
 export interface FocusBackOptions {
   readonly list: RefObject<HTMLElement | null>;
-  readonly openId: string | undefined;
+  /** The library or the pack, with what is open in it. */
+  readonly address: Address;
   /** Told after a scroll, because the browser tells of it only when the list has moved again. */
   readonly notePlace: () => void;
   /** Keeps the asset that had the focus for the list that takes the place of this one. */
@@ -26,7 +28,9 @@ export interface FocusBackOptions {
  * page for that, however far it is from the view.
  */
 export function useFocusBack(options: FocusBackOptions): string | null {
-  const { list, openId, notePlace } = options;
+  const { list, address, notePlace } = options;
+  const openId = address.asset;
+  const hasPanel = idInPanel(address) !== undefined;
   const handedId = useHandedFocus(options);
   const [keptId, setKeptId] = useState(openId ?? null);
   if (openId !== undefined && openId !== keptId) setKeptId(openId);
@@ -34,15 +38,15 @@ export function useFocusBack(options: FocusBackOptions): string | null {
   useLayoutEffect(() => {
     const isClosed = wasOpen.current && openId === undefined;
     wasOpen.current = openId !== undefined;
-    // Who went on with something else is not called back.
-    if (!isClosed || !isFocusLost() || list.current === null) return;
+    // The pack can be there in its place. Who went on with something else is not called back.
+    if (!isClosed || hasPanel || !isFocusLost() || list.current === null) return;
     const cell = list.current.querySelector<HTMLElement>(`[data-asset="${keptId}"]`);
     (cell ?? mainOf(list.current)).focus({ preventScroll: true });
     // What can be seen stays where it is, also when the edge of the view cuts it (AC-U165).
     if (cell === null || isSeen(cell)) return;
     cell.scrollIntoView({ block: "nearest" });
     notePlace();
-  }, [list, openId, keptId, notePlace]);
+  }, [list, openId, hasPanel, keptId, notePlace]);
   return handedId ?? openId ?? keptId;
 }
 

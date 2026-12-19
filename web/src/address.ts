@@ -30,6 +30,8 @@ export interface Address {
   readonly id?: string;
   /** The asset that is open beside the library or a pack. */
   readonly asset?: string;
+  /** Whether the panel of the pack is open. An open asset takes its place (AC-U212). */
+  readonly info?: true;
   /** The kind of subject whose notices the Inbox shows. Without it, all of them. */
   readonly about?: SubjectKind;
   /** Empty on every page but the library and a pack. */
@@ -39,6 +41,18 @@ export interface Address {
 /** The same for all addresses of one page, whatever it is narrowed to. */
 export function nameOfPage({ page, id = "" }: Address): string {
   return `${page} ${id}`;
+}
+
+/** The id of what the panel beside the library or a pack shows. Only one is open at a time. */
+export function idInPanel({ id, asset, info }: Address): string | undefined {
+  return asset ?? (info === true ? id : undefined);
+}
+
+/** The address with this in the panel, the pack itself or an asset. Without an id, none is open. */
+export function withPanel(address: Address, id: string | undefined): Address {
+  const { asset: _, info: __, ...closed } = address;
+  if (id === undefined) return closed;
+  return id === address.id ? { ...closed, info: true } : { ...closed, asset: id };
 }
 
 // The server refuses more than these.
@@ -56,18 +70,21 @@ export function readAddress(url: URL): Address {
   }
   if (path.page !== "library" && path.page !== "pack") return { ...path, filter: {} };
   const asset = readId(url.searchParams, "asset");
+  const hasInfo = path.page === "pack" && url.searchParams.get("info") === "true";
   return {
     ...path,
     ...(asset === undefined ? {} : { asset }),
+    ...(asset === undefined && hasInfo ? { info: true } : {}),
     filter: readFilter(url.searchParams),
   };
 }
 
 /** The shortest form, which `readAddress` reads back to the same. */
-export function writeAddress({ page, id, asset, about, filter }: Address): string {
+export function writeAddress({ page, id, asset, info, about, filter }: Address): string {
   const path = writePagePath(id === undefined ? { page } : { page, id });
   const params = filterParams(filter);
   if (asset !== undefined) params.append("asset", asset);
+  else if (info === true) params.append("info", "true");
   if (about !== undefined) params.append("about", about);
   return params.size === 0 ? path : `${path}?${params}`;
 }

@@ -95,12 +95,17 @@ const isSeen = ({ y, h }: Cell, unit: number, top: number, bottom: number): bool
   (y + h) * unit > top && y * unit < bottom;
 
 /**
- * What has to stay where it is. The first of the preferred assets that can be seen, or else the one
- * at the top. Null at the very top, where the head of the page is to stay in view.
+ * What has to stay where it is. The first of the preferred assets that can be seen, or else the first
+ * one below `clear`, where the line over the cells ends. Null at the very top, where the head of the
+ * page is to stay in view.
  */
 export function anchorIn(
   { packed, unit }: PlacedCells,
-  { top, bottom }: { readonly top: number; readonly bottom: number },
+  {
+    top,
+    bottom,
+    clear = top,
+  }: { readonly top: number; readonly bottom: number; readonly clear?: number },
   preferred: readonly (string | null | undefined)[],
 ): CellAnchor | null {
   const toAnchor = ({ card, y }: Cell): CellAnchor => ({
@@ -115,7 +120,7 @@ export function anchorIn(
   if (top <= 0) return null;
   const inView = cellsBetween(packed, top / unit, bottom / unit);
   // One that begins in the view rather than one whose end is all that can be seen.
-  const first = inView.find(({ y }) => y * unit >= top) ?? inView[0];
+  const first = inView.find(({ y }) => y * unit >= clear) ?? inView[0];
   return first === undefined ? null : toAnchor(first);
 }
 

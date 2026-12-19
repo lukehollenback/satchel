@@ -85,7 +85,7 @@ test("AC-I10 AC-U99 a split and a merge show at once", TEST_TIMEOUT, async (t) =
   assert.equal(await split.count(), 0);
   // The button that had the focus is gone, and the keyboard goes on in the panel.
   const isInPanel = () =>
-    page.evaluate<boolean>('document.activeElement.closest(".asset") !== null');
+    page.evaluate<boolean>('document.activeElement.closest(".side-panel") !== null');
   assert.ok(await isInPanel());
   assert.equal(openAssetOf(page), gate, "The asset that stays is open.");
   await cellOf(page, "Gate Parts").waitFor();

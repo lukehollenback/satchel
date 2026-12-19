@@ -1205,7 +1205,7 @@ test("AC-U165 an asset opens and closes without a change of any cell", {
           const cell = page.locator(`[data-asset="${clicked.id}"]`);
           // A locator would scroll first, and a person does not.
           await page.mouse.click(clicked.x + clicked.width / 2, clicked.y + clicked.height / 2);
-          const panel = page.locator(".asset");
+          const panel = page.locator(".side-panel");
           const heading = panel.getByRole("heading", { level: 1 });
           await until(() => heading.isVisible(), `the panel, ${what}`);
           await drawn(page);

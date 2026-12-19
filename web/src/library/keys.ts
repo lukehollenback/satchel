@@ -1,7 +1,8 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect } from "react";
 
-import type { Address } from "../address.ts";
+import { type Address, idInPanel, withPanel } from "../address.ts";
 import { go } from "../navigation.tsx";
+import { isPanelFilledIn } from "../side-panel.tsx";
 import type { Direction } from "./layout.ts";
 
 const ARROWS: Readonly<Record<string, Direction>> = {
@@ -27,10 +28,8 @@ export function readArrow(
 const TYPING_IN = 'textarea, [contenteditable], input:not([type="range"], [type="checkbox"])';
 /** What is filled in here has keys of its own. */
 const FILLED_IN = "form *";
-/** What was chosen and typed would be lost with the asset, wherever the focus is (AC-U145). */
-const OPEN_FORM = ".asset form";
 
-/** The keys of the library and of a pack: `/` for the search, Escape for the open asset (AC-U25). */
+/** The keys of the library and of a pack: `/` for the search, Escape for the panel (AC-U25). */
 export function useLibraryKeys(address: Address): void {
   useEffect(() => {
     const press = (event: KeyboardEvent): void => {
@@ -44,9 +43,9 @@ export function useLibraryKeys(address: Address): void {
         event.preventDefault();
         document.querySelector<HTMLInputElement>("input[type=search]")?.focus();
       }
-      const { asset, ...others } = address;
-      const isFillingIn = document.querySelector(OPEN_FORM) !== null;
-      if (event.key === "Escape" && asset !== undefined && !isFillingIn) go(others);
+      if (event.key !== "Escape" || idInPanel(address) === undefined) return;
+      // Wherever the focus is.
+      if (!isPanelFilledIn()) go(withPanel(address, undefined));
     };
     addEventListener("keydown", press);
     return () => removeEventListener("keydown", press);

@@ -1,37 +1,3 @@
-/* The open asset has a place of its own beside the page, which scrolls without it. */
-#root:has(> .asset) {
-  grid-template-columns: minmax(0, 1fr) calc(var(--side, 340px) + 8px);
-}
-
-.asset {
-  /* The library lies below both columns while the panel comes and goes. */
-  grid-area: 1 / 2;
-  z-index: 1;
-  container-type: inline-size;
-  padding: 12px;
-  overflow-wrap: anywhere;
-}
-
-.asset:not(:modal) {
-  margin: var(--above) 8px var(--below) 0;
-}
-
-.asset-top {
-  display: flex;
-  align-items: flex-start;
-  gap: 2px;
-}
-
-.asset-title {
-  flex: 1;
-  min-width: 0;
-}
-
-.asset-title > * {
-  width: fit-content;
-  max-width: 100%;
-}
-
 .asset-kind {
   display: flex;
   flex-wrap: wrap;
@@ -158,11 +124,6 @@
   min-width: 0;
 }
 
-/* The rows begin where the text above them begins. */
-.asset .kv {
-  padding-inline: 0;
-}
-
 .license-card > h2 {
   display: flex;
   align-items: center;
@@ -229,13 +190,6 @@
   overflow-wrap: anywhere;
 }
 
-.asset section > h2 {
-  flex: 1 1 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .file-list {
   margin: 4px 0 0;
   padding: 0;
@@ -255,25 +209,8 @@
   min-width: 0;
 }
 
-.unsaved {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-}
-
 .copy-path > p {
   font-size: 12px;
-}
-
-/* The form ends where the panel ends, and a refusal has a line of its own. */
-.asset .form-acts {
-  padding-inline: 0;
-}
-
-.asset .form-acts > p:not(:empty) {
-  flex-basis: 100%;
 }
 
 .asset-acts {
@@ -361,17 +298,12 @@
   border-radius: var(--inner);
 }
 
-/* What is empty stays for a screen reader, and takes no room. */
-.asset > * + *:not(:empty) {
-  margin-top: 10px;
-}
-
 /* It belongs to the lines above it. */
-.asset > .asset-pack {
+.side-panel > .asset-pack {
   margin-top: 0;
 }
 
-.asset > .stage-acts {
+.side-panel > .stage-acts {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -381,10 +313,6 @@
 }
 
 @media (max-width: 900px) {
-  #root:has(> .asset) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .asset-pack,
   .choices label,
   .merged label {

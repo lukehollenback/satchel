@@ -7,7 +7,6 @@ import { ensureLicense } from "../../src/query/licenses.ts";
 import { refreshPackStatus, setPackStatus } from "../../src/query/packs.ts";
 import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
 import { openSite, type Site } from "../support/browser.ts";
-import { editPackShown } from "../support/edits.ts";
 import { mergeShown } from "../support/grouping.ts";
 import {
   boxOf,
@@ -16,6 +15,7 @@ import {
   drawn,
   focusedCell,
   NO_PREVIEW,
+  openInfo,
   panelOf,
   plainAssets,
   seen,
@@ -129,10 +129,10 @@ test("AC-U95 the page of a pack shows what is known about it", TEST_TIMEOUT, asy
   await assets(page).first().waitFor();
   assert.equal(await assets(page).count(), 1);
 
-  await main.getByText("About This Pack").click();
-  await main.getByText("Walls for a castle.").waitFor();
-  await main.getByText("castle.zip").waitFor();
-  await main.getByText("License.txt").waitFor();
+  const info = await openInfo(page);
+  await info.getByText("Walls for a castle.").waitFor();
+  await info.getByText("castle.zip").waitFor();
+  await info.getByText("License.txt").waitFor();
   await page.getByRole("link", { name: "← Library" }).click();
   await page.waitForURL((url) => url.pathname === "/");
 });
@@ -153,7 +153,11 @@ test(
     await propose(site.ctx, packId, licenseId);
     await refreshPackStatus(site.ctx, packId);
     const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
-    const check = async (place: ReturnType<typeof panelOf>, hasNotes: boolean) => {
+    const check = async (
+      place: ReturnType<typeof panelOf>,
+      hasNotes: boolean,
+      linked: ReturnType<typeof panelOf> = place,
+    ) => {
       const terms = place.locator(".all-terms > div");
       await terms.first().waitFor();
       const shown = new Map(
@@ -169,12 +173,11 @@ test(
       for (const value of shown.values()) assert.match(value, /^(Yes|No|Not Stated)/);
       // Never confirmed here, only on the page of the license.
       assert.equal(await place.getByRole("button", { name: /Confirm/ }).count(), 0);
-      const link = place.getByRole("link", { name: /^MIT License/ }).first();
+      const link = linked.getByRole("link", { name: /^MIT License/ }).first();
       assert.equal(await link.getAttribute("href"), `/licenses/${licenseId}`);
     };
-    await page.getByText("About This Pack").click();
     const head = page.locator(".pack-head");
-    await check(head, true);
+    await check(await openInfo(page), true, head);
     await head.getByText("Not Confirmed", { exact: true }).waitFor();
     await head.getByRole("heading", { name: "License Copy Missing" }).waitFor();
     await assets(page).first().click();
@@ -219,7 +222,7 @@ test(
     const page = await site.open(`/packs/${idOf("castle")}`);
     const tabs: string[] = [];
     page.context().on("page", (tab) => tabs.push(tab.url()));
-    await page.getByText("About This Pack").click();
+    await openInfo(page);
     await page.getByRole("button", { name: "License.html" }).click();
     await page
       .getByRole("document")
@@ -526,15 +529,21 @@ test(
 test("AC-U95 the cells fill the view when something above them closes", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const packId = await addPack(site.ctx, "Castle", plainAssets(600));
-  await editPackShown(site.ctx, packId, { description: "Walls and stones. ".repeat(120) });
+  // Only an imported pack is asked for a license.
+  await refreshPackStatus(site.ctx, packId);
   for (const viewport of [PHONE, DESKTOP]) {
     const page = await site.open(`/packs/${packId}`, { viewport });
-    const about = page.locator(".pack-head summary");
+    const head = page.locator(".pack-head");
     await assets(page).first().waitFor();
-    await about.click();
+    await head.getByRole("button", { name: "Choose License" }).click();
+    const form = head.locator("form");
+    await form.waitFor();
+    // As high as one that lists many packs.
+    await page.evaluate('document.querySelector(".pack-head form").style.minHeight = "900px"');
     await scrollTo(page, 300);
-    // A press at the place of the summary is not what is tested here.
-    await about.dispatchEvent("click");
+    // A press at the place of the button is not what is tested here.
+    await head.getByRole("button", { name: "Cancel" }).dispatchEvent("click");
+    await form.waitFor({ state: "detached" });
     const { y, height } = await boxOf(page.getByRole("main"));
     await until(
       () =>
@@ -590,7 +599,15 @@ test(
         const page = await site.open(`/packs/${packId}`, { viewport });
         await page.getByRole("heading", { level: 1 }).first().waitFor();
         await assets(page).first().waitFor();
-        await page.getByText("About This Pack").click();
+        const assertInside = async (place: string): Promise<void> => {
+          const element = `document.querySelector("${place}")`;
+          assert.ok(await page.evaluate(`${element}.scrollWidth <= ${element}.clientWidth`), place);
+        };
+        const info = await openInfo(page);
+        assert.equal(await page.locator("main img, dialog img, b:has-text('bold')").count(), 0);
+        await assertInside(".side-panel");
+        await info.getByRole("button", { name: "Close" }).click();
+        await info.waitFor({ state: "detached" });
         // Away from the bars, which lie over both ends of the page (AC-U169).
         await page.evaluate(
           `document.querySelector("[data-asset]").scrollIntoView({ block: "center" })`,
@@ -598,10 +615,7 @@ test(
         await assets(page).first().click();
         await panelOf(page).getByRole("heading", { level: 1 }).waitFor();
         assert.equal(await page.locator("main img, aside img, b:has-text('bold')").count(), 0);
-        for (const place of ["main", ".asset"]) {
-          const element = `document.querySelector("${place}")`;
-          assert.ok(await page.evaluate(`${element}.scrollWidth <= ${element}.clientWidth`), place);
-        }
+        for (const place of ["main", ".side-panel"]) await assertInside(place);
         await page.close();
       }
     }

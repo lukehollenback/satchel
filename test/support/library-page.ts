@@ -55,11 +55,28 @@ export async function endSessionAt(page: Page, url: string | RegExp): Promise<vo
   );
 }
 
-/** The panel of the open asset. */
-export const panelOf = (page: Page): Locator =>
+const panelNamed = (page: Page, name: string): Locator =>
   page
-    .getByRole("complementary", { name: "Asset", exact: true })
-    .or(page.getByRole("dialog", { name: "Asset", exact: true }));
+    .getByRole("complementary", { name, exact: true })
+    .or(page.getByRole("dialog", { name, exact: true }));
+
+/** The panel of the open asset. */
+export const panelOf = (page: Page): Locator => panelNamed(page, "Asset");
+
+/** The panel of the pack whose page is shown. */
+export const packPanelOf = (page: Page): Locator => panelNamed(page, "Pack");
+
+/** The button in the head of a pack that opens and closes its panel. */
+export const infoOf = (page: Page): Locator =>
+  page.locator(".pack-head").getByRole("button", { name: "Info", exact: true });
+
+/** Opens the panel of the pack whose page is shown, with what is known about it. */
+export async function openInfo(page: Page): Promise<Locator> {
+  await infoOf(page).click();
+  const panel = packPanelOf(page);
+  await panel.getByRole("button", { name: "Close", exact: true }).waitFor();
+  return panel;
+}
 
 /** The id of the asset whose cell has the focus. */
 export const focusedCell = (page: Page): Promise<string | null> =>
@@ -126,6 +143,15 @@ export async function attributesOf(
 
 export async function boxOf(place: Locator) {
   return (await place.boundingBox()) ?? assert.fail("It is in the page.");
+}
+
+/**
+ * How far below the top of the window the cell of an asset is. Without one, that is the first that
+ * can be seen whole.
+ */
+export async function placeOf(page: Page, assetId?: string) {
+  const id = assetId ?? (await seen(page, "whole"))[0] ?? assert.fail("There are cells in view.");
+  return { id, y: (await boxOf(page.locator(`[data-asset="${id}"]`))).y };
 }
 
 /** Asks again until it holds, for what no element tells. */

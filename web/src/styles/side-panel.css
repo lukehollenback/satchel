@@ -1,0 +1,74 @@
+/* The open asset, or what is known about a pack. It has a place of its own beside the page, which
+   scrolls without it. */
+#root:has(> .side-panel) {
+  grid-template-columns: minmax(0, 1fr) calc(var(--side, 340px) + 8px);
+}
+
+.side-panel {
+  /* The library lies below both columns while the panel comes and goes. */
+  grid-area: 1 / 2;
+  z-index: 1;
+  container-type: inline-size;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+
+.side-panel:not(:modal) {
+  margin: var(--above) 8px var(--below) 0;
+}
+
+.side-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.side-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.side-title > * {
+  width: fit-content;
+  max-width: 100%;
+}
+
+/* What is empty stays for a screen reader, and takes no room. */
+.side-panel > * + *:not(:empty) {
+  margin-top: 10px;
+}
+
+.side-panel section > h2 {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The rows begin where the text above them begins. */
+.side-panel .kv {
+  padding-inline: 0;
+}
+
+/* The form ends where the panel ends, and a refusal has a line of its own. */
+.side-panel .form-acts {
+  padding-inline: 0;
+}
+
+.side-panel .form-acts > p:not(:empty) {
+  flex-basis: 100%;
+}
+
+.unsaved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+@media (max-width: 900px) {
+  #root:has(> .side-panel) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

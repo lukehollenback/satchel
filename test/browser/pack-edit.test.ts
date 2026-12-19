@@ -14,6 +14,8 @@ import { editPackShown } from "../support/edits.ts";
 import {
   boxOf,
   drawn,
+  packPanelOf,
+  placeOf,
   plainAssets,
   scrollTo,
   seen,
@@ -31,6 +33,8 @@ const button = (place: Locator, name: string): Locator =>
   place.getByRole("button", { name, exact: true });
 const field = (form: Locator, label: string): Locator => form.getByLabel(label, { exact: true });
 const headOf = (page: Page): Locator => page.locator(".pack-head");
+const formOf = (page: Page): Locator =>
+  packPanelOf(page).getByRole("form", { name: "Edit Pack", exact: true });
 /** The heading of a collection or a tag above the shelves. */
 const groupOf = (page: Page, name: string): Locator =>
   page.locator(".group-head").filter({ has: page.getByRole("heading", { name, exact: true }) });
@@ -73,7 +77,7 @@ test("AC-U175 every field of a pack is edited by keyboard alone", TEST_TIMEOUT, 
     const page = await site.open(`/packs/${packId}`, { viewport });
     const { keyboard } = page;
     const head = headOf(page);
-    const form = head.getByRole("form", { name: "Edit Pack" });
+    const form = formOf(page);
     await button(head, "Edit").waitFor();
     await tabTo(page, button(head, "Edit"));
     await keyboard.press("Enter");
@@ -137,7 +141,7 @@ test("AC-U176 nothing of a pack is a field before Edit", TEST_TIMEOUT, async (t)
   await head.getByRole("heading", { level: 1, name: "Castle" }).click();
   assert.equal(await head.locator("input, select, textarea").count(), 0);
   await button(head, "Edit").click();
-  const form = head.getByRole("form");
+  const form = formOf(page);
   await field(form, "Name").fill("Fort");
   await field(form, "Collection").fill("");
   await button(form, "Cancel").click();
@@ -160,7 +164,7 @@ test("AC-U177 what was typed about a pack survives a refusal", TEST_TIMEOUT, asy
     expected: [/400 \(Bad Request\)/, /409 \(Conflict\)/],
   });
   const head = headOf(page);
-  const form = head.getByRole("form");
+  const form = formOf(page);
   await button(head, "Edit").click();
   await field(form, "Vendor").fill("Stone Works");
   await field(form, "Name").fill("   ");
@@ -196,7 +200,7 @@ test(
       expected: [/400 \(Bad Request\)/, /409 \(Conflict\)/],
     });
     const head = headOf(page);
-    const form = head.getByRole("form");
+    const form = formOf(page);
     await button(head, "Edit").click();
     // The browser takes both, and the server does not.
     await field(form, "Source").fill("ftp://example.com/castle");
@@ -247,9 +251,9 @@ test("AC-U95 a pack that gets another collection keeps its assets", TEST_TIMEOUT
   await page.getByRole("link", { name: "Castle" }).click();
   const head = headOf(page);
   await button(head, "Edit").click();
-  await field(head.getByRole("form"), "Collection").fill("Houses");
-  await button(head.getByRole("form"), "Save").click();
-  await head.getByRole("form").waitFor({ state: "detached" });
+  await field(formOf(page), "Collection").fill("Houses");
+  await button(formOf(page), "Save").click();
+  await formOf(page).waitFor({ state: "detached" });
   await page.getByRole("status").filter({ hasText: "3 Assets" }).waitFor();
   assert.equal(await page.locator("[data-asset]").count(), 3);
   assert.equal(await button(page.getByRole("main"), "Clear Search and Filters").count(), 0);
@@ -263,10 +267,14 @@ test("AC-U95 a pack that gets another collection keeps its assets", TEST_TIMEOUT
   await button(phone.getByRole("banner"), "Filters").waitFor();
 });
 
-/** The first cell that can be seen whole, and how far below the top of the window it is. */
-async function placeOf(page: Page): Promise<{ readonly id: string; readonly y: number }> {
-  const id = (await seen(page, "whole"))[0] ?? assert.fail("There are cells in view.");
-  return { id, y: (await boxOf(page.locator(`[data-asset="${id}"]`))).y };
+/** A collection whose shelves are longer than the view, with the largest of its packs. */
+async function addRocks(site: Site) {
+  const packId = await addPack(site.ctx, "Castle", plainAssets(900), { collection: "Rocks" });
+  const { collection } = await getPack(site.ctx, packId);
+  for (let n = 1; n <= 12; n += 1) {
+    await addPack(site.ctx, `Pack ${n}`, plainAssets(60), { collection: "Rocks" });
+  }
+  return { packId, path: `/?collectionId=${collection?.id}` };
 }
 
 test(
@@ -274,20 +282,18 @@ test(
   TEST_TIMEOUT,
   async (t) => {
     const site = await openSite(t);
-    const packId = await addPack(site.ctx, "Castle", plainAssets(900), { collection: "Rocks" });
-    const { collection } = await getPack(site.ctx, packId);
-    for (let n = 1; n <= 12; n += 1) {
-      await addPack(site.ctx, `Pack ${n}`, plainAssets(60), { collection: "Rocks" });
-    }
+    const { packId, path: rocks } = await addRocks(site);
+    // On a phone, a sheet with the form of a pack lies over the list.
     for (const [path, around, viewport] of [
       [`/packs/${packId}`, ".pack-head", DESKTOP],
-      [`/packs/${packId}`, ".pack-head", PHONE],
-      [`/?collectionId=${collection?.id}`, ".group-head", DESKTOP],
+      [rocks, ".group-head", DESKTOP],
+      [rocks, ".group-head", PHONE],
     ] as const) {
+      const isPack = around === ".pack-head";
       for (const way of ["Save", "Save, then a cell", "Cancel"]) {
         const page = await site.open(path, { viewport });
         const head = page.locator(around);
-        const form = head.getByRole("form");
+        const form = isPack ? formOf(page) : head.getByRole("form");
         await button(head, "Edit").click();
         await field(form, "Name").fill(`${viewport.width} ${around} ${way}`);
         const held = deferred();
@@ -309,8 +315,13 @@ test(
         await form.waitFor({ state: "detached" });
         await drawn(page);
         await drawn(page);
-        if (way !== "Save, then a cell") await untilFocused(button(head, "Edit"), "Edit again");
-        const { id, y } = await placeOf(page);
+        if (way !== "Save, then a cell") {
+          // "Edit" of the pack cannot be seen here, and with it nothing else closed.
+          const next = isPack ? page.getByRole("main") : button(head, "Edit");
+          await untilFocused(next, "what opened the form, or the page");
+        }
+        // Where the panel was are more columns now, so the same cell can have others before it.
+        const { id, y } = await placeOf(page, isPack ? before.id : undefined);
         const told = `${path} at ${viewport.width} px, ${way}: from ${before.y} to ${y}`;
         // The browser scrolls by whole pixels.
         assert.ok(id === before.id && Math.abs(y - before.y) <= 1, told);
@@ -320,14 +331,14 @@ test(
   },
 );
 
-/** Saves another version of the pack. The answer comes with `answer`, and then the form closes. */
-async function saveVersion(page: Page, version: string) {
-  const head = headOf(page);
+/** Renames the collection. The answer comes with `answer`, and then the form above the list closes. */
+async function renameRocks(page: Page, name: string) {
+  const head = page.locator(".group-head");
   const form = head.getByRole("form");
   await button(head, "Edit").click();
-  await field(form, "Version").fill(version);
+  await field(form, "Name").fill(name);
   const held = deferred();
-  await page.route(/\/api\/v1\/packs\/[^/]+$/, async (route) => {
+  await page.route(/\/api\/v1\/collections\/[^/]+$/, async (route) => {
     if (route.request().method() === "PATCH") await held.promise;
     await route.continue();
   });
@@ -347,22 +358,22 @@ test(
   TEST_TIMEOUT,
   async (t) => {
     const site = await openSite(t);
-    const packId = await addPack(site.ctx, "Castle", plainAssets(900));
+    const { path } = await addRocks(site);
     for (const viewport of [DESKTOP, PHONE]) {
-      const page = await site.open(`/packs/${packId}`, { viewport });
-      const { answer } = await saveVersion(page, `At ${viewport.width}`);
+      const page = await site.open(path, { viewport });
+      const { answer } = await renameRocks(page, `At ${viewport.width}`);
       await scrollTo(page, 1500);
       // Before the next frame, so that the page is told of the scroll first and then of the sizes.
       await page.evaluate(`{
         const main = document.querySelector("main");
         const changes = new MutationObserver(() => {
-          if (main.querySelector(".pack-head form") !== null) return;
+          if (main.querySelector(".group-head form") !== null) return;
           changes.disconnect();
           main.scrollTop += 40;
         });
         changes.observe(main, { childList: true, subtree: true });
       }`);
-      const listTop = async () => (await boxOf(page.locator(".found > .cells"))).y;
+      const listTop = async () => (await boxOf(page.locator(".found > .shelves"))).y;
       const before = await listTop();
       await answer();
       const moved = before - (await listTop());
@@ -377,13 +388,13 @@ test(
   TEST_TIMEOUT,
   async (t) => {
     const site = await openSite(t);
-    const packId = await addPack(site.ctx, "Castle", plainAssets(900));
+    const { path } = await addRocks(site);
     const faults: string[] = [];
     for (const viewport of [DESKTOP, PHONE]) {
       // Where the form ends. With the last one only the header is over it.
       for (const end of [-60, -4, 20]) {
-        const page = await site.open(`/packs/${packId}`, { viewport });
-        const { form, answer } = await saveVersion(page, `${end} at ${viewport.width}`);
+        const page = await site.open(path, { viewport });
+        const { form, answer } = await renameRocks(page, `${end} at ${viewport.width}`);
         const { y, height } = await boxOf(form);
         const top = await page.evaluate<number>(`document.querySelector("main").scrollTop`);
         await scrollTo(page, Math.round(top + y + height - end));
@@ -407,8 +418,8 @@ test("AC-D16 AC-U175 a pack is set aside and taken back on its page", TEST_TIMEO
   const head = headOf(page);
   const choose = async (label: string): Promise<void> => {
     await button(head, "Edit").click();
-    await field(head.getByRole("form"), "Status").selectOption({ label });
-    await button(head.getByRole("form"), "Save").click();
+    await field(formOf(page), "Status").selectOption({ label });
+    await button(formOf(page), "Save").click();
   };
   await choose("Ignored");
   await page.getByRole("heading", { level: 2, name: "Ignored" }).waitFor();

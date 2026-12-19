@@ -10,7 +10,6 @@ import {
   isNarrowed,
   type LibraryFilter,
 } from "../address.ts";
-import { AssetPanel } from "../asset/asset-panel.tsx";
 import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
 import { cameFromHistory, go, Link } from "../navigation.tsx";
@@ -27,6 +26,7 @@ import { useLibraryKeys } from "./keys.ts";
 import { countsOf, ListBar, NothingMatches } from "./list-bar.tsx";
 import { type Anchor, assetsPerShelf } from "./shelf-places.ts";
 import { Shelves } from "./shelves.tsx";
+import { SidePanels } from "./side-panels.tsx";
 import { useStart } from "./start-place.ts";
 
 const SHELVES_AT_ONCE = 30;
@@ -77,7 +77,7 @@ export function LibraryPage({ address }: { readonly address: Address }) {
   // Asked for here and not where they are shown, so that they do not wait for the numbers.
   const shelves = useShelves(address.filter);
   useLibraryKeys(address);
-  const beside = useBeside(address.asset);
+  const beside = useBeside(address);
   return (
     <>
       <FollowedPolicy filter={address.filter} />
@@ -92,7 +92,7 @@ export function LibraryPage({ address }: { readonly address: Address }) {
           }
         </Loaded>
       </Page>
-      <AssetPanel address={address} />
+      <SidePanels address={address} />
     </>
   );
 }

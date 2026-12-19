@@ -10,7 +10,9 @@ import { getPack } from "../../src/query/pack-details.ts";
 import { openSite } from "../support/browser.ts";
 import {
   drawn,
+  infoOf,
   NO_PREVIEW,
+  openInfo,
   scrollTo,
   seen,
   tabTo,
@@ -49,8 +51,8 @@ test(
       expected: [NO_PREVIEW],
     });
     const part = partOf(page);
-    await page.getByText("About This Pack").waitFor();
-    await tabTo(page, page.locator("summary"));
+    await infoOf(page).waitFor();
+    await tabTo(page, infoOf(page));
     await page.keyboard.press("Enter");
     await tabTo(page, button(part, "Add Purchase"));
     await page.keyboard.press("Enter");
@@ -95,7 +97,7 @@ test("AC-L37, AC-U182 a purchase moves only when the person says so", TEST_TIMEO
     expected: [NO_PREVIEW],
   });
   const part = partOf(page);
-  await page.getByText("About This Pack").click();
+  await openInfo(page);
   const link = part.getByRole("link", { name: "MIT License" });
   assert.equal(await link.getAttribute("href"), `/licenses/${mit}`);
   await button(part, "Edit").click();
@@ -126,7 +128,7 @@ test("AC-U182 what was typed about a purchase stays after a refusal", TEST_TIMEO
     expected: [NO_PREVIEW, /409 \(Conflict\)/, /400 \(Bad Request\)/],
   });
   const part = partOf(page);
-  await page.getByText("About This Pack").click();
+  await openInfo(page);
   await button(part, "Add Purchase").click();
   await field(page, "Account").fill("team");
   await field(page, "Seats").fill("0");
@@ -155,7 +157,7 @@ test("AC-U182 what was typed about a purchase stays after a refusal", TEST_TIMEO
   assert.deepEqual([saved?.store, saved?.account, saved?.seats], ["Other Shop", "team", 2]);
 
   await page.goto(`/packs/${without}`);
-  await page.getByText("About This Pack").click();
+  await openInfo(page);
   assert.equal(await part.count(), 0);
 });
 
@@ -170,7 +172,7 @@ test("AC-L37, AC-U182 a new purchase is for the license on the page", TEST_TIMEO
     expected: [NO_PREVIEW, /409 \(Conflict\)/],
   });
   const part = partOf(page);
-  await page.getByText("About This Pack").click();
+  await openInfo(page);
   await button(part, "Add Purchase").click();
   await field(page, "Account").fill("team");
   // The page still shows the other license.
@@ -198,7 +200,7 @@ test("AC-U182 a removal that was refused is told in the form", TEST_TIMEOUT, asy
   });
   const part = partOf(page);
   const sure = button(part, "Remove Purchase of Castle");
-  await page.getByText("About This Pack").click();
+  await openInfo(page);
   await button(part, "Edit").click();
   await button(part, "Remove Purchase").press("Enter");
   await untilFocused(sure, "the second question");
@@ -237,7 +239,7 @@ test("AC-U182 what was typed stays when the purchase is gone", TEST_TIMEOUT, asy
     });
     const part = partOf(page);
     const told = part.getByRole("alert").getByText("The purchase changed");
-    await page.getByText("About This Pack").click();
+    await openInfo(page);
     await button(part, "Edit").click();
     const type = () => field(page, "Notes").fill("Paid by the team.");
     if (!isChangedFirst) await type();
@@ -277,7 +279,7 @@ test("AC-U194 a removed purchase does not move the page", TEST_TIMEOUT, async (t
   await bought(ctx, packId, "Example Shop");
   const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP, expected: [NO_PREVIEW] });
   const part = partOf(page);
-  await page.getByText("About This Pack").click();
+  await openInfo(page);
   await button(part, "Edit").click();
   await button(part, "Remove Purchase").press("Enter");
   await untilFocused(button(part, "Remove Purchase of Castle"), "the second question");

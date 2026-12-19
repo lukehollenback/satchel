@@ -20,6 +20,8 @@ import {
   drawn,
   endSessionAt,
   NO_PREVIEW,
+  openInfo,
+  packPanelOf,
   panelOf,
   passUntil,
   untilFocused,
@@ -244,17 +246,23 @@ for (const width of [1440, 390]) {
       const viewport = { width, height: 844 };
       const page = await site.open(`/packs/${castle}`, { viewport, expected: [NO_PREVIEW] });
       const changes = countChanges(page);
-      await page.getByText("About This Pack").click();
       const head = page.locator(".pack-head");
+      const info = packPanelOf(page);
+      // On a phone the panel lies over the head, so only one of the two can be pressed at a time.
+      const isSheet = width <= 900;
+      if (!isSheet) await openInfo(page);
       for (const [name, other, status] of [
         ["Mark as Reviewed", "Send Back to Agents", "reviewed"],
         ["Send Back to Agents", "Mark as Reviewed", "imported"],
       ] as const) {
-        const box = await boxOf(button(head, name));
+        const [from, to] = name === "Mark as Reviewed" ? [head, info] : [info, head];
+        if (isSheet && from === info) await openInfo(page);
+        const box = await boxOf(button(from, name));
         // Two clicks and no double click, as from a finger that is slow.
         const place = [box.x + box.width / 2, box.y + box.height / 2] as const;
         await page.mouse.click(...place);
-        await button(head, other).waitFor();
+        if (isSheet && to === info) await button(from, name).waitFor({ state: "detached" });
+        else await button(to, other).waitFor();
         await page.mouse.click(...place);
         await Promise.all([page.waitForResponse("**/api/v1/activity"), poll(page)]);
         await drawn(page);
@@ -335,13 +343,13 @@ test("AC-U203 the page of a pack marks it and sends it back", TEST_TIMEOUT, asyn
   const head = page.locator(".pack-title");
   const names = () => head.getByRole("button").allTextContents();
   const mark = button(head, "Mark as Reviewed");
-  const about = page.locator(".about-pack");
+  const about = packPanelOf(page);
   const sendBack = button(about, "Send Back to Agents");
   await mark.waitFor();
-  await page.getByText("About This Pack").click();
+  await openInfo(page);
   await about.getByText("Imported", { exact: true }).first().waitFor();
   assert.equal(await sendBack.count(), 0);
-  assert.deepEqual(await names(), ["Edit", "Mark as Reviewed"]);
+  assert.deepEqual(await names(), ["Edit", "Info", "Mark as Reviewed"]);
 
   // It is another pack by now than the one that the page shows.
   const asked = await hold(page, REVIEWED);
@@ -351,14 +359,14 @@ test("AC-U203 the page of a pack marks it and sends it back", TEST_TIMEOUT, asyn
   asked.release();
   const alert = page.locator(".pack-head").getByRole("alert");
   await alert.getByText("The pack changed meanwhile, so nothing was done.").waitFor();
-  await page.getByRole("heading", { level: 1, name: "Old Castle" }).waitFor();
+  await head.getByRole("heading", { level: 1, name: "Old Castle" }).waitFor();
   assert.deepEqual(await statuses(site), { "Old Castle": "imported" });
 
   await mark.focus();
   await page.keyboard.press("Enter");
   await sendBack.waitFor();
   await about.getByText("Reviewed", { exact: true }).waitFor();
-  assert.deepEqual(await names(), ["Edit"]);
+  assert.deepEqual(await names(), ["Edit", "Info"]);
   assert.equal(await page.locator("body:focus").count(), 0);
   assert.deepEqual(await statuses(site), { "Old Castle": "reviewed" });
   await sendBack.press("Enter");
@@ -370,10 +378,10 @@ test("AC-U203 the page of a pack marks it and sends it back", TEST_TIMEOUT, asyn
   await setPackStatus(site.ctx, castle, "analyzed");
   await page.reload();
   await button(itemOf(page, TITLE), "Mark as Reviewed").waitFor();
-  assert.deepEqual(await names(), ["Edit"]);
+  assert.deepEqual(await names(), ["Edit", "Info"]);
   await button(itemOf(page, TITLE), "Dismiss").click();
   await mark.waitFor();
-  assert.deepEqual(await names(), ["Edit", "Mark as Reviewed"]);
+  assert.deepEqual(await names(), ["Edit", "Info", "Mark as Reviewed"]);
   await button(head, "Edit").click();
   assert.equal(await mark.count(), 0);
 });

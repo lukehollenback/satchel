@@ -108,7 +108,7 @@ export function Shelves(props: ShelvesProps) {
   });
   const keptId = useFocusBack({
     list,
-    openId: address.asset,
+    address,
     notePlace,
     lastFocus,
     isSeeking,
