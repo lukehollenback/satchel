@@ -123,9 +123,12 @@ test("AC-U44 a list from before a change is offered, also when it arrives after 
 
 test("AC-U44 a list that was asked for before anything was known is offered too", async (t) => {
   const { client, change, hold, open } = openEmptyPage(t);
+  const learn = hold("activity");
+  const first = readActivity(client);
   const arrive = hold("list");
   const list = open("list", false);
-  await readActivity(client);
+  learn();
+  await first;
   change();
   await readActivity(client);
   assert.equal(hasOutdatedLists(client), false, "There is nothing on the page yet.");
@@ -133,6 +136,31 @@ test("AC-U44 a list that was asked for before anything was known is offered too"
   await list;
   assert.equal(hasOutdatedLists(client), true);
 });
+
+for (const [state, arrivesLate] of [
+  ["is there", false],
+  ["is under way", true],
+] as const) {
+  test(`AC-U44 a list that ${state} before the first question is read again`, async (t) => {
+    const { client, asked, change, hold, open } = openEmptyPage(t);
+    const arrive = arrivesLate ? hold("list") : () => {};
+    const list = open("list", false);
+    await (arrivesLate ? new Promise(setImmediate) : list);
+    change();
+    await readActivity(client);
+    arrive();
+    await list;
+    await client.refetchQueries({ queryKey: ["nothing"] });
+    await new Promise(setImmediate);
+    assert.equal(client.getQueryData(["list"]), 2);
+    assert.equal(hasOutdatedLists(client), false);
+    assert.equal(asked.list, 2);
+    change();
+    await readActivity(client);
+    assert.equal(hasOutdatedLists(client), true);
+    assert.equal(asked.list, 2, "Only the first answer makes it read again.");
+  });
+}
 
 test("AC-U44 a list that could not be read again is still the old one", async (t) => {
   const { client, change } = await openPage(t);

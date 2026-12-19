@@ -6,7 +6,7 @@ import type { Page } from "playwright-core";
 import { openSite, type Site, type SiteOptions } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { launchBrowser } from "../support/launch-browser.ts";
-import { boxOf, endSessionAt, logOut, waitForPacks } from "../support/library-page.ts";
+import { boxOf, endSessionAt, logOut, until, waitForPacks } from "../support/library-page.ts";
 import { makePng } from "../support/media.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -384,6 +384,22 @@ test("AC-U43 logging out clears every tab of the browser", TEST_TIMEOUT, async (
   refusal.resolve();
   await assertCleared(second);
   await assertCleared(first);
+});
+
+test("AC-U44 a page asks first what Satchel does", TEST_TIMEOUT, async (t) => {
+  const site = await openLibrary(t);
+  const page = await site.open("about:blank");
+  for (const path of ["/", "/inbox", "/licenses", "/settings"]) {
+    const asked: string[] = [];
+    page.on("request", (request) => {
+      const { pathname } = new URL(request.url());
+      if (pathname.startsWith("/api/")) asked.push(pathname);
+    });
+    await page.goto(path);
+    await until(async () => asked.length > 1, "what the page asks");
+    assert.equal(asked[0], "/api/v1/activity", path);
+    page.removeAllListeners("request");
+  }
 });
 
 test("AC-U44 a list that arrives late is offered anew", TEST_TIMEOUT, async (t) => {
