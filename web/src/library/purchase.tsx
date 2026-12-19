@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { PackDetailsView, SaveEntitlementRequest } from "../../../src/api/contract.ts";
 import { MAX_LABEL, MAX_PROSE } from "../../../src/rules/value-fields.ts";
@@ -105,7 +105,8 @@ function PurchaseEdit({ pack, license }: PurchaseProps) {
     revision: entitlement?.revision ?? "",
     send: async (changed, revision) => {
       const { seats, licenseId: _, ...texts } = { ...saved, ...changed };
-      const { licenseId } = changed;
+      // A new one is for the license that the page shows, which can be another one by now (AC-L37).
+      const licenseId = changed.licenseId ?? (entitlement === null ? license.id : undefined);
       await save({
         revision: revision || null,
         entitlement: {
@@ -129,6 +130,11 @@ function PurchaseEdit({ pack, license }: PurchaseProps) {
     onRead: () => dropEdit(id),
     onFailed: () => setQuestion("refused"),
   });
+  // Somebody else was faster, and it is gone as the person wanted.
+  const isGone = question === "refused" && entitlement === null;
+  useEffect(() => {
+    if (isGone) dropEdit(id);
+  }, [isGone, id]);
   const isBusy = edit.isSaving || removal.isPending;
   const { field } = edit;
   const nameOf = (licenseId: string): string =>
@@ -158,7 +164,11 @@ function PurchaseEdit({ pack, license }: PurchaseProps) {
       {entitlement !== null && (
         <TwoPresses
           ask="Remove Purchase"
-          confirm={`Remove Purchase of ${pack.name}`}
+          confirm={
+            <>
+              Remove Purchase of <bdi>{pack.name}</bdi>
+            </>
+          }
           isBusy={isBusy}
           question={question}
           onAsk={() => setQuestion("asked")}

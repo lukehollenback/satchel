@@ -165,3 +165,19 @@ export async function settle(page: Page): Promise<void> {
 export async function waitUntilActive(locator: Locator): Promise<void> {
   await locator.click({ trial: true });
 }
+
+/**
+ * The first term whose line a person can see whole below the bars, or that with this id, and where
+ * its name is. Also on the page of a policy.
+ */
+export const termAt = (page: Page, id?: string) =>
+  page.evaluate<{ readonly id: string; readonly y: number }>(`(() => {
+    const main = document.querySelector("main");
+    const covered = main.getBoundingClientRect().top +
+      parseFloat(getComputedStyle(main).scrollPaddingTop);
+    const terms = [...document.querySelectorAll(".term-name > [id^=term-]")];
+    const found = terms.find((one) => ${JSON.stringify(id ?? null)} === null
+      ? one.closest("li").getBoundingClientRect().top >= covered
+      : one.id === ${JSON.stringify(id ?? null)});
+    return { id: found.id, y: found.getBoundingClientRect().top };
+  })()`);

@@ -1,6 +1,6 @@
 import "../styles/library.css";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { FacetsView, Settings, Shelves as ShelvesPart } from "../../../src/api/contract.ts";
 import {
@@ -15,6 +15,7 @@ import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
 import { cameFromHistory, go, Link } from "../navigation.tsx";
 import { Failed, Loaded, Page } from "../page.tsx";
+import { isJudging } from "../policies/policy-result.tsx";
 import { FollowedPolicy } from "../policies/use-policies.ts";
 import { useRead, useReadParts } from "../queries.ts";
 import { formatCount } from "../words.ts";
@@ -193,6 +194,7 @@ function FoundShelves({ address, shelves, beside, packs, size }: FoundShelvesPro
   const key = filterOf(list);
   const start = useStart(list, isSamePlace, (from) => lastPlaces.get(filterOf(from)) ?? null);
   const remember = useCallback((anchor: Anchor | null) => void lastPlaces.set(key, anchor), [key]);
+  const lastFocus = useRef<string | null>(null);
   const { fetchNextPage, hasNextPage, isFetching, isError, isFetchNextPageError } = query;
   const readNext = useCallback(() => void fetchNextPage(), [fetchNextPage]);
   const canReadOn = hasNextPage && !isFetching;
@@ -206,10 +208,12 @@ function FoundShelves({ address, shelves, beside, packs, size }: FoundShelvesPro
             shelves={flatten(pages)}
             packs={packs}
             address={address}
+            isJudging={isJudging(address.filter, query)}
             beside={beside}
             size={size}
             start={start}
             onMove={remember}
+            lastFocus={lastFocus}
             hasMore={hasNextPage}
             readMore={canReadOn && !isError ? readNext : null}
           />

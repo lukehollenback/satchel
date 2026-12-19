@@ -52,7 +52,8 @@
  * What has the focus is never below the bar, which says how high it is. In a field the browser looks
  * only at the line of the cursor, so there is room for what is below that line too.
  */
-.license-page {
+.license-page,
+.policy-page {
   scroll-padding-block: calc(var(--above) + 10px) calc(var(--below) + var(--bar-room, 0px) + 32px);
 }
 

@@ -534,12 +534,18 @@ button:is(:disabled, [aria-disabled="true"]) {
   padding: 0 8px;
 }
 
-.more-acts > button {
+.more-acts button {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .more-acts > p {
   margin: 0;
+}
+
+/* It only has the focus so that the keyboard goes on there. */
+.more-acts > [role="alert"]:focus {
+  outline: none;
 }
 
 /* What is known about a license or a pack, side by side. */

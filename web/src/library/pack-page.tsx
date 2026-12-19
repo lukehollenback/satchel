@@ -1,7 +1,7 @@
 import "../styles/library.css";
 import "../styles/pack.css";
 
-import { type ReactNode, useCallback, useState } from "react";
+import { type ReactNode, useCallback, useRef, useState } from "react";
 
 import type { FacetsView, PackAssets, PackDetailsView } from "../../../src/api/contract.ts";
 import {
@@ -17,6 +17,7 @@ import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
 import { cameFromHistory, go, Link } from "../navigation.tsx";
 import { Failed, Loaded, Page } from "../page.tsx";
+import { isJudging, type Judged, Judging, judgedOf } from "../policies/policy-result.tsx";
 import { FollowedPolicy } from "../policies/use-policies.ts";
 import { useRead, useReadParts } from "../queries.ts";
 import { formatCount, STATUS_LABELS } from "../words.ts";
@@ -91,6 +92,8 @@ export function PackPage({ id, address }: PackPageProps) {
               {(facets) => (
                 <OpenPack
                   pack={details}
+                  policy={judgedOf(address.filter, pack)}
+                  problem={<Failed query={pack} />}
                   back={back}
                   address={address}
                   all={facets}
@@ -109,6 +112,9 @@ export function PackPage({ id, address }: PackPageProps) {
 
 interface OpenPackProps {
   readonly pack: PackDetailsView;
+  readonly policy: Judged;
+  /** Why the pack could not be read again. */
+  readonly problem: ReactNode;
   readonly back: ReactNode;
   readonly address: Address;
   /** What the pack has without any filter. */
@@ -117,7 +123,8 @@ interface OpenPackProps {
   readonly beside: Beside;
 }
 
-function OpenPack({ pack, back, address, all, assets, beside }: OpenPackProps) {
+function OpenPack(props: OpenPackProps) {
+  const { pack, policy, problem, back, address, all, assets, beside } = props;
   const filter = filterOfAssets(address);
   const { collectionId } = address.filter;
   const isFiltered = isNarrowed(filter);
@@ -145,14 +152,20 @@ function OpenPack({ pack, back, address, all, assets, beside }: OpenPackProps) {
         found={countsOf(found)}
         onChange={change}
       />
-      <PackHead pack={pack} back={back} />
+      <PackHead pack={pack} policy={policy} problem={problem} back={back} />
       <ListBar
         found={found}
         onClear={isFiltered && !isNothing ? clear : null}
         size={size}
         onSize={setSize}
       >
-        {({ total }) => <strong>{formatCount(total, "Asset")}</strong>}
+        {({ total }) => (
+          <>
+            <strong>{formatCount(total, "Asset")}</strong>{" "}
+            {/* The cells have no place to say it. */}
+            {isJudging(filter, assets.query) && <Judging />}
+          </>
+        )}
       </ListBar>
       <div className="found">
         {all.total === 0 ? (
@@ -188,6 +201,7 @@ function FoundAssets({ pack: { id, name }, address, assets, beside, size }: Foun
     (anchor: CellAnchor | null) => void lastPlaces.set(key, anchor),
     [key],
   );
+  const lastFocus = useRef<string | null>(null);
   const { fetchNextPage, hasNextPage, isFetching, isError, isFetchNextPageError } = query;
   const readNext = useCallback(() => void fetchNextPage(), [fetchNextPage]);
   const canReadOn = hasNextPage && !isFetching && !isError;
@@ -206,6 +220,7 @@ function FoundAssets({ pack: { id, name }, address, assets, beside, size }: Foun
             size={size}
             start={start}
             onMove={remember}
+            lastFocus={lastFocus}
             hasMore={hasNextPage}
             readMore={canReadOn ? readNext : null}
           />

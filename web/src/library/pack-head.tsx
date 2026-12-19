@@ -9,7 +9,7 @@ import { ItemNotices } from "../inbox/item-notice.tsx";
 import { LicenseStateLabel } from "../license-state.tsx";
 import { DocumentLinks } from "../licenses/document-links.tsx";
 import { Link } from "../navigation.tsx";
-import { PolicyResult } from "../policies/policy-result.tsx";
+import { blockedByOf, type Judged, PolicyResult } from "../policies/policy-result.tsx";
 import { TermMarks } from "../term-marks.tsx";
 import { useEditState } from "../use-edit.ts";
 import { useEditFocus } from "../use-edit-focus.ts";
@@ -31,12 +31,15 @@ const ARCHIVE_STATE_LABELS: Readonly<Record<Archive["state"], string>> = {
 
 export interface PackHeadProps {
   readonly pack: PackDetailsView;
+  readonly policy: Judged;
+  /** Why the pack could not be read again, with what asks once more. */
+  readonly problem: ReactNode;
   /** The link to where it was opened from. */
   readonly back: ReactNode;
 }
 
 /** What is known about a pack, or its fields. What is needed less often opens (AC-U95). */
-export function PackHead({ pack, back }: PackHeadProps) {
+export function PackHead({ pack, policy, problem, back }: PackHeadProps) {
   const { id, name } = pack;
   const place = useRef<HTMLDivElement>(null);
   const { isOpen: isEditing, open } = useEditState(id);
@@ -52,18 +55,21 @@ export function PackHead({ pack, back }: PackHeadProps) {
           </PackReview>
         )}
       </div>
-      {isEditing ? <PackEdit key={id} pack={pack} /> : <Facts pack={pack} />}
+      {isEditing ? <PackEdit key={id} pack={pack} /> : <Facts pack={pack} policy={policy} />}
+      {problem}
       <ItemNotices
         items={pack.notices}
         on={{ type: "pack", id, reviewRevision: pack.reviewRevision }}
       />
-      {!isEditing && <About pack={pack} />}
+      {!isEditing && <About pack={pack} policy={policy} />}
     </div>
   );
 }
 
-function Facts({ pack }: { readonly pack: PackDetailsView }) {
-  const { vendor, version, collection, sourceUrl, license, status, policy } = pack;
+type PartProps = Pick<PackHeadProps, "pack" | "policy">;
+
+function Facts({ pack, policy }: PartProps) {
+  const { vendor, version, collection, sourceUrl, license, status } = pack;
   return (
     <div className="facts">
       {status === "ignored" && (
@@ -115,20 +121,19 @@ function Facts({ pack }: { readonly pack: PackDetailsView }) {
   );
 }
 
-function About({ pack }: { readonly pack: PackDetailsView }) {
+function About({ pack, policy }: PartProps) {
   // What was typed there before a look at another page is seen again.
   const [isOpen] = useState(useEditState(purchaseIdOf(pack.id)).isOpen);
   return (
     <details open={isOpen}>
       <summary>About This Pack</summary>
-      <Details pack={pack} />
+      <Details pack={pack} policy={policy} />
     </details>
   );
 }
 
-function Details({ pack }: { readonly pack: PackDetailsView }) {
+function Details({ pack, policy }: PartProps) {
   const { description, license, documents, moreDocuments, archives, tags } = pack;
-  const { policy } = pack;
   return (
     <div className="glass about-pack">
       {description !== null && (
@@ -142,7 +147,7 @@ function Details({ pack }: { readonly pack: PackDetailsView }) {
       {license !== null && (
         <section>
           <h2>License Terms</h2>
-          <LicenseTerms terms={license.terms} hasNotes blockedBy={policy?.blockedBy} />
+          <LicenseTerms terms={license.terms} hasNotes blockedBy={blockedByOf(policy)} />
         </section>
       )}
       {documents.length > 0 && (

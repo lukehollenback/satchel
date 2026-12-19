@@ -6,7 +6,8 @@ import type { AssetDetailsView } from "../../../src/api/contract.ts";
 import { type Address, policyParams } from "../address.ts";
 import { Glyph } from "../glyph.tsx";
 import { go, readCurrentAddress } from "../navigation.tsx";
-import { Loaded } from "../page.tsx";
+import { Failed, Loaded } from "../page.tsx";
+import { type Judged, judgedOf } from "../policies/policy-result.tsx";
 import { useRead } from "../queries.ts";
 import { Sheet } from "../sheet.tsx";
 import { useEditState } from "../use-edit.ts";
@@ -161,6 +162,7 @@ function OpenAsset({ id, address, top, done, unsaved, onRegrouped }: OpenAssetPr
           }}
         />
       )}
+      {asset.data !== undefined && <Failed query={asset} />}
       <Loaded query={asset}>
         {(details) =>
           isEditing ? (
@@ -169,6 +171,7 @@ function OpenAsset({ id, address, top, done, unsaved, onRegrouped }: OpenAssetPr
             <AssetDetails
               key={id}
               asset={details}
+              policy={judgedOf(address.filter, asset)}
               form={form}
               onEdit={startEditing}
               onRegrouped={onRegrouped}
@@ -201,13 +204,14 @@ function useLastField(top: RefObject<HTMLElement | null>): () => void {
 
 interface AssetDetailsProps {
   readonly asset: AssetDetailsView;
+  readonly policy: Judged;
   readonly form: RegroupDraft | undefined;
   readonly onEdit: () => void;
   readonly onRegrouped: (done: Regrouped) => void;
 }
 
-function AssetDetails({ asset, form, onEdit, onRegrouped }: AssetDetailsProps) {
-  const { description, tags, license, hasOwnLicense, notices, policy } = asset;
+function AssetDetails({ asset, policy, form, onEdit, onRegrouped }: AssetDetailsProps) {
+  const { description, tags, license, hasOwnLicense, notices } = asset;
   const isAskedForLicense = notices.some(({ type }) => type === "choose-license");
   return (
     <>

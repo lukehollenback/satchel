@@ -17,13 +17,15 @@ function isInView(element: Element): boolean {
  * The first field when a person begins to edit, and "Edit" again when they are done. `inside` is in
  * the part of the page that has both, and `around` is the selector of that part. A change of `id`
  * gives the focus to nothing, because something else is shown then. Who scrolled away from the form
- * while it was saved stays there, with the focus on "Edit".
+ * while it was saved stays there, with the focus on "Edit". On a page that `keepsPlace`, nothing scrolls
+ * to "Edit" at all, and the keyboard goes on at the page when that is not in view.
  */
 export function useEditFocus(
   inside: RefObject<HTMLElement | null>,
   around: string,
   id: string,
   isEditing: boolean,
+  { keepsPlace = false }: { readonly keepsPlace?: boolean } = {},
 ): void {
   const before = useRef({ id, isEditing });
   const wasFormSeen = useRef(true);
@@ -40,8 +42,11 @@ export function useEditFocus(
     const focused = document.activeElement;
     // Who went on elsewhere while it was saved stays there.
     if (focused !== document.body && !part?.contains(focused)) return;
-    part
-      ?.querySelector<HTMLElement>(isEditing ? "form input" : "[data-edit]")
-      ?.focus({ preventScroll: !isEditing && !wasFormSeen.current });
-  }, [inside, around, id, isEditing]);
+    const next = part?.querySelector<HTMLElement>(isEditing ? "form input" : "[data-edit]");
+    if (next && !isEditing && keepsPlace && !isInView(next)) {
+      next.closest("main")?.focus({ preventScroll: true });
+      return;
+    }
+    next?.focus({ preventScroll: !isEditing && !wasFormSeen.current });
+  }, [inside, around, id, isEditing, keepsPlace]);
 }

@@ -28,6 +28,7 @@ import {
   heading,
   news,
   section,
+  termAt,
   textField,
 } from "../support/license-page.ts";
 import {
@@ -134,41 +135,41 @@ test("AC-U194 Edit shows its first field wherever the list is", TEST_TIMEOUT, as
   }
 });
 
-/** The first term that a person can see, or that with this id, and where it is. */
-const termAt = (page: Page, id?: string) =>
-  page.evaluate<{ readonly id: string; readonly y: number }>(`(() => {
-    const covered = parseFloat(getComputedStyle(document.querySelector("main")).scrollPaddingTop);
-    const terms = [...document.querySelectorAll(".term-name > [id^=term-]")];
-    const found = terms.find((one) => ${JSON.stringify(id ?? null)} === null
-      ? one.getBoundingClientRect().top >= covered
-      : one.id === ${JSON.stringify(id ?? null)});
-    return { id: found.id, y: found.getBoundingClientRect().top };
-  })()`);
+/**
+ * From where the first line has its name in view, over where the bar cuts the name, to where it cuts
+ * the next line. In the browser of another system each of these is at another pixel.
+ */
+const OFFSETS = [-12, -6, 0, 3, 6, 9, 14, 24];
 
 test("AC-U194 the terms of a license stay when their fields go away", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const id = await addEvidence(site);
   for (const viewport of [{ width: 1440, height: 600 }, PHONE]) {
+    const page = await site.open(`/licenses/${id}`, { viewport });
     for (const way of ["Save", "Enter", "Cancel"]) {
-      const page = await site.open(`/licenses/${id}`, { viewport });
-      await button(page, "Edit").click();
-      const note = page.getByLabel("Note on AI Training");
-      await note.fill(`${way} at ${viewport.width}`);
-      // The heading of the terms is above the view.
-      await page.evaluate(`document.querySelector("#term-attribution_required").scrollIntoView()`);
-      for (let frames = 0; frames < 2; frames += 1) await drawn(page);
-      const before = await termAt(page);
-      // The buttons are in view already, so to reach them scrolls nothing either.
-      const press = button(page, way === "Cancel" ? "Cancel" : "Save");
-      if (way === "Enter") await press.press("Enter");
-      else await press.click();
-      await note.waitFor({ state: "detached" });
-      for (let frames = 0; frames < 3; frames += 1) await drawn(page);
-      const { y } = await termAt(page, before.id);
-      const told = `${way} at ${viewport.width} px: ${before.id} from ${before.y} to ${y}`;
-      assert.ok(Math.abs(y - before.y) <= 1, told);
-      await page.close();
+      for (const offset of OFFSETS) {
+        await button(page, "Edit").click();
+        const note = page.getByLabel("Note on AI Training");
+        await note.fill(`${way} at ${viewport.width} and ${offset}`);
+        // The heading of the terms is above the view.
+        await page.evaluate(`(() => {
+          document.querySelector("#term-attribution_required").scrollIntoView();
+          document.querySelector("main").scrollTop += ${offset};
+        })()`);
+        for (let frames = 0; frames < 2; frames += 1) await drawn(page);
+        const before = await termAt(page);
+        // The buttons are in view already, so to reach them scrolls nothing either.
+        const press = button(page, way === "Cancel" ? "Cancel" : "Save");
+        if (way === "Enter") await press.press("Enter");
+        else await press.click();
+        await note.waitFor({ state: "detached" });
+        for (let frames = 0; frames < 3; frames += 1) await drawn(page);
+        const { y } = await termAt(page, before.id);
+        const told = `${way} at ${viewport.width} px and ${offset}: ${before.id} from ${before.y} to ${y}`;
+        assert.ok(Math.abs(y - before.y) <= 1, told);
+      }
     }
+    await page.close();
   }
 });
 

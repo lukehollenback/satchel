@@ -1,9 +1,18 @@
-import { type KeyboardEvent, memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  memo,
+  type RefObject,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 
 import type { Address } from "../address.ts";
 import { Glyph } from "../glyph.tsx";
 import { Link } from "../navigation.tsx";
+import { Judging } from "../policies/policy-result.tsx";
 import { formatCount, formatNumber, POLICY_RESULT_LABELS } from "../words.ts";
 import { type Beside, useSide } from "./beside.ts";
 import { AssetCell } from "./cells.tsx";
@@ -37,12 +46,16 @@ export interface ShelvesProps {
   /** How many packs match, also those that are not read yet. */
   readonly packs: number | null;
   readonly address: Address;
+  /** Whether what the policy makes of them is still being read. */
+  readonly isJudging: boolean;
   readonly beside: Beside;
   readonly size: number;
   /** Where the view begins, or null for the top. Only its first value counts. */
   readonly start: Anchor | null;
   /** Told after each scroll, for who wants to come back. */
   readonly onMove: (anchor: Anchor | null) => void;
+  /** The asset that had the focus in the last list. */
+  readonly lastFocus: RefObject<string | null>;
   readonly hasMore: boolean;
   /** Null while no more can be asked for. */
   readonly readMore: (() => void) | null;
@@ -50,7 +63,8 @@ export interface ShelvesProps {
 
 /** One shelf for each pack. Only those near the view are in the page. */
 export function Shelves(props: ShelvesProps) {
-  const { shelves, packs, address, beside, size, start, onMove, hasMore, readMore } = props;
+  const { shelves, packs, address, isJudging, beside, size, start } = props;
+  const { onMove, lastFocus, hasMore, readMore } = props;
   const list = useRef<HTMLUListElement>(null);
   const { view, look } = useView(list);
   const [active, setActive] = useState<ActiveCell | null>(null);
@@ -86,7 +100,14 @@ export function Shelves(props: ShelvesProps) {
   const more = { hasMore, readMore, isNearEnd };
   const preferred = openId ?? "";
   const notePlace = useKeptPlace({ list, placing, width, look, start, onMove, ...more, preferred });
-  const keptId = useFocusBack(list, address.asset, notePlace);
+  const keptId = useFocusBack({
+    list,
+    openId: address.asset,
+    notePlace,
+    lastFocus,
+    hasPlace: start !== null,
+    placed,
+  });
 
   /** The shelf of the asset that is open or was open last, for when the focus goes back to it. */
   const keptShelf = useMemo(
@@ -152,6 +173,7 @@ export function Shelves(props: ShelvesProps) {
               from={Math.max(0, view.top - place.top)}
               to={Math.min(place.height, view.bottom - place.top)}
               address={address}
+              isJudging={isJudging}
               hasFocus={focusedPack === place.shelf.packId}
               active={active?.packId === place.shelf.packId ? active.assetId : null}
               keptId={place === keptShelf ? keptId : null}
@@ -194,6 +216,7 @@ interface ShelfProps {
   readonly from: number;
   readonly to: number;
   readonly address: Address;
+  readonly isJudging: boolean;
   /** Whether anything on it has the focus. */
   readonly hasFocus: boolean;
   /** The asset that had the focus last, when it is on this shelf. */
@@ -204,7 +227,7 @@ interface ShelfProps {
 
 const Shelf = memo(function Shelf(props: ShelfProps) {
   const { place, index, packs, unit, columns, head, from, to, address } = props;
-  const { hasFocus, active, keptId } = props;
+  const { isJudging, hasFocus, active, keptId } = props;
   const { shelf, rows, hasMore, top, height } = place;
   const { packId, name, vendor, collection, total, allowed, notices } = shelf;
   const pack: Address = { page: "pack", id: packId, filter: address.filter };
@@ -247,6 +270,7 @@ const Shelf = memo(function Shelf(props: ShelfProps) {
             {formatNumber(allowed)} {POLICY_RESULT_LABELS.allowed}
           </span>
         )}
+        {isJudging && <Judging className="allowed" />}
         {notices > 0 && (
           <span className="state warn open-notices" title={formatCount(notices, "Notice")}>
             <Glyph name="action" />
