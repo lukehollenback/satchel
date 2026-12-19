@@ -323,12 +323,16 @@ class UploadLine implements Uploads {
 
   /**
    * Starts everything that can be started now. What has to be done next is only read from the state
-   * of the units, so it does not matter what was interrupted, and where.
+   * of the units, so it does not matter what was interrupted, and where. It is shown afterwards,
+   * because what was started may tell nothing more for a long time.
    */
   #goOn(): void {
     if (!this.hasUnfinished()) this.#hold = null;
+    if (this.#hold === null && this.#stopRetry === null) this.#startNext();
     this.#showSoon();
-    if (this.#hold !== null || this.#stopRetry !== null) return;
+  }
+
+  #startNext(): void {
     for (const [unit, drop] of this.#active) {
       if (unit.state === "opening" && unit.opening === null) this.#open(unit, drop);
       if (unit.state === "adding" && !unit.isCommitRunning) void this.#commit(unit, drop);
