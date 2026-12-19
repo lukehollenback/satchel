@@ -249,7 +249,7 @@ test("the files of an asset are listed with their sizes", TEST_TIMEOUT, async (t
 
 test("AC-U91 the second click of a double-click does nothing else", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
-  await addPack(site.ctx, "Castle", plainAssets(60));
+  const packId = await addPack(site.ctx, "Castle", plainAssets(60));
   const page = await site.open("/", { viewport: DESKTOP });
   // The panel comes under the pointer with the first click.
   const { x, y, width } = await boxOf(cellsIn(shelfOf(page, "Castle")).nth(13));
@@ -257,10 +257,29 @@ test("AC-U91 the second click of a double-click does nothing else", TEST_TIMEOUT
   await page.mouse.dblclick(x + width / 2, y + 10);
   await panelOf(page).getByRole("heading", { level: 1 }).waitFor();
   await page.waitForURL((url) => url.searchParams.get("asset") === id);
-  // Where "Close" was there is something else afterwards.
   await panelOf(page).getByRole("button", { name: "Close" }).dblclick();
   await panelOf(page).waitFor({ state: "detached" });
   assert.equal(new URL(page.url()).search, "");
+
+  // On a phone "Close" comes to where a cell is, and the second click is on it.
+  const phone = await site.open(`/packs/${packId}`, { viewport: PHONE });
+  await phone.locator("[data-asset]").first().click();
+  const close = panelOf(phone).getByRole("button", { name: "Close" });
+  const place = await boxOf(close);
+  await close.click();
+  await panelOf(phone).waitFor({ state: "detached" });
+  const [left, top] = [place.x + place.width / 2, place.y + place.height / 2];
+  const isOnCell = () =>
+    phone.evaluate<boolean>(
+      `document.elementFromPoint(${left}, ${top})?.closest("[data-asset]") != null`,
+    );
+  for (let tries = 0; tries < 50 && !(await isOnCell()); tries += 1) {
+    await phone.evaluate('document.querySelector("main").scrollTop += 10');
+  }
+  assert.ok(await isOnCell());
+  await phone.mouse.dblclick(left, top);
+  await panelOf(phone).getByRole("heading", { level: 1 }).waitFor();
+  assert.match(new URL(phone.url()).search, /asset=/);
 });
 
 test(

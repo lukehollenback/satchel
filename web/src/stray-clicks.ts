@@ -20,10 +20,3 @@ export function ignoreStrayClicks(page: Document = document): () => void {
   page.addEventListener("click", look, { capture: true });
   return () => page.removeEventListener("click", look, { capture: true });
 }
-
-/** For what must not answer to the second click either, such as a button that opens a form. */
-export function onSingleClick(act: () => void): (event: { readonly detail: number }) => void {
-  return ({ detail }) => {
-    if (detail <= 1) act();
-  };
-}

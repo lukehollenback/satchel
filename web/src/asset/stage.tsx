@@ -22,7 +22,11 @@ export interface StageProps {
 export function Stage({ asset }: StageProps) {
   const [sound, model] = [soundOf(asset), viewableModelOf(asset)];
   if (sound !== undefined) return <SoundStage asset={asset} file={sound} />;
-  if (model !== undefined) return <ModelStage asset={asset} file={model} />;
+  if (model !== undefined) {
+    // A model of other files is another one, and asks for a new picture.
+    const files = asset.files.map(({ id }) => id).join();
+    return <ModelStage key={files} asset={asset} file={model} />;
+  }
   return <PreviewStage asset={asset} />;
 }
 

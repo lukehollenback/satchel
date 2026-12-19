@@ -1,10 +1,10 @@
 import "../styles/asset.css";
 
-import { type RefObject, useEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
 import type { Address } from "../address.ts";
-import { go, Link } from "../navigation.tsx";
+import { go, Link, readCurrentAddress } from "../navigation.tsx";
 import { Loaded } from "../page.tsx";
 import { useRead } from "../queries.ts";
 import { formatLength, formatNumber, KIND_NAMES } from "../words.ts";
@@ -12,6 +12,8 @@ import { AppliedLicense, LicenseTerms } from "./applied-license.tsx";
 import { AssetFiles } from "./asset-files.tsx";
 import { CopyPath } from "./copy-path.tsx";
 import { soundOf } from "./files.ts";
+import { Regroup } from "./regroup.tsx";
+import { type Regrouped, RegroupedNote } from "./regrouped.tsx";
 import { Stage } from "./stage.tsx";
 import { TagList } from "./tag-list.tsx";
 
@@ -24,14 +26,27 @@ export interface AssetPanelProps {
 export function AssetPanel({ address }: AssetPanelProps) {
   const { asset: id, ...closed } = address;
   const panel = useRef<HTMLElement>(null);
+  const [regrouped, setRegrouped] = useState<Regrouped | null>(null);
   useFocusWhenOpened(panel, id);
+  const tell = (done: Regrouped): void => {
+    setRegrouped(done);
+    const current = readCurrentAddress();
+    // It can be another one by now, or none.
+    if (current.asset !== done.asset.id && !done.goneIds.includes(current.asset ?? "")) return;
+    go({ ...current, asset: done.asset.id }, { isReplacing: true });
+    focusTop(panel.current);
+  };
   if (id === undefined) return null;
   return (
     <aside ref={panel} className="asset" aria-label="Asset" tabIndex={-1}>
       <button type="button" className="plain close" onClick={() => go(closed)}>
         Close
       </button>
-      <OpenAsset key={id} id={id} address={address} />
+      {/* Always there, so that a screen reader says what comes into it. */}
+      <div role="status">
+        {regrouped?.asset.id === id && <RegroupedNote done={regrouped} address={address} />}
+      </div>
+      <OpenAsset key={id} id={id} address={address} onRegrouped={tell} />
     </aside>
   );
 }
@@ -42,29 +57,32 @@ function useFocusWhenOpened(panel: RefObject<HTMLElement | null>, id: string | u
   useEffect(() => {
     if (shown.current === id) return;
     shown.current = id;
-    panel.current?.focus();
-    if (panel.current !== null) panel.current.scrollTop = 0;
+    focusTop(panel.current);
   }, [panel, id]);
+}
+
+function focusTop(panel: HTMLElement | null): void {
+  if (panel === null) return;
+  panel.focus();
+  panel.scrollTop = 0;
 }
 
 interface OpenAssetProps {
   readonly id: string;
   readonly address: Address;
+  readonly onRegrouped: (done: Regrouped) => void;
 }
 
-function OpenAsset({ id, address }: OpenAssetProps) {
+function OpenAsset({ id, ...props }: OpenAssetProps) {
   const asset = useRead<AssetDetailsView>(`/assets/${id}`);
-  return (
-    <Loaded query={asset}>{(details) => <AssetDetails asset={details} address={address} />}</Loaded>
-  );
+  return <Loaded query={asset}>{(details) => <AssetDetails {...props} asset={details} />}</Loaded>;
 }
 
-interface AssetDetailsProps {
+interface AssetDetailsProps extends Omit<OpenAssetProps, "id"> {
   readonly asset: AssetDetailsView;
-  readonly address: Address;
 }
 
-function AssetDetails({ asset, address }: AssetDetailsProps) {
+function AssetDetails({ asset, address, onRegrouped }: AssetDetailsProps) {
   const { name, isAgentNamed, description, tags, path, license, hasOwnLicense, files } = asset;
   return (
     <>
@@ -97,6 +115,7 @@ function AssetDetails({ asset, address }: AssetDetailsProps) {
         </p>
       </section>
       <AssetFiles files={files} />
+      <Regroup asset={asset} onDone={onRegrouped} />
     </>
   );
 }

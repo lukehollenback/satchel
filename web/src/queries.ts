@@ -5,6 +5,7 @@ import {
   type UseInfiniteQueryResult,
   type UseQueryResult,
   useInfiniteQuery,
+  useQueries,
   useQuery,
 } from "@tanstack/react-query";
 
@@ -54,18 +55,27 @@ export interface ReadOptions {
 export const keyOfRead = (path: string, params = new URLSearchParams()) =>
   [path, params.toString()] as const;
 
+const readingOf = <T>(path: string, params?: URLSearchParams, isLive = false) => ({
+  queryKey: keyOfRead(path, params),
+  queryFn: ({ signal }: { readonly signal: AbortSignal }) => readJson<T>(path, params, signal),
+  meta: { isLive },
+});
+
 /** Reads one address of the API. `T` is the answer that the contract has for it. */
 export function useRead<T>(
   path: string,
-  params: URLSearchParams = new URLSearchParams(),
-  { isLive = false, keepsLast = false }: ReadOptions = {},
+  params?: URLSearchParams,
+  { isLive, keepsLast = false }: ReadOptions = {},
 ): UseQueryResult<T> {
   return useQuery({
-    queryKey: keyOfRead(path, params),
-    queryFn: ({ signal }) => readJson<T>(path, params, signal),
-    meta: { isLive },
+    ...readingOf<T>(path, params, isLive),
     ...(keepsLast ? { placeholderData: keepPreviousData } : {}),
   });
+}
+
+/** Reads several addresses that have the same kind of answer, in their order. */
+export function useReadAll<T>(paths: readonly string[]): readonly UseQueryResult<T>[] {
+  return useQueries({ queries: paths.map((path) => readingOf<T>(path)) });
 }
 
 /** A part of a list, with what tells which list it belongs to. */

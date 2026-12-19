@@ -156,6 +156,15 @@
   min-width: 0;
 }
 
+.dropped {
+  margin: 4px 0;
+}
+
+.dropped dd {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+
 .terms,
 .purchase {
   margin: 10px 0 0;
@@ -211,6 +220,95 @@
   flex: 1 1 160px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.regroup-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin: 14px 0 0;
+}
+
+/* It gets the focus only to say where the keyboard goes on. */
+.regroup:focus {
+  outline: none;
+}
+
+.regroup fieldset {
+  min-width: 0;
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+}
+
+.regroup legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.regroup input:not([type="checkbox"], [type="radio"]) {
+  width: 100%;
+  background: var(--ground);
+}
+
+.regroup :is([type="checkbox"], [type="radio"]) {
+  flex: none;
+  accent-color: var(--act);
+}
+
+.regroup ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.choices {
+  max-height: 240px;
+  margin-top: 6px;
+  overflow: auto;
+}
+
+.choices label,
+.merged label {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  min-width: 0;
+  padding: 4px 0;
+}
+
+.choices label > :last-child,
+.merged label > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.merged > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0 14px;
+  padding: 3px 0;
+  border-top: 1px solid var(--line);
+}
+
+.merged > li > :is(ul, p) {
+  grid-column: 1 / -1;
+  padding-left: 22px;
+  font-size: 14px;
+}
+
+.foretold {
+  margin-top: 12px;
+}
+
+.regrouped {
+  clear: right;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  background: var(--slot);
+  border-radius: var(--radius);
 }
 
 @media (max-width: 900px) {

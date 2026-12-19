@@ -94,6 +94,21 @@ test(
   },
 );
 
+test(
+  "AC-U97 the cell of a model has its picture once the model was seen",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t, { archives: { "shapes.zip": { "Square.glb": plainModel() } } });
+    const page = await site.open("/", { viewport: DESKTOP, expected: [NO_PREVIEW] });
+    const cell = page.locator(`[data-asset="${await assetNamed(site, "Square")}"]`);
+    await cell.getByText("Square.glb").waitFor();
+    assert.equal(await cell.locator("img").count(), 0);
+    await openModel(page, "Square");
+    await cell.locator("img").waitFor();
+    await waitForColor(cell.locator("img"), [255, 0, 0]);
+  },
+);
+
 test("AC-U96 a model that needs a decoder loads it from Satchel", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t, {
     archives: {

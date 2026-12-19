@@ -25,12 +25,15 @@ export function readArrow(
 
 /** Where a person types text, so that `/` is a letter and Escape belongs to the field. */
 const TYPING_IN = 'textarea, [contenteditable], input:not([type="range"], [type="checkbox"])';
+/** What is filled in here would be lost with the asset (AC-U99). */
+const FILLED_IN = "form *";
 
 /** The keys of the library and of a pack: `/` for the search, Escape for the open asset (AC-U25). */
 export function useLibraryKeys(address: Address): void {
   useEffect(() => {
     const press = (event: KeyboardEvent): void => {
-      const isTyping = event.target instanceof Element && event.target.matches(TYPING_IN);
+      const isTyping =
+        event.target instanceof Element && event.target.matches(`${TYPING_IN}, ${FILLED_IN}`);
       const hasModifier = event.ctrlKey || event.metaKey || event.altKey;
       // What lies over the page, such as the login, has the keys for itself.
       const isBelow = document.querySelector(":modal, :popover-open") !== null;

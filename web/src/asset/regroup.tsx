@@ -1,0 +1,112 @@
+import { type ReactNode, type SubmitEvent, useEffect, useId, useRef, useState } from "react";
+
+import type { AssetDetailsView } from "../../../src/api/contract.ts";
+import { Problem } from "../licenses/problem.tsx";
+import { MergeForm } from "./merge-form.tsx";
+import type { Regrouped } from "./regrouped.tsx";
+import { SplitForm } from "./split-form.tsx";
+
+export interface RegroupProps {
+  readonly asset: AssetDetailsView;
+  readonly onDone: (done: Regrouped) => void;
+}
+
+/** How a person corrects which files belong together (spec §5.4). */
+export function Regroup({ asset, onDone }: RegroupProps) {
+  const [open, setOpen] = useState<"split" | "merge" | null>(null);
+  /** The form that was cancelled, whose button gets the focus back. */
+  const cancelled = useRef<typeof open>(null);
+  const split = useRef<HTMLButtonElement>(null);
+  const merge = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (open !== null || cancelled.current === null) return;
+    (cancelled.current === "split" ? split : merge).current?.focus();
+    cancelled.current = null;
+  }, [open]);
+
+  const form = {
+    asset,
+    onCancel: () => {
+      cancelled.current = open;
+      setOpen(null);
+    },
+    onDone: (done: Regrouped) => {
+      setOpen(null);
+      onDone(done);
+    },
+  };
+  if (open === "split") return <SplitForm {...form} />;
+  if (open === "merge") return <MergeForm {...form} />;
+  return (
+    <p className="regroup-acts">
+      {asset.files.length > 1 && (
+        <button ref={split} type="button" className="plain" onClick={() => setOpen("split")}>
+          Split Asset
+        </button>
+      )}
+      <button ref={merge} type="button" className="plain" onClick={() => setOpen("merge")}>
+        Merge
+      </button>
+    </p>
+  );
+}
+
+export interface RegroupFormProps extends RegroupProps {
+  readonly onCancel: () => void;
+}
+
+export interface FormFrameProps {
+  readonly title: string;
+  /** What the button says that does it. */
+  readonly action: string;
+  /** Whether enough is chosen. */
+  readonly canSend: boolean;
+  readonly isPending: boolean;
+  readonly problem: string | null;
+  readonly onSend: () => void;
+  readonly onCancel: () => void;
+  readonly children: ReactNode;
+}
+
+/** What both forms have in common. It gets the focus when it opens, because its button is gone. */
+export function FormFrame({
+  title,
+  action,
+  canSend,
+  isPending,
+  problem,
+  onSend,
+  onCancel,
+  children,
+}: FormFrameProps) {
+  const id = useId();
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => form.current?.focus(), []);
+  const submit = (event: SubmitEvent): void => {
+    event.preventDefault();
+    if (canSend) onSend();
+  };
+  return (
+    <form ref={form} className="regroup" aria-labelledby={id} tabIndex={-1} onSubmit={submit}>
+      <h2 id={id}>{title}</h2>
+      {children}
+      <Problem text={problem} />
+      <div className="regroup-acts">
+        <button type="submit" className="act" disabled={!canSend} aria-disabled={isPending}>
+          {action}
+        </button>
+        {/* What was sent cannot be taken back. */}
+        <button
+          type="button"
+          className="plain"
+          aria-disabled={isPending}
+          onClick={() => {
+            if (!isPending) onCancel();
+          }}
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
