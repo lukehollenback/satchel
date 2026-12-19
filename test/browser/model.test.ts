@@ -6,6 +6,7 @@ import type { Locator, Page } from "playwright-core";
 import sharp from "sharp";
 
 import { openSite, type Site } from "../support/browser.ts";
+import { deferred } from "../support/deferred.ts";
 import { NO_PREVIEW, panelOf, until } from "../support/library-page.ts";
 import { makeGlb, makePng } from "../support/media.ts";
 import {
@@ -19,6 +20,7 @@ import { withSlashes } from "../support/workspace.ts";
 
 /** A browser without a graphics card draws a model slowly, and the first one takes longest. */
 const TEST_TIMEOUT = { timeout: 120_000 };
+const PASSWORD = "a-password-for-tests";
 const DESKTOP = { width: 1400, height: 900 };
 
 async function openModel(page: Page, name: string): Promise<Locator> {
@@ -201,6 +203,161 @@ test("AC-U97 a model that cannot be drawn is told with its kind", TEST_TIMEOUT, 
     assert.deepEqual(sent, [], "No picture is sent of a model that was not drawn.");
     await page.close();
   }
+});
+
+/** Notes every picture that the page sends. */
+function notePictures(page: Page): readonly string[] {
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT") sent.push(request.url());
+  });
+  return sent;
+}
+
+test(
+  "AC-U140 what a model lacks is told each time, and never at another model",
+  TEST_TIMEOUT,
+  async (t) => {
+    const lacking = (texture: string) => modelWithFiles("shape.bin", texture).gltf;
+    // A texture in the model itself, which another program than the browser unpacks.
+    const packed = basisModel([0, 200, 0]);
+    packed.fill(0, packed.indexOf("KTX 20"), packed.indexOf("KTX 20") + 6);
+    const site = await openSite(t, {
+      archives: {
+        "broken.zip": {
+          "Bare.gltf": lacking("gone.png"),
+          "Percent.gltf": lacking("wall 100%.png"),
+          "Late.gltf": lacking("late.png"),
+          "Torn.gltf": lacking("ripped.png"),
+          "Shapeless.gltf": modelWithFiles("no%20shape.bin", "gone.png").gltf,
+          "shape.bin": modelWithFiles("shape.bin", "gone.png").buffer,
+          "ripped.png": "This is no picture.",
+          "Packed.glb": packed,
+          "Good.glb": plainModel(),
+        },
+      },
+    });
+    const page = await site.open("about:blank", {
+      viewport: DESKTOP,
+      expected: [
+        NO_PREVIEW,
+        /gone\.png|late\.png|wall 100%|wall%20100%|no(%20| )shape\.bin|ripped|viewer|TypeError/,
+      ],
+    });
+    const sent = notePictures(page);
+    await page.goto("/");
+    for (const _ of ["the first time", "and again"]) {
+      for (const [name, reason] of [
+        ["Bare", "gone.png could not be read, and the model needs it."],
+        ["Percent", "wall 100%.png could not be read, and the model needs it."],
+        ["Torn", "ripped.png could not be read, and the model needs it."],
+        ["Packed", "A part of the model could not be read."],
+        ["Shapeless", "no shape.bin could not be read, and the model needs it."],
+      ] as const) {
+        const stage = (await openModel(page, name)).locator(".stage");
+        await stage.getByText(reason, { exact: true }).waitFor();
+        await stage.getByText("Model", { exact: true }).waitFor();
+      }
+    }
+    assert.deepEqual(sent, [], "No picture is sent of a model that lacks something.");
+
+    const { promise: answered, resolve: answer } = deferred();
+    await page.route("**/late.png", async (route) => {
+      await answered;
+      await route.continue();
+    });
+    const asked = page.waitForRequest("**/late.png");
+    await openModel(page, "Late");
+    await asked;
+    const refused = page.waitForResponse("**/late.png");
+    const good = await openModel(page, "Good");
+    const kept = page.waitForResponse((response) => response.request().method() === "PUT");
+    answer();
+    assert.equal((await refused).status(), 404);
+    await waitForColor(good.locator("model-viewer"), [255, 0, 0]);
+    assert.equal((await kept).status(), 204);
+    assert.equal(await good.getByText(/could not be read/).count(), 0);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0] ?? "", new RegExp(await assetNamed(site, "Good")));
+  },
+);
+
+test("AC-U140 a failure that has passed is gone with the next try", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t, {
+    env: { UI_PASSWORD: PASSWORD },
+    archives: { "shapes.zip": { "Good.glb": plainModel(), "Other.dat": "Nothing to see." } },
+  });
+  const page = await site.open("/", {
+    viewport: DESKTOP,
+    expected: [NO_PREVIEW, /Good\.glb/, /401 \(Unauthorized\)/],
+  });
+  const dialog = page.getByRole("dialog", { name: "Log In" });
+  const logIn = async () => {
+    await dialog.getByLabel("Password").fill(PASSWORD);
+    await dialog.getByRole("button", { name: "Log In" }).click();
+    await dialog.waitFor({ state: "hidden" });
+  };
+  await logIn();
+  await page.route(
+    "**/Good.glb",
+    (route) =>
+      route.fulfill({
+        status: 500,
+        json: {
+          error: { code: "internal", message: "The disk did not answer." },
+        },
+      }),
+    { times: 1 },
+  );
+  const stage = (await openModel(page, "Good")).locator(".stage");
+  await stage.getByText("The disk did not answer.").waitFor();
+  await openModel(page, "Other");
+  await waitForColor((await openModel(page, "Good")).locator("model-viewer"), [255, 0, 0]);
+
+  // A session that ended is no fault of the model, which comes by itself after the login.
+  await openModel(page, "Other");
+  await page.context().clearCookies();
+  await page.locator('[data-asset][aria-label^="Good,"]').click();
+  await logIn();
+  await waitForColor(panelOf(page).locator("model-viewer"), [255, 0, 0]);
+});
+
+test("AC-U141 a model that claims far too much is told at once", TEST_TIMEOUT, async (t) => {
+  const huge = (count: number) =>
+    makeGlb({
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0 }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+      accessors: [{ componentType: 5126, type: "VEC3", count }],
+    });
+  const site = await openSite(t, {
+    archives: { "huge.zip": { "Huge.glb": huge(60_000_000), "Noise.glb": "This is no model." } },
+  });
+  const page = await site.open("about:blank", { viewport: DESKTOP, expected: [NO_PREVIEW] });
+  const sent = notePictures(page);
+  const viewers: string[] = [];
+  page.on("request", (request) => {
+    if (/model-viewer/.test(request.url())) viewers.push(request.url());
+  });
+  await page.goto("/");
+  for (const [name, reason] of [
+    ["Huge", /more than 10 million points, so it was not opened/],
+    ["Noise", /could not be read as a model/],
+  ] as const) {
+    const panel = await openModel(page, name);
+    await panel.locator(".stage").getByText(reason).waitFor();
+    await panel.getByRole("link", { name: `Download ${name}.glb` }).waitFor();
+  }
+  // The address keeps the asset, so a reload opens it again.
+  await openModel(page, "Huge");
+  await page.reload();
+  await panelOf(page)
+    .locator(".stage")
+    .getByText(/10 million points/)
+    .waitFor();
+  assert.deepEqual([sent, viewers], [[], []]);
 });
 
 test("the license of everything that draws a model is in the build", async () => {

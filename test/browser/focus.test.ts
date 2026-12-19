@@ -9,6 +9,7 @@ import { openSite } from "../support/browser.ts";
 import {
   drawn,
   hasFocus,
+  panelOf,
   plainAssets,
   shelfOf,
   until,
@@ -39,7 +40,7 @@ const topOf = (page: Page) =>
   page.evaluate<number>('Math.round(document.querySelector("main").scrollTop)');
 
 /** Holds back each answer until the page is drawn, when a disabled button loses the focus. */
-const answerLate = (page: Page, url: string) =>
+const answerLate = (page: Page, url: string | RegExp) =>
   page.route(url, async (route) => {
     await drawn(page);
     await drawn(page);
@@ -189,4 +190,87 @@ test("AC-U130 a wrong password keeps the focus in the login", TEST_TIMEOUT, asyn
   await send.press("Enter");
   await login.getByText("The password is wrong.").waitFor();
   assert.ok(await hasFocus(send));
+});
+
+test(
+  "AC-U130 all files and all assets of a form keep the keyboard there",
+  TEST_TIMEOUT,
+  async (t) => {
+    const site = await openSite(t);
+    const paths = Array.from({ length: 60 }, (_, n) => `gate-${n}.dat`);
+    const packId = await addPack(site.ctx, "Castle", [{ name: "Gate", paths }, ...plainAssets(60)]);
+    const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
+    await page.locator('[data-asset][aria-label^="Gate,"]').click();
+    const panel = panelOf(page);
+    const all = button(page, "Show All 60 Files");
+    await all.press("Enter");
+    await panel.getByText("gate-59.dat").waitFor();
+    await untilFocused(panel, "the panel");
+
+    await button(page, "Split Asset").press("Enter");
+    const split = panel.getByRole("form", { name: "Split Asset" });
+    await split.getByRole("button", { name: "Show All 60 Files" }).press("Enter");
+    await split.getByText("gate-59.dat").waitFor();
+    await untilFocused(split, "the form");
+    await button(page, "Cancel").press("Enter");
+
+    await button(page, "Merge").press("Enter");
+    const merge = panel.getByRole("form", { name: "Merge" });
+    const more = merge.getByRole("button", { name: "Show More Assets" });
+    await answerLate(page, /\/assets\?.*cursor=/);
+    await more.press("Enter");
+    await more.waitFor({ state: "detached" });
+    await untilFocused(merge, "the form");
+    await merge.getByRole("checkbox", { name: /^Stone 7\b/ }).press("Space");
+    await button(page, "Leave Out Stone 7").press("Enter");
+    await button(page, "Leave Out Stone 7").waitFor({ state: "detached" });
+    await untilFocused(merge, "the form");
+  },
+);
+
+test("AC-U130 the keyboard goes on after a count and more of a list", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const packId = await addPack(site.ctx, "Pack 10", plainAssets(450));
+  for (let n = 11; n < 60; n += 1) await addPack(site.ctx, `Pack ${n}`, plainAssets(1));
+  for (const path of ["/", `/packs/${packId}`]) {
+    const page = await site.open("about:blank", { viewport: DESKTOP, expected: [FAILED] });
+    const answers = /\/(facets\?.*query=stone|(shelves|assets)\?.*cursor=)/;
+    await page.route(answers, (route) => route.fulfill(BROKEN));
+    await page.goto(path);
+    await page.locator("[data-asset]").first().waitFor();
+    const again = page.getByRole("alert").getByRole("button", { name: "Try Again" });
+    await until(async () => {
+      await page.evaluate('document.querySelector("main").scrollTop = 1e6');
+      return (await again.count()) > 0;
+    }, "the end of the first part");
+    await page.unroute(answers);
+    await again.press("Enter");
+    await page
+      .getByText(/^The next (packs|assets) could not be read/)
+      .waitFor({ state: "detached" });
+    await untilFocused(main(page), "the list");
+
+    await page.route(answers, (route) => route.fulfill(BROKEN));
+    await page.getByRole("searchbox").fill("stone");
+    const count = button(page, "Count Again");
+    await count.waitFor();
+    await page.unroute(answers);
+    await count.press("Enter");
+    await count.waitFor({ state: "detached" });
+    await untilFocused(main(page), "the page");
+    await page.close();
+  }
+});
+
+test("AC-U130 the last tag that can be added keeps the keyboard there", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", plainAssets(3));
+  const tags = Array.from({ length: 19 }, (_, n) => `tag=t${n}`).join("&");
+  const page = await site.open(`/?${tags}`, { viewport: DESKTOP });
+  const field = page.getByRole("combobox", { name: "Tag" });
+  await field.fill("last");
+  await field.press("Enter");
+  await button(page, /^last/).waitFor();
+  assert.equal(await field.count(), 0);
+  await untilFocused(page.getByRole("group", { name: "Tags" }), "the tags");
 });

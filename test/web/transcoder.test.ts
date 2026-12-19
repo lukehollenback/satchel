@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createContext, runInContext } from "node:vm";
 
-import { withoutCodeAsText } from "../../web/build/model-parts.ts";
+import { withoutCodeAsText, withStyleSheet } from "../../web/build/model-parts.ts";
 import { makeBasisTexture } from "../support/models.ts";
 
 const FOLDER = new URL(
@@ -51,6 +51,20 @@ test("AC-U96 the transcoder of the build needs no code that is made from text", 
   await assert.rejects(transcode(original, texture), /Code generation from strings disallowed/);
 });
 
-test("the build stops when the transcoder is written in another way", () => {
-  assert.throws(() => withoutCodeAsText("var BASIS = () => {};"), /expected once/);
+test("the build stops at any change of a file that it rewrites", async () => {
+  const CHANGED = /is not the file that the build knows/;
+  const transcoder = (await readPart("basis_transcoder.js")).toString("utf8");
+  // In what writes the invoker, in the middle of the caller, and where nothing is replaced.
+  for (const part of ["function createJsInvoker(", "argPackAdvance", "noExitRuntime"]) {
+    assert.ok(transcoder.includes(part), part);
+    const changed = transcoder.replace(part, `${part} `);
+    assert.throws(() => withoutCodeAsText(changed), CHANGED, part);
+  }
+  const url = import.meta.resolve("@google/model-viewer/lib/template.js");
+  const template = await readFile(fileURLToPath(url), "utf8");
+  assert.match(withStyleSheet(template), /new CSSStyleSheet/);
+  assert.throws(
+    () => withStyleSheet(template.replace("</style>", "</style><style></style>")),
+    CHANGED,
+  );
 });

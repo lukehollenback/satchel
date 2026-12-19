@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import type { Locator, Page } from "playwright-core";
 
 import { withActor } from "../../src/context.ts";
+import { getAsset } from "../../src/query/asset-details.ts";
 import { recordProvenance } from "../../src/query/fields.ts";
+import { getFile } from "../../src/query/pack-files.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { makeFont } from "../support/fonts.ts";
 import {
@@ -22,6 +26,7 @@ import { addPack } from "../support/searchable-packs.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
 const DESKTOP = { width: 1400, height: 900 };
+const PASSWORD = "correct horse";
 const PHONE = { width: 390, height: 844 };
 
 const cellOf = (page: Page, name: string | RegExp): Locator =>
@@ -336,4 +341,47 @@ test("a font shows its sample", TEST_TIMEOUT, async (t) => {
   const panel = await openAsset(page, "Runes");
   await panel.getByRole("img", { name: "Runes" }).locator("img").waitFor();
   await panel.getByText("Font", { exact: true }).waitFor();
+});
+
+test("AC-U144 a sound that cannot be read says why and comes back", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t, {
+    env: { UI_PASSWORD: PASSWORD },
+    archives: { "sounds.zip": { "Door.wav": makeWav(3), "Gone.wav": makeWav(2) } },
+  });
+  const page = await site.open("/", {
+    viewport: DESKTOP,
+    expected: [NO_PREVIEW, /401 \(Unauthorized\)/, /410 \(Gone\)/, /net::ERR_FAILED/],
+  });
+  const dialog = page.getByRole("dialog", { name: "Log In" });
+  const logIn = async () => {
+    await dialog.getByLabel("Password").fill(PASSWORD);
+    await dialog.getByRole("button", { name: "Log In" }).click();
+    await dialog.waitFor({ state: "hidden" });
+  };
+  await logIn();
+  const { files } = await getAsset(site.ctx, await assetNamed(site, "Gone"));
+  await rm(join(site.root, "library", (await getFile(site.ctx, files[0]?.id ?? "")).path));
+  const gone = await openAsset(page, "Gone");
+  await gone
+    .locator(".stage")
+    .getByText(/Gone\.wav" is missing/)
+    .waitFor();
+  assert.equal(await page.getByText("This browser cannot play the file.").count(), 0);
+
+  // The session ends after the asset was read, so it is the sound that is refused.
+  const ended = { error: { code: "login_required", message: "Log in first." } };
+  await page.route(
+    "**/content",
+    async (route) => {
+      await page.context().clearCookies();
+      await route.fulfill({ status: 401, json: ended });
+    },
+    { times: 1 },
+  );
+  await openAsset(page, "Door");
+  await logIn();
+  await until(
+    () => page.evaluate<boolean>('document.querySelector("audio")?.duration > 2.9'),
+    "the sound after the login",
+  );
 });

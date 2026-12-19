@@ -9,6 +9,7 @@ import type {
 } from "../../../src/api/contract.ts";
 import { sendJson } from "../api.ts";
 import { Name } from "../inbox/item-frame.tsx";
+import { LeavingButton } from "../leaving-button.tsx";
 import { keyOfRead, useReadAll } from "../queries.ts";
 import { formatCount } from "../words.ts";
 import { AssetFinder } from "./asset-finder.tsx";
@@ -153,14 +154,9 @@ function MergedAssets(props: MergedAssetsProps) {
                 <Name>{one?.name ?? name}</Name>
               </label>
               {index > 0 && (
-                <button
-                  type="button"
-                  className="plain"
-                  aria-label={`Leave Out ${name}`}
-                  onClick={() => onLeaveOut(id)}
-                >
+                <LeavingButton label={`Leave Out ${name}`} onClick={() => onLeaveOut(id)}>
                   Leave Out
-                </button>
+                </LeavingButton>
               )}
               {one !== undefined && <FileNames files={one.files} />}
               {problem !== null && <p className="bad">{problem}</p>}

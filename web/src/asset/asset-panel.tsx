@@ -22,14 +22,24 @@ export interface AssetPanelProps {
   readonly address: Address;
 }
 
+/** What was done last, until another asset is opened. */
+interface Note {
+  readonly done: Regrouped;
+  readonly isSeen: boolean;
+}
+
 /** The open asset, beside the library or a pack (spec §11, AC-U91). */
 export function AssetPanel({ address }: AssetPanelProps) {
   const { asset: id, ...closed } = address;
   const panel = useRef<HTMLElement>(null);
-  const [regrouped, setRegrouped] = useState<Regrouped | null>(null);
+  const [note, setNote] = useState<Note | null>(null);
+  const isHere = note !== null && note.done.asset.id === id;
+  // It is told once. Who comes back to the asset later does not need it again (AC-U99).
+  if (isHere && !note.isSeen) setNote({ ...note, isSeen: true });
+  if (note?.isSeen && !isHere) setNote(null);
   useFocusWhenOpened(panel, id);
   const tell = (done: Regrouped): void => {
-    setRegrouped(done);
+    setNote({ done, isSeen: false });
     const current = readCurrentAddress();
     // It can be another one by now, or none.
     if (current.asset !== done.asset.id && !done.goneIds.includes(current.asset ?? "")) return;
@@ -43,9 +53,7 @@ export function AssetPanel({ address }: AssetPanelProps) {
         Close
       </button>
       {/* Always there, so that a screen reader says what comes into it. */}
-      <div role="status">
-        {regrouped?.asset.id === id && <RegroupedNote done={regrouped} address={address} />}
-      </div>
+      <div role="status">{isHere && <RegroupedNote done={note.done} address={address} />}</div>
       <OpenAsset key={id} id={id} address={address} onRegrouped={tell} />
     </aside>
   );

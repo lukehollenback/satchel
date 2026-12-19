@@ -20,6 +20,24 @@ const VIEWER_TEMPLATE = "/@google/model-viewer/lib/template.js";
 
 const readPackageFile = (path: string): Promise<Buffer> => readFile(new URL(path, PACKAGES));
 
+/** The files that the build rewrites, as they were when somebody read what it takes out of them. */
+const KNOWN_FILES = {
+  "basis_transcoder.js": "8478b5b6d6b74e7d3082b89f6417321d8d1dc0307f2b30d4484bb11b441696a1",
+  "template.js": "d7e423769ad8bc3e5010c57afe621db24545a74ff1404b61a7e8195d8e2f112c",
+} as const;
+
+/**
+ * What is put in place does the same as what was there, which only holds for that text. So every
+ * change of the file stops the build, until somebody compares both and writes down the new hash.
+ */
+function assertKnown(name: keyof typeof KNOWN_FILES, text: string): void {
+  const hash = createHash("sha256").update(text).digest("hex");
+  if (hash === KNOWN_FILES[name]) return;
+  throw new Error(
+    `${name} is not the file that the build knows. Compare what is replaced in it, and then write its hash into model-parts.ts: ${hash}`,
+  );
+}
+
 /** Another version of a package may be written in another way, and then the build has to stop. */
 function replaceOnce(text: string, part: string, replacement: string): string {
   if (text.split(part).length !== 2) {
@@ -67,6 +85,7 @@ var invokerFunction=function(obj,func,destructorsRef,args){
  * gives it the same two as code, as its own compiler does when it is told to.
  */
 export function withoutCodeAsText(transcoder: string): string {
+  assertKnown("basis_transcoder.js", transcoder);
   const withInvoker = replaceOnce(transcoder, INVOKER_FROM_TEXT, INVOKER);
   const start = withInvoker.indexOf(CALLER_START);
   const end = withInvoker.indexOf(CALLER_END, start);
@@ -83,7 +102,8 @@ const ADOPT = `const { elementStyles } = shadowRoot.host.constructor;
  * those of its class. A sheet that is given to one viewer alone is lost, because Lit puts those of
  * the class in its place when the viewer comes into the page.
  */
-function withStyleSheet(template: string): string {
+export function withStyleSheet(template: string): string {
+  assertKnown("template.js", template);
   const style = /<style>([^`$\\]*)<\/style>/.exec(template);
   if (style === null) throw new Error("The template of the viewer has no plain style any more.");
   const [element, rules] = style;

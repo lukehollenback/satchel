@@ -6,7 +6,6 @@ import { setImmediate } from "node:timers/promises";
 import {
   activitySchema,
   assetDetailsSchema,
-  createdSchema,
   facetsSchema,
   type LicenseDetailsView,
   licenseDetailsSchema,
@@ -14,7 +13,9 @@ import {
   mergedSchema,
   packAssetsSchema,
   packDetailsSchema,
+  remainingSchema,
   shelvesSchema,
+  splitSchema,
   tagsSchema,
 } from "../../src/api/contract.ts";
 import { inTransaction } from "../../src/db/database.ts";
@@ -100,6 +101,7 @@ test("an unknown id is 404 and a malformed one is 400", async (t) => {
     if (path.endsWith("/terms")) return { revision: "x", terms: {} };
     if (path.endsWith("/copies")) return { text: "Terms." };
     if (path.endsWith("/split")) return { revision: "x", fileIds: [UNKNOWN_ID], name: "Part" };
+    if (path.endsWith("/foretold")) return { revision: "x", fileIds: [UNKNOWN_ID] };
     if (path.endsWith("/merge")) {
       return { revision: "x", others: [{ assetId: OTHER_ID, revision: "x" }] };
     }
@@ -370,9 +372,14 @@ test("AC-I33 AC-I37 a page splits and merges, and an asset that is gone says so 
     const answer = await api.post(`/assets/${id}/split`, { ...split, ...wrong });
     await assertRefused(answer, 400, "bad_request");
   }
+  const foretold = await api.post(`/assets/${id}/split/foretold`, { revision, fileIds });
+  assert.equal(foretold.status, 200);
+  const remaining = remainingSchema.parse(await foretold.json());
+  assert.deepEqual(remaining, { name: walk?.name, kind: "animation" });
   const created = await api.post(`/assets/${id}/split`, split);
   assert.equal(created.status, 201);
-  const part = createdSchema.parse(await created.json()).id;
+  const { id: part, remaining: stays } = splitSchema.parse(await created.json());
+  assert.deepEqual(stays, remaining);
   assert.equal((await get(part)).name, "Middle Step");
   await assertRefused(await api.post(`/assets/${id}/split`, split), 409, "conflict", /changed/);
   const { total, packs } = await api.read("/facets", facetsSchema);
@@ -398,12 +405,11 @@ test("AC-I33 AC-I37 a page splits and merges, and an asset that is gone says so 
   const merged = await api.post(`/assets/${id}/merge`, merge);
   assert.equal(merged.status, 200);
   const dropped = [{ assetName: "Middle Step", field: "name", value: "Middle Step" }];
-  assert.deepEqual(mergedSchema.parse(await merged.json()), {
-    dropped,
-    moreDropped: 0,
-    needsReview: false,
-    needsConfirmation: false,
-  });
+  const result = { dropped, moreDropped: 0, needsReview: false, needsConfirmation: false };
+  assert.deepEqual(mergedSchema.parse(await merged.json()), result);
+  // Its answer can be lost, and then the page asks again (AC-U143).
+  const again = await api.post(`/assets/${id}/merge`, merge);
+  assert.deepEqual(mergedSchema.parse(await again.json()), result);
   assert.equal((await cards()).length, 2);
   assert.notEqual((await api.read("/activity", activitySchema)).libraryVersion, libraryVersion);
 
@@ -415,7 +421,7 @@ test("AC-I33 AC-I37 a page splits and merges, and an asset that is gone says so 
     await api.post(`/assets/${part}/merge`, { ...merge, others: [{ assetId: id, revision: "x" }] }),
     ...gone,
   );
-  await assertRefused(await api.post(`/assets/${id}/merge`, merge), 409, "conflict");
-  const late = { revision: (await get(id)).revision, others };
-  await assertRefused(await api.post(`/assets/${id}/merge`, late), ...gone);
+  const last = (await cards()).find((card) => card.id !== id)?.id ?? "";
+  const late = { revision: (await get(last)).revision, others };
+  await assertRefused(await api.post(`/assets/${last}/merge`, late), ...gone);
 });

@@ -2,6 +2,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
 import type { FacetsView } from "../../../src/api/contract.ts";
+import { LeavingButton } from "../leaving-button.tsx";
 import { isToldAbove } from "../page.tsx";
 import { formatCount } from "../words.ts";
 import { FILTERS_ID } from "./filters.tsx";
@@ -32,9 +33,7 @@ export function ListBar({ found, children, onClear, size, onSize }: ListBarProps
         {found.data !== undefined && !isUncounted && children(found.data)}
       </p>
       {isUncounted && (
-        <button type="button" className="plain" onClick={() => void found.refetch()}>
-          Count Again
-        </button>
+        <LeavingButton onClick={() => void found.refetch()}>Count Again</LeavingButton>
       )}
       {onClear !== null && (
         <button type="button" className="plain" onClick={onClear}>

@@ -2,7 +2,7 @@ import type { Hono } from "hono";
 import type { z } from "zod";
 
 import { getAsset } from "../../query/asset-details.ts";
-import { mergeAssets, splitAsset } from "../../query/grouping-decisions.ts";
+import { foretellSplit, mergeAssets, splitAsset } from "../../query/grouping-decisions.ts";
 import { getPack } from "../../query/pack-details.ts";
 import { assertPackExists } from "../../query/packs.ts";
 import {
@@ -15,16 +15,18 @@ import { suggestTags } from "../../query/tags.ts";
 import type { RouteOptions } from "../app.ts";
 import {
   type AssetDetailsView,
-  type Created,
   type FacetsView,
   facetsQuerySchema,
+  foretellSplitRequestSchema,
   type Merged,
   mergeAssetsRequestSchema,
   noQuerySchema,
   type PackAssets,
   type PackDetailsView,
   packAssetsQuerySchema,
+  type Remaining,
   type Shelves,
+  type Split,
   shelvesQuerySchema,
   splitAssetRequestSchema,
   type TagsView,
@@ -76,7 +78,14 @@ export function addLibraryRoutes(api: Hono, { reading, writing, previews }: Rout
   api.post("/assets/:id/split", async (c) => {
     const assetId = readId(c);
     const split = await readBody(c, splitAssetRequestSchema);
-    return c.json({ id: await splitAsset(writing, { assetId, ...split }) } satisfies Created, 201);
+    return c.json((await splitAsset(writing, { assetId, ...split })) satisfies Split, 201);
+  });
+
+  // It changes nothing. The files are in the body, because there can be thousands.
+  api.post("/assets/:id/split/foretold", async (c) => {
+    const assetId = readId(c);
+    const choice = await readBody(c, foretellSplitRequestSchema);
+    return c.json((await foretellSplit(reading, { assetId, ...choice })) satisfies Remaining);
   });
 
   api.post("/assets/:id/merge", async (c) => {

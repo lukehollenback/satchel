@@ -165,7 +165,8 @@ function Tags({ filter, onChange }: Pick<FiltersProps, "filter" | "onChange">) {
     onChange({ ...others, ...mode, tag: left });
   };
   return (
-    <fieldset>
+    // It gets the focus when the field for a tag goes away, because there are enough.
+    <fieldset tabIndex={-1}>
       <legend>Tags</legend>
       <Given names={tag.map((name) => ({ value: name, label: name }))} onRemove={remove} />
       {tag.length > 1 && (

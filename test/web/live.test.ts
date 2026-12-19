@@ -3,6 +3,7 @@ import { type TestContext, test } from "node:test";
 
 import { InfiniteQueryObserver, QueryObserver } from "@tanstack/react-query";
 import {
+  followOutdated,
   hasOutdatedLists,
   readActivity,
   refreshAfterChange,
@@ -222,4 +223,31 @@ test("AC-U44 what never changes is neither offered nor read again", async (t) =>
   assert.equal(hasOutdatedLists(client), false);
   await showChanges(client);
   assert.equal(asked, 0);
+});
+
+test("AC-U146 a picture that arrives makes the page look at nothing else", async (t) => {
+  const { client, change, open } = openEmptyPage(t);
+  let looks = 0;
+  t.after(
+    followOutdated(client, () => {
+      looks += 1;
+    }),
+  );
+  const read = async () => "a picture";
+  for (let n = 0; n < 20; n += 1) {
+    await client.fetchQuery({ queryKey: ["preview", n], queryFn: read, meta: { isFixed: true } });
+  }
+  assert.equal(looks, 0);
+  // What tells that something is out of date still does.
+  await readActivity(client);
+  assert.ok(looks > 0, "The activity says which library there is.");
+  await open("list", false);
+  change();
+  looks = 0;
+  await readActivity(client);
+  assert.ok(looks > 0);
+  assert.equal(hasOutdatedLists(client), true);
+  looks = 0;
+  await showChanges(client);
+  assert.ok(looks > 0, "A list was read again.");
 });

@@ -61,6 +61,8 @@ export interface FormFrameProps {
   readonly action: string;
   /** Whether enough is chosen. */
   readonly canSend: boolean;
+  /** Whether it was not said yet what it will do. It can be sent then, but not at this moment. */
+  readonly isForetelling?: boolean;
   readonly isPending: boolean;
   readonly problem: string | null;
   readonly onSend: () => void;
@@ -73,6 +75,7 @@ export function FormFrame({
   title,
   action,
   canSend,
+  isForetelling = false,
   isPending,
   problem,
   onSend,
@@ -84,7 +87,7 @@ export function FormFrame({
   useEffect(() => form.current?.focus(), []);
   const submit = (event: SubmitEvent): void => {
     event.preventDefault();
-    if (canSend) onSend();
+    if (canSend && !isForetelling) onSend();
   };
   return (
     <form ref={form} className="regroup" aria-labelledby={id} tabIndex={-1} onSubmit={submit}>
@@ -92,7 +95,12 @@ export function FormFrame({
       {children}
       <Problem text={problem} />
       <div className="regroup-acts">
-        <button type="submit" className="act" disabled={!canSend} aria-disabled={isPending}>
+        <button
+          type="submit"
+          className="act"
+          disabled={!canSend}
+          aria-disabled={isPending || isForetelling}
+        >
           {action}
         </button>
         {/* What was sent cannot be taken back. */}

@@ -20,7 +20,7 @@ export async function splitShown(
     if (!file) throw new Error(`The asset has no file "${path}".`);
     return file.id;
   });
-  return splitAsset(ctx, { assetId, revision, fileIds, name });
+  return (await splitAsset(ctx, { assetId, revision, fileIds, name })).id;
 }
 
 /** Merges the others into the first one, right after the page was opened. */
