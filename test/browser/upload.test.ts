@@ -377,7 +377,7 @@ test("AC-U118 changed names and outcomes stay until they are closed", TEST_TIMEO
   await changed.getByText("what?.zip is now what_.zip").waitFor();
   await page.getByRole("link", { name: "Library", exact: true }).click();
   await page.getByRole("heading", { level: 1, name: "Library" }).waitFor();
-  await page.getByRole("link", { name: "Inbox" }).click();
+  await page.getByRole("navigation").getByRole("link", { name: "Inbox" }).click();
   await changed.getByText("what?.zip is now what_.zip").waitFor();
   await button(changed, "Close").click();
   await changed.waitFor({ state: "detached" });
@@ -452,7 +452,7 @@ test("AC-U83 an upload goes on while other pages are shown", TEST_TIMEOUT, async
   await page.getByRole("heading", { level: 1, name: "Library" }).waitFor();
   await a.route.continue();
   await site.output.waitFor(/^Imported → a\.zip /);
-  await page.getByRole("link", { name: "Inbox" }).click();
+  await page.getByRole("navigation").getByRole("link", { name: "Inbox" }).click();
   await partOf(page, "Upload of a.zip").waitFor();
   await told(page, /^It was added\./).waitFor();
 });
@@ -518,7 +518,7 @@ test("AC-U84 logging out cancels the upload and asks nothing", TEST_TIMEOUT, asy
   assert.deepEqual(asked, []);
   await waitUntilDropped(site);
   await logIn(page);
-  await page.getByRole("link", { name: "Inbox" }).click();
+  await page.getByRole("navigation").getByRole("link", { name: "Inbox" }).click();
   await button(upload(page), "Choose Files").waitFor();
   assert.doesNotMatch(await page.content(), /[abc]\.zip/);
   assert.deepEqual(await visibleIn(site), []);

@@ -147,7 +147,7 @@ test(
     await page.evaluate(WATCH_FOCUS);
 
     // Upload.
-    await tabTo(page, page.getByRole("link", { name: "Inbox" }));
+    await tabTo(page, page.getByRole("navigation").getByRole("link", { name: "Inbox" }));
     await keyboard.press("Enter");
     await heading(page, "Inbox").waitFor();
     await untilFocused(main, "the Inbox");
@@ -207,7 +207,7 @@ test(
     await untilFocused(main, "the page of the pack");
 
     // Confirm.
-    const inbox = page.getByRole("link", { name: /^Inbox/ });
+    const inbox = page.getByRole("navigation").getByRole("link", { name: /^Inbox/ });
     await passUntil(page, POLL_MS, inbox.getByText("1", { exact: true }));
     await tabTo(page, inbox, "Shift+Tab");
     await keyboard.press("Enter");

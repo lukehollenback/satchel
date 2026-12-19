@@ -5,9 +5,9 @@ import { Loaded, Page } from "../page.tsx";
 import { useRead } from "../queries.ts";
 import { formatCount } from "../words.ts";
 import { RecentActivity } from "./activity.tsx";
-import type { ChooseItem } from "./choose-license.tsx";
 import type { Tell } from "./item-actions.tsx";
 import { Item } from "./items.tsx";
+import { type LicenseChoice, useLicenseChoices } from "./license-choices.ts";
 import { Upload } from "./upload.tsx";
 import "./inbox.css";
 
@@ -37,12 +37,12 @@ export function InboxPage() {
 }
 
 function Work({ items, tell }: { readonly items: Inbox["items"]; readonly tell: Tell }) {
-  const [choosing, setChoosing] = useState<readonly ChooseItem[]>([]);
+  const choices = useLicenseChoices();
   const held = new Set(
     items.flatMap((item) => (item.type === "possible-update" ? [item.archiveId] : [])),
   );
   const count = items.filter((item) => item.needsPerson).length;
-  const work = keepOpen(items, choosing);
+  const work = keepOpen(items, choices);
 
   const show = (item: InboxItemView) => (
     <Item
@@ -50,14 +50,7 @@ function Work({ items, tell }: { readonly items: Inbox["items"]; readonly tell: 
       item={item}
       tell={tell}
       isHeld={item.type === "sidecar" && held.has(item.archiveId)}
-      isOpen={choosing.some(({ key }) => key === item.key)}
-      onToggle={(isOpen) => {
-        if (item.type !== "choose-license") return;
-        setChoosing((open) => [
-          ...open.filter(({ key }) => key !== item.key),
-          ...(isOpen ? [item] : []),
-        ]);
-      }}
+      choice={choices.get(item.key)}
     />
   );
   const isOfLicenses = ({ type }: InboxItemView): boolean => LICENSE_TYPES.has(type);
@@ -82,11 +75,11 @@ function Work({ items, tell }: { readonly items: Inbox["items"]; readonly tell: 
 /** What a person chooses in stays until they close it, also when it was settled elsewhere. */
 function keepOpen(
   items: Inbox["items"],
-  choosing: readonly ChooseItem[],
+  choices: ReadonlyMap<string, LicenseChoice>,
 ): readonly InboxItemView[] {
   const keys = new Set(items.map((item) => item.key));
-  const settled = choosing.filter((item) => !keys.has(item.key));
-  return [...items, ...settled.map((item) => ({ ...item, packs: [] }))];
+  const settled = [...choices.values()].filter(({ item }) => !keys.has(item.key));
+  return [...items, ...settled.map(({ item }) => ({ ...item, packs: [] }))];
 }
 
 function Group({ title, children }: { readonly title: string; readonly children: ReactNode[] }) {

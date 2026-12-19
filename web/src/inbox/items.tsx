@@ -7,6 +7,7 @@ import { formatCount, formatNumber } from "../words.ts";
 import { ChooseLicense } from "./choose-license.tsx";
 import { type ItemAction, type Tell, useItemActions } from "./item-actions.tsx";
 import { ActionButton, ItemFrame, Name } from "./item-frame.tsx";
+import type { LicenseChoice } from "./license-choices.ts";
 
 type ItemOf<T extends InboxItemView["type"]> = Extract<InboxItemView, { readonly type: T }>;
 
@@ -15,19 +16,18 @@ export interface ItemProps<T extends InboxItemView = InboxItemView> {
   readonly tell: Tell;
   /** Whether the archive of a sidecar still waits for a decision of its own. */
   readonly isHeld: boolean;
-  /** Whether the person is choosing a license in it. */
-  readonly isOpen: boolean;
-  readonly onToggle: (isOpen: boolean) => void;
+  /** What the person chose in it so far, when it asks for a license and is open. */
+  readonly choice: LicenseChoice | undefined;
 }
 
 /** One thing that only a person can do (spec §11.1). */
 export function Item(props: ItemProps) {
-  const { item, tell, isHeld } = props;
+  const { item, tell, isHeld, choice } = props;
   switch (item.type) {
     case "confirm-license":
       return <ConfirmLicense item={item} />;
     case "choose-license":
-      return <ChooseLicense {...props} item={item} />;
+      return <ChooseLicense item={item} tell={tell} choice={choice} />;
     case "license-copy":
       return <LicenseCopy item={item} tell={tell} />;
     case "possible-update":

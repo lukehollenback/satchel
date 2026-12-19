@@ -1,6 +1,12 @@
 import type { FacetsView } from "../../../src/api/contract.ts";
 import { type LibraryFilter, MAX_TAGS } from "../address.ts";
-import { formatNumber, KIND_LABELS, LICENSE_STATE_LABELS, STATUS_LABELS } from "../words.ts";
+import {
+  formatCount,
+  formatNumber,
+  KIND_LABELS,
+  LICENSE_STATE_LABELS,
+  STATUS_LABELS,
+} from "../words.ts";
 import { TagField } from "./tag-field.tsx";
 
 /** The button that opens the filters on a small screen names them by this. */
@@ -56,7 +62,7 @@ export function Filters({ filter, all, found, onChange }: FiltersProps) {
       <Statuses filter={filter} onChange={onChange} />
       <Tags filter={filter} onChange={onChange} />
       <button type="button" className="act done" popoverTarget={FILTERS_ID}>
-        {found === null ? "Show Assets" : `Show ${formatNumber(found.total)} Assets`}
+        {found === null ? "Show Assets" : `Show ${formatCount(found.total, "Asset")}`}
       </button>
     </aside>
   );

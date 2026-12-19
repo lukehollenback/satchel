@@ -306,6 +306,18 @@ test("AC-U27 clearing search and filters shows all again", TEST_TIMEOUT, async (
   assert.equal(await search(page).inputValue(), "");
 });
 
+test("AC-U153 the filters say how many assets they show", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const gems = plain(4, "Gem").map((asset) => ({ ...asset, kind: "icon" as const }));
+  await addPack(site.ctx, "Castle", [...plain(1), ...gems]);
+  const page = await site.open("/", { viewport: PHONE });
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const filters = page.getByRole("complementary", { name: "Filters" });
+  await filters.getByRole("button", { name: "Show 5 Assets", exact: true }).waitFor();
+  await filters.getByRole("button", { name: "Sprites 1" }).click();
+  await filters.getByRole("button", { name: "Show 1 Asset", exact: true }).waitFor();
+});
+
 test("AC-U27 an old answer never replaces a newer one", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   await addPack(site.ctx, "Castle", plain(3, "Wall"));
@@ -346,9 +358,12 @@ test("AC-U28 an empty library says how to add the first pack", TEST_TIMEOUT, asy
   await page.getByText(site.root, { exact: false }).waitFor();
   assert.match(await page.locator("main").innerText(), /downloads folder is .*downloads/);
   assert.equal(await page.getByText("Nothing Matches").count(), 0);
+  // Who uses Satchel from another computer cannot reach that folder.
+  await page.getByRole("main").getByRole("link", { name: "Inbox" }).click();
+  await page.getByRole("button", { name: "Choose Files" }).waitFor();
 
   await addPack(site.ctx, "Castle", plain(3));
-  await page.reload();
+  await page.goto("/?query=wall");
   await page.getByRole("heading", { name: "Nothing Matches" }).waitFor();
   await page.getByText("to see all 3 assets").waitFor();
   assert.equal(await page.getByText("Add Your First Pack").count(), 0);

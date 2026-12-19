@@ -694,6 +694,141 @@ test("AC-U64 two clicks at once are one", TEST_TIMEOUT, async (t) => {
   assert.deepEqual(changes, ["/api/v1/inbox/dismissals", "/api/v1/packs/license"]);
 });
 
+test("AC-U150 Enter on a pack does not choose a license", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  for (const name of ["Castle", "Cave"]) await addFrom(site, name, "Example Vendor");
+  const page = await site.open("/inbox");
+  const changes = countChanges(page);
+  const item = await openChoice(page, /^Choose a license for/, "MIT License");
+  await item.getByLabel("Cave").press("Enter");
+  await item.getByLabel("Cave").uncheck();
+  await item.getByLabel("License", { exact: true }).selectOption({ label: "New License" });
+  await item.getByLabel("Name").fill("Example License");
+  await item.getByLabel("Name").press("Enter");
+  await told(page, "Example License was chosen for 1 pack.").waitFor();
+  assert.deepEqual(changes, ["/api/v1/licenses", "/api/v1/packs/license"]);
+});
+
+const openPage = async (page: Page, name: "Inbox" | "Licenses"): Promise<void> => {
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: new RegExp(`^${name}`) })
+    .click();
+  await heading(page, name, 1).waitFor();
+};
+
+test("AC-U152 a choice stays after a look at another page", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  const vendor = "Example Vendor";
+  for (const name of ["Castle", "Cave", "Desert"]) await addFrom(site, name, vendor);
+  const page = await site.open("/inbox");
+  const item = await openChoice(page, /by Example Vendor$/, "New License");
+  await item.getByLabel("Cave").uncheck();
+  await item.getByLabel("Name").fill("Example License");
+  await item.getByLabel("Address").fill("https://example.com/license");
+
+  await openPage(page, "Licenses");
+  // One that comes now was not seen when the packs were selected.
+  await addFrom(site, "Dungeon", vendor);
+  await site.add("harbor.zip", { "a.dat": "a" });
+  await Promise.all([page.waitForResponse("**/api/v1/activity"), poll(page)]);
+  await openPage(page, "Inbox");
+  await heading(page, "Choose a license for 4 packs by Example Vendor").waitFor();
+  await item.getByLabel("Name").waitFor();
+  assert.equal(await item.getByLabel("Name").inputValue(), "Example License");
+  assert.equal(await item.getByLabel("Address").inputValue(), "https://example.com/license");
+  const selected = await Promise.all(
+    ["Castle", "Cave", "Desert", "Dungeon"].map((name) => item.getByLabel(name).isChecked()),
+  );
+  assert.deepEqual(selected, [true, false, true, false]);
+
+  // All of it is settled elsewhere, and it stays until it is closed.
+  await openPage(page, "Licenses");
+  const packs = await ctx.db
+    .selectFrom("packs")
+    .select("id")
+    .where("vendor", "=", vendor)
+    .execute();
+  const ids = packs.map(({ id }) => id);
+  await assignLicense(ctx, ids, await licenseIdOf(ctx, "mit"), NO_PAGES);
+  await poll(page);
+  await openPage(page, "Inbox");
+  await item.getByText("None of these packs waits for a license here any more.").waitFor();
+  assert.equal(await item.getByLabel("Name").inputValue(), "Example License");
+  await button(item, "Cancel").click();
+  await item.waitFor({ state: "detached" });
+});
+
+test("AC-U152 a choice that is being sent goes on elsewhere", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addFrom(site, "Castle");
+  const page = await site.open("/inbox", { expected: [/ERR_FAILED/] });
+  const changes = countChanges(page);
+  const item = await openChoice(page, "Choose a license for Castle", "MIT License");
+  const url = "**/api/v1/packs/license";
+  await page.route(url, (route) => route.abort());
+  const failing = await hold(page, url);
+  const choose = button(item, "Choose for 1 Pack");
+  await choose.click();
+  await failing.arrived;
+  await openPage(page, "Licenses");
+  await openPage(page, "Inbox");
+  // It is still under way, so it is neither closed nor sent again (AC-U63, AC-U64).
+  await item.locator('button[aria-disabled="true"]', { hasText: "Cancel" }).waitFor();
+  await button(item, "Cancel").click({ force: true });
+  await choose.click({ force: true });
+  failing.release();
+  await item.getByRole("alert").getByText("Satchel cannot be reached.").waitFor();
+  assert.deepEqual(changes, ["/api/v1/packs/license"]);
+
+  // One that is closed stays closed.
+  await button(item, "Cancel").click();
+  await openPage(page, "Licenses");
+  await openPage(page, "Inbox");
+  await button(item, "Choose License").waitFor();
+  assert.equal(await choose.count(), 0);
+
+  // What is done while the person is elsewhere is over.
+  await page.unroute(url);
+  await openChoice(page, "Choose a license for Castle", "MIT License");
+  const working = await hold(page, url);
+  await choose.click();
+  await working.arrived;
+  await openPage(page, "Licenses");
+  working.release();
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: "MIT License" })
+    .getByText(/^1 pack/)
+    .waitFor();
+  await openPage(page, "Inbox");
+  await itemOf(page, "Confirm MIT License").waitFor();
+  assert.equal(await item.count(), 0);
+});
+
+test("AC-U152 a logout clears what was chosen", TEST_TIMEOUT, async (t) => {
+  const password = "correct horse";
+  const site = await openSite(t, { env: { UI_PASSWORD: password } });
+  await addFrom(site, "Castle");
+  const page = await site.open("/inbox", {
+    expected: [/401 \(Unauthorized\)/, NO_PREVIEW],
+  });
+  const logIn = async () => {
+    await page.getByLabel("Password").fill(password);
+    await button(page, "Log In").click();
+  };
+  await logIn();
+  const item = await openChoice(page, "Choose a license for Castle", "New License");
+  await item.getByLabel("Name").fill("Example License");
+  await openPage(page, "Licenses");
+  await button(page, "Log Out").click();
+  await logIn();
+  await openPage(page, "Inbox");
+  await button(item, "Choose License").waitFor();
+  assert.equal(await item.getByLabel("Name").count(), 0);
+});
+
 test("AC-U41 the focus goes on in the next group", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const { ctx } = site;

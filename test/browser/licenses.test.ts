@@ -548,6 +548,40 @@ test("AC-U33 a typed text stays when a copy comes from elsewhere", TEST_TIMEOUT,
   assert.equal(await field.inputValue(), "Half of a text");
 });
 
+test("AC-U151 what is typed while a copy is saved stays", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const mit = await licenseIdOf(site.ctx, "mit");
+  const page = await site.open(`/licenses/${mit}`);
+  const text = page.getByLabel("License text");
+  const address = page.getByLabel("Address of This Text");
+  const saved = section(page, "Copy").getByText("The copy is saved.");
+  const copy = page.getByRole("document", { name: "Copy" });
+  await text.fill("First half.");
+  await address.fill(ADDRESS);
+  const isAsked = deferred();
+  const gate = deferred();
+  await page.route("**/copies", async (route) => {
+    isAsked.resolve();
+    await gate.promise;
+    await route.continue();
+  });
+  await button(page, "Save Copy").click();
+  await isAsked.promise;
+  await text.press("ControlOrMeta+End");
+  await text.pressSequentially(" Second half.");
+  gate.resolve();
+  await saved.waitFor();
+  await copy.getByText("First half.", { exact: true }).waitFor();
+  assert.equal(await text.inputValue(), "First half. Second half.");
+  assert.equal(await address.inputValue(), ADDRESS);
+
+  // Nothing is typed meanwhile, so the fields are empty afterwards.
+  await button(page, "Save Copy").click();
+  await copy.getByText("First half. Second half.", { exact: true }).waitFor();
+  await button(page, "Add Another Text").click();
+  assert.deepEqual([await text.inputValue(), await address.inputValue()], ["", ""]);
+});
+
 test("names of any kind stay text and inside the page", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const long = "M".repeat(300);

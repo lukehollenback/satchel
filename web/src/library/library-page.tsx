@@ -6,7 +6,7 @@ import type { FacetsView, Settings, Shelves as ShelvesPart } from "../../../src/
 import { type Address, filterParams, type LibraryFilter } from "../address.ts";
 import { AssetPanel } from "../asset/asset-panel.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
-import { cameFromHistory, go } from "../navigation.tsx";
+import { cameFromHistory, go, Link } from "../navigation.tsx";
 import { Failed, Loaded, Page } from "../page.tsx";
 import { useRead, useReadParts } from "../queries.ts";
 import { formatCount } from "../words.ts";
@@ -99,6 +99,10 @@ function EmptyLibrary() {
           The downloads folder is <code>{settings.data.downloadsDir}</code>
         </p>
       )}
+      <p>
+        You can also upload files and folders in the{" "}
+        <Link to={{ page: "inbox", filter: {} }}>Inbox</Link>, from any computer.
+      </p>
     </div>
   );
 }

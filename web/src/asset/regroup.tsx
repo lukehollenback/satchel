@@ -1,6 +1,7 @@
 import { type ReactNode, type SubmitEvent, useEffect, useId, useRef, useState } from "react";
 
 import type { AssetDetailsView } from "../../../src/api/contract.ts";
+import { keepEnterFromChoices } from "../keep-enter.ts";
 import { Problem } from "../licenses/problem.tsx";
 import { MergeForm } from "./merge-form.tsx";
 import type { Regrouped } from "./regrouped.tsx";
@@ -90,7 +91,14 @@ export function FormFrame({
     if (canSend && !isForetelling) onSend();
   };
   return (
-    <form ref={form} className="regroup" aria-labelledby={id} tabIndex={-1} onSubmit={submit}>
+    <form
+      ref={form}
+      className="regroup"
+      aria-labelledby={id}
+      tabIndex={-1}
+      onKeyDown={keepEnterFromChoices}
+      onSubmit={submit}
+    >
       <h2 id={id}>{title}</h2>
       {children}
       <Problem text={problem} />

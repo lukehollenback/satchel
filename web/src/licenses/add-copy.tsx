@@ -21,6 +21,11 @@ export interface AddCopyProps {
   readonly onSaved: (copyId: string, isNew: boolean) => void;
 }
 
+const requestOf = ({ text, address }: LicenseDraft): SaveCopyRequest => ({
+  text,
+  url: address.trim() || null,
+});
+
 /** Takes a text that a person pastes, or that of a file, with its address (AC-L17, AC-U33). */
 export function AddCopy({ licenseId, draft, takesFocus, onStart, onSaved }: AddCopyProps) {
   const form = useRef<HTMLFormElement>(null);
@@ -35,8 +40,13 @@ export function AddCopy({ licenseId, draft, takesFocus, onStart, onSaved }: AddC
   const save = useChange({
     send: (request: SaveCopyRequest) =>
       sendJson<SavedCopy>("POST", `/licenses/${licenseId}/copies`, request),
-    onSent: ({ id, isNew }) => {
-      edit({ text: "", address: "" });
+    onSent: ({ id, isNew }, sent) => {
+      // What was typed meanwhile is not saved yet, and its address belongs to it (AC-U151).
+      changeDraft(licenseId, (before) => {
+        const { text, url } = requestOf(before);
+        const isSent = text === sent.text && url === sent.url;
+        return isSent ? { ...before, text: "", address: "" } : before;
+      });
       onSaved(id, isNew);
     },
   });
@@ -67,7 +77,7 @@ export function AddCopy({ licenseId, draft, takesFocus, onStart, onSaved }: AddC
       return;
     }
     setProblem(null);
-    save.make({ text: draft.text, url: draft.address.trim() || null });
+    save.make(requestOf(draft));
   };
 
   return (
