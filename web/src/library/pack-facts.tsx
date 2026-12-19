@@ -66,7 +66,9 @@ function NamedFact({ label, info, name, children }: NamedFactProps) {
       <dt>{label}</dt>
       <dd>
         <NarrowTo to={info} className="named">
-          <bdi title={name}>{name}</bdi>
+          <bdi className="two-lines" title={name}>
+            {name}
+          </bdi>
         </NarrowTo>
         {children}
       </dd>

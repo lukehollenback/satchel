@@ -54,17 +54,6 @@
   text-decoration: underline;
 }
 
-/* A long name takes two lines, and its own panel has all of it. */
-.asset-place bdi,
-.named > bdi,
-.named-count > bdi {
-  display: -webkit-box;
-  min-width: 0;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
 /* "Info" stands beside the name, also when more is known below that. */
 .known-facts > .kv {
   --label: 84px;

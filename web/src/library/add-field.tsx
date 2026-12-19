@@ -3,6 +3,7 @@ import { type KeyboardEvent, useId, useRef, useState } from "react";
 import { Glyph } from "../glyph.tsx";
 import { useFocusHandedOn } from "../hand-on-focus.ts";
 import { formatCount, formatNumber } from "../words.ts";
+import { ChoiceName } from "./choice-name.tsx";
 
 /** One that can be added, under its name. */
 export interface Offer {
@@ -119,7 +120,7 @@ export function AddField(props: AddFieldProps) {
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => add(value)}
           >
-            <span dir="auto">{name}</span> <span className="number">{formatNumber(count)}</span>
+            <ChoiceName>{name}</ChoiceName> <span className="number">{formatNumber(count)}</span>
           </div>
         ))}
       </div>

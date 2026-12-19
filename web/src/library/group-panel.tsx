@@ -75,7 +75,9 @@ function PacksOf({ group, saved: { packs, firstPacks } }: PacksOfProps) {
         {firstPacks.map(({ id, name, assets }) => (
           <li key={id}>
             <NarrowTo to={{ kind: "pack", value: id }} className="named-count">
-              <bdi title={name}>{name}</bdi>
+              <bdi className="two-lines" title={name}>
+                {name}
+              </bdi>
               <span className="quiet">{formatCount(assets, "Asset")}</span>
             </NarrowTo>
           </li>

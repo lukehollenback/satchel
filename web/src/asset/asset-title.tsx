@@ -40,7 +40,9 @@ export function AssetPlace({ asset }: { readonly asset: AssetDetailsView }) {
       <div className="with-info">
         <NarrowTo to={pack} className="asset-pack">
           <Glyph name="pack" label="Pack" />
-          <bdi title={packName}>{packName}</bdi>
+          <bdi className="two-lines" title={packName}>
+            {packName}
+          </bdi>
         </NarrowTo>
         <InfoButton info={pack} name={packName} />
       </div>
@@ -49,13 +51,17 @@ export function AssetPlace({ asset }: { readonly asset: AssetDetailsView }) {
           {vendor !== null && (
             <NarrowTo to={{ kind: "vendor", value: vendor.id }} className="chip">
               <Glyph name="vendor" label="Vendor" />
-              <bdi title={vendor.name}>{vendor.name}</bdi>
+              <bdi className="two-lines" title={vendor.name}>
+                {vendor.name}
+              </bdi>
             </NarrowTo>
           )}
           {collection !== null && (
             <NarrowTo to={{ kind: "collection", value: collection.id }} className="chip">
               <Glyph name="collection" label="Collection" />
-              <bdi title={collection.name}>{collection.name}</bdi>
+              <bdi className="two-lines" title={collection.name}>
+                {collection.name}
+              </bdi>
             </NarrowTo>
           )}
         </div>

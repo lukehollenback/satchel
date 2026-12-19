@@ -586,6 +586,16 @@ button:is(:disabled, [aria-disabled="true"]) {
   white-space: nowrap;
 }
 
+/* A long name that its tooltip or its own panel has whole. */
+.two-lines {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 /* A word that is longer than the line goes on anywhere. */
 .file-name {
   overflow-wrap: anywhere;

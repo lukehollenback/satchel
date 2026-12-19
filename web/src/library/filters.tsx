@@ -28,6 +28,7 @@ import {
   POLICY_RESULT_LABELS,
   STATUS_LABELS,
 } from "../words.ts";
+import { ChoiceName } from "./choice-name.tsx";
 import { NamedField, PackField, TagField } from "./filter-fields.tsx";
 import type { NameOf } from "./use-names.ts";
 
@@ -363,7 +364,7 @@ function Choices<T extends string>(props: ChoicesProps<T>) {
             }}
           >
             <Glyph name={glyph} />
-            <span dir="auto">{label}</span>{" "}
+            <ChoiceName>{label}</ChoiceName>{" "}
             <span className="number">{counts !== null && formatNumber(count)}</span>
           </button>
         );
@@ -395,7 +396,7 @@ function Given<T extends string>({
       }}
     >
       <Glyph name={glyph} />
-      <span dir="auto">{label}</span> <Glyph name="close" label="Remove" />
+      <ChoiceName>{label}</ChoiceName> <Glyph name="close" label="Remove" />
     </button>
   ));
 }

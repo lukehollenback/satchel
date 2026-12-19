@@ -260,6 +260,52 @@ test("AC-U218 more chips than fit are one row and can all be reached", TEST_TIME
   }
 });
 
+test("AC-U217 AC-U218 a long name has two lines in the filters and one in a chip", {
+  ...TEST_TIMEOUT,
+}, async (t) => {
+  const site = await openSite(t);
+  const long = "The_Long_Name of Something ".repeat(12).trim().slice(0, 300);
+  const tag = long.slice(0, 90).trim();
+  const castle = await addPack(site.ctx, "Castle", plainAssets(3), { vendor: "Stone Works" });
+  const other = await addPack(site.ctx, long, plainAssets(4), { vendor: long, tags: [tag] });
+  for (const viewport of [DESKTOP, PHONE]) {
+    const page = await site.open(`/?packId=${castle}&packId=${other}`, { viewport });
+    const chips = chipsOf(page);
+    const bar = page.locator(".bar");
+    await button(chips, "Remove Castle").waitFor();
+    await button(chips, `Remove ${long}`).waitFor();
+    const { height } = await boxOf(bar);
+    for (const chip of await chips.getByRole("listitem").all()) {
+      assert.ok((await boxOf(chip)).width <= 220);
+    }
+    await page.goto(`/?packId=${castle}&packId=${other}&tag=${tag}&tagMode=any`);
+    await button(chips, `Remove ${tag}`).waitFor();
+    await button(chips, `Remove ${long}`).waitFor();
+    assert.equal((await boxOf(bar)).height, height);
+
+    if (viewport === PHONE) await button(page, /^Filters/).click();
+    const short = groupOf(page, "Vendor").getByRole("button", { name: /^Stone Works/ });
+    const { height: one } = await boxOf(short.locator(".two-lines"));
+    for (const [group, name, end] of [
+      ["Vendor", long, ".number"],
+      ["Pack", long, ".glyph >> nth=1"],
+      ["Tags", tag, ".glyph >> nth=1"],
+    ] as const) {
+      const choice = groupOf(page, group).getByRole("button", { name });
+      await choice.scrollIntoViewIfNeeded();
+      const text = choice.locator(".two-lines");
+      assert.equal(await text.getAttribute("title"), name);
+      const { y, height: two } = await boxOf(text);
+      assert.equal(Math.round(two), Math.round(2 * one), `${group} at ${viewport.width} px`);
+      for (const beside of [choice.locator(".glyph").first(), choice.locator(end)]) {
+        const box = await boxOf(beside);
+        assert.ok(box.y >= y - 1 && box.y + box.height <= y + one + 1, "It is at the first line.");
+      }
+    }
+    await page.close();
+  }
+});
+
 test("AC-U26 AC-U218 a narrowed list begins at the top, and back is where a person was", {
   ...TEST_TIMEOUT,
 }, async (t) => {
