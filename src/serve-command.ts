@@ -98,13 +98,14 @@ function createServerCompanion(
   });
   /** A request can go on after its connection is closed, and then it still uses the database. */
   const answering = new Set<Promise<Response>>();
+  const limits = new WeakMap<Incoming, ArrivalLimit>();
   const listener = getRequestListener(
     (request, env) => {
       const bindings = env as HttpBindings;
       const { pathname } = new URL(request.url);
-      const isFile = isFileOfUpload({ method: request.method, path: pathname });
-      if (!isFile) limitArrival(bindings, arrivalMs);
-      throwRestAway(bindings, isFile ? restMs : null);
+      if (isFileOfUpload({ method: request.method, path: pathname })) {
+        limits.get(bindings.incoming)?.allowFile();
+      }
       const answer = Promise.resolve(app.fetch(request, bindings));
       answering.add(answer);
       const forget = (): void => void answering.delete(answer);
@@ -112,7 +113,7 @@ function createServerCompanion(
       return answer;
     },
     {
-      // It would close the connection after half a second, whatever is left (`throwRestAway`).
+      // It would close the connection after half a second, whatever is left (`limitArrival`).
       autoCleanupIncoming: false,
       // The app answers its own errors, so only what never reached it comes here.
       errorHandler: (error) => {
@@ -122,7 +123,16 @@ function createServerCompanion(
       },
     },
   );
-  const server = createServer(SERVER_TIMEOUTS, listener);
+  const server = createServer(SERVER_TIMEOUTS, (incoming, outgoing) => {
+    // Before the listener, which answers a malformed request without asking anybody (AC-U58).
+    limits.set(incoming, limitArrival({ incoming, outgoing }, { arrivalMs, restMs }));
+    return listener(incoming, outgoing);
+  });
+  // Node would answer this one by itself, and let the rest of it take for ever.
+  server.on("checkExpectation", (incoming, outgoing) => {
+    limitArrival({ incoming, outgoing }, { arrivalMs, restMs });
+    outgoing.writeHead(417).end();
+  });
 
   return {
     async start(watching) {
@@ -160,35 +170,47 @@ function createServerCompanion(
   };
 }
 
-/** Ends a request that is not there in time, as Node does it, whatever is waiting for the rest. */
-function limitArrival({ incoming, outgoing }: HttpBindings, arrivalMs: number): void {
-  const timer = globalThis.setTimeout(() => {
+type Incoming = HttpBindings["incoming"];
+
+interface ArrivalLimit {
+  /** Lets it take as long as it needs until it is answered, because it is a file of an upload. */
+  readonly allowFile: () => void;
+}
+
+/**
+ * Ends a request that is not there in time, as Node does it, whatever is waiting for the rest. What
+ * is left of a body once it was answered is read, and nothing of it is kept. A connection that is
+ * closed with unread data in it is reset, and then the answer can be lost on its way (AC-U119).
+ */
+function limitArrival(
+  { incoming, outgoing }: HttpBindings,
+  { arrivalMs, restMs }: Readonly<Record<"arrivalMs" | "restMs", number>>,
+): ArrivalLimit {
+  const end = (): void => {
     if (incoming.complete) return;
     const { socket } = incoming;
     // It can be answered already, when the answer did not need the rest.
     if (!outgoing.headersSent) socket.write(LATE_ANSWER);
     socket.destroySoon();
-  }, arrivalMs);
+  };
   // A request whose body was refused early may never say that it closed, and nothing waits for it.
-  timer.unref();
+  const endAfter = (ms: number) => globalThis.setTimeout(end, ms).unref();
+  let timer = endAfter(arrivalMs);
+  let isFile = false;
   incoming.once("close", () => clearTimeout(timer));
-}
-
-/**
- * Reads what is left of a body once it was answered, and keeps nothing of it. A connection that is
- * closed with unread data in it is reset, and then the answer can be lost on its way (AC-U119).
- * `limitMs` is null when something else ends a request that takes too long.
- */
-function throwRestAway({ incoming, outgoing }: HttpBindings, limitMs: number | null): void {
   outgoing.once("finish", () => {
     if (incoming.readableEnded || incoming.destroyed) return;
     // Nobody reads the stream that these fill.
     incoming.removeAllListeners("data");
     incoming.resume();
-    if (limitMs === null) return;
-    const timer = globalThis.setTimeout(() => incoming.socket.destroySoon(), limitMs).unref();
-    incoming.once("close", () => clearTimeout(timer));
+    if (isFile) timer = endAfter(restMs);
   });
+  return {
+    allowFile: () => {
+      clearTimeout(timer);
+      isFile = true;
+    },
+  };
 }
 
 /** Says where the server is, and who can use it. */
