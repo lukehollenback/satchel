@@ -6,6 +6,7 @@ import type { BlockReason } from "../rules/policy.ts";
 import { choosePreviewFile, isPixelArt } from "../rules/previews.ts";
 import { inChunks } from "./chunks.ts";
 import { selectCopyMark, toCopyMark } from "./copy-mark.ts";
+import type { Notices } from "./inbox.ts";
 import type { LicenseState } from "./licenses.ts";
 import type { OpenPolicy } from "./policy-judge.ts";
 
@@ -34,12 +35,15 @@ export interface AssetCard {
   readonly blockedBy: readonly BlockReason[] | null;
   /** True when an agent chose the name and no person has accepted it. */
   readonly isAgentNamed: boolean;
+  /** Whether the asset itself has a notice (spec §11.1), because one of its files is gone. */
+  readonly hasNotice: boolean;
 }
 
 /** Loads what a card shows, in the given order. An asset that is gone by now is left out. */
 export async function loadCards(
   ctx: Context,
   assets: readonly { readonly id: string }[],
+  { hasMissingFiles }: Pick<Notices, "hasMissingFiles">,
   policy: OpenPolicy | null = null,
 ): Promise<readonly AssetCard[]> {
   const cards = new Map<string, AssetCard>();
@@ -49,11 +53,19 @@ export async function loadCards(
       chunk.map((asset) => asset.id),
       policy,
     )) {
-      cards.set(card.id, card);
+      // A dismissal of the notice is about the whole pack.
+      const hasNotice = card.hasNotice && hasMissingFiles(card.packId);
+      cards.set(card.id, { ...card, hasNotice });
     }
   }
   return assets.flatMap(({ id }) => cards.get(id) ?? []);
 }
+
+/** The index holds only the files that are gone, and an animation can have thousands of others. */
+const IS_FILE_MISSING = sql<number>`(assets.status <> 'ignored' AND EXISTS (
+  SELECT 1 FROM files AS gone INDEXED BY files_missing
+  WHERE gone.missing = 1 AND gone.pack_id = assets.pack_id AND gone.asset_id = assets.id
+))`;
 
 async function loadChunk(
   ctx: Context,
@@ -88,6 +100,7 @@ async function loadChunk(
       "provenance.source",
       "provenance.accepted_at",
       selectCopyMark(sql.ref("asset_search.license_id")).as("copyMark"),
+      IS_FILE_MISSING.as("isFileMissing"),
     ])
     .where("assets.id", "in", ids)
     .execute();
@@ -119,6 +132,7 @@ async function loadChunk(
       hasLicenseCopy: toCopyMark(row.copyMark),
       blockedBy: policy === null ? null : policy.judge.judge(row.licenseId, row.licenseState),
       isAgentNamed: row.source === "agent" && row.accepted_at === null,
+      hasNotice: row.isFileMissing === 1,
     };
   });
 }

@@ -314,7 +314,7 @@ test("AC-Q18 another policy and an edit of one need no new count of the matches"
       await foretellPolicy(hooked, { rules: {}, allowUnconfirmed: true });
       await listPolicies(hooked);
     });
-    assert.equal(statements.filter((text) => /GROUP BY/i.test(text)).length, 1);
+    assert.equal(statements.filter((text) => /FROM asset_search AS s\b.*GROUP BY/is.test(text)).length, 1);
   }));
 
 test("the starter policies have the rules of the spec, and one is the default", () =>

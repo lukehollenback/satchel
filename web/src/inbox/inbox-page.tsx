@@ -17,6 +17,11 @@ const LICENSE_TYPES: ReadonlySet<InboxItemView["type"]> = new Set([
   "license-copy",
 ]);
 
+const PACK_TYPES: ReadonlySet<InboxItemView["type"]> = new Set([
+  "file-missing",
+  "ready-for-review",
+]);
+
 /** The one place for what only a person can do, and what happened lately (spec §11.1). */
 export function InboxPage() {
   // It follows the library at once, because an item that is settled must not wait here (spec §11).
@@ -41,7 +46,7 @@ function Work({ items, tell }: { readonly items: Inbox["items"]; readonly tell: 
   const held = new Set(
     items.flatMap((item) => (item.type === "possible-update" ? [item.archiveId] : [])),
   );
-  const count = items.filter((item) => item.needsPerson).length;
+  const count = items.length;
   const work = keepOpen(items, choices);
 
   const show = (item: InboxItemView) => (
@@ -54,6 +59,7 @@ function Work({ items, tell }: { readonly items: Inbox["items"]; readonly tell: 
     />
   );
   const isOfLicenses = ({ type }: InboxItemView): boolean => LICENSE_TYPES.has(type);
+  const isOfPacks = ({ type }: InboxItemView): boolean => PACK_TYPES.has(type);
   return (
     <>
       <p className="quiet">
@@ -61,13 +67,11 @@ function Work({ items, tell }: { readonly items: Inbox["items"]; readonly tell: 
           ? "Nothing needs you. New imports and questions will show up here."
           : `${formatCount(count, "thing")} ${count === 1 ? "needs" : "need"} you.`}
       </p>
-      <Group title="Licenses">
-        {work.filter((item) => item.needsPerson && isOfLicenses(item)).map(show)}
-      </Group>
+      <Group title="Licenses">{work.filter(isOfLicenses).map(show)}</Group>
       <Group title="Imports">
-        {work.filter((item) => item.needsPerson && !isOfLicenses(item)).map(show)}
+        {work.filter((item) => !isOfLicenses(item) && !isOfPacks(item)).map(show)}
       </Group>
-      <Group title="When You Have Time">{work.filter((item) => !item.needsPerson).map(show)}</Group>
+      <Group title="Packs">{work.filter(isOfPacks).map(show)}</Group>
     </>
   );
 }

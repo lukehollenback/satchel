@@ -28,6 +28,8 @@ export interface PacksTable extends Audited {
   license_id: string | null;
   license_state: Generated<string>;
   entitlement_id: string | null;
+  /** When it last became `analyzed`, and with that ready for a review. Null when it never did. */
+  ready_at: string | null;
   /** The newest copy of the license's text when a person confirmed it. */
   confirmed_copy_id: string | null;
 }
@@ -116,6 +118,8 @@ export interface FilesTable extends Audited {
   /** A JSON list of the pack's files that a model names, because grouping may run again later. */
   texture_refs: string | null;
   missing: Generated<number>;
+  /** When it was last found missing. Null unless it is. */
+  gone_at: string | null;
 }
 
 export interface TagsTable extends Audited {

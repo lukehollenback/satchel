@@ -32,6 +32,7 @@ function partsOf(count: number, perPart: number) {
       hasLicenseCopy: null,
       blockedBy: null,
       isAgentNamed: false,
+      hasNotice: false,
     }),
   );
   return Array.from({ length: Math.ceil(count / perPart) }, (_, n) => ({

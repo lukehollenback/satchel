@@ -93,9 +93,16 @@ export async function setPackStatus(
   packId: string,
   status: PackStatus,
 ): Promise<void> {
+  const stamp = touchStamp(ctx);
   await ctx.db
     .updateTable("packs")
-    .set({ status, ...touchStamp(ctx) })
+    .set({ status, ...stamp })
+    // Only when it becomes ready, because a dismissal of the review holds until then (spec §11.1).
+    .$if(status === "analyzed", (query) =>
+      query.set("ready_at", (eb) =>
+        eb.case().when("status", "=", status).then(eb.ref("ready_at")).else(stamp.updated_at).end(),
+      ),
+    )
     .where("id", "=", packId)
     .execute();
 }

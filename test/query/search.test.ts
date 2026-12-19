@@ -583,6 +583,7 @@ test("a card says what its asset is shown with", () =>
       hasLicenseCopy: false,
       blockedBy: null,
       isAgentNamed: false,
+      hasNotice: false,
     });
     assert.deepEqual(
       [hero?.path, hero?.previewKey, hero?.licenseState, hero?.isPixelArt],

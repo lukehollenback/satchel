@@ -11,6 +11,7 @@ import { ensureSearchIndex } from "../query/search-index.ts";
 import { ImmediateSqliteDialect } from "./immediate-dialect.ts";
 import { initialMigration } from "./migrations/0001-initial.ts";
 import { browseMigration } from "./migrations/0002-browse.ts";
+import { noticesMigration } from "./migrations/0003-notices.ts";
 import { policiesMigration } from "./migrations/0004-policies.ts";
 import type { DatabaseSchema } from "./schema.ts";
 import { seedDatabase } from "./seeds.ts";
@@ -25,6 +26,7 @@ const SEED_ACTOR: Actor = { source: "importer", name: "seed" };
 const MIGRATIONS = {
   "0001-initial": initialMigration,
   "0002-browse": browseMigration,
+  "0003-notices": noticesMigration,
   "0004-policies": policiesMigration,
 };
 

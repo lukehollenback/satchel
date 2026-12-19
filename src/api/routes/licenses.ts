@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 
+import { readNotices } from "../../query/inbox.ts";
 import {
   assignLicense,
   confirmLicense,
@@ -34,7 +35,12 @@ export function addLicenseRoutes(
 ): void {
   api.get("/licenses", async (c) => {
     readQuery(c, noQuerySchema);
-    return c.json({ items: await listLicenses(reading) } satisfies Licenses);
+    const notices = await readNotices(reading);
+    const items = (await listLicenses(reading)).map((license) => ({
+      ...license,
+      notices: notices.ofLicense(license.id).length,
+    }));
+    return c.json({ items } satisfies Licenses);
   });
 
   api.get("/licenses/:id", async (c) => {
@@ -48,7 +54,8 @@ export function addLicenseRoutes(
       ...use,
       ...(documents.get(use.packId) ?? NO_DOCUMENTS),
     }));
-    return c.json({ ...license, uses } satisfies LicenseDetailsView);
+    const notices = (await readNotices(reading)).ofLicense(license.id);
+    return c.json({ ...license, uses, notices } satisfies LicenseDetailsView);
   });
 
   api.post("/licenses", async (c) => {

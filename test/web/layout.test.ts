@@ -31,6 +31,7 @@ const CARD: AssetCardView = {
   hasLicenseCopy: true,
   blockedBy: null,
   isAgentNamed: false,
+  hasNotice: false,
 };
 
 function generatedCards(random: () => number, count: number): readonly AssetCardView[] {
