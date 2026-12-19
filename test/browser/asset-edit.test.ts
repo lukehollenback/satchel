@@ -69,7 +69,7 @@ test("AC-U175 every field of an asset is edited by keyboard alone", TEST_TIMEOUT
     await refreshPackStatus(ctx, packId);
     const { licenseId } = await ensureLicense(ctx, { name: "Zero License" });
     const id = await assetNamed(ctx, "Gate");
-    const page = await site.open(`/packs/${packId}?asset=${id}`, { viewport });
+    const page = await site.open(`/?packId=${packId}&asset=${id}`, { viewport });
     const { keyboard } = page;
     const panel = panelOf(page);
     const form = formIn(panel);
@@ -296,7 +296,10 @@ test(
     await panel.getByRole("heading", { level: 1, name: "Wall" }).waitFor();
     assert.equal(await question.count(), 0);
     await page.goBack();
+    await panel.getByRole("heading", { level: 1, name: "Gate", exact: true }).waitFor();
+    assert.equal(await form.count(), 0, "A form without anything typed is gone (AC-U213).");
 
+    await button(panel, "Edit").click();
     const name = form.getByLabel("Name", { exact: true });
     await name.fill("Old Gate");
     await wall.click();

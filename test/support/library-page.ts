@@ -55,7 +55,8 @@ export async function endSessionAt(page: Page, url: string | RegExp): Promise<vo
   );
 }
 
-const panelNamed = (page: Page, name: string): Locator =>
+/** The panel beside the library, or the sheet over it on a small window. */
+export const panelNamed = (page: Page, name: string): Locator =>
   page
     .getByRole("complementary", { name, exact: true })
     .or(page.getByRole("dialog", { name, exact: true }));
@@ -63,18 +64,27 @@ const panelNamed = (page: Page, name: string): Locator =>
 /** The panel of the open asset. */
 export const panelOf = (page: Page): Locator => panelNamed(page, "Asset");
 
-/** The panel of the pack whose page is shown. */
 export const packPanelOf = (page: Page): Locator => panelNamed(page, "Pack");
 
-/** The button in the head of a pack that opens and closes its panel. */
-export const infoOf = (page: Page): Locator =>
-  page.locator(".pack-head").getByRole("button", { name: "Info", exact: true });
+/** What opens and closes the panel of something in the library, such as "pack:<id>". */
+export const openerOf = (page: Page, info: string): Locator =>
+  page.getByRole("main").locator(`[data-info="${info}"]`).first();
 
-/** Opens the panel of the pack whose page is shown, with what is known about it. */
-export async function openInfo(page: Page): Promise<Locator> {
-  await infoOf(page).click();
+/** "Info" on the line of a pack in the library, or of the first one. */
+export const infoOf = (page: Page, name?: string): Locator =>
+  page
+    .locator(".shelf-line")
+    .getByRole("button", { name: name === undefined ? /^Info About / : `Info About ${name}` })
+    .first();
+
+/** The library with one pack alone, and its info beside it. */
+export const pathOfInfo = (packId: string): string => `/?packId=${packId}&info=pack:${packId}`;
+
+/** Opens the info of a pack that is in the library, with what is known about it. */
+export async function openInfo(page: Page, name?: string): Promise<Locator> {
+  await infoOf(page, name).click();
   const panel = packPanelOf(page);
-  await panel.getByRole("button", { name: "Close", exact: true }).waitFor();
+  await panel.getByRole("heading", { level: 1 }).waitFor();
   return panel;
 }
 

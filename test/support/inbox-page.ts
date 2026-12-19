@@ -21,8 +21,7 @@ export const itemOf = (page: Page, title: string, text: string | RegExp = ""): L
     .filter({ hasText: text });
 export const button = (within: Page | Locator, name: string | RegExp) =>
   within.getByRole("button", { name });
-export const told = (page: Page, text: string | RegExp) =>
-  page.getByRole("main").getByRole("status").getByText(text);
+export const told = (page: Page, text: string | RegExp) => page.getByRole("status").getByText(text);
 export const poll = (page: Page) => page.clock.fastForward(POLL_MS);
 
 /** Lets a request wait until the test says how it ends. */

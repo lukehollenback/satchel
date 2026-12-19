@@ -31,9 +31,9 @@ export function AssetTitle({ asset, isEditing }: AssetTitleProps) {
   );
 }
 
-/** The pack that the asset belongs to (AC-U178). */
+/** Where the asset belongs: its pack, and whose and what collection that is (AC-U178). */
 export function AssetPlace({ asset }: { readonly asset: AssetDetailsView }) {
-  const { packId, packName } = asset;
+  const { packId, packName, vendor, collection } = asset;
   const pack = { kind: "pack", value: packId } as const;
   return (
     <div className="asset-place">
@@ -44,6 +44,22 @@ export function AssetPlace({ asset }: { readonly asset: AssetDetailsView }) {
         </NarrowTo>
         <InfoButton info={pack} name={packName} />
       </div>
+      {(vendor !== null || collection !== null) && (
+        <div className="facts">
+          {vendor !== null && (
+            <NarrowTo to={{ kind: "vendor", value: vendor.id }} className="chip">
+              <Glyph name="vendor" label="Vendor" />
+              <bdi title={vendor.name}>{vendor.name}</bdi>
+            </NarrowTo>
+          )}
+          {collection !== null && (
+            <NarrowTo to={{ kind: "collection", value: collection.id }} className="chip">
+              <Glyph name="collection" label="Collection" />
+              <bdi title={collection.name}>{collection.name}</bdi>
+            </NarrowTo>
+          )}
+        </div>
+      )}
     </div>
   );
 }

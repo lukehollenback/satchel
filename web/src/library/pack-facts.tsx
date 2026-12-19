@@ -11,7 +11,7 @@ import { NarrowTo } from "./narrow-to.tsx";
 export function PackFacts({ pack }: { readonly pack: PackDetailsView }) {
   const { vendor, collection, version, license } = pack;
   return (
-    <dl className="rows">
+    <dl className="rows known-facts">
       {vendor !== null && (
         <NamedFact label="Vendor" info={{ kind: "vendor", value: vendor.id }} name={vendor.name} />
       )}
@@ -66,7 +66,7 @@ function NamedFact({ label, info, name, children }: NamedFactProps) {
       <dt>{label}</dt>
       <dd>
         <NarrowTo to={info} className="named">
-          <bdi>{name}</bdi>
+          <bdi title={name}>{name}</bdi>
         </NarrowTo>
         {children}
       </dd>

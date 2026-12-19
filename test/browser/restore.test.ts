@@ -17,7 +17,7 @@ import {
   poll,
   told,
 } from "../support/inbox-page.ts";
-import { NO_PREVIEW, openInfo, packPanelOf, untilFocused } from "../support/library-page.ts";
+import { NO_PREVIEW, packPanelOf, pathOfInfo, untilFocused } from "../support/library-page.ts";
 import { sidecarJson } from "../support/sidecars.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -276,16 +276,15 @@ test("AC-U205 at most 20 packs are selected at once", TEST_TIMEOUT, async (t) =>
   assert.equal(await checked.count(), 20);
 });
 
-test("AC-U206 a pack is restored from its own page", TEST_TIMEOUT, async (t) => {
+test("AC-U206 a pack is restored from its own panel", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const castle = await addClaimed(site, "Castle");
   await addClaimed(site, "Cave");
-  const page = await site.open(`/packs/${castle}`, { expected: [NO_PREVIEW] });
+  const page = await site.open(pathOfInfo(castle), { expected: [NO_PREVIEW] });
   const notice = itemOf(page, TITLE);
   await notice.waitFor();
   assert.deepEqual(await notice.locator(".notice-acts > *").allTextContents(), ["Restore"]);
   assert.equal(await notice.locator(".fact").count(), 0);
-  await openInfo(page);
   assert.equal(await button(page, "Restore from Sidecar").count(), 0);
   await button(notice, "Restore").click();
   await button(notice, "Restore 1 Pack").click();

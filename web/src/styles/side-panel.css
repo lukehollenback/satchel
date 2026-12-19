@@ -54,6 +54,32 @@
   text-decoration: underline;
 }
 
+/* A long name takes two lines, and its own panel has all of it. */
+.asset-place bdi,
+.named > bdi,
+.named-count > bdi {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* "Info" stands beside the name, also when more is known below that. */
+.known-facts > .kv {
+  --label: 84px;
+  align-items: start;
+}
+
+.known-facts > .kv > dd:not(.end) {
+  min-height: 28px;
+  padding-block: 5px;
+}
+
+.known-facts .named {
+  display: block;
+}
+
 /* A name in a list, with how much of it there is. */
 .named-count {
   flex: 1;
@@ -117,9 +143,31 @@
     min-height: 40px;
   }
 
-  .named {
-    display: inline-flex;
+  /* The names are short enough to stay beside their labels, and "Info" is at the edge. */
+  .known-facts > .kv {
+    grid-template-columns: var(--label) minmax(0, 1fr) auto;
+    margin-right: -14px;
+  }
+
+  .known-facts > .kv > dt,
+  .known-facts > .kv > dd:not(.end) {
+    min-height: 44px;
+  }
+
+  .known-facts > .kv > dd:not(.end) {
+    grid-area: auto;
+    padding-block: 0;
+  }
+
+  /* A value that cannot be pressed begins on the line of its label. */
+  .known-facts > .kv:not(:has(.named)) > dd {
+    padding-block: 13px;
+  }
+
+  .known-facts .named {
+    display: flex;
     align-items: center;
+    min-height: 44px;
   }
 
   #root:has(> .side-panel) {

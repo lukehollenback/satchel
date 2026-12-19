@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 
-import type { NamedGroup } from "../../../src/api/contract.ts";
+import type { NamedGroup, PackGroup } from "../../../src/api/contract.ts";
 import { Failed, Loaded } from "../page.tsx";
 import { type OpenPanel, SidePanel } from "../side-panel.tsx";
 import { useEditState } from "../use-edit.ts";
@@ -8,6 +8,7 @@ import { formatCount, INFO_LABELS } from "../words.ts";
 import { type Group, useGroup } from "./group.ts";
 import { GroupEdit } from "./group-edit.tsx";
 import { InfoTitle } from "./info-title.tsx";
+import { NarrowTo } from "./narrow-to.tsx";
 
 export interface GroupPanelProps extends OpenPanel {
   readonly group: Group;
@@ -15,7 +16,7 @@ export interface GroupPanelProps extends OpenPanel {
 
 /** What is known about a collection, a vendor or a tag, or its name as a field (AC-U191, AC-U231). */
 export function GroupPanel({ group, ...open }: GroupPanelProps) {
-  const query = useGroup<NamedGroup>(group);
+  const query = useGroup<NamedGroup | PackGroup>(group);
   const { data } = query;
   const { isOpen: isEditing, open: startEditing } = useEditState(data?.id ?? "");
   const hadFocus = useRef(false);
@@ -42,7 +43,7 @@ export function GroupPanel({ group, ...open }: GroupPanelProps) {
       {data !== undefined && <Failed query={query} />}
       <Loaded query={query}>
         {(saved) =>
-          isEditing && (
+          isEditing ? (
             <GroupEdit
               key={saved.id}
               group={group}
@@ -50,9 +51,43 @@ export function GroupPanel({ group, ...open }: GroupPanelProps) {
               label={`Edit ${label}`}
               hadFocus={hadFocus}
             />
+          ) : (
+            "firstPacks" in saved && <PacksOf group={group} saved={saved} />
           )
         }
       </Loaded>
     </SidePanel>
+  );
+}
+
+interface PacksOfProps {
+  readonly group: Group;
+  readonly saved: PackGroup;
+}
+
+/** The first packs by name. All of them are in the library that is narrowed to the group. */
+function PacksOf({ group, saved: { packs, firstPacks } }: PacksOfProps) {
+  if (firstPacks.length === 0) return null;
+  return (
+    <section>
+      <h2>Packs</h2>
+      <ul className="file-list">
+        {firstPacks.map(({ id, name, assets }) => (
+          <li key={id}>
+            <NarrowTo to={{ kind: "pack", value: id }} className="named-count">
+              <bdi title={name}>{name}</bdi>
+              <span className="quiet">{formatCount(assets, "Asset")}</span>
+            </NarrowTo>
+          </li>
+        ))}
+      </ul>
+      {packs > firstPacks.length && (
+        <div className="panel-links">
+          <NarrowTo to={group} className="plain">
+            Show All
+          </NarrowTo>
+        </div>
+      )}
+    </section>
   );
 }

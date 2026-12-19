@@ -20,10 +20,10 @@ import {
   drawn,
   endSessionAt,
   NO_PREVIEW,
-  openInfo,
   packPanelOf,
   panelOf,
   passUntil,
+  pathOfInfo,
   untilFocused,
 } from "../support/library-page.ts";
 import { addPack } from "../support/licenses.ts";
@@ -184,13 +184,13 @@ test("AC-U201 a review is not repeated after a login", TEST_TIMEOUT, async (t) =
   assert.deepEqual(await statuses(site), { Castle: "reviewed", Cave: "analyzed" });
 });
 
-test("AC-U203 on its page only that pack is marked as reviewed", TEST_TIMEOUT, async (t) => {
+test("AC-U203 in its panel only that pack is marked as reviewed", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const { ctx } = site;
   const castle = await addReady(site, "Castle");
   const cave = await addPack(ctx, "Cave", ["Elm"]);
   await setPackStatus(ctx, cave, "analyzed");
-  const page = await site.open(`/packs/${castle}`, { expected: [NO_PREVIEW] });
+  const page = await site.open(pathOfInfo(castle), { expected: [NO_PREVIEW] });
   const notice = itemOf(page, TITLE);
   assert.equal(await notice.locator(".fact").count(), 0);
   await button(notice, "Mark as Reviewed").click();
@@ -209,15 +209,16 @@ test("AC-U203 on its page only that pack is marked as reviewed", TEST_TIMEOUT, a
   await inPanel.getByRole("link", { name: "Open" }).waitFor();
   assert.equal(await button(inPanel, "Mark as Reviewed").count(), 0);
   await inPanel.getByRole("link", { name: "Open" }).click();
-  await page.waitForURL(`**/packs/${cave}`);
+  await packPanelOf(page).getByRole("heading", { level: 1, name: "Cave" }).waitFor();
+  assert.equal(await panelOf(page).count(), 0);
   await button(itemOf(page, TITLE), "Mark as Reviewed").waitFor();
 });
 
-test("AC-U203 the page of a pack reviews what it shows", TEST_TIMEOUT, async (t) => {
+test("AC-U203 the panel of a pack reviews what it shows", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const castle = await addReady(site, "Castle");
   const page = await site.open("about:blank", { expected: [NO_PREVIEW, /409 \(Conflict\)/] });
-  // The notice can be newer than the rest of the page.
+  // The notice can be newer than the rest of the panel.
   let shown: string | undefined;
   await page.route(`**/api/v1/packs/${castle}`, async (route) => {
     const response = await route.fetch();
@@ -230,7 +231,7 @@ test("AC-U203 the page of a pack reviews what it shows", TEST_TIMEOUT, async (t)
     );
     await route.fulfill({ json: { ...pack, notices } });
   });
-  await page.goto(`${site.address}/packs/${castle}`);
+  await page.goto(`${site.address}${pathOfInfo(castle)}`);
   const asked = page.waitForRequest(REVIEWED);
   await button(itemOf(page, TITLE), "Mark as Reviewed").click();
   assert.deepEqual((await asked).postDataJSON(), { packs: [{ id: castle, revision: shown }] });
@@ -244,29 +245,25 @@ for (const width of [1440, 390]) {
       const site = await openSite(t);
       const castle = await addPack(site.ctx, "Castle");
       const viewport = { width, height: 844 };
-      const page = await site.open(`/packs/${castle}`, { viewport, expected: [NO_PREVIEW] });
+      const page = await site.open(pathOfInfo(castle), { viewport, expected: [NO_PREVIEW] });
       const changes = countChanges(page);
-      const head = page.locator(".pack-head");
-      const info = packPanelOf(page);
-      // On a phone the panel lies over the head, so only one of the two can be pressed at a time.
-      const isSheet = width <= 900;
-      if (!isSheet) await openInfo(page);
+      const panel = packPanelOf(page);
       for (const [name, other, status] of [
         ["Mark as Reviewed", "Send Back to Agents", "reviewed"],
         ["Send Back to Agents", "Mark as Reviewed", "imported"],
       ] as const) {
-        const [from, to] = name === "Mark as Reviewed" ? [head, info] : [info, head];
-        if (isSheet && from === info) await openInfo(page);
-        const box = await boxOf(button(from, name));
+        await button(panel, name).scrollIntoViewIfNeeded();
+        await drawn(page);
+        const box = await boxOf(button(panel, name));
         // Two clicks and no double click, as from a finger that is slow.
         const place = [box.x + box.width / 2, box.y + box.height / 2] as const;
         await page.mouse.click(...place);
-        if (isSheet && to === info) await button(from, name).waitFor({ state: "detached" });
-        else await button(to, other).waitFor();
+        await button(panel, other).waitFor();
         await page.mouse.click(...place);
         await Promise.all([page.waitForResponse("**/api/v1/activity"), poll(page)]);
         await drawn(page);
         assert.equal((await statuses(site)).Castle, status);
+        assert.equal(await panel.count(), 1);
       }
       assert.equal(changes.length, 2);
     },
@@ -336,52 +333,51 @@ test("AC-U201 a review that was answered in the end is no longer lost", TEST_TIM
   await told(page, "1 pack was marked as reviewed.").waitFor();
 });
 
-test("AC-U203 the page of a pack marks it and sends it back", TEST_TIMEOUT, async (t) => {
+test("AC-U203 the panel of a pack marks it and sends it back", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const castle = await addPack(site.ctx, "Castle");
-  const page = await site.open(`/packs/${castle}`, { expected: [/409 \(Conflict\)/, NO_PREVIEW] });
-  const head = page.locator(".pack-title");
-  const names = () => head.getByRole("button").allTextContents();
-  const mark = button(head, "Mark as Reviewed");
-  const about = packPanelOf(page);
-  const sendBack = button(about, "Send Back to Agents");
+  const page = await site.open(pathOfInfo(castle), {
+    expected: [/409 \(Conflict\)/, NO_PREVIEW],
+  });
+  const panel = packPanelOf(page);
+  const mark = button(panel, "Mark as Reviewed");
+  const sendBack = button(panel, "Send Back to Agents");
   await mark.waitFor();
-  await openInfo(page);
-  await about.getByText("Imported", { exact: true }).first().waitFor();
+  await panel.getByText("Imported", { exact: true }).first().waitFor();
   assert.equal(await sendBack.count(), 0);
-  assert.deepEqual(await names(), ["Edit", "Info", "Mark as Reviewed"]);
 
-  // It is another pack by now than the one that the page shows.
+  // It is another pack by now than the one that the panel shows.
   const asked = await hold(page, REVIEWED);
   await mark.click();
   await asked.arrived;
   await rename(site, castle, "Old Castle");
   asked.release();
-  const alert = page.locator(".pack-head").getByRole("alert");
+  const alert = panel.getByRole("alert");
   await alert.getByText("The pack changed meanwhile, so nothing was done.").waitFor();
-  await head.getByRole("heading", { level: 1, name: "Old Castle" }).waitFor();
+  await panel.getByRole("heading", { level: 1, name: "Old Castle" }).waitFor();
   assert.deepEqual(await statuses(site), { "Old Castle": "imported" });
 
   await mark.focus();
   await page.keyboard.press("Enter");
   await sendBack.waitFor();
-  await about.getByText("Reviewed", { exact: true }).waitFor();
-  assert.deepEqual(await names(), ["Edit", "Info"]);
+  await panel.getByText("Reviewed", { exact: true }).waitFor();
+  assert.equal(await mark.count(), 0);
   assert.equal(await page.locator("body:focus").count(), 0);
   assert.deepEqual(await statuses(site), { "Old Castle": "reviewed" });
   await sendBack.press("Enter");
   await mark.waitFor();
-  await untilFocused(about.locator("section").last(), "the part of the review");
+  await untilFocused(panel.locator("section").last(), "the part of the review");
   assert.deepEqual(await statuses(site), { "Old Castle": "imported" });
 
-  // The notice has the one, so the head has only the other.
+  // The notice has the one, so the panel has no second one.
   await setPackStatus(site.ctx, castle, "analyzed");
   await page.reload();
   await button(itemOf(page, TITLE), "Mark as Reviewed").waitFor();
-  assert.deepEqual(await names(), ["Edit", "Info"]);
+  assert.equal(await mark.count(), 1);
   await button(itemOf(page, TITLE), "Dismiss").click();
+  await itemOf(page, TITLE).waitFor({ state: "detached" });
   await mark.waitFor();
-  assert.deepEqual(await names(), ["Edit", "Info", "Mark as Reviewed"]);
-  await button(head, "Edit").click();
+  await button(panel.locator(".side-top"), "Edit").click();
+  await panel.getByRole("form").waitFor();
   assert.equal(await mark.count(), 0);
 });
