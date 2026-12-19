@@ -13,6 +13,7 @@ import {
 import { editRevisionOf, ownTagNames } from "./edit-forms.ts";
 import { NotFoundError } from "./errors.ts";
 import { type InboxItem, type Notices, readNotices } from "./inbox.ts";
+import { type Named, toNamed } from "./named.ts";
 import type { PackStatus } from "./packs.ts";
 import { openPolicy, type PolicyResult } from "./policy-judge.ts";
 
@@ -42,6 +43,9 @@ export interface AssetDetails extends AssetCard {
   readonly license: AppliedLicenseView | null;
   /** The result for the policy that was asked for. */
   readonly policy: PolicyResult | null;
+  /** Those of its pack. */
+  readonly vendor: Named | null;
+  readonly collection: Named | null;
   /** Whether the license is the asset's own and not its pack's. */
   readonly hasOwnLicense: boolean;
   readonly tags: readonly TagView[];
@@ -74,6 +78,10 @@ async function readAsset(
   const asset = await ctx.db
     .selectFrom("assets")
     .innerJoin("packs", "packs.id", "assets.pack_id")
+    .leftJoin("vendors", "vendors.id", "packs.vendor_id")
+    .leftJoin("collections", "collections.id", "packs.collection_id")
+    .select(["vendors.id as vendorId", "vendors.name as vendorName"])
+    .select(["collections.id as collectionId", "collections.name as collectionName"])
     .select(["packs.name as packName", "assets.description", "assets.style", "assets.status"])
     .select(["assets.primary_file_id", "assets.license_id", "packs.license_id as packLicenseId"])
     .where("assets.id", "=", id)
@@ -87,6 +95,8 @@ async function readAsset(
   return {
     ...card,
     packName: asset.packName,
+    vendor: toNamed(asset.vendorId, asset.vendorName),
+    collection: toNamed(asset.collectionId, asset.collectionName),
     description: asset.description,
     style: asset.style,
     status: asset.status as PackStatus,

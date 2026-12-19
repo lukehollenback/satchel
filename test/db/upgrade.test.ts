@@ -10,8 +10,8 @@ import { openDatabase } from "../../src/db/database.ts";
 import { ImmediateSqliteDialect } from "../../src/db/immediate-dialect.ts";
 import { initialMigration } from "../../src/db/migrations/0001-initial.ts";
 import { browseMigration } from "../../src/db/migrations/0002-browse.ts";
-import { assignCollection, getCollection, renameCollection } from "../../src/query/collections.ts";
 import { getPack } from "../../src/query/pack-details.ts";
+import { assignPackGroup, getPackGroup, renamePackGroup } from "../../src/query/pack-groups.ts";
 import { countFacets, searchShelves } from "../../src/query/search.ts";
 import { getTagNamed, removeTag, renameTag } from "../../src/query/tag-edits.ts";
 import { replaceTags } from "../../src/query/tags.ts";
@@ -20,7 +20,14 @@ import { openDatabaseFolder } from "../support/library.ts";
 import { addPack } from "../support/searchable-packs.ts";
 
 const FTS_CONTENT = ["assets_fts_data", "assets_fts_idx", "assets_fts_docsize"];
-const QUERIES = [{}, { query: "oak" }, { query: "nature" }, { query: "l" }, { tags: ["leaf"] }];
+const QUERIES = [
+  {},
+  { query: "oak" },
+  { query: "nature" },
+  { query: "elm works" },
+  { query: "l" },
+  { tags: ["leaf"] },
+];
 
 /** A library as milestone 2 left it: its tables, with the content of a library of today. */
 async function writeMilestoneTwo(file: string, today: string): Promise<void> {
@@ -46,14 +53,20 @@ async function writeMilestoneTwo(file: string, today: string): Promise<void> {
     .pluck()
     .all() as string[];
   for (const table of [...tables, ...FTS_CONTENT]) {
+    // Today's library has no text for the vendor any more.
     const columns = sqlite
-      .prepare("SELECT name FROM pragma_table_info(?, 'main')")
+      .prepare(
+        "SELECT name FROM pragma_table_info(?, 'main') WHERE ? <> 'packs' OR name <> 'vendor'",
+      )
       .pluck()
-      .all(table)
+      .all(table, table)
       .join(", ");
     sqlite.exec(`DELETE FROM main.${table};
       INSERT INTO main.${table} (${columns}) SELECT ${columns} FROM today.${table}`);
   }
+  sqlite.exec(`UPDATE main.packs SET vendor =
+    (SELECT vendors.name FROM today.vendors JOIN today.packs AS now ON now.vendor_id = vendors.id
+     WHERE now.id = packs.id)`);
   // Milestone 2 kept a collection after its last pack had left it.
   sqlite.exec(`INSERT INTO main.collections
     SELECT 'empty', 'Left Behind', 'left-behind', created_at, created_by, updated_at, updated_by
@@ -63,14 +76,18 @@ async function writeMilestoneTwo(file: string, today: string): Promise<void> {
   await db.destroy();
 }
 
+/** The update makes the vendors, so the name of one stands for its id. */
 async function resultsOf(ctx: Context): Promise<unknown> {
-  return Promise.all(
+  const vendors = await ctx.db.selectFrom("vendors").select(["id", "name"]).execute();
+  const names = new Map(vendors.map(({ id, name }) => [id, name]));
+  const results = await Promise.all(
     QUERIES.map(async (filter) => ({
       filter,
       shelves: await searchShelves(ctx, filter, { limit: 50, perShelf: 50 }),
       facets: await countFacets(ctx, filter),
     })),
   );
+  return JSON.parse(JSON.stringify(results), (_, value) => names.get(value) ?? value);
 }
 
 async function listIndexedLicenses({ db }: Context) {
@@ -90,6 +107,7 @@ test("AC-A9 AC-Q8 a library of milestone 2 keeps its search and takes new names"
   ];
   const forest = await addPack(now, "Forest", trees, {
     collection: "Nature",
+    vendor: "Elm Works",
     tags: ["green"],
     license: "confirmed",
   });
@@ -128,8 +146,8 @@ test("AC-A9 AC-Q8 a library of milestone 2 keeps its search and takes new names"
 
   // What a person renames from now on keeps its former name for sidecars.
   const nature = await getPack(ctx, forest);
-  const shown = await getCollection(ctx, nature.collection?.id ?? "");
-  await renameCollection(ctx, { ...shown, name: "Outdoors" });
+  const shown = await getPackGroup(ctx, "collection", nature.collection?.id ?? "");
+  await renamePackGroup(ctx, "collection", { ...shown, name: "Outdoors" });
   await renameTag(ctx, { ...(await getTagNamed(ctx, "leaf")), name: "foliage" });
   const old = await getTagNamed(ctx, "old");
   await removeTag(ctx, { ...old, count: old.assets });
@@ -138,7 +156,7 @@ test("AC-A9 AC-Q8 a library of milestone 2 keeps its search and takes new names"
   assert.deepEqual(await namesFound(ctx, "foliage"), ["Oak"]);
   assert.deepEqual(await namesFound(ctx, "old"), []);
   const importer = withActor(ctx, IMPORTER);
-  await assignCollection(importer, city, "Nature");
+  await assignPackGroup(importer, "collection", city, "Nature");
   const origin = { source: "importer", confidence: null } as const;
   await replaceTags(importer, "pack", [{ id: city, tags: ["leaf", "old"], ...origin }]);
   const later = await getPack(ctx, city);

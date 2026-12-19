@@ -4,6 +4,7 @@ import { test } from "node:test";
 import type { Page, Request } from "playwright-core";
 
 import { ensureLicense } from "../../src/query/licenses.ts";
+import { assignPackGroup } from "../../src/query/pack-groups.ts";
 import { refreshPackStatus, setPackStatus } from "../../src/query/packs.ts";
 import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
 import { openSite, type Site } from "../support/browser.ts";
@@ -95,8 +96,10 @@ const untilGoneFrom = (page: Page, id: string) =>
     return shown.length > 20 && !shown.includes(id);
   }, "the cells there");
 
-async function describePack(site: Site, packId: string, values: Record<string, string>) {
+async function describePack(site: Site, packId: string, about: Record<string, string>) {
+  const { vendor = null, ...values } = about;
   await site.ctx.db.updateTable("packs").set(values).where("id", "=", packId).execute();
+  await assignPackGroup(site.ctx, "vendor", packId, vendor);
 }
 
 test("AC-U95 the page of a pack shows what is known about it", TEST_TIMEOUT, async (t) => {

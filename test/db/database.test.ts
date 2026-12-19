@@ -209,6 +209,7 @@ test("reopening a database file migrates and seeds only once", async () => {
           "0004-editing",
           "0005-policies",
           "0006-backup",
+          "0007-vendors",
         ],
       );
       assert.equal((await second.selectFrom("licenses").select("id").execute()).length, 5);
@@ -409,7 +410,7 @@ test("a file that is no database is closed again when opening it fails", (t) =>
 async function assertOpensWhole(file: string): Promise<void> {
   const db = await openDatabase(file);
   try {
-    assert.equal((await userTables(db)).length, 27);
+    assert.equal((await userTables(db)).length, 28);
     assert.equal((await db.selectFrom("licenses").select("id").execute()).length, 5);
     assert.deepEqual(await db.selectFrom("jobs").selectAll().execute(), []);
   } finally {

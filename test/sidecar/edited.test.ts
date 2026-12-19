@@ -3,11 +3,11 @@ import { test } from "node:test";
 
 import { type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { getAsset } from "../../src/query/asset-details.ts";
-import { getCollection, renameCollection } from "../../src/query/collections.ts";
 import { writeFields } from "../../src/query/fields.ts";
 import { getLicense } from "../../src/query/license-admin.ts";
 import { ensureLicense } from "../../src/query/licenses.ts";
 import { getPack } from "../../src/query/pack-details.ts";
+import { getPackGroup, renamePackGroup } from "../../src/query/pack-groups.ts";
 import { replaceTags } from "../../src/query/tags.ts";
 import { writeZip } from "../support/archives.ts";
 import {
@@ -84,7 +84,7 @@ const packForm = async (ctx: Context, id: string) => {
   const license = pack.license && [pack.license.name, pack.license.state];
   return {
     name,
-    vendor,
+    vendor: vendor?.name ?? null,
     collection: collection?.name,
     description,
     sourceUrl,
@@ -471,8 +471,8 @@ test("AC-D13 AC-D14 sidecars follow a renamed collection, and no folder moves", 
     const before = await filesUnder(lib.config.libraryRoot);
     const { collection } = await getPack(ctx, packId);
     const shown = { id: collection?.id ?? "" };
-    const { revision } = await getCollection(ctx, shown.id);
-    await renameCollection(ctx, { ...shown, revision, name: "Outdoors" });
+    const { revision } = await getPackGroup(ctx, "collection", shown.id);
+    await renamePackGroup(ctx, "collection", { ...shown, revision, name: "Outdoors" });
     await late(sidecarJson(PACK));
     assert.equal((await getPack(ctx, packId)).collection?.name, "Outdoors");
     assert.deepEqual(await filesUnder(lib.config.libraryRoot), before);

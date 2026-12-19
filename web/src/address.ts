@@ -14,7 +14,9 @@ import {
 
 export type { Page };
 
-type FilterFields = Omit<z.output<typeof facetsQuerySchema>, "packId" | "tagMode">;
+/** Several of these can be chosen in the API, and not yet on the pages. */
+type Ids = "packId" | "collectionId" | "vendorId" | "licenseId";
+type FilterFields = Omit<z.output<typeof facetsQuerySchema>, Ids | "tagMode">;
 
 /** What the library or a pack is narrowed to, under the names that the API has. */
 export type LibraryFilter = {
@@ -22,6 +24,7 @@ export type LibraryFilter = {
 } & {
   /** Without it, an asset needs all of the tags. */
   readonly tagMode?: "any";
+  readonly collectionId?: string;
 };
 
 export interface Address {

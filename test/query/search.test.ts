@@ -4,13 +4,16 @@ import { test } from "node:test";
 import { type Context, withActor } from "../../src/context.ts";
 import { InvalidCursorError, type Page } from "../../src/query/cursors.ts";
 import { acceptFields, writeFields } from "../../src/query/fields.ts";
+import { ensureLicense, setAssetLicense } from "../../src/query/licenses.ts";
 import {
   type AssetFilter,
   countFacets,
+  type Facets,
   listPackAssets,
   searchShelves,
 } from "../../src/query/search.ts";
 import { refreshPackSearch } from "../../src/query/search-index.ts";
+import { assetNamed } from "../support/edits.ts";
 import { pick, seededRandom } from "../support/generated-packs.ts";
 import { openTestLibrary } from "../support/library.ts";
 import { addPack } from "../support/searchable-packs.ts";
@@ -60,13 +63,13 @@ test('AC-Q1 stone_wall_02.png matches "stone wall"', () =>
     assert.deepEqual(await find(ctx, { query: "sto wall" }), {});
   }));
 
-test("a search covers names, tags, descriptions, packs, collections and paths", () =>
+test("a search covers names, tags, descriptions, packs, collections, vendors and paths", () =>
   withLibrary(async (ctx) => {
     const packId = await addPack(
       ctx,
       "Castle",
       [{ name: "Gate", paths: ["parts/iron.png"], tags: ["medieval"] }, { name: "Tower" }],
-      { collection: "Kingdoms", tags: ["stylized"] },
+      { collection: "Kingdoms", vendor: "Stonemason", tags: ["stylized"] },
     );
     const { items } = await listPackAssets(ctx, { packId }, { limit: 5 });
     const gate = items.find((asset) => asset.name === "Gate");
@@ -75,7 +78,7 @@ test("a search covers names, tags, descriptions, packs, collections and paths", 
     for (const query of ["gate", "medieval", "slowly", "iron", "parts"]) {
       assert.deepEqual(await find(ctx, { query }), { Castle: ["Gate"] }, query);
     }
-    for (const query of ["castle", "kingdoms", "stylized"]) {
+    for (const query of ["castle", "kingdoms", "stonemason", "stylized"]) {
       assert.equal((await find(ctx, { query })).Castle?.length, 2, query);
     }
   }));
@@ -97,7 +100,7 @@ test("AC-Q2 filters combine with AND, and tags with any", () =>
     });
     const cases: readonly (readonly [AssetFilter, Record<string, string[]>])[] = [
       [{ kinds: ["sprite"] }, { Cave: ["Bat"], Forest: ["Oak", "Rock"] }],
-      [{ kinds: ["sprite", "texture"], packId: forest }, { Forest: ["Moss", "Oak", "Rock"] }],
+      [{ kinds: ["sprite", "texture"], packIds: [forest] }, { Forest: ["Moss", "Oak", "Rock"] }],
       [{ tags: ["tree", "green"] }, { Forest: ["Oak"] }],
       [
         { tags: ["tree", "GREEN"], tagMode: "any" },
@@ -125,7 +128,7 @@ test("AC-Q2 filters combine with AND, and tags with any", () =>
       assert.deepEqual(await find(ctx, filter), expected, JSON.stringify(filter));
     }
     const { id } = await ctx.db.selectFrom("collections").select("id").executeTakeFirstOrThrow();
-    assert.deepEqual(Object.keys(await find(ctx, { collectionId: id })), ["Forest"]);
+    assert.deepEqual(Object.keys(await find(ctx, { collectionIds: [id] })), ["Forest"]);
   }));
 
 test("facets count what each other choice would give", () =>
@@ -153,7 +156,7 @@ test("facets count what each other choice would give", () =>
     const facets = await countFacets(ctx, {
       kinds: ["sprite"],
       licenseStates: ["proposed"],
-      collectionId: id,
+      collectionIds: [id],
     });
     assert.deepEqual([facets.total, facets.packs], [1, 1]);
     assert.deepEqual(facets.kinds, [
@@ -166,6 +169,95 @@ test("facets count what each other choice would give", () =>
     const bat = await countFacets(ctx, { query: "bat", kinds: ["texture"] });
     assert.deepEqual([bat.total, bat.packs], [0, 0]);
     assert.deepEqual(bat.kinds, [{ value: "sprite", count: 1 }]);
+  }));
+
+test("AC-Q19 several ids are either of them, and other filters and choices count as ever", () =>
+  withLibrary(async (ctx) => {
+    const { licenseId: cc0 } = await ensureLicense(ctx, { name: "CC0 1.0" });
+    const forest = await addPack(
+      ctx,
+      "Forest",
+      [{ name: "Oak" }, { name: "Elm" }, { name: "Moss", kind: "texture" }],
+      { collection: "Nature", vendor: "Blue Sky", license: "confirmed" },
+    );
+    // One asset has a license of its own.
+    const elm = await assetNamed(ctx, "Elm");
+    await setAssetLicense(ctx, elm, cc0, "proposed");
+    await refreshPackSearch(ctx, forest);
+    await addPack(ctx, "Desert", [{ name: "Cactus" }], {
+      ...{ collection: "Nature", vendor: "Red Rock", license: "proposed" },
+    });
+    const city = await addPack(ctx, "City", [{ name: "House" }], { vendor: "Red Rock" });
+    await addPack(ctx, "Loose", [{ name: "Cog" }]);
+
+    const all = await countFacets(ctx, {});
+    const idOf = (list: "licenses" | "collections" | "vendors", name: string) =>
+      all[list].find((row) => row.name === name)?.value ?? assert.fail(name);
+    const rows = (list: Facets["vendors"]) => list.map(({ name, count }) => [name, count]).sort();
+    assert.deepEqual(rows(all.vendors), [
+      ["Blue Sky", 3],
+      ["Red Rock", 2],
+    ]);
+    assert.deepEqual(rows(all.collections), [["Nature", 4]]);
+    assert.deepEqual(rows(all.licenses), [
+      ["CC0 1.0", 1],
+      ["MIT License", 3],
+    ]);
+    const [blue, red] = [idOf("vendors", "Blue Sky"), idOf("vendors", "Red Rock")];
+    const nature = idOf("collections", "Nature");
+    const mit = idOf("licenses", "MIT License");
+    assert.equal(idOf("licenses", "CC0 1.0"), cc0);
+
+    const cases: readonly (readonly [AssetFilter, Record<string, string[]>])[] = [
+      [{ vendorIds: [red] }, { City: ["House"], Desert: ["Cactus"] }],
+      [{ vendorIds: [blue, red], kinds: ["texture"] }, { Forest: ["Moss"] }],
+      [{ vendorIds: [red], collectionIds: [nature] }, { Desert: ["Cactus"] }],
+      [{ packIds: [city, forest], vendorIds: [red] }, { City: ["House"] }],
+      [{ licenseIds: [mit] }, { Desert: ["Cactus"], Forest: ["Moss", "Oak"] }],
+      [{ licenseIds: [cc0] }, { Forest: ["Elm"] }],
+      [{ licenseIds: [cc0, mit], query: "forest" }, { Forest: ["Elm", "Moss", "Oak"] }],
+      [{ vendorIds: ["nobody"] }, {}],
+      [{ vendorIds: ["nobody", red], packIds: [city] }, { City: ["House"] }],
+      [{ vendorIds: [], collectionIds: [], packIds: [city], licenseIds: [] }, { City: ["House"] }],
+    ];
+    for (const [filter, expected] of cases) {
+      const label = JSON.stringify(filter);
+      assert.deepEqual(await find(ctx, filter), expected, label);
+      const { total, packs } = await countFacets(ctx, filter);
+      const found = Object.values(expected);
+      assert.deepEqual([total, packs], [found.flat().length, found.length], label);
+    }
+
+    // Each list is counted without its own choice, and with those of the others.
+    const chosen = { vendorIds: [blue], collectionIds: [nature], licenseIds: [mit] };
+    const facets = await countFacets(ctx, chosen);
+    assert.equal(facets.total, 2);
+    assert.deepEqual(rows(facets.vendors), [
+      ["Blue Sky", 2],
+      ["Red Rock", 1],
+    ]);
+    assert.deepEqual(rows(facets.collections), [["Nature", 2]]);
+    assert.deepEqual(rows(facets.licenses), [
+      ["CC0 1.0", 1],
+      ["MIT License", 2],
+    ]);
+    assert.deepEqual(facets.licenseStates, [{ value: "confirmed", count: 2 }]);
+    for (const { value, count } of facets.vendors) {
+      const other = { ...chosen, vendorIds: [value] };
+      assert.equal((await countFacets(ctx, other)).total, count);
+    }
+
+    const within = await listPackAssets(
+      ctx,
+      { packId: forest, licenseIds: [cc0], vendorIds: [blue, red] },
+      { limit: 5 },
+    );
+    assert.deepEqual(
+      within.items.map((asset) => asset.name),
+      ["Elm"],
+    );
+    const elsewhere = { packId: forest, packIds: [city] };
+    assert.deepEqual((await listPackAssets(ctx, elsewhere, { limit: 5 })).items, []);
   }));
 
 /** Packs and assets with many equal names, so that only their ids tell some apart. */
@@ -384,7 +476,10 @@ test("AC-Q3 a cursor of another search or of another list is refused", () =>
       { ...filter, kinds: ["sprite"] },
       { ...filter, licenseStates: ["unknown"] },
       { ...filter, statuses: ["imported"] },
-      { ...filter, collectionId: "another" },
+      { ...filter, collectionIds: ["another"] },
+      { ...filter, vendorIds: ["another"] },
+      { ...filter, licenseIds: ["another"] },
+      { ...filter, packIds: ["another"] },
       { ...filter, tags: ["tree"] },
     ];
     for (const other of others) {
@@ -449,7 +544,7 @@ test("AC-Q5 ignored assets are absent unless asked for", () =>
         Tiles: ["Wall notes"],
       });
     }
-    assert.deepEqual(await find(ctx, { statuses: ["ignored", "reviewed"], packId }), {
+    assert.deepEqual(await find(ctx, { statuses: ["ignored", "reviewed"], packIds: [packId] }), {
       Tiles: ["Wall checked", "Wall notes"],
     });
   }));
@@ -604,12 +699,19 @@ test("a card says what its asset is shown with", () =>
 
 test("a shelf carries its pack's vendor and license", () =>
   withLibrary(async (ctx) => {
-    const packId = await addPack(ctx, "Tiles", [{ name: "One" }], { license: "proposed" });
-    await writeFields(ctx, "pack", packId, { vendor: "Some Studio" });
+    await addPack(ctx, "Tiles", [{ name: "One" }], {
+      license: "proposed",
+      vendor: "Some Studio",
+    });
     await addPack(ctx, "Void", [{ name: "Two" }]);
     const { items } = await searchShelves(ctx, {}, FIRST_PAGE);
     assert.deepEqual(
-      items.map((shelf) => [shelf.vendor, shelf.licenseName, shelf.licenseState, shelf.total]),
+      items.map((shelf) => [
+        shelf.vendor?.name ?? null,
+        shelf.licenseName,
+        shelf.licenseState,
+        shelf.total,
+      ]),
       [
         ["Some Studio", "MIT License", "proposed", 1],
         [null, null, "unknown", 1],

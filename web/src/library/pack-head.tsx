@@ -67,7 +67,7 @@ function Facts({ pack, policy }: JudgedPack) {
       {vendor !== null && (
         <span className="chip">
           <Glyph name="vendor" />
-          <bdi>{vendor}</bdi>
+          <bdi>{vendor.name}</bdi>
         </span>
       )}
       {collection !== null && (

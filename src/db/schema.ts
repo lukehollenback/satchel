@@ -8,7 +8,8 @@ interface Audited {
   updated_by: string;
 }
 
-export interface CollectionsTable extends Audited {
+/** Of the collections and of the vendors. */
+export interface PackGroupsTable extends Audited {
   id: string;
   name: string;
   slug: string;
@@ -17,10 +18,10 @@ export interface CollectionsTable extends Audited {
 export interface PacksTable extends Audited {
   id: string;
   collection_id: string | null;
+  vendor_id: string | null;
   name: string;
   slug: string;
   description: string | null;
-  vendor: string | null;
   source_url: string | null;
   version: string | null;
   root_path: string;
@@ -33,7 +34,7 @@ export interface PacksTable extends Audited {
   /**
    * Another number after each change of a value, a tag, a status, a main file or the assets, which
    * is what a review accepts (spec §10). Triggers of the database raise it, so nothing has to write
-   * it, except when a pack gets another collection.
+   * it, except when a pack gets another collection or vendor.
    */
   revision: Generated<number>;
   /** The newest copy of the license's text when a person confirmed it. */
@@ -374,7 +375,8 @@ export interface JobsTable extends Audited {
 }
 
 export interface DatabaseSchema {
-  collections: CollectionsTable;
+  collections: PackGroupsTable;
+  vendors: PackGroupsTable;
   packs: PacksTable;
   archives: ArchivesTable;
   archive_copies: ArchiveCopiesTable;

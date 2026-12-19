@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Locator, Page } from "playwright-core";
-
-import { getCollection, renameCollection } from "../../src/query/collections.ts";
 import { ensureLicense } from "../../src/query/licenses.ts";
 import { getPack } from "../../src/query/pack-details.ts";
+import { getPackGroup, renamePackGroup } from "../../src/query/pack-groups.ts";
 import { refreshPackStatus } from "../../src/query/packs.ts";
 import { getTagNamed, renameTag } from "../../src/query/tag-edits.ts";
 import { openSite, type Site } from "../support/browser.ts";
@@ -52,10 +51,10 @@ function watchChanges(page: Page): unknown[] {
 /** The values of a pack that a person can edit. */
 async function valuesOf({ ctx }: Site, packId: string) {
   const pack = await getPack(ctx, packId);
-  const { name, vendor, sourceUrl, version, description, status } = pack;
+  const { name, sourceUrl, version, description, status } = pack;
   return {
     name,
-    vendor,
+    vendor: pack.vendor?.name ?? null,
     sourceUrl,
     version,
     description,
@@ -184,7 +183,7 @@ test("AC-U177 what was typed about a pack survives a refusal", TEST_TIMEOUT, asy
   assert.equal((await getPack(site.ctx, packId)).name, "Great Castle");
   await button(form, "Save").click();
   await head.getByRole("heading", { level: 1, name: "Fort" }).waitFor();
-  assert.equal((await getPack(site.ctx, packId)).vendor, "Stone Works");
+  assert.equal((await getPack(site.ctx, packId)).vendor?.name, "Stone Works");
 });
 
 test(
@@ -232,7 +231,7 @@ test(
     await form.waitFor({ state: "detached" });
     const pack = await getPack(site.ctx, packId);
     assert.deepEqual(
-      [pack.description, pack.vendor, pack.sourceUrl],
+      [pack.description, pack.vendor?.name, pack.sourceUrl],
       ["Walls.", "Stone Works", "https://example.com/castle"],
     );
     assert.deepEqual(
@@ -722,8 +721,8 @@ test("AC-U191 a merge that is refused leaves the focus on the name", TEST_TIMEOU
   await button(form, "Save").click();
   const merge = button(form, "Merge With Nature");
   await merge.waitFor();
-  const { revision } = await getCollection(ctx, id);
-  await renameCollection(ctx, { id, revision, name: "Theirs" });
+  const { revision } = await getPackGroup(ctx, "collection", id);
+  await renamePackGroup(ctx, "collection", { id, revision, name: "Theirs" });
   await merge.focus();
   await page.keyboard.press("Enter");
   await form.getByText("Now: Theirs").waitFor();

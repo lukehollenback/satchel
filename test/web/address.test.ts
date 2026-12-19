@@ -76,10 +76,15 @@ test("AC-U16 every address is read back as it was written", () => {
       assert.deepEqual(read(path), address, path);
       assert.equal(writeAddress(read(path)), path);
     }
-    // The API takes the same names and values.
+    // The API takes the same names and values. It can have several collections, and a page has one.
+    const { collectionId, ...others } = filter;
+    const inApi = {
+      ...others,
+      ...(collectionId === undefined ? {} : { collectionId: [collectionId] }),
+    };
     const params = filterParams(filter);
     const query = Object.fromEntries([...params.keys()].map((name) => [name, params.getAll(name)]));
-    assert.deepEqual(facetsQuerySchema.parse(query), filter);
+    assert.deepEqual(facetsQuerySchema.parse(query), inApi);
   }
 });
 

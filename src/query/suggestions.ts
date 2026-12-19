@@ -26,7 +26,7 @@ export async function suggestValues(
 }
 
 const SOURCES = {
-  vendor: sql`SELECT vendor AS name FROM packs`,
+  vendor: sql`SELECT vendors.name FROM packs JOIN vendors ON vendors.id = packs.vendor_id`,
   style: sql`SELECT style AS name FROM assets`,
   collection: sql`
     SELECT collections.name FROM packs JOIN collections ON collections.id = packs.collection_id

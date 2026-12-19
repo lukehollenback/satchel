@@ -21,8 +21,8 @@ export interface AssetForm {
 
 export interface PackForm {
   readonly name: string;
+  /** Its name, as that of the collection. */
   readonly vendor: string | null;
-  /** Its name. */
   readonly collection: string | null;
   readonly description: string | null;
   readonly sourceUrl: string | null;
@@ -74,7 +74,14 @@ export async function loadPackForm(ctx: Context, id: string): Promise<PackForm> 
   const pack = await ctx.db
     .selectFrom("packs")
     .leftJoin("collections", "collections.id", "packs.collection_id")
-    .select(["packs.name", "packs.vendor", "packs.description", "packs.version", "packs.status"])
+    .leftJoin("vendors", "vendors.id", "packs.vendor_id")
+    .select([
+      "packs.name",
+      "vendors.name as vendor",
+      "packs.description",
+      "packs.version",
+      "packs.status",
+    ])
     .select(["packs.source_url", "packs.license_id", "collections.name as collection"])
     .where("packs.id", "=", id)
     .executeTakeFirst();

@@ -54,9 +54,9 @@ import {
   insertPackContents,
   type NewEvidence,
 } from "../query/assets.ts";
-import { findCollection } from "../query/collections.ts";
 import { MAX_JOB_STARTS } from "../query/jobs.ts";
 import { NO_LICENSE_FILES } from "../query/license-copies.ts";
+import { findPackGroup } from "../query/pack-groups.ts";
 import {
   refreshPackStatus,
   TEMP_FOLDER,
@@ -392,7 +392,7 @@ async function checkForUpdate(
 async function chooseFolder({ ctx, target }: ImportRun, sidecar: Sidecar | null): Promise<string> {
   const collectionName = sidecar?.pack.collection;
   const collectionSlug = collectionName
-    ? (await findCollection(ctx, collectionName)).slug
+    ? (await findPackGroup(ctx, "collection", collectionName)).slug
     : target.collectionSlug;
   const packSlug = sidecar ? slugify(sidecar.pack.name) : target.packSlug;
   // A slug can still be a name that Windows reserves, such as `con`.

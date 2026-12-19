@@ -21,7 +21,7 @@ export interface FieldWriteResult {
 
 const ALLOWED_FIELDS: Readonly<Record<FieldEntity, readonly string[]>> = {
   asset: ["name", "description", "kind", "style"],
-  pack: ["name", "description", "vendor", "source_url", "version"],
+  pack: ["name", "description", "source_url", "version"],
 };
 
 /**
@@ -197,7 +197,8 @@ export async function findDecided(
 
 /**
  * Records that the acting party set these fields on each of the entities. `writeFields` does it by
- * itself. Use this for what is not a plain field, such as a status, a collection or a license.
+ * itself. Use this for what is not a plain field, such as a status, a collection, a vendor or
+ * a license.
  */
 export async function recordProvenance(
   ctx: Context,

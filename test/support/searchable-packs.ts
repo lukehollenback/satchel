@@ -1,12 +1,12 @@
 import { type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { insertPackContents } from "../../src/query/assets.ts";
-import { assignCollection } from "../../src/query/collections.ts";
 import {
   ensureLicense,
   type LicenseState,
   setAssetLicense,
   setPackLicense,
 } from "../../src/query/licenses.ts";
+import { assignPackGroup } from "../../src/query/pack-groups.ts";
 import { createStagedPack, type PackStatus } from "../../src/query/packs.ts";
 import { refreshPackSearch } from "../../src/query/search-index.ts";
 import { replaceTags } from "../../src/query/tags.ts";
@@ -26,6 +26,7 @@ export interface AssetSpec {
 
 export interface PackSpec {
   readonly collection?: string;
+  readonly vendor?: string;
   readonly tags?: readonly string[];
   readonly license?: LicenseState;
 }
@@ -35,7 +36,7 @@ export async function addPack(
   person: Context,
   name: string,
   assets: readonly AssetSpec[],
-  { collection, tags, license }: PackSpec = {},
+  { collection, vendor, tags, license }: PackSpec = {},
 ): Promise<string> {
   const ctx = withActor(person, IMPORTER);
   const packId = await createStagedPack(ctx, name, `${name}-${ctx.newId()}`);
@@ -72,7 +73,8 @@ export async function addPack(
     .execute();
   const { licenseId } = await ensureLicense(ctx, { name: "MIT License" });
   if (license) await setPackLicense(ctx, packId, licenseId, license);
-  if (collection) await assignCollection(ctx, packId, collection);
+  if (collection) await assignPackGroup(ctx, "collection", packId, collection);
+  if (vendor) await assignPackGroup(ctx, "vendor", packId, vendor);
   const origin = { source: "importer", confidence: null } as const;
   if (tags) await replaceTags(ctx, "pack", [{ id: packId, tags, ...origin }]);
   for (const [index, asset] of assets.entries()) {

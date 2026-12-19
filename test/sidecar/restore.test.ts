@@ -11,7 +11,7 @@ import { replaceTags } from "../../src/query/tags.ts";
 import { restoreSidecar } from "../../src/sidecar/restore.ts";
 import { parseSidecar } from "../../src/sidecar/schema.ts";
 import { writeZip } from "../support/archives.ts";
-import { editAssetShown, editDetailsShown } from "../support/edits.ts";
+import { editAssetShown, editDetailsShown, editPackShown } from "../support/edits.ts";
 import { mergeShown } from "../support/grouping.ts";
 import {
   archiveRows,
@@ -161,7 +161,8 @@ test("AC-S24 what a sidecar leaves out stays, and only a complete one empties it
   withPack(async ({ ctx, id, restore }) => {
     const agent = withActor(ctx, { source: "agent", name: "indexer" });
     const write = async (): Promise<void> => {
-      await writeFields(ctx, "pack", id, { description: "By a person.", vendor: "Vendor" });
+      await writeFields(ctx, "pack", id, { description: "By a person." });
+      await editPackShown(ctx, id, { vendor: "Vendor" });
       await replaceTags(ctx, "pack", [{ id, tags: ["own"], source: "human", confidence: null }]);
       await writeFields(agent, "pack", id, { version: "2" });
     };

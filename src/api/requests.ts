@@ -55,7 +55,7 @@ function withoutFields(body: unknown, problems: FieldProblems): unknown {
   return { ...edit, fields: Object.fromEntries(fields) };
 }
 
-/** The parts of an edit that have fields. A collection and a tag only have a name. */
+/** The parts of an edit that have fields. Collections, vendors and tags only have a name. */
 const FORM_PARTS: ReadonlySet<unknown> = new Set(["fields", "details", "terms", "entitlement"]);
 
 /** The first problem of each field, or null when something else is wrong, such as an unknown one. */

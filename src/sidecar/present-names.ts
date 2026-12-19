@@ -1,5 +1,6 @@
 import type { Context } from "../context.ts";
 import { readFormerNames } from "../query/former-names.ts";
+import { PACK_GROUP_TABLES, type PackGroupKind } from "../query/pack-groups.ts";
 import { foldName } from "../rules/words.ts";
 import { mapInSteps, type Steps } from "../turns.ts";
 import { type Described, provenanceOf } from "./references.ts";
@@ -9,20 +10,27 @@ import type { Sidecar, SidecarAsset } from "./schema.ts";
 type Meaning = (name: string) => string | null | undefined;
 
 /**
- * The sidecar with the names that its collection and tags have now. A person can have changed them
- * since it was written, and whoever restores it did not type the old ones (spec §6.4, AC-S34). So
+ * The sidecar with the names that its collection, vendor and tags have now. A person can have
+ * changed them since it was written, and whoever restores it did not type the old ones (spec §6.4, AC-S34). So
  * they are taken as an import takes them. Licenses are up to `LicenseRestore`.
  */
 export async function findPresentNames(
   ctx: Context,
 ): Promise<(sidecar: Sidecar) => Steps<Sidecar>> {
-  const [tag, collection] = [await readMeanings(ctx, "tag"), await readMeanings(ctx, "collection")];
+  const tag = await readMeanings(ctx, "tag");
+  const collection = await readMeanings(ctx, "collection");
+  const vendor = await readMeanings(ctx, "vendor");
   return function* (sidecar) {
     const { pack } = sidecar;
-    const present = pack.collection ? collection(pack.collection) : undefined;
+    const presentCollection = pack.collection ? collection(pack.collection) : undefined;
+    const presentVendor = pack.vendor ? vendor(pack.vendor) : undefined;
     return {
       ...sidecar,
-      pack: { ...withPresentTags(sidecar, pack, tag), ...(present && { collection: present }) },
+      pack: {
+        ...withPresentTags(sidecar, pack, tag),
+        ...(presentCollection && { collection: presentCollection }),
+        ...(presentVendor && { vendor: presentVendor }),
+      },
       ...(sidecar.assets && {
         assets: yield* mapInSteps(sidecar.assets, (asset) => withPresentTags(sidecar, asset, tag)),
       }),
@@ -30,10 +38,10 @@ export async function findPresentNames(
   };
 }
 
-async function readMeanings(ctx: Context, entity: "tag" | "collection"): Promise<Meaning> {
+async function readMeanings(ctx: Context, entity: "tag" | PackGroupKind): Promise<Meaning> {
   const former = await readFormerNames(ctx, entity);
   if (former.size === 0) return () => undefined;
-  const table = entity === "tag" ? "tags" : "collections";
+  const table = entity === "tag" ? "tags" : PACK_GROUP_TABLES[entity];
   const rows = await ctx.db.selectFrom(table).select(["id", "name"]).execute();
   const names = new Map(rows.map((row) => [row.id, row.name]));
   return (name) => {

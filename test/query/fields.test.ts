@@ -109,7 +109,7 @@ test("a person may replace any value, including an accepted one", () =>
 test("writes pack fields and records one metadata.changed event", () =>
   withAsset(async (ctx, _assetId, packId) => {
     await writeFields(withActor(ctx, IMPORTER), "pack", packId, {
-      vendor: "Someone",
+      description: "Trees.",
       version: "1.2",
     });
     const events = await ctx.db

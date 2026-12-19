@@ -223,8 +223,9 @@ test("AC-U25 / goes to the search and Escape closes the open asset", TEST_TIMEOU
 test("a shelf has the facts of its pack and nothing of its license", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const license = "proposed";
-  await addPack(site.ctx, "Castle", plain(2), { collection: "Buildings", license });
-  await site.ctx.db.updateTable("packs").set({ vendor: "Stone Works" }).execute();
+  await addPack(site.ctx, "Castle", plain(2), {
+    ...{ collection: "Buildings", vendor: "Stone Works", license },
+  });
   for (const viewport of [DESKTOP, PHONE]) {
     const page = await site.open("/", { viewport });
     const head = shelfOf(page, "Castle").locator(".head");
@@ -465,8 +466,9 @@ test("AC-U25 AC-U169 the line above the shelves has room for its text", TEST_TIM
 test("AC-U169 all that is pressed in the library fits a finger", TEST_TIMEOUT, async (t) => {
   const site = await openSite(t);
   const collection = "A Collection With a Name That Takes More Than One Line of a Sheet";
-  const packId = await addPack(site.ctx, "Castle", plain(90), { collection, tags: ["old"] });
-  const source = { source_url: "https://store.example/castle", vendor: "Stone Works" };
+  const about = { collection, vendor: "Stone Works", tags: ["old"] };
+  const packId = await addPack(site.ctx, "Castle", plain(90), about);
+  const source = { source_url: "https://store.example/castle" };
   await site.ctx.db.updateTable("packs").set(source).execute();
   for (const width of [320, 390, 900]) {
     const page = await site.open("about:blank", { viewport: { width, height: 800 } });

@@ -260,7 +260,7 @@ const Shelf = memo(function Shelf(props: ShelfProps) {
           </Link>
         </h2>
         <span className="from">
-          {vendor !== null && <Subject glyph="vendor" name={vendor} />}
+          {vendor !== null && <Subject glyph="vendor" name={vendor.name} />}
           {collection !== null && <Subject glyph="collection" name={collection.name} />}
         </span>
         <span className="chip total" title={formatCount(total, "Asset")}>

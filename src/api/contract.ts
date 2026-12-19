@@ -29,8 +29,10 @@ const MAX_PATH = 4096;
 export const MAX_UPLOAD_FILES = 50_000;
 /** Of every request but a file of an upload. */
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
-/** Has the name of a vendor, which a sidecar gives. */
-const MAX_INBOX_KEY = 1000;
+/** Has the type and an id. */
+const MAX_INBOX_KEY = 100;
+/** How many packs, collections, vendors or licenses a filter can name. */
+const MAX_CHOSEN = 20;
 
 const LICENSE_STATES = ["unknown", "proposed", "confirmed"] as const;
 const STATUSES = ["staged", "imported", "analyzed", "reviewed", "ignored"] as const;
@@ -93,7 +95,11 @@ const numberUpTo = (max: number) =>
 const filterFields = {
   query: once(z.string().max(MAX_QUERY)).optional(),
   kind: several(z.enum(ASSET_KINDS), ASSET_KINDS.length).optional(),
-  collectionId: once(idSchema).optional(),
+  packId: several(idSchema, MAX_CHOSEN).optional(),
+  collectionId: several(idSchema, MAX_CHOSEN).optional(),
+  vendorId: several(idSchema, MAX_CHOSEN).optional(),
+  /** Of the license that applies to an asset. */
+  licenseId: several(idSchema, MAX_CHOSEN).optional(),
   tag: several(z.string().min(1).max(MAX_LABEL), MAX_TAGS).optional(),
   tagMode: once(z.enum(["all", "any"])).optional(),
   licenseState: several(z.enum(LICENSE_STATES), LICENSE_STATES.length).optional(),
@@ -105,11 +111,8 @@ const filterFields = {
 };
 const cursorField = once(z.string().min(1).max(MAX_CURSOR)).optional();
 
-/** `kind`, `tag`, `licenseState` and `status` can be there several times. */
-export const facetsQuerySchema = z.strictObject({
-  ...filterFields,
-  packId: once(idSchema).optional(),
-});
+/** Those that are no `once` can be there several times (spec §8). */
+export const facetsQuerySchema = z.strictObject(filterFields);
 export const shelvesQuerySchema = facetsQuerySchema.extend({
   cursor: cursorField,
   limit: numberUpTo(50).default(20),
@@ -203,7 +206,7 @@ export const editPackRequestSchema = z.strictObject({
     })
     .partial(),
 });
-/** For a collection or a tag. */
+/** For a collection, a vendor or a tag. */
 export const renameRequestSchema = z.strictObject({
   revision: revisionSchema,
   name: label,
@@ -499,12 +502,14 @@ const assetCardSchema = z.strictObject({
 });
 export type AssetCardView = z.infer<typeof assetCardSchema>;
 
+const namedSchema = z.strictObject({ id: idSchema, name: text });
+
 export const shelvesSchema = pageOf(
   z.strictObject({
     packId: idSchema,
     name: text,
-    vendor: maybeText,
-    collection: z.strictObject({ id: idSchema, name: text }).nullable(),
+    vendor: namedSchema.nullable(),
+    collection: namedSchema.nullable(),
     licenseId: idSchema.nullable(),
     licenseName: maybeText,
     licenseState: z.enum(LICENSE_STATES),
@@ -524,12 +529,18 @@ export type PackAssets = z.infer<typeof packAssetsSchema>;
 const facet = <T extends z.ZodType>(value: T) =>
   z.array(z.strictObject({ value, count })).readonly();
 
+/** `value` is the id, for the filter. */
+const namedFacet = z.array(z.strictObject({ value: idSchema, name: text, count })).readonly();
+
 export const facetsSchema = z.strictObject({
   total: count,
   packs: count,
   kinds: facet(z.enum(ASSET_KINDS)),
   licenseStates: facet(z.enum(LICENSE_STATES)),
-  collections: z.array(z.strictObject({ value: idSchema, name: text, count })).readonly(),
+  /** The licenses that apply. Assets without one are in no row, as in the next two lists. */
+  licenses: namedFacet,
+  collections: namedFacet,
+  vendors: namedFacet,
   /** Null without a policy. */
   policy: z.strictObject({ allowed: count, blocked: count }).nullable(),
 });
@@ -545,7 +556,7 @@ export type TagsView = z.infer<typeof tagsSchema>;
 export const suggestionsSchema = tagsSchema;
 export type Suggestions = z.infer<typeof suggestionsSchema>;
 
-/** A collection or a tag, with what a change of it reaches. */
+/** A collection, a vendor or a tag, with what a change of it reaches. */
 export const namedGroupSchema = z.strictObject({
   id: idSchema,
   name: text,
@@ -557,6 +568,13 @@ export const namedGroupSchema = z.strictObject({
   revision: revisionSchema,
 });
 export type NamedGroup = z.infer<typeof namedGroupSchema>;
+
+/** A collection or a vendor. */
+export const packGroupSchema = namedGroupSchema.extend({
+  /** At most 20, in the order of their names. `assets` are those that a filter by the pack finds. */
+  firstPacks: z.array(namedSchema.extend({ assets: count })).readonly(),
+});
+export type PackGroup = z.infer<typeof packGroupSchema>;
 
 const termSchema = z.strictObject({
   key: z.enum(LICENSE_TERMS.map((term) => term.key)),
@@ -663,7 +681,7 @@ const inboxItemSchema = z.discriminatedUnion("type", [
     ...inboxItemFields,
     type: z.literal("choose-license"),
     /** Null for all packs that name no vendor. */
-    vendor: maybeText,
+    vendor: namedSchema.nullable(),
     /** Only the one of the page in the details of a pack and of an asset. */
     packs: z.array(z.strictObject({ id: idSchema, name: text })).readonly(),
     /** How many packs it is about, also where `packs` has one of them. */
@@ -744,11 +762,11 @@ export const packDetailsSchema = z.strictObject({
   id: idSchema,
   name: text,
   description: maybeText,
-  vendor: maybeText,
+  vendor: namedSchema.nullable(),
   sourceUrl: maybeText,
   version: maybeText,
   status: z.enum(STATUSES),
-  collection: z.strictObject({ id: idSchema, name: text }).nullable(),
+  collection: namedSchema.nullable(),
   assets: count,
   files: count,
   license: appliedLicenseSchema.nullable(),
@@ -795,6 +813,9 @@ export type PackDetailsView = z.infer<typeof packDetailsSchema>;
 
 export const assetDetailsSchema = assetCardSchema.extend({
   packName: text,
+  /** Those of its pack. */
+  vendor: namedSchema.nullable(),
+  collection: namedSchema.nullable(),
   description: maybeText,
   style: maybeText,
   status: z.enum(STATUSES),

@@ -3,8 +3,8 @@ import { test } from "node:test";
 
 import { requestRestore } from "../../src/backup/restore.ts";
 import type { Context } from "../../src/context.ts";
-import { getCollection, renameCollection } from "../../src/query/collections.ts";
 import { listInbox } from "../../src/query/inbox.ts";
+import { getPackGroup, renamePackGroup } from "../../src/query/pack-groups.ts";
 import { readPackRecord } from "../../src/query/pack-record.ts";
 import { getTagNamed, removeTag, renameTag } from "../../src/query/tag-edits.ts";
 import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
@@ -19,8 +19,8 @@ import { sidecarJson, writeSidecar } from "../support/sidecars.ts";
 /** Gives the collection, the tags and the license of the sidecars other names, or none. */
 async function renameEverything(ctx: Context): Promise<void> {
   const row = await ctx.db.selectFrom("collections").select("id").executeTakeFirstOrThrow();
-  const { id, revision } = await getCollection(ctx, row.id);
-  await renameCollection(ctx, { id, revision, name: "Tilesets" });
+  const { id, revision } = await getPackGroup(ctx, "collection", row.id);
+  await renamePackGroup(ctx, "collection", { id, revision, name: "Tilesets" });
   const forrest = await getTagNamed(ctx, "forrest");
   await renameTag(ctx, { id: forrest.id, revision: forrest.revision, name: "forest" });
   const junk = await getTagNamed(ctx, "junk");

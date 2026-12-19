@@ -8,6 +8,7 @@ import {
   licenseDetailsSchema,
   namedGroupSchema,
   packDetailsSchema,
+  packGroupSchema,
   suggestionsSchema,
 } from "../../src/api/contract.ts";
 import { assertRefused, errorOf, openTestApi } from "../support/api.ts";
@@ -157,8 +158,9 @@ test("AC-D10 AC-D17 collections and tags are renamed, merged and removed", async
   await addPack(api.ctx, "City", [{ name: "House" }], { collection: "Dry Lands" });
   const { collection } = await api.read(`/packs/${one}`, packDetailsSchema);
   const path = `/collections/${collection?.id}`;
-  const shown = await api.read(path, namedGroupSchema);
+  const shown = await api.read(path, packGroupSchema);
   assert.deepEqual([shown.name, shown.packs, shown.assets], ["Nature", 1, 1]);
+  assert.deepEqual(shown.firstPacks, [{ id: one, name: "Forest", assets: 1 }]);
   const renaming = { revision: shown.revision, name: "dry lands" };
   const refused = await errorOf(await api.post(path, renaming, "PATCH"));
   assert.deepEqual([refused.status, refused.taken?.name], [409, "Dry Lands"]);
@@ -166,7 +168,7 @@ test("AC-D10 AC-D17 collections and tags are renamed, merged and removed", async
   // Somebody renamed it meanwhile, so nothing has that name any more.
   const late = await api.post(path, { ...renaming, name: "wet lands", mergeInto }, "PATCH");
   await assertRefused(late, 409, "conflict");
-  assert.equal((await api.read(path, namedGroupSchema)).name, "Nature");
+  assert.equal((await api.read(path, packGroupSchema)).name, "Nature");
   const merged = await api.post(path, { ...renaming, mergeInto }, "PATCH");
   assert.deepEqual([merged.status, await merged.json()], [200, { id: refused.taken?.id }]);
   await assertRefused(await api.send(path), 404, "not_found");
@@ -204,6 +206,37 @@ test("AC-D10 AC-D17 collections and tags are renamed, merged and removed", async
   }
 });
 
+test("AC-D10 a vendor is told, renamed and merged as a collection is", async (t) => {
+  const api = await openTestApi(t);
+  const wall = [{ name: "Wall" }];
+  const packs: string[] = [];
+  for (let n = 1; n <= 21; n += 1) {
+    packs.push(await addPack(api.ctx, `Pack ${n}`, wall, { vendor: "Stone Works" }));
+  }
+  await addPack(api.ctx, "City", [{ name: "House" }], { vendor: "Red Rock" });
+  const pack = await api.read(`/packs/${packs[0]}`, packDetailsSchema);
+  const path = `/vendors/${pack.vendor?.id}`;
+  const shown = await api.read(path, packGroupSchema);
+  assert.deepEqual([shown.name, shown.packs, shown.assets], ["Stone Works", 21, 21]);
+  // In the natural order of their names, and no more than a panel can show.
+  assert.deepEqual(
+    shown.firstPacks,
+    packs.slice(0, 20).map((id, index) => ({ id, name: `Pack ${index + 1}`, assets: 1 })),
+  );
+
+  const renaming = { revision: shown.revision, name: "red rock" };
+  const refused = await errorOf(await api.post(path, renaming, "PATCH"));
+  assert.deepEqual([refused.status, refused.taken?.name], [409, "Red Rock"]);
+  const mergeInto = refused.taken?.id;
+  const merged = await api.post(path, { ...renaming, mergeInto }, "PATCH");
+  assert.deepEqual([merged.status, await merged.json()], [200, { id: mergeInto }]);
+  await assertRefused(await api.send(path), 404, "not_found");
+  const after = await api.read(`/packs/${packs[0]}`, packDetailsSchema);
+  assert.deepEqual(after.vendor, { id: mergeInto, name: "Red Rock" });
+  // No review has to see that again.
+  assert.equal(after.reviewRevision, pack.reviewRevision);
+});
+
 test("AC-D12 others are answered from the old state while a change of many assets runs", async (t) => {
   const api = await openTestApi(t);
   for (const name of ["Forest", "City", "Sea"]) {
@@ -216,7 +249,7 @@ test("AC-D12 others are answered from the old state while a change of many asset
     (await api.read(`/facets?query=${query}`, facetsSchema)).total;
   const tag = await api.read("/tags/named?name=old", namedGroupSchema);
   const row = await api.ctx.db.selectFrom("collections").select("id").executeTakeFirstOrThrow();
-  const collection = await api.read(`/collections/${row.id}`, namedGroupSchema);
+  const collection = await api.read(`/collections/${row.id}`, packGroupSchema);
 
   const changes = [
     { word: "nature", path: `/collections/${row.id}`, shown: collection, name: "Outdoors" },

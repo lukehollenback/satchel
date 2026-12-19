@@ -1,6 +1,5 @@
 import { assertHuman, type Context } from "../context.ts";
 import { inTransaction } from "../db/database.ts";
-import { assignCollection } from "./collections.ts";
 import { checkLicense } from "./edit-asset.ts";
 import { editRevisionOf, loadPackForm, type PackForm } from "./edit-forms.ts";
 import {
@@ -19,6 +18,7 @@ import { assertImported, describeAddressProblem } from "./license-admin.ts";
 import { enqueueNewLicenseCopies, type PageReading } from "./license-copy-jobs.ts";
 import { setPackLicense } from "./licenses.ts";
 import { hasAssets, setPackAside, takePackBack } from "./pack-aside.ts";
+import { assignPackGroup, PACK_GROUP_KINDS } from "./pack-groups.ts";
 import { refreshAssetSearch, refreshStates } from "./search-index.ts";
 import { editTags } from "./tags.ts";
 
@@ -33,14 +33,13 @@ export interface PackEdit {
 
 const COLUMNS = {
   name: "name",
-  vendor: "vendor",
   description: "description",
   sourceUrl: "source_url",
   version: "version",
 } as const;
 
 /** What the assets of a pack are found by, apart from what they have themselves. */
-const SEARCHED = ["name", "collection", "tags"] as const;
+const SEARCHED = ["name", ...PACK_GROUP_KINDS, "tags"] as const;
 
 /**
  * Writes what a person changed or accepted about a pack, and nothing else (spec §3.1). It can queue
@@ -56,16 +55,18 @@ export async function editPack(
     const form = await loadPackForm(tx, id);
     assertSeen(`The pack "${form.name}"`, editRevisionOf(form), revision);
     const changes = findPackChanges(form, fields);
-    const { tags, collection, licenseId, isIgnored } = fields;
+    const { tags, licenseId, isIgnored } = fields;
     assertNoProblems(await findProblems(tx, id, { form, fields }));
 
     const accepted = await acceptSame(tx, "pack", id, fields, changes);
     if (changes.size + accepted.length === 0) return id;
     const columns = pickColumns(changes, COLUMNS);
     if (Object.keys(columns).length > 0) await storeFields(tx, "pack", id, columns);
-    if (changes.has("collection") && collection !== undefined) {
-      await assignCollection(tx, id, collection);
-      await recordProvenance(tx, "pack", [id], ["collection"]);
+    for (const kind of PACK_GROUP_KINDS) {
+      const groupName = fields[kind];
+      if (!changes.has(kind) || groupName === undefined) continue;
+      await assignPackGroup(tx, kind, id, groupName);
+      await recordProvenance(tx, "pack", [id], [kind]);
     }
     if (changes.has("tags") && tags) await editTags(tx, "pack", id, tags);
     if (changes.has("licenseId") && licenseId !== undefined) {
@@ -88,7 +89,7 @@ export async function editPack(
 }
 
 const findPackChanges = (form: PackForm, fields: PackEdit["fields"]) =>
-  findChanges(form, fields, { tags: areSameTags, collection: isSameName });
+  findChanges(form, fields, { tags: areSameTags, collection: isSameName, vendor: isSameName });
 
 /** What is wrong with these values of a pack as it is now, by the name of the field (AC-D17). */
 export async function checkPackFields(

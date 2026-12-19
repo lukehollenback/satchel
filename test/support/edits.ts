@@ -7,6 +7,7 @@ import { editPack, type PackEdit } from "../../src/query/edit-pack.ts";
 import { getLicense } from "../../src/query/license-admin.ts";
 import { editLicense, type LicenseEdit } from "../../src/query/license-edit.ts";
 import { getPack } from "../../src/query/pack-details.ts";
+import { PACK_GROUP_TABLES } from "../../src/query/pack-groups.ts";
 import { searchShelves } from "../../src/query/search.ts";
 import { applySidecar, type SidecarReport } from "../../src/sidecar/apply.ts";
 import { parseSidecar } from "../../src/sidecar/schema.ts";
@@ -71,7 +72,7 @@ export async function originsOf(
 
 /** Every former name leads to something that is there, or to nothing on purpose. */
 export async function assertFormerNamesLead({ db }: Context): Promise<void> {
-  const tables = { collection: "collections", tag: "tags", license: "licenses" } as const;
+  const tables = { ...PACK_GROUP_TABLES, tag: "tags", license: "licenses" } as const;
   for (const [entity, table] of Object.entries(tables)) {
     const strays = await db
       .selectFrom("former_names")
@@ -105,6 +106,7 @@ export async function contentOf({ db }: Context) {
     packs: await db.selectFrom("packs").selectAll().orderBy("id").execute(),
     assets: await db.selectFrom("assets").selectAll().orderBy("id").execute(),
     collections: await db.selectFrom("collections").selectAll().orderBy("id").execute(),
+    vendors: await db.selectFrom("vendors").selectAll().orderBy("id").execute(),
     tags: await db.selectFrom("tags").selectAll().orderBy("id").execute(),
     packTags: await db.selectFrom("pack_tags").selectAll().orderBy("id").execute(),
     assetTags: await db.selectFrom("asset_tags").selectAll().orderBy("id").execute(),

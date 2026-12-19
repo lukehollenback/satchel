@@ -92,7 +92,7 @@ export function checkTags(
   return given.every((name) => names.has(foldName(name))) ? {} : { tags: TOO_MANY_TAGS };
 }
 
-/** Whether two names mean the same collection. */
+/** Whether two names mean the same collection or vendor. */
 export function isSameName(a: string | null, b: string | null): boolean {
   return a === b || (a !== null && b !== null && foldName(a) === foldName(b));
 }

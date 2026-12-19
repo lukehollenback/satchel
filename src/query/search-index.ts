@@ -11,7 +11,7 @@ import type { PackStatus } from "./packs.ts";
  * Raise this when the rules change that decide what is in the index. The next start then builds it
  * again for the whole library.
  */
-const SEARCH_INDEX_VERSION = 3;
+const SEARCH_INDEX_VERSION = 4;
 
 /** Few, because no request is answered while one statement changes all of their assets. */
 const PACKS_PER_UPDATE = 20;
@@ -35,8 +35,8 @@ const APPLIED_LICENSE_STATE = sql<string>`coalesce(
 
 /**
  * Makes the index of a pack equal to what the library says about it. Whoever changes a pack's
- * name, collection, assets, files, tags, licenses or statuses calls this once, as the last step of
- * the same transaction, so that nobody finds a pack that is half indexed. It writes every asset of
+ * name, collection, vendor, assets, files, tags, licenses or statuses calls this once, as the last
+ * step of the same transaction, so that nobody finds a pack that is half indexed. It writes every asset of
  * the pack again, so a change of many things calls it once and not after each.
  */
 export async function refreshPackSearch(ctx: Context, packId: string): Promise<void> {
@@ -183,13 +183,14 @@ interface PackWords {
 }
 
 async function loadPackWords(ctx: Context, id: string): Promise<PackWords> {
-  const { name, collection } = await ctx.db
+  const { name, collection, vendor } = await ctx.db
     .selectFrom("packs")
     .leftJoin("collections", "collections.id", "packs.collection_id")
-    .select(["packs.name", "collections.name as collection"])
+    .leftJoin("vendors", "vendors.id", "packs.vendor_id")
+    .select(["packs.name", "collections.name as collection", "vendors.name as vendor"])
     .where("packs.id", "=", id)
     .executeTakeFirstOrThrow();
-  const words = searchWords(`${name} ${collection ?? ""}`);
+  const words = searchWords(`${name} ${collection ?? ""} ${vendor ?? ""}`);
   return { id, words, tags: await listPackTags(ctx, id) };
 }
 

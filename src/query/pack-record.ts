@@ -116,7 +116,9 @@ export async function readPackRecord(ctx: Context, packId: string): Promise<Pack
   const pack = await ctx.db
     .selectFrom("packs")
     .leftJoin("collections", "collections.id", "packs.collection_id")
-    .select(["packs.name", "packs.description", "vendor", "source_url", "version", "status"])
+    .leftJoin("vendors", "vendors.id", "packs.vendor_id")
+    .select(["packs.name", "packs.description", "vendors.name as vendor", "source_url"])
+    .select(["packs.version", "packs.status"])
     .select(["collections.name as collection", "license_id", "license_state"])
     .select(["confirmed_copy_id", "entitlement_id"])
     .where("packs.id", "=", packId)

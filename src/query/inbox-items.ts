@@ -9,6 +9,7 @@ import { LOST_CLAIMS_KEY, licenseCopyItemKey } from "./inbox-dismissals.ts";
 import { type LicenseSummary, listLicenses } from "./license-admin.ts";
 import { LICENSE_COPY_KEY } from "./license-copy-jobs.ts";
 import { listUses, type StoredUse } from "./license-uses.ts";
+import { type Named, toNamed } from "./named.ts";
 import { revisionOf } from "./revision.ts";
 
 const MAX_PATHS_NAMED = 3;
@@ -53,7 +54,7 @@ export type InboxItem = InboxItemBase &
     | {
         readonly type: "choose-license";
         /** Null for all packs that name no vendor. */
-        readonly vendor: string | null;
+        readonly vendor: Named | null;
         /** Only the one of the page in the details of a pack and of an asset. */
         readonly packs: readonly { readonly id: string; readonly name: string }[];
         /** How many packs it is about, also where `packs` has one of them. */
@@ -215,9 +216,10 @@ async function findLicensesToConfirm(
 async function findPacksWithoutLicense({ db }: Context): Promise<readonly Notice[]> {
   const rows = await db
     .selectFrom("packs")
-    .select(["id", "name", "vendor"])
-    .where("license_id", "is", null)
-    .where("status", "not in", ["staged", "ignored"])
+    .leftJoin("vendors", "vendors.id", "packs.vendor_id")
+    .select(["packs.id", "packs.name", "vendors.id as vendorId", "vendors.name as vendorName"])
+    .where("packs.license_id", "is", null)
+    .where("packs.status", "not in", ["staged", "ignored"])
     .where((eb) =>
       eb.exists(
         eb
@@ -228,24 +230,25 @@ async function findPacksWithoutLicense({ db }: Context): Promise<readonly Notice
           .where("assets.status", "!=", "ignored"),
       ),
     )
-    .orderBy("id")
+    .orderBy("packs.id")
     .execute();
   const packs = sortNaturally(rows, (row) => row.name);
-  const byVendor = Map.groupBy(packs, (row) => row.vendor || null);
-  const vendors = sortNaturally(
-    [...byVendor.keys()].filter((vendor) => vendor !== null),
-    (v) => v,
-  );
-  return [...vendors, null].flatMap((vendor): Notice[] => {
-    const own = byVendor.get(vendor);
+  const byVendor = Map.groupBy(packs, (row) => row.vendorId);
+  const vendors = [...byVendor.values()].flatMap(([pack]) => {
+    const vendor = pack ? toNamed(pack.vendorId, pack.vendorName) : null;
+    return vendor === null ? [] : [vendor];
+  });
+  const sorted = sortNaturally(vendors, (vendor) => vendor.name);
+  return [...sorted, null].flatMap((vendor): Notice[] => {
+    const own = byVendor.get(vendor?.id ?? null);
     if (!own) return [];
     const packIds = own.map((pack) => pack.id).sort();
     return [
       {
         item: {
           type: "choose-license",
-          // Nothing after the colon stands for no vendor, because no vendor has an empty name.
-          key: `choose-license:${vendor ?? ""}`,
+          // Nothing after the colon stands for no vendor.
+          key: `choose-license:${vendor?.id ?? ""}`,
           fingerprint: revisionOf(packIds),
           ...aboutPacks(own),
           canDismiss: false,
