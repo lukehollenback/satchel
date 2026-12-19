@@ -8,7 +8,7 @@ import { savePackEntitlement } from "../../src/query/entitlements.ts";
 import { assignLicense } from "../../src/query/license-admin.ts";
 import { getPack } from "../../src/query/pack-details.ts";
 import { openSite } from "../support/browser.ts";
-import { NO_PREVIEW, tabTo, untilFocused } from "../support/library-page.ts";
+import { NO_PREVIEW, tabTo, until, untilFocused } from "../support/library-page.ts";
 import { addPack, licenseIdOf, PAGES_ALLOWED, propose } from "../support/licenses.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -131,7 +131,11 @@ test("AC-U182 what was typed about a purchase stays after a refusal", TEST_TIMEO
   await bought(ctx, packId, "Other Shop");
   await button(part, "Save").click();
   await part.getByRole("alert").getByText("The purchase changed").waitFor();
-  assert.equal(await field(page, "Seller").inputValue(), "Other Shop");
+  // The reason is there before the page was read again.
+  await until(
+    async () => (await field(page, "Seller").inputValue()) === "Other Shop",
+    "what somebody else saved",
+  );
   // A look at another page loses nothing, and the form is in view again.
   await page.getByRole("link", { name: "← Library" }).click();
   await page.getByRole("link", { name: "Castle", exact: true }).first().click();
@@ -145,4 +149,65 @@ test("AC-U182 what was typed about a purchase stays after a refusal", TEST_TIMEO
   await page.goto(`/packs/${without}`);
   await page.getByText("About This Pack").click();
   assert.equal(await part.count(), 0);
+});
+
+test("AC-L37, AC-U182 a new purchase is for the license on the page", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  const packId = await addPack(ctx, "Castle");
+  const [mit, cc0] = [await licenseIdOf(ctx, "mit"), await licenseIdOf(ctx, "cc0-1.0")];
+  await propose(ctx, packId, mit);
+  const page = await site.open(`/packs/${packId}`, {
+    viewport: DESKTOP,
+    expected: [NO_PREVIEW, /409 \(Conflict\)/],
+  });
+  const part = partOf(page);
+  await page.getByText("About This Pack").click();
+  await button(part, "Add Purchase").click();
+  await field(page, "Account").fill("team");
+  // The page still shows the other license.
+  await assignLicense(ctx, [packId], cc0, PAGES_ALLOWED, mit);
+  await button(part, "Save").click();
+  await part.getByRole("alert").getByText("The pack has another license by now").waitFor();
+  assert.equal(await entitlementOf(ctx, packId), null);
+  assert.equal(await field(page, "Account").inputValue(), "team");
+  await page.locator(".pack-head .facts").getByText(/^CC0/).first().waitFor();
+  await button(part, "Save").click();
+  await formOf(page).waitFor({ state: "detached" });
+  const saved = await entitlementOf(ctx, packId);
+  assert.deepEqual([saved?.licenseId, saved?.account], [cc0, "team"]);
+});
+
+test("AC-U182 a removal that was refused is told in the form", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  const packId = await addPack(ctx, "Castle");
+  await propose(ctx, packId, await licenseIdOf(ctx, "mit"));
+  await bought(ctx, packId, "Example Shop");
+  const page = await site.open(`/packs/${packId}`, {
+    viewport: DESKTOP,
+    expected: [NO_PREVIEW, /409 \(Conflict\)/],
+  });
+  const part = partOf(page);
+  const sure = button(part, "Remove Purchase of Castle");
+  await page.getByText("About This Pack").click();
+  await button(part, "Edit").click();
+  await button(part, "Remove Purchase").press("Enter");
+  await untilFocused(sure, "the second question");
+  // Somebody else changes it.
+  await bought(ctx, packId, "Other Shop");
+  await page.keyboard.press("Enter");
+  await part.getByRole("alert").getByText("The purchase changed").waitFor();
+  await untilFocused(button(part, "Remove Purchase"), "the first question");
+  assert.equal((await entitlementOf(ctx, packId))?.store, "Other Shop");
+
+  // Somebody else removes it, as the person wants too.
+  await page.keyboard.press("Enter");
+  await untilFocused(sure, "the second question");
+  const revision = (await entitlementOf(ctx, packId))?.revision ?? null;
+  await savePackEntitlement(ctx, { packId, revision, entitlement: null });
+  await page.keyboard.press("Enter");
+  await formOf(page).waitFor({ state: "detached" });
+  await untilFocused(button(part, "Add Purchase"), "Add Purchase");
+  assert.equal(await part.getByRole("alert").count(), 0);
 });
