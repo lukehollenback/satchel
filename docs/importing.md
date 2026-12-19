@@ -101,9 +101,9 @@ While an archive is imported, Satchel works in the hidden folder `.satchel-tmp` 
 
 Once `serve` runs, with Node or with Docker, open `http://localhost:8480` in a browser on the same computer.
 
-- **Library** → a shelf for each pack, with search and filters. The name of a pack opens all of its assets, and an asset opens beside the list. The arrow keys, Enter and Escape work there too.
+- **Library** → a shelf for each pack, with search and filters. The name of a pack opens all of its assets, and an asset opens beside the list. The arrow keys, Enter and Escape work there too. With a policy chosen in the filters, each shelf says how many assets it allows, and what it blocks is dimmed. Under "About This Pack" you can note its purchase.
 - **Inbox** → everything that needs you, such as a license to confirm or an archive that may be an update, and what was imported lately. You can decide there while Satchel runs, without the commands below.
-- **Licenses** → what each license allows, the saved copies of its text, and the packs that have it.
+- **Licenses** → what each license allows, the saved copies of its text, and the packs that have it. Your policies are there too, each with the license terms that it asks for.
 - **Settings** → the folders, the optional tools, and whether a password is set. It only shows them. To change one, see [Settings](#settings).
 
 You can upload on the Inbox too. What you drop there goes to `downloads/` and is imported from there, as if you had copied it in yourself. See [From the browser](#from-the-browser).

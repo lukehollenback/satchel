@@ -28,6 +28,8 @@ Satchel imports game asset archives from a folder and keeps a catalog of them in
 - Each pack has a page with all of its assets. An asset opens beside the list, with its picture, sound, font or 3D model, its license and its files. One asset can be split into two, and several can be merged.
 - Its Inbox has everything that needs a person: licenses to confirm, possible updates and failed imports. Archives and folders can be uploaded there.
 - Each license has a page with what it allows, saved copies of its text and the packs that have it, and one person confirms it for all of them.
+- A policy says which license terms a project needs. The library and each pack show which assets it allows, and what it blocks is dimmed.
+- The purchase of a pack can be noted with it: the seller, the order, the seats and the license that was bought.
 - Packs, assets, collections, tags and licenses can be edited. What a person wrote is not replaced by a later import.
 - `satchel serve` has these pages and the HTTP API behind them. It listens only to its own computer until you change that, and can ask for a password.
 - It runs with Node or in a container.
@@ -36,7 +38,6 @@ Satchel imports game asset archives from a folder and keeps a catalog of them in
 
 ## What does not exist yet
 
-- Policies that hide what your project may not use.
 - An MCP endpoint.
 - Export of a library, and restoring one.
 
