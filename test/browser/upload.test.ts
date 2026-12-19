@@ -879,6 +879,7 @@ for (const width of [320, 1440]) {
 
 test("AC-U116 a row keeps its place while another one is sent again", TEST_TIMEOUT, async (t) => {
   const { site, page } = await openInbox(t, {}, [/500 \(Internal/, CONFLICT]);
+  await untilAtRest(page);
   // The reason takes several lines there, so it is higher than the button beside it.
   await page.setViewportSize({ width: 320, height: 1400 });
   const message = "It went wrong, and the reason for it takes some more lines on a phone.";
