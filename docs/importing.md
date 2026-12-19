@@ -256,7 +256,7 @@ Do not copy the database while Satchel runs, because the copy can be missing the
 
 ### Sidecars as a second backup
 
-An export writes what you and your agents added to a pack into its sidecar, beside the archive in `downloads/`. So a copy of `downloads/` is enough to set up the library again. Stop Satchel and run `satchel export`, or use "Export Sidecars" in Settings while it runs.
+An export writes what you and your agents added to a pack into its sidecar, beside the archive in `downloads/`. So a copy of `downloads/` is enough to set up the library again. Stop Satchel and run `satchel export`, or use "Export Sidecars" in Settings while it runs. "Download Sidecars" beside it then gets all of them as one ZIP, for example when Satchel runs on another computer. Unpack it before you use it, because Satchel takes a ZIP in `downloads/` for a pack.
 
 - **What it holds** → names, descriptions, tags, groups, reviews, licenses with their terms, texts and confirmations, what you bought, and who wrote each value when. Policies, projects and dismissed notices are only in the database, so keep copying `DATA_DIR` too.
 - **What it leaves alone** → a sidecar that changed and was not applied, that cannot be used, or that claims something only you can say. The export names each pack that it left out, with the reason.

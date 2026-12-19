@@ -19,7 +19,7 @@ export function Group({
 
 interface SettingProps {
   readonly name: string;
-  /** What changes it. The folder of the downloads and the theme have none. */
+  /** What changes it. The theme has none. */
   readonly variable?: string;
   readonly children: ReactNode;
 }

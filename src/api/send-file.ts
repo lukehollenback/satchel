@@ -97,7 +97,7 @@ function parseRange(header: string | undefined, size: number): ByteRange | "outs
 }
 
 /** The name comes out of a pack, so it is written in the form that can hold any character. */
-function contentDisposition(type: "inline" | "attachment", path: string): string {
+export function contentDisposition(type: "inline" | "attachment", path: string): string {
   const name = path.slice(path.lastIndexOf("/") + 1).toWellFormed();
   const encoded = encodeURIComponent(name).replace(
     /['()*]/g,

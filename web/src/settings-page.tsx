@@ -57,7 +57,7 @@ function ServerSettings({ settings }: { readonly settings: Settings }) {
           <Setting name="Library" variable="LIBRARY_ROOT">
             <bdi>{libraryRoot}</bdi>
           </Setting>
-          <Setting name="Downloads">
+          <Setting name="Downloads" variable="LIBRARY_ROOT/downloads">
             <bdi>{downloadsDir}</bdi>
           </Setting>
           <Setting name="Data" variable="DATA_DIR">

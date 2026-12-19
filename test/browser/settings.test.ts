@@ -58,14 +58,13 @@ test("AC-U121 Settings says what is set", TEST_TIMEOUT, async (t) => {
   const page = await site.open("/settings");
   for (const [name, path, variable] of [
     ["Library", join(site.root, "library"), "LIBRARY_ROOT"],
+    ["Downloads", join(site.root, "library", "downloads"), "LIBRARY_ROOT/downloads"],
     ["Data", join(site.root, "data"), "DATA_DIR"],
     ["7-Zip", process.execPath, "SEVENZIP_PATH"],
   ] as const) {
     await setting(page, name).getByText(path, { exact: true }).waitFor();
     await setting(page, name).getByText(variable, { exact: true }).waitFor();
   }
-  const downloads = join(site.root, "library", "downloads");
-  await setting(page, "Downloads").getByText(downloads, { exact: true }).waitFor();
   await setting(page, "7-Zip").getByText("Found", { exact: true }).waitFor();
   await setting(page, "FFmpeg").getByText("Missing", { exact: true }).waitFor();
   // Nothing is the matter with a tool that is there.

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { buffer } from "node:stream/consumers";
 import { test } from "node:test";
 
 import {
@@ -9,6 +10,8 @@ import {
   restoresSchema,
   sidecarExportSchema,
 } from "../../src/api/contract.ts";
+import { openZip } from "../../src/archive/read-zip.ts";
+import type { SourceEntry } from "../../src/archive/source.ts";
 import { writeFields } from "../../src/query/fields.ts";
 import { LICENSE_TERMS } from "../../src/rules/license-terms.ts";
 import { assertRefused, openTestApi, type TestApi } from "../support/api.ts";
@@ -142,4 +145,45 @@ test("AC-S31 AC-S32 the answer names terms that would be confirmed and what is l
   });
   assert.deepEqual(first?.leftOut, [{ path: "gone.dat", reason: "no_file" }]);
   assert.deepEqual([first?.moreLeftOut, first?.isOtherArchive], [0, true]);
+});
+
+test("AC-S40 the sidecars beside the archives are downloaded as one file", async (t) => {
+  const api = await openTestApi(t);
+  const { downloadsDir } = api.config;
+  const path = "/export/sidecars/download";
+  await assertRefused(await api.send(path), 404, "not_found");
+  // The first one was written by a person, so the export keeps it as an original.
+  await writeFile(
+    join(downloadsDir, "castle.zip.satchel.json"),
+    JSON.stringify(sidecarJson({ name: "Castle" })),
+  );
+  await mkdir(join(downloadsDir, "sets"));
+  for (const name of ["castle", "gone", "sets/été"]) await addZip(api, name);
+  await scanAndImport(api);
+  await api.post("/export/sidecars");
+  await runJobs(api);
+  await rm(join(downloadsDir, "gone.zip.satchel.json"));
+  await writeFile(join(downloadsDir, "loose.zip.satchel.json"), "{}");
+
+  const answer = await api.send(path);
+  assert.equal(answer.status, 200);
+  assert.equal(answer.headers.get("content-type"), "application/zip");
+  assert.match(
+    answer.headers.get("content-disposition") ?? "",
+    /^attachment; filename\*=UTF-8''satchel-sidecars-\d{4}-\d\d-\d\d\.zip$/,
+  );
+  const zip = join(api.config.dataDir, "answer.zip");
+  await writeFile(zip, Buffer.from(await answer.arrayBuffer()));
+  const entries: SourceEntry[] = [];
+  const open = await openZip(zip, (entry) => void entries.push(entry));
+  assert.deepEqual(
+    entries.map((entry) => entry.path),
+    ["castle.zip.satchel.json", "sets/été.zip.satchel.json"],
+  );
+  for (const entry of entries) {
+    const bytes = await buffer(await entry.open());
+    assert.deepEqual(bytes, await readFile(join(downloadsDir, entry.path)));
+  }
+  await open.close();
+  assert.deepEqual(api.errors, []);
 });

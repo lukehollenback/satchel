@@ -239,3 +239,15 @@ export async function reportSidecar(
       .execute();
   });
 }
+
+/** Where the sidecars of the imported archives and folders are in `downloads/`, as last seen. */
+export async function listSidecarPaths({ db }: Context): Promise<readonly string[]> {
+  const rows = await db
+    .selectFrom("archives")
+    .select("sidecar_path")
+    .where("state", "=", "imported")
+    .where("sidecar_path", "is not", null)
+    .orderBy("sidecar_path")
+    .execute();
+  return rows.flatMap((row) => row.sidecar_path ?? []);
+}

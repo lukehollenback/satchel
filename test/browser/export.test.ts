@@ -44,8 +44,9 @@ test("AC-U185 an export is started and its result shown", TEST_TIMEOUT, async (t
   await drop(site, "cave.zip.satchel.json", JSON.stringify(claims));
   for (const name of ["castle", "cave", "desert"]) await addPack(site, name);
   const page = await site.open("/settings", { expected: [NO_PREVIEW] });
-  await backup(page).locator(".kv").getByText("Full Backup", { exact: true }).waitFor();
   await backup(page).getByText("None", { exact: true }).waitFor();
+  const download = backup(page).getByRole("link", { name: "Download Sidecars", exact: true });
+  assert.equal(await download.count(), 0);
   await exportButton(page).click();
   for (const text of ["2 Written", "1 Original Kept", "1 Left Out"]) {
     await backup(page).getByText(text, { exact: true }).waitFor();
@@ -55,7 +56,12 @@ test("AC-U185 an export is started and its result shown", TEST_TIMEOUT, async (t
   assert.equal(await backup(page).getByText("Unchanged").count(), 0);
   const left = backup(page).getByRole("region", { name: "Left Out" }).getByRole("listitem");
   assert.deepEqual(await left.allTextContents(), ["Cave"]);
-  await access(join(site.root, "library", "downloads", "desert.zip.satchel.json"));
+  const downloads = join(site.root, "library", "downloads");
+  await access(join(downloads, "desert.zip.satchel.json"));
+  await backup(page).getByText(downloads, { exact: true }).waitFor();
+  const [file] = await Promise.all([page.waitForEvent("download"), download.click()]);
+  assert.match(file.suggestedFilename(), /^satchel-sidecars-[\d-]{10}\.zip$/);
+  assert.equal(await file.failure(), null);
 
   // Asked for by something else, it is shown here all the same.
   await requestExport(site.ctx);

@@ -1,8 +1,9 @@
 import { useState } from "react";
 
-import type { SidecarExportView } from "../../src/api/contract.ts";
-import { ApiError, isToldAbove, sendJson } from "./api.ts";
+import type { Settings, SidecarExportView } from "../../src/api/contract.ts";
+import { API, ApiError, isToldAbove, sendJson } from "./api.ts";
 import { describeCause, type LeftOutPack } from "./export-causes.ts";
+import { Glyph } from "./glyph.tsx";
 import { problemOf, useChange } from "./licenses/use-change.ts";
 import { Link } from "./navigation.tsx";
 import { Subject } from "./notice.tsx";
@@ -47,6 +48,7 @@ export function ExportSettings() {
       await query.refetch();
     },
   });
+  const settings = useRead<Settings>("/settings", undefined, { isOfServer: true });
   const isBusy = isPending || isRunning(last);
   // Satchel is read again at once when it is back, which is too soon to take the error away.
   const isOver = lostAt !== null && readAt >= lostAt + RUNNING_MS;
@@ -64,6 +66,12 @@ export function ExportSettings() {
           >
             Export Sidecars
           </button>
+          {last?.finishedAt && last.written + last.unchanged > 0 && (
+            <a className="act" href={`${API}${PATH}/download`} download>
+              <Glyph name="download" />
+              Download Sidecars
+            </a>
+          )}
           <span role="alert" className="no">
             {/* That Satchel is gone or asks for the password is told for the whole page. */}
             {(isOver ? null : problemOf(error)) ?? (isToldAbove(unread) ? null : problemOf(unread))}
@@ -71,7 +79,11 @@ export function ExportSettings() {
         </Setting>
         {last === null && <Setting name="Last Export">None</Setting>}
         {last !== undefined && last !== null && <LastExport last={last} />}
-        <Setting name="Full Backup">Downloads and Data</Setting>
+        {last?.finishedAt && settings.data !== undefined && (
+          <Setting name="Saved In">
+            <bdi>{settings.data.downloadsDir}</bdi>
+          </Setting>
+        )}
       </dl>
       {last !== undefined && last !== null && last.leftOut.length > 0 && <LeftOut last={last} />}
     </Group>

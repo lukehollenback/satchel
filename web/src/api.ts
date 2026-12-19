@@ -2,7 +2,7 @@ import type { ApiError as ApiErrorBody } from "../../src/api/contract.ts";
 import { connection } from "./connection.ts";
 import { isGivenUp, withLimit } from "./time-limit.ts";
 
-const API = "/api/v1";
+export const API = "/api/v1";
 
 export type RefusedNames = NonNullable<ApiErrorBody["error"]["names"]>;
 
