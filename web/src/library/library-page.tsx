@@ -5,13 +5,16 @@ import { useCallback, useEffect, useState } from "react";
 import type { FacetsView, Settings, Shelves as ShelvesPart } from "../../../src/api/contract.ts";
 import { type Address, filterParams, type LibraryFilter } from "../address.ts";
 import { AssetPanel } from "../asset/asset-panel.tsx";
+import { Glyph } from "../glyph.tsx";
 import { LeavingButton } from "../leaving-button.tsx";
 import { cameFromHistory, go, Link } from "../navigation.tsx";
 import { Failed, Loaded, Page } from "../page.tsx";
 import { useRead, useReadParts } from "../queries.ts";
 import { formatCount } from "../words.ts";
+import { type Beside, classOfLibrary, useBeside } from "./beside.ts";
 import { useCellSize } from "./cell-size.ts";
 import { Filters } from "./filters.tsx";
+import { GroupHeads } from "./group-head.tsx";
 import { useLibraryKeys } from "./keys.ts";
 import { ListBar, NothingMatches } from "./list-bar.tsx";
 import { type Anchor, assetsPerShelf } from "./shelf-places.ts";
@@ -65,15 +68,16 @@ export function LibraryPage({ address }: { readonly address: Address }) {
   // Asked for here and not where they are shown, so that they do not wait for the numbers.
   const shelves = useShelves(address.filter);
   useLibraryKeys(address);
+  const beside = useBeside(address.asset);
   return (
     <>
-      <Page title="Library" className="library">
+      <Page title="Library" className={classOfLibrary(beside)}>
         <Loaded query={all}>
           {(facets) =>
             facets.total === 0 ? (
               <EmptyLibrary />
             ) : (
-              <FullLibrary address={address} all={facets} shelves={shelves} />
+              <FullLibrary address={address} all={facets} shelves={shelves} beside={beside} />
             )
           }
         </Loaded>
@@ -88,21 +92,23 @@ function EmptyLibrary() {
   const settings = useRead<Settings>("/settings");
   return (
     <div className="nothing">
-      <h1>Library</h1>
+      <h1 className="unseen">Library</h1>
+      <Glyph name="pack" size={48} />
       <h2>Add Your First Pack</h2>
-      <p>
-        Put a <code>.zip</code> file or a folder with assets into the downloads folder. Satchel
-        imports it by itself, and then offers to show it here.
-      </p>
+      <p>Put an archive or a folder into the downloads folder, or upload it.</p>
       {settings.data !== undefined && (
         <p>
-          The downloads folder is <code>{settings.data.downloadsDir}</code>
+          <span className="chip">
+            <Glyph name="archive" />
+            Downloads Folder
+          </span>{" "}
+          <code>{settings.data.downloadsDir}</code>
         </p>
       )}
-      <p>
-        You can also upload files and folders in the{" "}
-        <Link to={{ page: "inbox", filter: {} }}>Inbox</Link>, from any computer.
-      </p>
+      <Link to={{ page: "inbox", filter: {} }} className="act">
+        <Glyph name="upload" />
+        Upload
+      </Link>
     </div>
   );
 }
@@ -112,9 +118,10 @@ interface FullLibraryProps {
   /** What the library has without any filter. */
   readonly all: FacetsView;
   readonly shelves: ReturnType<typeof useShelves>;
+  readonly beside: Beside;
 }
 
-function FullLibrary({ address, all, shelves }: FullLibraryProps) {
+function FullLibrary({ address, all, shelves, beside }: FullLibraryProps) {
   const { filter } = address;
   const params = filterParams(filter);
   const isFiltered = params.size > 0;
@@ -132,6 +139,11 @@ function FullLibrary({ address, all, shelves }: FullLibraryProps) {
     <>
       <h1 className="unseen">Library</h1>
       <Filters filter={filter} all={all} found={found.data ?? null} onChange={change} />
+      <GroupHeads
+        filter={filter}
+        // The answer to the filter before this one says nothing about it.
+        isFound={!found.isPlaceholderData && (found.data?.total ?? 0) > 0}
+      />
       <ListBar
         found={found}
         onClear={isFiltered && !isNothing ? clear : null}
@@ -140,17 +152,18 @@ function FullLibrary({ address, all, shelves }: FullLibraryProps) {
       >
         {({ total, packs }) => (
           <>
-            <strong>{formatCount(total, "asset")}</strong> in {formatCount(packs, "pack")}
+            <strong>{formatCount(total, "Asset")}</strong> in {formatCount(packs, "Pack")}
           </>
         )}
       </ListBar>
       <div className="found">
         {isNothing ? (
-          <NothingMatches total={all.total} onClear={clear} />
+          <NothingMatches onClear={clear} />
         ) : (
           <FoundShelves
             address={address}
             shelves={shelves}
+            beside={beside}
             packs={found.isError ? null : (found.data?.packs ?? null)}
             size={size}
           />
@@ -163,12 +176,13 @@ function FullLibrary({ address, all, shelves }: FullLibraryProps) {
 interface FoundShelvesProps {
   readonly address: Address;
   readonly shelves: ReturnType<typeof useShelves>;
+  readonly beside: Beside;
   /** How many match, or null while that is not known. */
   readonly packs: number | null;
   readonly size: number;
 }
 
-function FoundShelves({ address, shelves, packs, size }: FoundShelvesProps) {
+function FoundShelves({ address, shelves, beside, packs, size }: FoundShelvesProps) {
   const { query, isSamePlace } = shelves;
   // Until the new list is there the last one is shown, and it stays at its own place.
   const list = query.data?.pages[0]?.list ?? "";
@@ -187,6 +201,7 @@ function FoundShelves({ address, shelves, packs, size }: FoundShelvesProps) {
             shelves={flatten(pages)}
             packs={packs}
             address={address}
+            beside={beside}
             size={size}
             start={isSamePlace ? (lastPlaces.get(key) ?? null) : null}
             onMove={remember}

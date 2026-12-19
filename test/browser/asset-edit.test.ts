@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Locator, Page } from "playwright-core";
+import type { Locator, Page, Route } from "playwright-core";
 
 import { withActor } from "../../src/context.ts";
 import { getAsset } from "../../src/query/asset-details.ts";
@@ -11,7 +11,7 @@ import { refreshPackStatus } from "../../src/query/packs.ts";
 import { openSite, type Site } from "../support/browser.ts";
 import { deferred } from "../support/deferred.ts";
 import { assetNamed, editAssetShown } from "../support/edits.ts";
-import { endSessionAt, panelOf, until } from "../support/library-page.ts";
+import { boxOf, cellOf, endSessionAt, panelOf, until } from "../support/library-page.ts";
 import { addPack } from "../support/searchable-packs.ts";
 
 const TEST_TIMEOUT = { timeout: 60_000 };
@@ -74,6 +74,8 @@ test("AC-U175 every field of an asset is edited by keyboard alone", TEST_TIMEOUT
     const panel = panelOf(page);
     const form = formIn(panel);
     await button(panel, "Edit").waitFor();
+    assert.equal(await panel.getByText("Status", { exact: true }).count(), 0);
+    assert.equal(await panel.getByText(/Reviewed|Ignored/).count(), 0);
     await tabTo(page, button(panel, "Edit"));
     await keyboard.press("Enter");
     const field = (label: string) => form.getByLabel(label, { exact: true });
@@ -154,7 +156,7 @@ test("AC-U175 a new name is in the library at once", TEST_TIMEOUT, async (t) => 
   await button(panel, "Edit").click();
   await form.getByLabel("Name", { exact: true }).fill("Old Gate");
   await button(form, "Save").dblclick();
-  await page.locator('[data-asset][aria-label^="Old Gate,"]').waitFor();
+  await cellOf(page, "Old Gate").waitFor();
   assert.deepEqual(saves, [{ name: "Old Gate" }], "Once, and only what was changed.");
 });
 
@@ -284,7 +286,7 @@ test(
     const site = await openSite(t);
     await addPack(site.ctx, "Castle", gateAndWall);
     const { page, panel, id, form } = await openPanel(site, "Gate");
-    const wall = page.locator('[data-asset][aria-label^="Wall,"]');
+    const wall = cellOf(page, "Wall");
     const question = panel.getByRole("region", { name: "Changes Not Saved" });
     const asked = () => new URL(page.url()).searchParams.get("asset");
 
@@ -339,7 +341,7 @@ test("AC-U177 what is typed while it is saved is not lost", TEST_TIMEOUT, async 
   await button(form, "Save").click();
   await form.getByLabel("Style", { exact: true }).fill("Pixel Art");
   // What was sent cannot be taken back.
-  await button(form, "Cancel").click();
+  await button(form, "Cancel").click({ force: true });
   goOn();
   await until(async () => (await getAsset(site.ctx, id)).name === "Old Gate", "the saved name");
   await form.locator('[type="submit"][aria-disabled="false"]').waitFor();
@@ -361,7 +363,9 @@ test(
     const { page, panel, form } = await openPanel(site, "Gate");
     await panel.getByRole("list", { name: "Tags of the Pack" }).getByText("castle").waitFor();
     await button(panel, "Merge").click();
-    assert.equal(await button(panel, "Rename").count(), 0, "What is chosen there would be lost.");
+    for (const name of ["Accept", "Rename"]) {
+      assert.equal(await button(panel, name).count(), 0, "What is chosen there would be lost.");
+    }
     await button(panel, "Cancel").click();
     await button(panel, "Rename").click();
     const name = form.getByLabel("Name", { exact: true });
@@ -376,3 +380,404 @@ test(
     assert.equal(await panel.getByText("Name Not Checked").count(), 0);
   },
 );
+
+test("AC-U94 AC-U162 Accept keeps the name and sends it once", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addPack(ctx, "Castle", gateAndWall);
+  await recordProvenance(
+    withActor(ctx, { source: "agent", name: "indexer" }),
+    "asset",
+    [await assetNamed(ctx, "Gate")],
+    ["name"],
+  );
+  const { page, panel, id } = await openPanel(site, "Gate");
+  const saves = watchSaves(page);
+  await button(panel, "Accept").dblclick();
+  await panel.getByText("Name Not Checked").waitFor({ state: "detached" });
+  await panel.getByRole("status").getByText("The name was accepted.").waitFor();
+  assert.deepEqual(saves, [{ name: "Gate" }]);
+  const { name, isAgentNamed } = await getAsset(ctx, id);
+  assert.deepEqual([name, isAgentNamed], ["Gate", false]);
+});
+
+test("AC-U94 AC-D7 a name that changed meanwhile is not accepted", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addPack(ctx, "Castle", gateAndWall);
+  const agent = withActor(ctx, { source: "agent", name: "indexer" });
+  await recordProvenance(agent, "asset", [await assetNamed(ctx, "Gate")], ["name"]);
+  const { panel, id } = await openPanel(site, "Gate", { expected: [/409 \(Conflict\)/] });
+  await button(panel, "Accept").waitFor();
+  await ctx.db.updateTable("assets").set({ name: "Iron Gate" }).where("id", "=", id).execute();
+  await button(panel, "Accept").click();
+  await panel.getByRole("heading", { level: 1, name: "Iron Gate" }).waitFor();
+  await panel
+    .getByRole("status")
+    .getByText(/changed since the page was opened/)
+    .waitFor();
+  // The person has not seen this one before, so it waits for a decision of its own.
+  await panel.getByText("Name Not Checked").waitFor();
+  assert.equal((await getAsset(ctx, id)).isAgentNamed, true);
+});
+
+/** Holds what matches back, so that a person can do something in the meantime. */
+async function holdBack(page: Page, url: string, method: string) {
+  const reached = deferred();
+  const held = deferred();
+  await page.route(url, async (route) => {
+    if (route.request().method() === method) {
+      reached.resolve();
+      await held.promise;
+    }
+    await route.continue();
+  });
+  return { reached: reached.promise, release: held.resolve };
+}
+
+test("AC-U177 a tag that was not added is saved with the mouse", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  for (const viewport of [DESKTOP, PHONE]) {
+    const name = `Gate ${viewport.width}`;
+    await addPack(site.ctx, `Castle ${viewport.width}`, [{ name, paths: [`${name}.dat`] }]);
+    const { page, panel, id, form } = await openPanel(site, name, { viewport });
+    await button(panel, "Edit").click();
+    await form.getByLabel("Add Tag").fill("battlement of the old castle");
+    const save = button(form, "Save");
+    await save.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await boxOf(save);
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
+    await form.waitFor({ state: "detached" });
+    const { tags } = await getAsset(site.ctx, id);
+    assert.deepEqual(
+      tags.map((tag) => tag.name),
+      ["battlement of the old castle"],
+    );
+  }
+});
+
+test("AC-U177 a tag that was not added survives another page", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", gateAndWall);
+  const { page, panel, form } = await openPanel(site, "Gate");
+  await button(panel, "Edit").click();
+  const add = form.getByLabel("Add Tag");
+  await add.fill("tower");
+  await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("heading", { level: 1, name: "Settings" }).waitFor();
+  await page.goBack();
+  await add.waitFor();
+  assert.equal(await add.inputValue(), "tower");
+  // It counts as typed, so another asset asks first.
+  await page.locator("[data-asset]").and(page.getByLabel(/^Wall/)).click();
+  await panel.getByRole("heading", { name: "Changes Not Saved" }).waitFor();
+});
+
+test("AC-U177 a field that was typed back keeps the edit of others", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addPack(ctx, "Castle", gateAndWall);
+  const { page, panel, id, form } = await openPanel(site, "Gate", {
+    expected: [/409 \(Conflict\)/],
+  });
+  const saves = watchSaves(page);
+  await button(panel, "Edit").click();
+  const name = form.getByLabel("Name", { exact: true });
+  await name.fill("Gate 2");
+  await name.fill("Gate");
+  await form.getByLabel("Style", { exact: true }).fill("Pixel Art");
+  await editAssetShown(ctx, id, { name: "Great Gate" });
+  await button(form, "Save").click();
+  await until(async () => (await name.inputValue()) === "Great Gate", "the name of the others");
+  await until(
+    async () => (await button(form, "Save").getAttribute("aria-disabled")) === "false",
+    "the end of the first save",
+  );
+  await button(form, "Save").click();
+  await form.waitFor({ state: "detached" });
+  assert.deepEqual(saves, [{ style: "Pixel Art" }, { style: "Pixel Art" }]);
+  assert.equal((await getAsset(ctx, id)).name, "Great Gate");
+});
+
+test("AC-U177 a main file that went away is not sent", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addPack(ctx, "Castle", gateAndWall);
+  const { page, panel, id, form } = await openPanel(site, "Gate");
+  const saves = watchSaves(page);
+  await button(panel, "Edit").click();
+  const file = form.getByLabel("Main File", { exact: true });
+  await file.selectOption({ label: "gate-open.dat" });
+  await form.getByLabel("Style", { exact: true }).fill("Pixel Art");
+  const { files, revision } = await getAsset(ctx, id);
+  const fileIds = files.filter(({ path }) => path === "gate-open.dat").map((one) => one.id);
+  const { origin } = new URL(page.url());
+  const split = await fetch(`${origin}/api/v1/assets/${id}/split`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: origin },
+    body: JSON.stringify({ revision, fileIds, name: "Open Gate" }),
+  });
+  assert.equal(split.status, 201, await split.text());
+  await page.clock.fastForward(5000);
+  await page.getByRole("button", { name: "Show Changes" }).click();
+  await file.waitFor({ state: "detached" });
+  await button(form, "Save").click();
+  await form.waitFor({ state: "detached" });
+  assert.deepEqual(saves, [{ style: "Pixel Art" }]);
+});
+
+test("AC-U177 a refusal without a field is told at Save", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", gateAndWall);
+  const { page, panel, form } = await openPanel(site, "Gate", {
+    expected: [/400 \(Bad Request\)/],
+  });
+  await page.route("**/api/v1/assets/*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    const error = { code: "bad_request", message: "Not valid.", fields: { other: "Is not here." } };
+    await route.fulfill({ status: 400, json: { error } });
+  });
+  await button(panel, "Edit").click();
+  await form.getByLabel("Style", { exact: true }).fill("Pixel Art");
+  await button(form, "Save").click();
+  await form.getByRole("alert").getByText("Is not here.").waitFor();
+});
+
+test("AC-U177 the own save is no news, and a refusal is about what was sent", {
+  timeout: 60_000,
+}, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", gateAndWall);
+  const { page, panel, id, form } = await openPanel(site, "Gate", {
+    expected: [/400 \(Bad Request\)/],
+  });
+  await button(panel, "Edit").click();
+  const add = form.getByLabel("Add Tag");
+  for (const tag of ["stone", "alpha"]) {
+    await add.fill(tag);
+    await add.press("Enter");
+  }
+  const first = await holdBack(page, "**/api/v1/assets/*", "PATCH");
+  await button(form, "Save").click();
+  await first.reached;
+  await add.fill("zeta");
+  await add.press("Enter");
+  first.release();
+  const isDone = async () => (await button(form, "Save").getAttribute("aria-disabled")) === "false";
+  await until(isDone, "the end of the first save");
+  // The server gives the tags back in another order than they were typed in.
+  assert.deepEqual(
+    (await getAsset(site.ctx, id)).tags.map((tag) => tag.name),
+    ["alpha", "stone"],
+  );
+  assert.equal(await form.getByText("Now:").count(), 0);
+  await form.getByRole("button", { name: "Remove zeta" }).waitFor();
+  await page.unroute("**/api/v1/assets/*");
+
+  const name = form.getByLabel("Name", { exact: true });
+  await name.fill("   ");
+  const second = await holdBack(page, "**/api/v1/assets/*", "PATCH");
+  await button(form, "Save").click();
+  await second.reached;
+  await name.fill("Good Gate");
+  second.release();
+  await until(isDone, "the end of the second save");
+  assert.equal(await name.getAttribute("aria-invalid"), "false");
+  assert.equal(await form.getByText("Cannot be empty.").count(), 0);
+});
+
+test("AC-U177 Save waits until the new state was read", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addPack(ctx, "Castle", gateAndWall);
+  const { page, panel, id, form } = await openPanel(site, "Gate", {
+    expected: [/409 \(Conflict\)/],
+  });
+  await button(panel, "Edit").click();
+  await form.getByLabel("Name", { exact: true }).fill("Old Gate");
+  await editAssetShown(ctx, id, { name: "Great Gate" });
+  const { reached, release } = await holdBack(page, "**/api/v1/activity", "GET");
+  const save = button(form, "Save");
+  await save.click();
+  await form.getByText(/changed since the page was opened/).waitFor();
+  await reached;
+  assert.equal(await save.getAttribute("aria-disabled"), "true", "It would do nothing.");
+  release();
+  await form.getByText("Now: Great Gate").waitFor();
+  await until(async () => (await save.getAttribute("aria-disabled")) === "false", "Save again");
+  await save.click();
+  await panel.getByRole("heading", { level: 1, name: "Old Gate" }).waitFor();
+});
+
+test("AC-U177 what is put back while it is saved stays typed", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", gateAndWall);
+  const { page, panel, id, form } = await openPanel(site, "Gate");
+  await button(panel, "Edit").click();
+  const name = form.getByLabel("Name", { exact: true });
+  await name.fill("Old Gate");
+  const { reached, release } = await holdBack(page, "**/api/v1/assets/*", "PATCH");
+  await button(form, "Save").click();
+  await reached;
+  await name.fill("Gate");
+  release();
+  await until(
+    async () => (await button(form, "Save").getAttribute("aria-disabled")) === "false",
+    "the end of the save",
+  );
+  assert.equal((await getAsset(site.ctx, id)).name, "Old Gate");
+  assert.equal(await name.inputValue(), "Gate");
+  await button(form, "Save").click();
+  await panel.getByRole("heading", { level: 1, name: "Gate" }).waitFor();
+  assert.equal((await getAsset(site.ctx, id)).name, "Gate");
+});
+
+test("AC-U177 a form that was left knows its save and what came of it", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", gateAndWall);
+  const { page, panel, form } = await openPanel(site, "Gate", {
+    expected: [/400 \(Bad Request\)/],
+  });
+  const saves = watchSaves(page);
+  const leave = async () => {
+    await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
+    await page.getByRole("heading", { level: 1, name: "Settings" }).waitFor();
+  };
+  await button(panel, "Edit").click();
+  const name = form.getByLabel("Name", { exact: true });
+  await name.fill("   ");
+  const { reached, release } = await holdBack(page, "**/api/v1/assets/*", "PATCH");
+  await button(form, "Save").click();
+  await reached;
+  await leave();
+  await page.goBack();
+  await form.waitFor();
+  for (const label of ["Save", "Cancel"]) {
+    assert.equal(await button(form, label).getAttribute("aria-disabled"), "true", label);
+    // It can be pressed, and does nothing.
+    await button(form, label).click({ force: true });
+  }
+  assert.equal(await name.inputValue(), "   ");
+  await leave();
+  const refused = page.waitForResponse((answer) => answer.request().method() === "PATCH");
+  release();
+  await refused;
+  await page.goBack();
+  await form.getByRole("alert").getByText("Cannot be empty.").waitFor();
+  assert.equal(saves.length, 1);
+  await button(form, "Cancel").click();
+  await panel.getByRole("heading", { level: 1, name: "Gate" }).waitFor();
+});
+
+test("AC-U175 Enter in a field saves and leaves the focus at Edit", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", gateAndWall);
+  for (const [viewport, before, after] of [
+    [DESKTOP, "Gate", "Old Gate"],
+    [PHONE, "Old Gate", "Great Gate"],
+  ] as const) {
+    const { page, panel, form } = await openPanel(site, before, { viewport });
+    await button(panel, "Edit").click();
+    const name = form.getByLabel("Name", { exact: true });
+    await name.fill(after);
+    await name.press("Enter");
+    await panel.getByRole("heading", { level: 1, name: after }).waitFor();
+    await until(
+      async () => (await button(panel, "Edit").and(page.locator(":focus")).count()) === 1,
+      "the focus on Edit",
+    );
+  }
+});
+
+test("AC-U177 Keep Editing goes back to the field", TEST_TIMEOUT, async (t) => {
+  const site = await openSite(t);
+  await addPack(site.ctx, "Castle", gateAndWall);
+  const { page, panel, form } = await openPanel(site, "Gate");
+  await button(panel, "Edit").click();
+  const style = form.getByLabel("Style", { exact: true });
+  await style.fill("Pixel Art");
+  await page.locator("[data-asset]").and(page.getByLabel(/^Wall/)).click();
+  await button(panel, "Keep Editing").waitFor();
+  await page.keyboard.press("Enter");
+  await button(panel, "Keep Editing").waitFor({ state: "detached" });
+  await until(
+    async () => (await style.and(page.locator(":focus")).count()) === 1,
+    "the focus in the field",
+  );
+});
+
+test("AC-U177 a conflict locks no form when the new state cannot be read", {
+  timeout: 60_000,
+}, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addPack(ctx, "Castle", gateAndWall);
+  const { page, panel, id, form } = await openPanel(site, "Gate", {
+    expected: [/409 \(Conflict\)/, /401 \(Unauthorized\)/, /ERR_FAILED/],
+  });
+  const save = button(form, "Save");
+  const name = form.getByLabel("Name", { exact: true });
+  const isFree = async () => (await save.getAttribute("aria-disabled")) === "false";
+  const sayOver = { error: { code: "login_required", message: "Log in to use Satchel." } };
+  await button(panel, "Edit").click();
+  for (const [n, fail] of [
+    (route: Route) => route.abort(),
+    (route: Route) => route.fulfill({ status: 401, json: sayOver }),
+  ].entries()) {
+    await name.fill(`Old Gate ${n}`);
+    await editAssetShown(ctx, id, { name: `Great Gate ${n}` });
+    await page.route("**/api/v1/activity", fail);
+    const read = page.waitForRequest("**/api/v1/activity");
+    await save.click();
+    await read;
+    await until(isFree, "Save can be pressed again");
+    assert.equal(await name.inputValue(), `Old Gate ${n}`);
+    await page.unroute("**/api/v1/activity");
+    // What the page could not read is offered or read again once the server is back.
+    await page.reload();
+    await button(panel, "Edit").click();
+  }
+  await button(form, "Cancel").click();
+  await form.waitFor({ state: "detached" });
+});
+
+test("AC-U177 another change locks no form that waits for the new state", {
+  timeout: 60_000,
+}, async (t) => {
+  const site = await openSite(t);
+  const { ctx } = site;
+  await addPack(ctx, "Castle", gateAndWall);
+  const { page, panel, id, form } = await openPanel(site, "Gate", {
+    expected: [/409 \(Conflict\)/],
+  });
+  const save = button(form, "Save");
+  const name = form.getByLabel("Name", { exact: true });
+  await button(panel, "Edit").click();
+  await name.fill("Old Gate");
+  await editAssetShown(ctx, id, { name: "Great Gate" });
+  const { reached, release } = await holdBack(page, "**/api/v1/activity", "GET");
+  await save.click();
+  await reached;
+  // The page stops this read when it makes the next change, because it is too old then.
+  await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("navigation").getByRole("link", { name: "Library" }).click();
+  await page.locator("[data-asset]").and(page.getByLabel(/^Wall/)).click();
+  await button(panel, "Edit").click();
+  await name.fill("Old Wall");
+  await save.click();
+  await until(
+    async () => (await getAsset(ctx, await assetNamed(ctx, "Old Wall"))).name === "Old Wall",
+    "the second save",
+  ).catch(() => assert.fail("The second change was not made."));
+  release();
+  await panel.getByRole("heading", { level: 1, name: "Old Wall" }).waitFor();
+  await page
+    .locator("[data-asset]")
+    .and(page.getByLabel(/^Great Gate/))
+    .click();
+  await form.waitFor();
+  assert.equal(await name.inputValue(), "Old Gate");
+  assert.equal(await save.getAttribute("aria-disabled"), "false");
+});

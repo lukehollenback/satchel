@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { sql } from "kysely";
+
 import { type Context, IMPORTER, withActor } from "../../src/context.ts";
 import {
   assignCollection,
@@ -10,6 +12,7 @@ import {
 } from "../../src/query/collections.ts";
 import { EditConflictError, NameTakenError, NotFoundError } from "../../src/query/errors.ts";
 import { getPack } from "../../src/query/pack-details.ts";
+import { refreshAssetSearch } from "../../src/query/search-index.ts";
 import { suggestValues } from "../../src/query/suggestions.ts";
 import { getTagNamed, removeTag, renameTag } from "../../src/query/tag-edits.ts";
 import { replaceTags } from "../../src/query/tags.ts";
@@ -21,7 +24,8 @@ import {
   namesFound,
   payloadsOf,
 } from "../support/edits.ts";
-import { openTestLibrary } from "../support/library.ts";
+import { killWhileOpening } from "../support/killed-process.ts";
+import { openDatabaseFolder, openTestLibrary } from "../support/library.ts";
 import { addPack } from "../support/searchable-packs.ts";
 
 async function withContext(run: (ctx: Context) => Promise<void>): Promise<void> {
@@ -238,6 +242,43 @@ test("tags that differ only in case are renamed and removed as one", () =>
     await renameTag(ctx, { id, revision, name: "Wood" });
     assert.deepEqual(await ownTags(ctx), { Oak: "Wood:importer", Pine: "Wood:importer" });
     assert.equal((await ctx.db.selectFrom("tags").select("id").execute()).length, 1);
+  }));
+
+test("AC-D12 a process that dies while it renames leaves the old state and a whole index", async (t) => {
+  const { file, open } = await openDatabaseFolder(t);
+  const ctx = await open();
+  for (const name of ["Forest", "City", "Sea"]) {
+    await addPack(ctx, name, [{ name }], { collection: "Nature" });
+  }
+  const before = await contentOf(ctx);
+  const urlOf = (path: string) =>
+    JSON.stringify(new URL(`../../src/${path}`, import.meta.url).href);
+  // The first pack is written already when it dies at the second.
+  await killWhileOpening(
+    file,
+    'insert into "assets_fts"',
+    2,
+    `const { createContext } = await import(${urlOf("db/database.ts")});
+      const { getCollection, renameCollection } = await import(${urlOf("query/collections.ts")});
+      const ctx = createContext(db, { source: "human", name: "test" });
+      const { id } = await db.selectFrom("collections").select("id").executeTakeFirstOrThrow();
+      await renameCollection(ctx, { ...(await getCollection(ctx, id)), name: "Outdoors" });`,
+  );
+  assert.deepEqual(await contentOf(ctx), before);
+  assert.deepEqual(await namesFound(ctx, "outdoors"), []);
+  assert.deepEqual(await namesFound(ctx, "nature"), ["City", "Forest", "Sea"]);
+});
+
+test("AC-D12 the parts of the index of words are joined while edits go on", () =>
+  withContext(async (ctx) => {
+    const packId = await addPack(ctx, "Forest", [{ name: "Oak" }]);
+    const id = await assetNamed(ctx, "Oak");
+    for (let edit = 0; edit < 100; edit += 1) await refreshAssetSearch(ctx, packId, [id]);
+    const { rows } = await sql<{ count: number }>`
+      SELECT count(DISTINCT segid) AS count FROM assets_fts_idx
+    `.execute(ctx.db);
+    assert.ok((rows[0]?.count ?? 100) < 20, `${rows[0]?.count} parts after 100 edits`);
+    assert.deepEqual(await namesFound(ctx, "oak"), ["Oak"]);
   }));
 
 test("AC-D18 suggestions begin with the text, the most used first", () =>

@@ -16,6 +16,15 @@ const SEARCH_INDEX_VERSION = 3;
 /** Few, because no request is answered while one statement changes all of their assets. */
 const PACKS_PER_UPDATE = 20;
 
+/** How much of the index of words one statement joins, which takes it some milliseconds. */
+const PAGES_PER_STEP = 64;
+
+/**
+ * More than a few hundred assets need on average, so the parts never pile up. A large join goes on
+ * with the next writes, so that a small edit does not wait for all of it.
+ */
+const STEPS_PER_WRITE = 4;
+
 /** The license that applies to an asset, its own or else its pack's (spec §7). */
 const APPLIED_LICENSE_ID = sql<string | null>`coalesce(assets.license_id, packs.license_id)`;
 /** Its state there. */
@@ -250,6 +259,30 @@ async function insertRows(
     .insertInto("assets_fts")
     .values(rows.map((row) => row.text))
     .execute();
+  await tidyWords(ctx);
+}
+
+/**
+ * Joins parts of the index of words, because a search has to look into each of them. SQLite does
+ * not do it by itself (see the migration for editing), so everything that writes words ends here.
+ */
+async function tidyWords({ db }: Context): Promise<void> {
+  const join = sql`
+    INSERT INTO assets_fts (assets_fts, rank) VALUES ('merge', ${sql.lit(PAGES_PER_STEP)})
+  `;
+  let before = await countChanges(db);
+  for (let step = 0; step < STEPS_PER_WRITE; step += 1) {
+    await join.execute(db);
+    const after = await countChanges(db);
+    // The statement itself counts as one, so this one found nothing to join.
+    if (after - before < 2) return;
+    before = after;
+  }
+}
+
+async function countChanges(db: Context["db"]): Promise<number> {
+  const { rows } = await sql<{ count: number }>`SELECT total_changes() AS count`.execute(db);
+  return rows[0]?.count ?? 0;
 }
 
 async function nextRowNumber(ctx: Context): Promise<number> {

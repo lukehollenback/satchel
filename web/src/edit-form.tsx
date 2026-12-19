@@ -1,11 +1,4 @@
-import {
-  type KeyboardEvent,
-  type ReactNode,
-  type SubmitEvent,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type KeyboardEvent, type ReactNode, type SubmitEvent, useId, useRef } from "react";
 
 import { Glyph } from "./glyph.tsx";
 import type { GlyphName } from "./glyphs.ts";
@@ -41,7 +34,15 @@ export function EditForm(props: EditFormProps) {
         <p className="no" role="alert">
           {problem}
         </p>
-        <button type="button" className="plain" onClick={onCancel}>
+        {/* What was sent cannot be taken back, so both wait for the answer. */}
+        <button
+          type="button"
+          className="plain"
+          aria-disabled={isSaving}
+          onClick={() => {
+            if (!isSaving) onCancel();
+          }}
+        >
           Cancel
         </button>
         <button type="submit" className="act" aria-disabled={isSaving}>
@@ -198,30 +199,26 @@ export interface ChipsRowProps extends RowProps {
   readonly addLabel: string;
   readonly maxLength?: number;
   readonly offers?: readonly string[];
-  /** For who asks for the offers that begin with what is typed. */
-  readonly onType?: (text: string) => void;
+  /** What was typed and not added yet. Whoever keeps it adds it with "Save" (AC-U177). */
+  readonly text: string;
+  readonly onType: (text: string) => void;
 }
 
-/** A list of names. A press takes one away, and Enter adds what was typed. */
+/**
+ * A list of names. A press takes one away, and Enter adds what was typed. Nothing is added when the
+ * focus leaves, because "Save" would move away under the pointer that is about to press it.
+ */
 export function ChipsRow(props: ChipsRowProps) {
-  const { values, onChange, addLabel, maxLength, offers, onType, problem } = props;
-  const [text, setText] = useState("");
+  const { values, onChange, addLabel, maxLength, offers, text, onType, problem } = props;
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
-  const write = (value: string): void => {
-    setText(value);
-    onType?.(value);
-  };
-  const add = (): void => {
-    const name = text.trim();
-    if (text !== "") write("");
-    if (name !== "" && !values.includes(name)) onChange([...values, name]);
-  };
   const press = (event: KeyboardEvent): void => {
-    if (event.key !== "Enter" || text.trim() === "") return;
+    const name = text.trim();
+    if (event.key !== "Enter" || name === "") return;
     // It would save the form.
     event.preventDefault();
-    add();
+    onType("");
+    if (!values.includes(name)) onChange([...values, name]);
   };
   return (
     <RowFrame {...props} id={id} hasOneField={false}>
@@ -251,10 +248,8 @@ export function ChipsRow(props: ChipsRowProps) {
           maxLength={maxLength}
           list={offers && `${id}-offers`}
           value={text}
-          onChange={({ target }) => write(target.value)}
+          onChange={({ target }) => onType(target.value)}
           onKeyDown={press}
-          // What was typed and not added would be lost with "Save".
-          onBlur={add}
         />
       </div>
       {offers !== undefined && <Offers id={`${id}-offers`} offers={offers} />}

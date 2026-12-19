@@ -30,6 +30,10 @@ export function shelfOf(page: Page, name: string): Locator {
 
 export const cellsIn = (place: Locator): Locator => place.locator("[data-asset]");
 
+/** The cell of an asset, also with a notice (AC-U166). */
+export const cellOf = (place: Locator | Page, name: string): Locator =>
+  place.locator(`[data-asset]:is([aria-label="${name}"], [aria-label="${name}, Notice"])`);
+
 /**
  * Ends the session when the page next asks for `url`, so that this request is what finds out. After
  * a session that just ends, the look for news every 5 seconds can be first, and the login is then

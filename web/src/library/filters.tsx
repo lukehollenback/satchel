@@ -1,5 +1,14 @@
+import { useState } from "react";
+
 import type { FacetsView } from "../../../src/api/contract.ts";
 import { type LibraryFilter, MAX_TAGS } from "../address.ts";
+import { Glyph } from "../glyph.tsx";
+import type { GlyphName } from "../glyphs.ts";
+import { LeavingButton } from "../leaving-button.tsx";
+import { GLYPHS_OF_STATES } from "../license-state.tsx";
+import { Sheet } from "../sheet.tsx";
+import { useSmallWindow } from "../small-window.ts";
+import { InTopBar } from "../top-bar.tsx";
 import {
   formatCount,
   formatNumber,
@@ -8,9 +17,6 @@ import {
   STATUS_LABELS,
 } from "../words.ts";
 import { TagField } from "./tag-field.tsx";
-
-/** The button that opens the filters on a small screen names them by this. */
-export const FILTERS_ID = "filters";
 
 export interface FiltersProps {
   readonly filter: LibraryFilter;
@@ -21,16 +27,76 @@ export interface FiltersProps {
   readonly onChange: (filter: LibraryFilter) => void;
 }
 
-export function Filters({ filter, all, found, onChange }: FiltersProps) {
+/** Beside the list, or on a small window in a sheet that a button in the bar at the top opens. */
+export function Filters(props: FiltersProps) {
+  const { filter, found, onChange } = props;
+  const isSmall = useSmallWindow();
+  const [isOpen, setIsOpen] = useState(false);
+  const close = (): void => setIsOpen(false);
+  const set = countSet(filter);
+  return (
+    <>
+      <InTopBar>
+        <button
+          type="button"
+          className="round filter-button"
+          aria-label={set === 0 ? "Filters" : `Filters, ${set} Set`}
+          aria-haspopup="dialog"
+          onClick={() => setIsOpen(true)}
+        >
+          <Glyph name="filter" size={24} />
+          {set > 0 && <span className="count">{set}</span>}
+        </button>
+      </InTopBar>
+      {(!isSmall || isOpen) && (
+        <Sheet label="Filters" className="filters" onClose={close}>
+          {isSmall && (
+            <div className="filters-head">
+              <h2>Filters</h2>
+              {set > 0 && (
+                <LeavingButton
+                  onClick={() =>
+                    onChange(filter.query === undefined ? {} : { query: filter.query })
+                  }
+                >
+                  Clear
+                </LeavingButton>
+              )}
+              <button type="button" className="round" aria-label="Close" onClick={close}>
+                <Glyph name="close" />
+              </button>
+            </div>
+          )}
+          <Facets {...props} />
+          {isSmall && (
+            <div className="done">
+              <button type="button" className="act" onClick={close}>
+                {found === null ? "Show Assets" : `Show ${formatCount(found.total, "Asset")}`}
+              </button>
+            </div>
+          )}
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+/** How many choices narrow the list, without the search. */
+function countSet({ kind, licenseState, collectionId, status, tag }: LibraryFilter): number {
+  const lists = [kind, licenseState, status, tag].map((list) => list?.length ?? 0);
+  return lists.reduce((sum, count) => sum + count, collectionId === undefined ? 0 : 1);
+}
+
+function Facets({ filter, all, found, onChange }: FiltersProps) {
   const { kind = [], licenseState = [], collectionId, ...rest } = filter;
   const kinds = keysOf(KIND_LABELS).filter(
     (value) => kind.includes(value) || all.kinds.some((facet) => facet.value === value),
   );
   return (
-    <aside className="filters" id={FILTERS_ID} popover="auto" aria-label="Filters">
+    <>
       <Choices
         title="Kind"
-        choices={kinds.map((value) => ({ value, label: KIND_LABELS[value] }))}
+        choices={kinds.map((value) => ({ value, label: KIND_LABELS[value], glyph: value }))}
         chosen={kind}
         counts={found?.kinds ?? null}
         onToggle={(value) => onChange({ ...filter, kind: toggle(kind, value) })}
@@ -40,6 +106,7 @@ export function Filters({ filter, all, found, onChange }: FiltersProps) {
         choices={keysOf(LICENSE_STATE_LABELS).map((value) => ({
           value,
           label: LICENSE_STATE_LABELS[value],
+          glyph: GLYPHS_OF_STATES[value],
         }))}
         chosen={licenseState}
         counts={found?.licenseStates ?? null}
@@ -49,7 +116,7 @@ export function Filters({ filter, all, found, onChange }: FiltersProps) {
         <Choices
           title="Collection"
           choices={all.collections
-            .map(({ value, name }) => ({ value, label: name }))
+            .map(({ value, name }) => ({ value, label: name, glyph: "collection" as const }))
             .sort((a, b) => a.label.localeCompare(b.label, "en", { numeric: true }))}
           chosen={collectionId === undefined ? [] : [collectionId]}
           counts={found?.collections ?? null}
@@ -61,10 +128,7 @@ export function Filters({ filter, all, found, onChange }: FiltersProps) {
       )}
       <Statuses filter={filter} onChange={onChange} />
       <Tags filter={filter} onChange={onChange} />
-      <button type="button" className="act done" popoverTarget={FILTERS_ID}>
-        {found === null ? "Show Assets" : `Show ${formatCount(found.total, "Asset")}`}
-      </button>
-    </aside>
+    </>
   );
 }
 
@@ -78,7 +142,11 @@ function toggle<T>(chosen: readonly T[], value: T): readonly T[] {
 
 interface ChoicesProps<T extends string> {
   readonly title: string;
-  readonly choices: readonly { readonly value: T; readonly label: string }[];
+  readonly choices: readonly {
+    readonly value: T;
+    readonly label: string;
+    readonly glyph: GlyphName;
+  }[];
   readonly chosen: readonly T[];
   /** Null while they are not known. */
   readonly counts: readonly { readonly value: T; readonly count: number }[] | null;
@@ -90,7 +158,7 @@ function Choices<T extends string>(props: ChoicesProps<T>) {
   return (
     <fieldset>
       <legend>{title}</legend>
-      {choices.map(({ value, label }) => {
+      {choices.map(({ value, label, glyph }) => {
         const isChosen = chosen.includes(value);
         const count = counts?.find((facet) => facet.value === value)?.count ?? 0;
         return (
@@ -103,6 +171,7 @@ function Choices<T extends string>(props: ChoicesProps<T>) {
             disabled={counts !== null && count === 0 && !isChosen}
             onClick={() => onToggle(value)}
           >
+            <Glyph name={glyph} />
             <span dir="auto">{label}</span>{" "}
             <span className="number">{counts !== null && formatNumber(count)}</span>
           </button>
@@ -114,9 +183,11 @@ function Choices<T extends string>(props: ChoicesProps<T>) {
 
 /** What was chosen elsewhere or typed. It has no list of choices, so a click takes it away. */
 function Given({
+  glyph,
   names,
   onRemove,
 }: {
+  readonly glyph: GlyphName;
   readonly names: readonly { readonly value: string; readonly label: string }[];
   readonly onRemove: (value: string) => void;
 }) {
@@ -131,7 +202,8 @@ function Given({
         onRemove(value);
       }}
     >
-      <span dir="auto">{label}</span> <span className="number">Remove</span>
+      <Glyph name={glyph} />
+      <span dir="auto">{label}</span> <Glyph name="close" label="Remove" />
     </button>
   ));
 }
@@ -140,7 +212,7 @@ function Given({
 function findNear(button: HTMLElement): HTMLElement | null | undefined {
   const given = [...(button.closest("fieldset")?.querySelectorAll<HTMLElement>(".given") ?? [])];
   const at = given.indexOf(button);
-  const field = button.closest(".filters")?.querySelector<HTMLElement>("[name=tag]");
+  const field = button.closest(".filters")?.querySelector<HTMLElement>(".add-tag input");
   return given[at + 1] ?? given[at - 1] ?? field;
 }
 
@@ -152,6 +224,7 @@ function Statuses({ filter, onChange }: Pick<FiltersProps, "filter" | "onChange"
     <fieldset>
       <legend>Status</legend>
       <Given
+        glyph="status"
         names={status.map((value) => ({ value, label: STATUS_LABELS[value] }))}
         onRemove={(name) => onChange({ ...filter, status: status.filter((one) => one !== name) })}
       />
@@ -174,7 +247,11 @@ function Tags({ filter, onChange }: Pick<FiltersProps, "filter" | "onChange">) {
     // It gets the focus when the field for a tag goes away, because there are enough.
     <fieldset tabIndex={-1}>
       <legend>Tags</legend>
-      <Given names={tag.map((name) => ({ value: name, label: name }))} onRemove={remove} />
+      <Given
+        glyph="tag"
+        names={tag.map((name) => ({ value: name, label: name }))}
+        onRemove={remove}
+      />
       {tag.length > 1 && (
         <label className="any">
           <input
@@ -184,7 +261,7 @@ function Tags({ filter, onChange }: Pick<FiltersProps, "filter" | "onChange">) {
               onChange({ ...others, tag, ...(target.checked ? { tagMode: "any" } : {}) })
             }
           />
-          Any of them is enough
+          Match Any Tag
         </label>
       )}
       {tag.length < MAX_TAGS && <TagField given={tag} onAdd={add} />}

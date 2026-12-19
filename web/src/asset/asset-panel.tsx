@@ -10,13 +10,15 @@ import { Loaded } from "../page.tsx";
 import { useRead } from "../queries.ts";
 import { Sheet } from "../sheet.tsx";
 import { useEditState } from "../use-edit.ts";
+import { useEditFocus } from "../use-edit-focus.ts";
 import { LicenseCard } from "./applied-license.tsx";
 import { AssetEdit, Unsaved, type UnsavedProps } from "./asset-edit.tsx";
 import { AssetFacts } from "./asset-facts.tsx";
 import { AssetFiles } from "./asset-files.tsx";
 import { AssetNotices } from "./asset-notices.tsx";
-import { AssetTitle } from "./asset-title.tsx";
-import { Regroup, type RegroupForm } from "./regroup.tsx";
+import { AssetPack, AssetTitle } from "./asset-title.tsx";
+import { Regroup } from "./regroup.tsx";
+import { type RegroupDraft, useRegroupDraft } from "./regroup-draft.ts";
 import { type Regrouped, RegroupedNote } from "./regrouped.tsx";
 import { Stage } from "./stage.tsx";
 import { TagList } from "./tag-list.tsx";
@@ -108,10 +110,10 @@ interface OpenAssetProps {
 
 function OpenAsset({ id, address, top, done, unsaved, onRegrouped }: OpenAssetProps) {
   const asset = useRead<AssetDetailsView>(`/assets/${id}`);
-  const [regrouping, setRegrouping] = useState<{ id: string; form: RegroupForm } | null>(null);
-  const form = regrouping?.id === id ? regrouping.form : null;
+  const form = useRegroupDraft(id);
   const { isOpen: isEditing, open: startEditing } = useEditState(id);
-  useFocusOfEdit(top, id, isEditing);
+  useEditFocus(top, ".asset", id, isEditing);
+  const focusLastField = useLastField(top);
   const close = (): void => {
     const { asset: _, ...closed } = address;
     go(closed);
@@ -122,19 +124,18 @@ function OpenAsset({ id, address, top, done, unsaved, onRegrouped }: OpenAssetPr
       className="asset"
       // What was chosen and typed would be lost with it (AC-U145).
       onClose={() => {
-        if (form === null && !isEditing) close();
+        if (form === undefined && !isEditing) close();
       }}
     >
       <div ref={top} className="asset-top">
         <div className="asset-title">
-          {asset.data !== undefined && (
-            <AssetTitle asset={asset.data} address={address} isEditing={isEditing} />
-          )}
+          {asset.data !== undefined && <AssetTitle asset={asset.data} isEditing={isEditing} />}
         </div>
-        {asset.data !== undefined && !isEditing && form === null && (
+        {asset.data !== undefined && !isEditing && form === undefined && (
           <button
             type="button"
-            className="round edit-asset"
+            className="round"
+            data-edit
             aria-label="Edit"
             title="Edit"
             onClick={startEditing}
@@ -146,9 +147,18 @@ function OpenAsset({ id, address, top, done, unsaved, onRegrouped }: OpenAssetPr
           <Glyph name="close" />
         </button>
       </div>
+      {asset.data !== undefined && <AssetPack asset={asset.data} address={address} />}
       {/* Always there, so that a screen reader says what comes into it. */}
       <div role="status">{done !== null && <RegroupedNote done={done} address={address} />}</div>
-      {unsaved !== null && <Unsaved {...unsaved} />}
+      {unsaved !== null && (
+        <Unsaved
+          {...unsaved}
+          onKeep={() => {
+            unsaved.onKeep();
+            focusLastField();
+          }}
+        />
+      )}
       <Loaded query={asset}>
         {(details) =>
           isEditing ? (
@@ -158,7 +168,6 @@ function OpenAsset({ id, address, top, done, unsaved, onRegrouped }: OpenAssetPr
               key={id}
               asset={details}
               form={form}
-              onForm={(opened) => setRegrouping(opened && { id, form: opened })}
               onEdit={startEditing}
               onRegrouped={onRegrouped}
             />
@@ -169,36 +178,39 @@ function OpenAsset({ id, address, top, done, unsaved, onRegrouped }: OpenAssetPr
   );
 }
 
-/** The first field when a person begins to edit, and "Edit" again when they are done. */
-function useFocusOfEdit(top: RefObject<HTMLElement | null>, id: string, isEditing: boolean): void {
-  const before = useRef({ id, isEditing });
+/** Gives what goes back to the field of the form that had the focus last, or else to the first. */
+function useLastField(top: RefObject<HTMLElement | null>): () => void {
+  const last = useRef<Element | null>(null);
   useEffect(() => {
-    const last = before.current;
-    before.current = { id, isEditing };
-    if (last.id !== id || last.isEditing === isEditing) return;
+    const panel = top.current?.closest<HTMLElement>(".asset");
+    const note = ({ target }: FocusEvent): void => {
+      if (target instanceof Element && target.closest("form") !== null) last.current = target;
+    };
+    panel?.addEventListener("focusin", note);
+    return () => panel?.removeEventListener("focusin", note);
+  }, [top]);
+  return () => {
     const panel = top.current?.closest(".asset");
-    const focused = document.activeElement;
-    // Who went on elsewhere while it was saved stays there.
-    if (focused !== document.body && !panel?.contains(focused)) return;
-    const next = isEditing ? "form input" : ".edit-asset";
-    panel?.querySelector<HTMLElement>(next)?.focus();
-  }, [top, id, isEditing]);
+    const isThere = panel?.contains(last.current) === true;
+    const field = isThere ? last.current : panel?.querySelector("form input");
+    if (field instanceof HTMLElement) field.focus();
+  };
 }
 
 interface AssetDetailsProps {
   readonly asset: AssetDetailsView;
-  readonly form: RegroupForm | null;
-  readonly onForm: (form: RegroupForm | null) => void;
+  readonly form: RegroupDraft | undefined;
   readonly onEdit: () => void;
   readonly onRegrouped: (done: Regrouped) => void;
 }
 
-function AssetDetails({ asset, form, onForm, onEdit, onRegrouped }: AssetDetailsProps) {
-  const { description, tags, license, hasOwnLicense } = asset;
+function AssetDetails({ asset, form, onEdit, onRegrouped }: AssetDetailsProps) {
+  const { description, tags, license, hasOwnLicense, notices } = asset;
+  const isAskedForLicense = notices.some(({ type }) => type === "choose-license");
   return (
     <>
       {/* What is chosen in a form would be lost with it. */}
-      <AssetNotices asset={asset} onRename={form === null ? onEdit : null} />
+      <AssetNotices asset={asset} onRename={form === undefined ? onEdit : null} />
       <Stage asset={asset} />
       {description !== null && (
         <p className="prose" dir="auto">
@@ -207,9 +219,12 @@ function AssetDetails({ asset, form, onForm, onEdit, onRegrouped }: AssetDetails
       )}
       <TagList tags={tags} />
       <AssetFacts asset={asset} />
-      <LicenseCard license={license} isOwn={hasOwnLicense} />
+      {/* The notice says it already, and with what can be done about it. */}
+      {(license !== null || !isAskedForLicense) && (
+        <LicenseCard license={license} isOwn={hasOwnLicense} />
+      )}
       <AssetFiles files={asset.files} />
-      <Regroup asset={asset} open={form} onOpen={onForm} onDone={onRegrouped} />
+      <Regroup asset={asset} draft={form} onDone={onRegrouped} />
     </>
   );
 }

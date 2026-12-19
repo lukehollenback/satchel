@@ -2,8 +2,8 @@ import { memo, useState } from "react";
 
 import type { AssetCardView } from "../../../src/api/contract.ts";
 import type { Address } from "../address.ts";
+import { Glyph } from "../glyph.tsx";
 import { Link } from "../navigation.tsx";
-import { LICENSE_STATE_LABELS } from "../words.ts";
 import type { Cell } from "./layout.ts";
 import { Preview } from "./preview.tsx";
 import { CELL_GAP } from "./shelf-places.ts";
@@ -11,16 +11,9 @@ import { CELL_GAP } from "./shelf-places.ts";
 /** Whether the system asks that nothing moves by itself. */
 export const lessMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
-/** What a person hears instead of the picture, the corner and the color. */
-function describe({ name, licenseState, hasLicenseCopy }: AssetCardView): string {
-  const license =
-    licenseState === "confirmed"
-      ? ""
-      : licenseState === "proposed"
-        ? ", license not confirmed"
-        : `, ${LICENSE_STATE_LABELS.unknown.toLowerCase()}`;
-  return `${name}${license}${hasLicenseCopy === false ? ", license copy missing" : ""}`;
-}
+/** What a person hears instead of the picture and the corner. */
+const describe = ({ name, hasNotice }: AssetCardView): string =>
+  hasNotice ? `${name}, Notice` : name;
 
 export interface AssetCellProps {
   readonly cell: Cell;
@@ -55,7 +48,6 @@ export const AssetCell = memo(function AssetCell({
     >
       <Link
         to={{ ...address, asset: card.id }}
-        className={card.licenseState === "confirmed" ? undefined : "not-confirmed"}
         data-asset={card.id}
         aria-label={description}
         aria-current={address.asset === card.id ? "true" : undefined}
@@ -72,6 +64,11 @@ export const AssetCell = memo(function AssetCell({
           side={Math.max(w, h) * unit}
           isPlaying={(isPointedAt || hasFocus) && !lessMotion.matches}
         />
+        {card.hasNotice && (
+          <span className="corner">
+            <Glyph name="action" />
+          </span>
+        )}
       </Link>
     </li>
   );

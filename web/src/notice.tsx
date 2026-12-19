@@ -1,6 +1,7 @@
 import { Children, type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
 
 import type { Address } from "./address.ts";
+import { FileName } from "./file-name.tsx";
 import { Glyph } from "./glyph.tsx";
 import type { GlyphName } from "./glyphs.ts";
 import { Link } from "./navigation.tsx";
@@ -72,15 +73,21 @@ export function Notice({ type, subject, fact, problem, actions, form }: NoticePr
   );
 }
 
-/** A name comes from outside, so it cannot turn the words around it. */
-function Subject({ glyph, name, to }: NoticeSubject) {
+/** What something is about. A name comes from outside, so it cannot turn the words around it. */
+export function Subject({ glyph, name, to }: NoticeSubject) {
   const content = (
     <>
       <Glyph name={glyph} />
-      <bdi className="cut">{name}</bdi>
+      {glyph === "archive" ? <FileName>{name}</FileName> : <bdi className="cut">{name}</bdi>}
     </>
   );
-  if (to === undefined) return <span className="chip">{content}</span>;
+  if (to === undefined) {
+    return (
+      <span className="chip" title={name}>
+        {content}
+      </span>
+    );
+  }
   return (
     <Link to={to} className="chip" title={name}>
       {content}

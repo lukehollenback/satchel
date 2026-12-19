@@ -7,6 +7,7 @@ import { PageRefusedError } from "../../src/licenses/read-page.ts";
 import { ensureLicense } from "../../src/query/licenses.ts";
 import { openSite } from "../support/browser.ts";
 import {
+  cellOf,
   drawn,
   hasFocus,
   panelOf,
@@ -225,7 +226,7 @@ test(
     const paths = Array.from({ length: 60 }, (_, n) => `gate-${n}.dat`);
     const packId = await addPack(site.ctx, "Castle", [{ name: "Gate", paths }, ...plainAssets(60)]);
     const page = await site.open(`/packs/${packId}`, { viewport: DESKTOP });
-    await page.locator('[data-asset][aria-label^="Gate,"]').click();
+    await cellOf(page, "Gate").click();
     const panel = panelOf(page);
     const all = button(page, "Show All 60 Files");
     await all.press("Enter");

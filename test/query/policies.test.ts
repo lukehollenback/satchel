@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { type Context, IMPORTER, withActor } from "../../src/context.ts";
 import { getAsset } from "../../src/query/asset-details.ts";
+import { type AssetEdit, editAsset } from "../../src/query/edit-asset.ts";
 import { editPack, type PackEdit } from "../../src/query/edit-pack.ts";
 import { assignLicense, createLicense } from "../../src/query/license-admin.ts";
 import { LICENSE_STATES } from "../../src/query/licenses.ts";
@@ -214,7 +215,23 @@ test("AC-L32 AC-L7 AC-Q18 search, counts, cards and pages agree with the one fun
     await editNext(6, { licenseId: null });
     await editNext(7, { licenseId: local });
     await editNext(8, { isIgnored: true });
+    // A new name writes the words of the pack again, and has to take the license along.
+    await editNext(9, { name: "Renamed", licenseId: licenses[4] ?? null });
     await assertAllAgree(ctx, "after edits of packs");
+
+    const editNamed = async (index: number, name: string, fields: AssetEdit["fields"]) => {
+      const { items } = await listPackAssets(ctx, { packId: packs[index] ?? "" }, { limit: 9 });
+      const { id: assetId } = items.find((card) => card.name === name) ?? assert.fail(name);
+      const { editRevision: revision } = await getAsset(ctx, assetId);
+      await editAsset(ctx, { assetId, revision, fields }, PAGES_ALLOWED);
+    };
+    await editNamed(9, "Elm", { licenseId: licenses[5] ?? null });
+    await editNamed(9, "Fir", { licenseId: local });
+    await editNamed(9, "Oak", { isIgnored: true });
+    await assertAllAgree(ctx, "after edits of assets");
+    await editNamed(9, "Elm", { name: "Elm Tree", licenseId: null });
+    await editNext(8, { isIgnored: false });
+    await assertAllAgree(ctx, "after a license was taken back and a pack, too");
     for (const { id, allowUnconfirmed } of await listPolicies(ctx)) {
       const rules: PolicyRules = { commercial_use: [pick(random, ["yes", "no"] as const)] };
       await editNow(ctx, id, { rules, allowUnconfirmed: !allowUnconfirmed });

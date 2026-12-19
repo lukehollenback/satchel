@@ -2,7 +2,8 @@ import { Glyph } from "./glyph.tsx";
 import type { GlyphName } from "./glyphs.ts";
 import { COPY_MISSING, LICENSE_STATE_LABELS, type LicenseState } from "./words.ts";
 
-const GLYPHS_OF_STATES: Readonly<Record<LicenseState, GlyphName>> = {
+/** Also for the filter by state. */
+export const GLYPHS_OF_STATES: Readonly<Record<LicenseState, GlyphName>> = {
   confirmed: "confirmed",
   proposed: "unconfirmed",
   unknown: "no-license",

@@ -7,6 +7,7 @@ const STEP = 50;
 
 /** The part of an element that has to be drawn, in pixels from its top. */
 export interface View {
+  /** As wide as it is without the panel of an asset beside it. */
   readonly width: number;
   readonly top: number;
   readonly bottom: number;
@@ -29,6 +30,12 @@ export function spanInView(element: HTMLElement): Span {
 /** How far the view begins below the top of the element. Negative while that is not reached. */
 export const scrolledInto = (element: HTMLElement): number => spanInView(element).top;
 
+/** Whether any of it can be seen. */
+export function isSeen(element: HTMLElement): boolean {
+  const { top, bottom } = spanInView(element);
+  return top < element.offsetHeight && bottom > 0;
+}
+
 /** Every page scrolls inside its `main`. */
 export function mainOf(element: HTMLElement): HTMLElement {
   const main = element.closest("main");
@@ -36,10 +43,17 @@ export function mainOf(element: HTMLElement): HTMLElement {
   return main;
 }
 
+/** What holds the page and the panel of an asset beside it. */
+export function windowOf(element: HTMLElement): HTMLElement {
+  return mainOf(element).parentElement as HTMLElement;
+}
+
 function readView(element: HTMLElement): View {
+  const main = mainOf(element);
   const { top, bottom } = spanInView(element);
   return {
-    width: element.clientWidth,
+    // What the page gave to the panel counts too, so that its coming and going changes nothing.
+    width: element.clientWidth + windowOf(element).clientWidth - main.offsetWidth,
     top: Math.ceil((top - MARGIN) / STEP) * STEP,
     bottom: Math.floor((bottom + MARGIN) / STEP) * STEP,
   };

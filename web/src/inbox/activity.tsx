@@ -1,11 +1,8 @@
-import { type ReactNode, useEffect, useId, useReducer, useState } from "react";
+import { useEffect, useId, useReducer, useState } from "react";
 
 import type { Activity } from "../../../src/api/contract.ts";
-import type { Address } from "../address.ts";
-import { Glyph } from "../glyph.tsx";
-import type { GlyphName } from "../glyphs.ts";
 import { useActivity } from "../live.ts";
-import { Link } from "../navigation.tsx";
+import { Subject } from "../notice.tsx";
 import { NOTICES } from "../notice-words.ts";
 import { formatCount, formatNumber, formatTime } from "../words.ts";
 import { Name } from "./item-frame.tsx";
@@ -70,30 +67,6 @@ const JOB_LABELS: ReadonlyMap<RunningJob["type"], string> = new Map([
 function describeAge(startedAt: string): string {
   const minutes = Math.floor((Date.now() - Date.parse(startedAt)) / MINUTE_MS);
   return minutes < 1 ? "Just Started" : formatCount(minutes, "Minute");
-}
-
-interface SubjectProps {
-  readonly glyph: GlyphName;
-  readonly name: string;
-  readonly to?: Address;
-}
-
-function Subject({ glyph, name, to }: SubjectProps) {
-  const content: ReactNode = (
-    <>
-      <Glyph name={glyph} />
-      <bdi className="cut">{name}</bdi>
-    </>
-  );
-  return to === undefined ? (
-    <span className="chip" title={name}>
-      {content}
-    </span>
-  ) : (
-    <Link to={to} className="chip" title={name}>
-      {content}
-    </Link>
-  );
 }
 
 /** What became of an archive that is no pack of the library now. */
