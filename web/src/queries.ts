@@ -48,7 +48,7 @@ export function createQueryClient(): QueryClient {
   return client;
 }
 
-export interface ReadOptions {
+export interface ReadOptions<T = unknown> {
   readonly isLive?: boolean;
   /** Asks again whenever it is shown, because nothing tells that Satchel was started anew. */
   readonly isOfServer?: boolean;
@@ -56,6 +56,11 @@ export interface ReadOptions {
   readonly keepsLast?: boolean;
   /** False while there is nothing to ask for. */
   readonly isNeeded?: boolean;
+  /**
+   * How long it waits before it asks again by itself, while the page can be seen. For what changes
+   * without another library. After an error it waits until Satchel can be reached again.
+   */
+  readonly everyMs?: (data: T | undefined) => number;
 }
 
 /** What was read last from the same address, while the next answer is under way. */
@@ -92,12 +97,24 @@ const readingOf = <T>(
 export function useRead<T>(
   path: string,
   params?: URLSearchParams,
-  { isLive = false, isOfServer = false, keepsLast = false, isNeeded = true }: ReadOptions = {},
+  {
+    isLive = false,
+    isOfServer = false,
+    keepsLast = false,
+    isNeeded = true,
+    everyMs,
+  }: ReadOptions<T> = {},
 ): UseQueryResult<T> {
-  const query = useQuery({
+  const query = useQuery<T, Error, T, readonly string[]>({
     ...readingOf<T>(path, params, { isLive, isOfServer }),
     enabled: isNeeded,
     ...(keepsLast ? { placeholderData: lastFrom(path) } : {}),
+    ...(everyMs === undefined
+      ? {}
+      : {
+          refetchInterval: ({ state: { data, status } }) =>
+            status === "error" ? false : everyMs(data),
+        }),
     ...(isOfServer ? { refetchOnMount: "always", refetchOnWindowFocus: "always" } : {}),
   });
   const kept = useLast(path, query);

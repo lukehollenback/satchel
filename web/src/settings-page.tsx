@@ -1,9 +1,9 @@
 import "./styles/settings.css";
 
 import { useMutation } from "@tanstack/react-query";
-import { type ReactNode, useId } from "react";
 
 import type { Settings } from "../../src/api/contract.ts";
+import { ExportSettings } from "./export-settings.tsx";
 import { Glyph } from "./glyph.tsx";
 import { useConnection } from "./live.ts";
 import { Logo } from "./logo.tsx";
@@ -12,6 +12,7 @@ import { Notice, NoticeList } from "./notice.tsx";
 import { Loaded, Page } from "./page.tsx";
 import { useRead } from "./queries.ts";
 import { logOut } from "./session.ts";
+import { Group, Setting } from "./setting-rows.tsx";
 import { chooseTheme, type ThemeChoice, useThemeChoice } from "./theme.ts";
 import { THEME_LABELS } from "./words.ts";
 
@@ -33,6 +34,7 @@ export function SettingsPage() {
         </dl>
       </Group>
       <Loaded query={settings}>{(loaded) => <ServerSettings settings={loaded} />}</Loaded>
+      <ExportSettings />
       <Group title="About">
         <div className="about-satchel">
           <Logo />
@@ -148,32 +150,5 @@ function ToolState({ tool: { path, isFound } }: { readonly tool: Tool }) {
       </span>
       {path !== null && <bdi className="quiet">{path}</bdi>}
     </>
-  );
-}
-
-function Group({ title, children }: { readonly title: string; readonly children: ReactNode }) {
-  const id = useId();
-  return (
-    <section className="glass card" aria-labelledby={id}>
-      <h2 id={id}>{title}</h2>
-      {children}
-    </section>
-  );
-}
-
-interface SettingProps {
-  readonly name: string;
-  /** What changes it. The folder of the downloads and the theme have none. */
-  readonly variable?: string;
-  readonly children: ReactNode;
-}
-
-function Setting({ name, variable, children }: SettingProps) {
-  return (
-    <div className="kv">
-      <dt>{name}</dt>
-      <dd className="setting-value">{children}</dd>
-      {variable !== undefined && <dd className="end">{variable}</dd>}
-    </div>
   );
 }

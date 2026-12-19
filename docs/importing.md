@@ -104,7 +104,7 @@ Once `serve` runs, with Node or with Docker, open `http://localhost:8480` in a b
 - **Library** → a shelf for each pack, with search and filters. The name of a pack opens all of its assets, and an asset opens beside the list. The arrow keys, Enter and Escape work there too.
 - **Inbox** → everything that needs you, such as a license to confirm or an archive that may be an update, and what was imported lately. You can decide there while Satchel runs, without the commands below.
 - **Licenses** → what each license allows, the saved copies of its text, and the packs that have it.
-- **Settings** → the folders, the optional tools, and whether a password is set. It only shows them. To change one, see [Settings](#settings).
+- **Settings** → the folders, the optional tools, and whether a password is set. It only shows them. To change one, see [Settings](#settings). "Export Sidecars" is there too, see [Backing up](#backing-up).
 
 You can upload on the Inbox too. What you drop there goes to `downloads/` and is imported from there, as if you had copied it in yourself. See [From the browser](#from-the-browser).
 
