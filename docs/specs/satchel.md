@@ -1182,7 +1182,7 @@ When something fails before step 4, nothing was visible. When it fails in step 4
 
 **Glyphs.** Kinds, subjects, filters, terms, answers, notices and actions have glyphs, and each glyph has one meaning everywhere. They are drawn on a grid of 12 × 12 and shown at 12, 24 or 48 CSS pixels, so that each of their pixels is a whole number of the screen's and has sharp edges. They take the color of the text. A glyph without a text beside it has its meaning as text alternative and as tooltip. "Icon Key" lists all of them.
 
-**Amber.** A notice, its mark and "Not Stated" have the same bright yellow in both themes. Because it cannot be read on a light ground, words and numbers beside it are in the color of the text, and the glyph of a notice stands on a yellow tile in the light theme.
+**Amber.** A notice, its mark and "Not Stated" have the same bright yellow in both themes. Because it cannot be read on a light ground, words and numbers beside it are in the color of the text, and the glyph of a notice stands on a yellow tile in the light theme. So does the mark of a term that is not stated where no word is beside it.
 
 **Marks of terms.** In the list of licenses and at a license on the page of a pack, three marks stand for its answers on commercial use, attribution and AI training, each the glyph of the term and the glyph of the answer. The color says whether the answer is in favor of the person, and the glyph says it without color.
 

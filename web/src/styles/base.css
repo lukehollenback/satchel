@@ -602,6 +602,19 @@ main::-webkit-scrollbar-track {
   background: var(--slot);
 }
 
+/* No word is beside this one, so it has to be seen by itself. */
+.mark > .warn {
+  display: flex;
+  margin: -1px -3px -1px 0;
+  padding: 1px;
+  border-radius: 4px;
+  background: var(--tile-warn);
+}
+
+.mark > .warn > .glyph {
+  color: var(--tile-warn-ink);
+}
+
 /* An answer that comes at once shows no word about waiting. */
 .loading {
   animation: appear 0s 400ms backwards;
